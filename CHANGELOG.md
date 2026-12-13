@@ -2,6 +2,26 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## Fase 1, uitbreiding — eigen kleurafwijkingen + RVV-verkeersborden
+
+- **Eigen kleur-/lijndikte-/lijntype-afwijkingen**: je kunt nu voor een laag
+  afwijken van de NLCS-standaardkleur (NLCS staat dat toe), op te slaan
+  "globaal" (voor alle nieuwe tekeningen) of straks "per tekening" (die dan
+  voorrang krijgt). Zo'n afwijking is altijd duidelijk zichtbaar als
+  "aangepast" en in één commando terug te zetten naar de standaard.
+  Instellen/bekijken/terugzetten kan nu al met `nlcs-zoek --override-...`
+  (zie `TESTEN.md`); de echte, aparte afwijking per tekening komt met de
+  Open CAD Studio-plugin in Fase 2.
+- **Je eigen RVV-verkeersbordenbibliotheek is nu doorzoekbaar** via
+  `nlcs-zoek --symbolen`, duidelijk gelabeld als "eigen bibliotheek" zodat
+  je nooit kunt verwarren met de officiële NLCS-symbolen. 602 borden,
+  overgenomen uit je eigen `RVV_borden.dwg`.
+- Tijdens het bouwen hiervan bleek dat de laagnamen in je eigen
+  RVV-tekening een extra onderdeel hebben (een "discipline", zoals "WE")
+  dat de huidige laagnaam-ontleder nog niet herkent — zie
+  `DEVELOPMENT_CONTEXT.md` voor details. Geen actie nu nodig; dit wordt in
+  een latere fase opgelost.
+
 ## Fase 1, correctie — "A" en "M" zijn allebei echte, losse varianten
 
 In het eerste Fase 1-rapport stond ten onrechte de suggestie dat de

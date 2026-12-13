@@ -18,6 +18,13 @@ commandoregel-hulpje (`nlcs-zoek`) waarmee je die data kunt controleren.
 - Een export `test/output/lagenlijst.csv` met **alle** gegenereerde lagen en
   hun eigenschappen, zodat je die in Excel/LibreOffice kunt vergelijken met
   wat je van InfraCAD/BricsCAD gewend bent.
+- **Nieuw: je eigen RVV-verkeersbordenbibliotheek** (`A01`, `B01`, ...) is nu
+  ook doorzoekbaar via `--symbolen`, duidelijk gelabeld als "eigen
+  bibliotheek" zodat je nooit in de war raakt met de officiële NLCS-symbolen.
+- **Nieuw: een persoonlijke kleur-/lijndikte-/lijntype-afwijking instellen,
+  bekijken en terugzetten** (`--override-set`/`--override-get`/
+  `--override-clear`/`--override-list`), met een duidelijk "AANGEPAST"-label
+  zodra iets van de NLCS-standaard afwijkt — precies zoals NLCS dat toestaat.
 - Nog geen Open CAD Studio-plugin, nog geen tekenscherm. Dat is Fase 2.
 
 ## 2. Installeren
@@ -96,6 +103,57 @@ symbool in de symbolentabel (bijv. `SRI-KOLK_COMBINATIE-SO`) vaak niet op
 elkaar lijken. Dit is geen bug in dit commando, maar een eigenschap van de
 NLCS-data zelf — zie "Bekende beperkingen" onderaan.
 
+### Stap 4b — RVV-verkeersborden (eigen bibliotheek)
+
+```bash
+nix develop -c cargo run -q -p nlcs_zoek -- --symbolen A01
+```
+
+**Verwacht resultaat:** een blok `[eigen bibliotheek: RVV-verkeersborden]`
+met borden als `A01`, `A01-F`, `A01-S`, elk met de laag zoals die in de
+brontekening staat en een verwijzing naar
+`data/eigen/rvv_borden/RVV_borden.dwg`. Dit zijn **jouw eigen** borden, geen
+NLCS-standaard — vandaar het aparte label.
+
+### Stap 4c — een eigen kleurafwijking instellen en terugzetten
+
+NLCS staat toe dat je van de standaardkleur afwijkt, zolang dat zichtbaar,
+terug te zetten en onthouden is. Probeer dat hier uit:
+
+```bash
+nix develop -c cargo run -q -p nlcs_zoek -- --override-get B-VH-KANTOPSLUITING_OPSLUITBAND-G
+```
+
+**Verwacht resultaat:** de NLCS-standaard (kleur 150, lijndikte 0.18,
+lijntype VH-OPSLUITBAND-SO), "Eigen (globale) afwijking: (geen)", en een
+resultaat dat gelijk is aan de standaard.
+
+```bash
+nix develop -c cargo run -q -p nlcs_zoek -- --override-set B-VH-KANTOPSLUITING_OPSLUITBAND-G --kleur 3
+```
+
+**Verwacht resultaat:** bevestiging dat de afwijking is opgeslagen, gevolgd
+door dezelfde `--override-get`-uitvoer, nu met kleur 3 in het resultaat en
+de regel "Let op: deze laag wijkt af van de NLCS-standaard (AANGEPAST)."
+
+```bash
+nix develop -c cargo run -q -p nlcs_zoek -- --override-list
+nix develop -c cargo run -q -p nlcs_zoek -- --override-clear B-VH-KANTOPSLUITING_OPSLUITBAND-G
+```
+
+**Verwacht resultaat:** `--override-list` toont de zojuist gezette
+afwijking; `--override-clear` verwijdert hem weer (en zegt dat met zoveel
+woorden), waarna `--override-get` weer "(geen)" toont.
+
+Deze afwijkingen worden opgeslagen in
+`~/.config/nlcs-opentool/overrides.json` (Linux/macOS) of
+`%APPDATA%\NLCS-Opentool\overrides.json` (Windows) — dezelfde plek die de
+Open CAD Studio-plugin vanaf Fase 2 zal gebruiken, zodat je instellingen
+straks ook in de echte plugin terugkomen. Een afwijking **per tekening**
+(die een globale afwijking kan overstemmen) is in Fase 1 alleen als
+datastructuur voorbereid; het lezen/schrijven daarvan uit een echte tekening
+is Fase 2+ werk.
+
 ### Stap 5 — de volledige lagenlijst
 
 ```bash
@@ -115,6 +173,9 @@ Vink aan wat klopt, en noteer bij een ❌ wat je precies zag.
 - [ ] ✅/❌ Stap 2 (`--laag ...-G`) legt de laagnaam goed uit
 - [ ] ✅/❌ Stap 3 (ongeldige laag) geeft een begrijpelijke foutmelding
 - [ ] ✅/❌ Stap 4 (`--symbolen TEKENBLAD`) vindt de tekenbladen
+- [ ] ✅/❌ Stap 4b (`--symbolen A01`) vindt de RVV-borden en noemt ze "eigen bibliotheek"
+- [ ] ✅/❌ Stap 4c (override set/get/list/clear) werkt zoals beschreven en
+      "AANGEPAST" verschijnt alleen als er echt een afwijking is
 - [ ] ✅/❌ Stap 5 (`lagenlijst.csv`) opent goed in je spreadsheetprogramma en
       de kleuren/lijndiktes/lijntypes kloppen met wat je van InfraCAD gewend bent
 - [ ] Opmerkingen: ______________________________________________
@@ -142,7 +203,16 @@ Vink aan wat klopt, en noteer bij een ❌ wat je precies zag.
   hoofdgroep, in plaats van automatisch filteren op het gekozen object).
 - **De regel over laag `X-XX-AL`** (status X mag alleen met discipline XX,
   die weer alleen met hoofdgroep AL) uit de officiële eisen is nog niet
-  gecontroleerd door de `NLCS_CHECK`-logica — dat komt in Fase 4.
+  gecontroleerd door de `NLCS_CHECK`-logica — dat komt in Fase 4. Je eigen
+  RVV-verkeersbordenbibliotheek laat precies dit patroon in het echt zien:
+  de laagnamen daar (bijv. `N-WE-IE-VERKEERSTEKEN_BORD_S`) hebben een extra
+  stukje (`WE`, een discipline) tussen status en hoofdgroep, waardoor
+  `--laag` ze nu verkeerd zou uitleggen — vandaar dat `--symbolen` voor deze
+  borden alleen de ruwe laagnaam toont, geen status/hoofdgroep/object-uitleg.
+- **Een afwijking per tekening** (die een globale afwijking kan overstemmen)
+  bestaat in Fase 1 alleen als voorbereide datastructuur in `nlcs_core` —
+  er is nog geen tekening om er echt een in op te slaan. Dat komt met de
+  Fase 2-plugin.
 - **De kolommen `kl_b_a`, `kl_b_gd`, `kl_b_gn`, `kl_b_v`** (en hun
   tegenhangers voor nieuw/tijdelijk/vervallen) worden wel ingelezen maar nog
   niet gebruikt — hun precieze betekenis is nog niet gevonden in de

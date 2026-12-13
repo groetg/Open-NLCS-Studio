@@ -256,3 +256,88 @@ The opdracht's spec text calls the `V-` prefix's status "Vervallen"; the
 existing BricsCAD LISP (`src/nlcs_main.lsp:222-230`) calls it "Verwijderen".
 Same prefix (`V-`), different Dutch UI label — not yet decided which the OCS
 plugin should use.
+
+## Layer property overrides (`crates/nlcs_core/src/overrides.rs`)
+
+NLCS explicitly permits deviating from a table-default property (see the
+requirementssoftware checklist read in Fase 0, on lineweight). The user
+wants the same for color, under three conditions: visible, resettable,
+remembered. Design, locked in:
+
+- Two scopes, precedence **per-drawing > global > NLCS default**, merged
+  per-field (an override need not set every one of kleur/lijndikte/lijntype).
+- `GlobalOverrideStore`: on-disk, JSON (no new dependency — `serde_json` was
+  already a dependency), one `PropertyOverride` per layer name. Path
+  resolution is deliberately **not** in `nlcs_core` (path injection, so unit
+  tests never touch a real OS config dir) — `tools/nlcs_zoek` resolves it to
+  `~/.config/nlcs-opentool/overrides.json` (Linux/macOS) or
+  `%APPDATA%\NLCS-Opentool\overrides.json` (Windows). **The Fase 2+ plugin
+  must use this exact same path** so a user's overrides carry over between
+  the CLI and the real plugin.
+- `PerDrawingOverrides`: in-memory only in Fase 1 — reading/writing this
+  from a live drawing's XDATA is Fase 2+ plugin work.
+- `check_with_overrides` distinguishes a layer that matches a *recorded*
+  override (fine, shown as "aangepast") from one that deviates from the
+  NLCS default with **no** recorded override anywhere (`UnrecordedDeviation`
+  — a real problem for Fase 4's `NLCS_CHECK` to flag). This distinction is
+  the whole point of the module; conflating the two was the thing to avoid.
+- `nlcs-zoek --override-set/--override-get/--override-clear/--override-list`
+  exercises this without a UI (see `TESTEN.md`, Stap 4c). This is a
+  Fase-1 inspection surface, not the real UX — Fase 2+ builds the actual
+  dockable panel (see `docs/opencad/FASE0.md`, question 4, on
+  `HostApi::register_panel`).
+
+## Eigen data-bronnen naast de NLCS-submodule (`data/eigen/`, `crates/nlcs_core/src/eigen.rs`)
+
+`data/nlcs/` is the upstream DigiGO submodule and must never be touched for
+personal/project additions. `data/eigen/` is the designated place for those
+— a sibling directory, never nested inside `data/nlcs/`. The first (and so
+far only) one:
+
+- **`data/eigen/rvv_borden/`**: the user's own RVV-verkeersborden AutoCAD
+  block library, `RVV_borden.dwg` (copied in, sha256
+  `403b3cb259dd1dcf61174050d30a4470331b9e08ed42b8a0c3016dc650c3f81f`,
+  verified against the Nextcloud original at copy time) plus a generated
+  `catalog.csv` (`block_name;layer`). The catalog was built from a **live**
+  inspection of the DWG via Open CAD Studio's automation API (never guessed
+  from block names) — 617 raw block entries, 602 usable after excluding 5
+  non-RVV/outlier blocks. See `data/eigen/rvv_borden/README.md` for exactly
+  which 5 and why — one of them (`Dimstyle`, a stray non-sign block found
+  while writing the parser, not in the original analysis) wasn't flagged in
+  the initial outlier list and was caught here.
+- `nlcs_core::eigen::EigenSymbolTable` parses `catalog.csv` and tags every
+  entry with the source DWG path. `NlcsDatabase::eigen_rvv` loads it
+  automatically as a sibling of whatever `nlcs_root` points at (so
+  `NlcsDatabase::load`'s signature didn't need to change) — `None` if the
+  directory isn't there, which is not a load failure.
+- `nlcs_core::eigen::SymbolSource` (`Nlcs` vs `Eigen { bron }`) is the type a
+  future UI uses to always show official NLCS content and personal additions
+  as visibly distinct — a safety requirement from the user, not just a
+  cosmetic label.
+- **Real-data surprise, ties back to the unresolved `X-XX-AL` rule above**:
+  the real RVV layers (e.g. `N-WE-IE-VERKEERSTEKEN_BORD_S`,
+  `N-WE-VW-VERKEERSTEKEN_BORD_A-S-200`) do **not** validate as a plain
+  `{STATUS}-{HOOFDGROEP}-{OBJECT}` NLCS layer name. `LayerName::parse` does
+  not error on them — it's lenient — but it silently misreads `WE` (a
+  *discipline* code, "wegen", from `5.02_disciplines.csv`) as the
+  hoofdgroep, absorbing the real hoofdgroep (`IE`/`VW`) into the object
+  name instead. This looks like the same four-segment
+  `{STATUS}-{DISCIPLINE}-{HOOFDGROEP}-{OBJECT}` pattern behind the
+  previously-unresolved `X-XX-AL` checklist rule — now with two concrete,
+  real-world examples of layers that actually use it. Not fixed in this
+  task (explicitly out of scope: don't force `LayerName::parse` to accept
+  these); `EigenSymbool::layer_name` is `None` for every real RVV entry as a
+  result — honestly reported, not hidden. Revisit `LayerName`'s grammar in a
+  later fase once this four-segment pattern is confirmed against the full
+  normative NLCS spec (not just the requirementssoftware summary).
+- A handful of RVV block names repeat across multiple rows with the exact
+  same layer (e.g. `OB-R2` ×4) — these are multiple **inserts** of the same
+  block definition, not duplicate definitions; the catalog deduplicates by
+  `block_name` (confirmed no row disagreed with another on the layer value
+  for the same name before deduplicating).
+
+This `data/eigen/` pattern is the precedent for any future personal
+additions beyond RVV (e.g. another in-house symbol or linetype library):
+new subdirectory under `data/eigen/`, its own README documenting
+provenance/exclusions, its own `nlcs_core` module tagging results with
+`SymbolSource::Eigen { bron }`, never touching `data/nlcs/`.
