@@ -1,10 +1,9 @@
 //! NLCS-conformance checks, grounded in the "Eisen aan de
 //! software-implementatie" (`requirementssoftware`) checklist read in Fase 0
-//! (see `docs/opencad/FASE0.md`). Implements the two checklist rows that are
-//! unambiguous from the real data; the `X-XX-AL` rule from the same
-//! checklist is intentionally **not** implemented yet — see the note below.
+//! (see `docs/opencad/FASE0.md`).
 
 use crate::layer_name::{LayerName, LayerNameError};
+use crate::object::NlcsObject;
 use crate::properties::Eigenschappen;
 use crate::status::StatusTable;
 
@@ -76,17 +75,60 @@ pub fn check_properties(
     Ok(issues)
 }
 
-// NOTE on the `X-XX-AL` rule from the requirementssoftware checklist
-// ("Toepassing lagen X-XX-AL"): status X may only combine with discipline
-// XX, discipline XX only with hoofdgroep AL. This does not fit the
-// `{STATUS}-{HOOFDGROEP}-{OBJECT}` layer-name grammar implemented here at
-// all — "XX" in that rule is a *discipline* code, which never appears in a
-// layer name built by `LayerName`. Implementing this check would require
-// guessing what kind of layer or naming convention the rule actually
-// describes, which the opdracht explicitly forbids ("Verzin geen regels").
-// Left for a later fase once this is clarified against the full normative
-// NLCS 5.0 spec PDF (not yet read in Fase 0/1) rather than the
-// requirementssoftware summary alone.
+/// One violation of the `X-XX-AL` scope rule (see [`check_al_scope_rule`]).
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub enum AlScopeIssue {
+    /// `status_scope == "X"` but `discipline_scope != "XX"`.
+    XZonderXx { discipline_scope: String },
+    /// `discipline_scope == "XX"` but `hoofdgroep != "AL"`.
+    XxZonderAl { hoofdgroep: String },
+    /// `hoofdgroep == "AL"` but `status_scope != "X"` or `discipline_scope != "XX"`.
+    AlZonderXXx {
+        status_scope: String,
+        discipline_scope: String,
+    },
+}
+
+/// The `X-XX-AL` rule from the requirementssoftware checklist
+/// (`docs/requirementssoftware/5-2/h/1.md`, row "Toepassing lagen X-XX-AL"):
+/// status "X" (onafhankelijk van status/fase) may only combine with
+/// discipline "XX" (onafhankelijk van discipline); discipline "XX" may only
+/// combine with hoofdgroep "AL" (Algemeen); hoofdgroep "AL" may only combine
+/// with status "X" and discipline "XX".
+///
+/// This is **not** about layer-name string shape (contrast with the
+/// `N-WE-IE-...` non-conformant RVV layers documented in `layer_name.rs` and
+/// `eigen.rs`, which are a different, unrelated issue). It validates the
+/// `status_scope`/`discipline_scope` columns an object-table row carries
+/// (`object.rs`, objectentabel columns 4/5) against the row's own
+/// `hoofdgroep`. Confirmed against the real `AL` (Algemeen) object table:
+/// every row with `status_scope == "X"` also has `discipline_scope == "XX"`
+/// (e.g. `TEKENBLAD`, `TITELBLOK`, `VERWIJZING`, `LEGENDA`), and no
+/// non-`AL` hoofdgroep uses that combination.
+pub fn check_al_scope_rule(object: &NlcsObject) -> Vec<AlScopeIssue> {
+    let mut issues = Vec::new();
+    let is_x = object.status_scope == "X";
+    let is_xx = object.discipline_scope == "XX";
+    let is_al = object.hoofdgroep == "AL";
+
+    if is_x && !is_xx {
+        issues.push(AlScopeIssue::XZonderXx {
+            discipline_scope: object.discipline_scope.clone(),
+        });
+    }
+    if is_xx && !is_al {
+        issues.push(AlScopeIssue::XxZonderAl {
+            hoofdgroep: object.hoofdgroep.clone(),
+        });
+    }
+    if is_al && !(is_x && is_xx) {
+        issues.push(AlScopeIssue::AlZonderXXx {
+            status_scope: object.status_scope.clone(),
+            discipline_scope: object.discipline_scope.clone(),
+        });
+    }
+    issues
+}
 
 #[cfg(test)]
 mod tests {
@@ -143,6 +185,94 @@ mod tests {
                 gevonden: 5
             }]
         );
+    }
+
+    fn al_csv() -> String {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../data/nlcs/tabellen/publicatie/objectentabellen-verkort/5.02-Objectentabel-AL-Algemeen.csv"
+        );
+        std::fs::read_to_string(path).unwrap()
+    }
+
+    fn vh_csv() -> String {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../data/nlcs/tabellen/publicatie/objectentabellen-verkort/5.02-Objectentabel-VH-verhardingen.csv"
+        );
+        std::fs::read_to_string(path).unwrap()
+    }
+
+    #[test]
+    fn every_real_al_object_satisfies_the_x_xx_al_rule() {
+        let objects = crate::object::parse_object_table(&al_csv()).unwrap();
+        assert_eq!(objects.len(), 33, "expected all 33 real AL objects");
+        for obj in &objects {
+            let issues = check_al_scope_rule(obj);
+            assert!(
+                issues.is_empty(),
+                "AL object {} unexpectedly violates the rule: {issues:?}",
+                obj.omschrijving
+            );
+        }
+    }
+
+    #[test]
+    fn ordinary_non_al_objects_satisfy_the_rule_too() {
+        // VH objects use status_scope "*" / discipline_scope "**", never
+        // "X"/"XX", so none of the three implications are triggered.
+        let objects = crate::object::parse_object_table(&vh_csv()).unwrap();
+        for obj in &objects {
+            let issues = check_al_scope_rule(obj);
+            assert!(
+                issues.is_empty(),
+                "VH object {} unexpectedly violates the rule: {issues:?}",
+                obj.omschrijving
+            );
+        }
+    }
+
+    #[test]
+    fn detects_an_invented_violation_in_each_direction() {
+        fn obj(hoofdgroep: &str, status_scope: &str, discipline_scope: &str) -> NlcsObject {
+            NlcsObject {
+                hoofdgroep: hoofdgroep.to_string(),
+                id: "0".to_string(),
+                omschrijving: "TEST".to_string(),
+                kind_van: None,
+                status_scope: status_scope.to_string(),
+                discipline_scope: discipline_scope.to_string(),
+                eigenschappen: crate::properties::StatusEigenschappen {
+                    bestaand: props(7, 0.25, "CONTINUOUS"),
+                    nieuw: props(7, 0.25, "CONTINUOUS"),
+                    tijdelijk: props(7, 0.25, "CONTINUOUS"),
+                    vervallen: props(7, 0.25, "CONTINUOUS"),
+                },
+                elementen: vec![],
+            }
+        }
+
+        assert_eq!(
+            check_al_scope_rule(&obj("ZZ", "X", "**")),
+            vec![AlScopeIssue::XZonderXx {
+                discipline_scope: "**".to_string()
+            }]
+        );
+        assert_eq!(
+            check_al_scope_rule(&obj("ZZ", "*", "XX")),
+            vec![AlScopeIssue::XxZonderAl {
+                hoofdgroep: "ZZ".to_string()
+            }]
+        );
+        assert_eq!(
+            check_al_scope_rule(&obj("AL", "*", "**")),
+            vec![AlScopeIssue::AlZonderXXx {
+                status_scope: "*".to_string(),
+                discipline_scope: "**".to_string()
+            }]
+        );
+        assert!(check_al_scope_rule(&obj("AL", "X", "XX")).is_empty());
+        assert!(check_al_scope_rule(&obj("VH", "*", "**")).is_empty());
     }
 
     #[test]

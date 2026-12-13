@@ -1,12 +1,58 @@
 //! Build and parse NLCS layer names: `{STATUS}-{HOOFDGROEP}-{OBJECT}[-{VARIANT}]`,
 //! e.g. `B-VH-KANTOPSLUITING_OPSLUITBAND-G`.
 //!
-//! Parsing is not a naive hyphen-split: some real object names contain a
-//! hyphen themselves (e.g. `KANTOPSLUITING_OPSLUITBAND-OPNIEUW STELLEN`, a
-//! real child object in `5.02-Objectentabel-VH-verhardingen.csv`), so the
-//! status and hoofdgroep are stripped from the front against known code
-//! lists, and the variant is stripped from the back against a known suffix
-//! list; whatever remains in the middle is the object name verbatim.
+//! **Grammar, now verified against the normative spec, not inferred from two
+//! examples** (`docs/functionalspecification/5-2/2.md`, section
+//! "Objectgerichte laagnamen": "voor in principe ieder te onderscheiden
+//! object een afzonderlijke laag... met in de laagnaam informatie waarmee
+//! het objecttype gedefinieerd wordt" — one layer per object type, built
+//! from that object's own identity). There is **no general, optional
+//! discipline segment** in ordinary per-object layer names. The two
+//! `N-WE-IE-...`/`N-WE-VW-...` strings found in `RVV_borden.dwg`
+//! (`data/eigen/rvv_borden/catalog.csv`) that looked like a 4-segment
+//! `{STATUS}-{DISCIPLINE}-{HOOFDGROEP}-{OBJECT}` pattern are **not** a valid
+//! NLCS grammar variant: cross-checked against the real object table,
+//! `VERKEERSTEKEN_BORD` exists under hoofdgroep **`VW`**
+//! (`5.02-Objectentabel-VW-VerkeersmaatregelenWeg.csv`, id 2638), not `IE`,
+//! and NLCS has no hoofdgroep `WE` at all (`WE` is a *discipline* code,
+//! "wegen", in `5.02_disciplines.csv`) — so `N-WE-IE-VERKEERSTEKEN_BORD_S`
+//! is simply a **non-conformant, legacy layer name** from the user's own
+//! pre-existing office DWG, not a second valid grammar. NLCS explicitly
+//! permits such deviations (`docs/functionalspecification/5-2/4.md`,
+//! section "VW Verkeerskunde Wegen": verkeersborden traditionally share one
+//! layer per sign *category* rather than one per object type, and "Het
+//! staat de gebruikers en softwareleveranciers vrij om elk bord op een
+//! aparte laag te plaatsen conform de NLCS-laagnaamopbouw" — conformant
+//! per-object layering is optional, not mandatory, for signs). The earlier
+//! framing in this codebase (crediting these strings with a hidden 4-segment
+//! grammar) was an unverified inference from too small a sample and has been
+//! corrected — see `DEVELOPMENT_CONTEXT.md`.
+//!
+//! The previously-unresolved `X-XX-AL` checklist rule
+//! (`docs/requirementssoftware/5-2/h/1.md`) is **unrelated** to this and must
+//! not be conflated with it: it is not about layer-name string shape at all.
+//! It validates the `status`/`discipline` *scope* columns an object-table row
+//! itself carries (`object.rs`'s `status_scope`/`discipline_scope` fields,
+//! columns 4/5 of an objectentabel) — confirmed against the real `AL`
+//! (Algemeen) object table, where every row with `status_scope == "X"` also
+//! has `discipline_scope == "XX"` (e.g. `TEKENBLAD`, `TITELBLOK`,
+//! `VERWIJZING`, `LEGENDA` — generic, drawing-furniture-style objects that
+//! apply regardless of status or discipline), and only `AL` rows use that
+//! combination. See `conformance::check_al_scope_rule`.
+//!
+//! Parsing a normal layer name is not a naive hyphen-split: some real object
+//! names contain a hyphen themselves (e.g.
+//! `KANTOPSLUITING_OPSLUITBAND-OPNIEUW STELLEN`, a real child object in
+//! `5.02-Objectentabel-VH-verhardingen.csv`), so the status and hoofdgroep
+//! are stripped from the front against known code lists, and the variant is
+//! stripped from the back against a known suffix list; whatever remains in
+//! the middle is the object name verbatim. `parse` stays lenient (any
+//! two-letter-or-more uppercase token is accepted as *a* hoofdgroep, matching
+//! its existing behavior and tests) so it never silently changes meaning for
+//! already-passing callers; [`parse_validated`] is the new, additive, strict
+//! sibling that also rejects a hoofdgroep that isn't a real NLCS one —
+//! exactly the check that would have caught `N-WE-IE-...` as non-conformant
+//! instead of silently mis-decomposing it.
 
 /// The six NLCS status codes (see `status.rs` — the opdracht's summary only
 /// listed five, missing `X`).
@@ -39,6 +85,8 @@ pub enum LayerNameError {
     MissingHoofdgroep(String),
     #[error("layer name '{0}' has no object name left after status and hoofdgroep")]
     EmptyObject(String),
+    #[error("layer name '{name}' names '{hoofdgroep}' as its hoofdgroep, which is not a real NLCS hoofdgroep (it may be a discipline code, or a non-conformant/legacy layer name)")]
+    UnknownHoofdgroep { name: String, hoofdgroep: String },
 }
 
 impl LayerName {
@@ -100,6 +148,24 @@ impl LayerName {
             object: rest.to_string(),
             variant: None,
         })
+    }
+
+    /// Like [`parse`](Self::parse), but additionally rejects a hoofdgroep
+    /// that isn't a real one in `hoofdgroepen`. Use this when the caller
+    /// cares whether a string is a genuinely NLCS-conformant layer name
+    /// (e.g. the `eigen` symbol libraries) rather than just lenient-parseable.
+    pub fn parse_validated(
+        name: &str,
+        hoofdgroepen: &crate::discipline::HoofdgroepTable,
+    ) -> Result<Self, LayerNameError> {
+        let layer = Self::parse(name)?;
+        if hoofdgroepen.get(&layer.hoofdgroep).is_none() {
+            return Err(LayerNameError::UnknownHoofdgroep {
+                name: name.to_string(),
+                hoofdgroep: layer.hoofdgroep,
+            });
+        }
+        Ok(layer)
     }
 }
 
@@ -173,5 +239,69 @@ mod tests {
     fn rejects_too_short_name() {
         assert!(LayerName::parse("B-VH").is_err());
         assert!(LayerName::parse("B").is_err());
+    }
+
+    fn hoofdgroepen() -> crate::discipline::HoofdgroepTable {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../data/nlcs/tabellen/publicatie/5.02_hoofdgroepen.csv"
+        );
+        crate::discipline::HoofdgroepTable::parse(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn parse_lenient_still_misdecomposes_the_real_rvv_layer() {
+        // Documents current, UNCHANGED lenient behavior for backward
+        // compatibility: parse() alone cannot tell "WE" (a discipline) from
+        // a real hoofdgroep, so it still absorbs the true hoofdgroep into
+        // the object name. This is why parse_validated exists.
+        let parsed = LayerName::parse("N-WE-IE-VERKEERSTEKEN_BORD_S").unwrap();
+        assert_eq!(parsed.hoofdgroep, "WE");
+        assert_eq!(parsed.object, "IE-VERKEERSTEKEN_BORD_S");
+    }
+
+    #[test]
+    fn parse_validated_rejects_the_real_rvv_layers_as_non_conformant() {
+        // Both real layer strings found in data/eigen/rvv_borden/catalog.csv.
+        for s in [
+            "N-WE-IE-VERKEERSTEKEN_BORD_S",
+            "N-WE-VW-VERKEERSTEKEN_BORD_A-S-200",
+            "N-WE-IE-VERKEERSTEKEN_BORD_KLEUR_WIT-S",
+            "B-WE-VW-VERKEERSTEKEN_BORD_ONDERBORD-S-500",
+        ] {
+            let err = LayerName::parse_validated(s, &hoofdgroepen()).unwrap_err();
+            assert!(
+                matches!(&err, LayerNameError::UnknownHoofdgroep { hoofdgroep, .. } if hoofdgroep == "WE"),
+                "expected UnknownHoofdgroep('WE') for {s}, got {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn parse_validated_accepts_the_real_correct_layer_for_verkeersteken_bord() {
+        // VERKEERSTEKEN_BORD's real hoofdgroep is VW (id 2638 in
+        // 5.02-Objectentabel-VW-VerkeersmaatregelenWeg.csv), not IE — the
+        // conformant layer name looks like this, not like the RVV DWG's own.
+        let s = "B-VW-VERKEERSTEKEN_BORD-S";
+        let parsed = LayerName::parse_validated(s, &hoofdgroepen()).unwrap();
+        assert_eq!(parsed.hoofdgroep, "VW");
+        assert_eq!(parsed.object, "VERKEERSTEKEN_BORD");
+        assert_eq!(parsed.variant.as_deref(), Some("S"));
+    }
+
+    #[test]
+    fn parse_validated_still_accepts_ordinary_conformant_layers() {
+        // Make sure the new validation doesn't regress any previously-valid shape.
+        for s in [
+            "B-VH-KANTOPSLUITING_OPSLUITBAND-G",
+            "B-VH-KANTOPSLUITING_OPSLUITBAND-OPNIEUW STELLEN-G",
+            "N-ZZ-(M)-M",
+            "X-AL-TEKENBLAD",
+        ] {
+            assert!(
+                LayerName::parse_validated(s, &hoofdgroepen()).is_ok(),
+                "expected {s} to validate"
+            );
+        }
     }
 }

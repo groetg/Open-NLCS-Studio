@@ -2,6 +2,29 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## Fase 1, correctie — de "rare" laagnamen in je RVV-bibliotheek uitgezocht
+
+Vorige keer meldde ik dat de laagnamen in je eigen RVV-verkeersborden
+(bijv. `N-WE-IE-VERKEERSTEKEN_BORD_S`) een nog-niet-ondersteunde, geldige
+NLCS-laagvorm leken te zijn. Dat bleek na echt onderzoek in de officiële
+NLCS-documentatie **niet te kloppen** — het zijn gewoon oudere laagnamen uit
+je eigen bronbestand die niet aan de huidige NLCS-standaard voldoen (het
+juiste bord `VERKEERSTEKEN_BORD` hoort bij hoofdgroep `VW`, niet `IE`, en
+`WE` is geen hoofdgroep). Niets stuk, niets te "repareren" in de laagnaam-
+ontleder zelf: die werkte al goed voor echte NLCS-laagnamen. Wel toegevoegd:
+een strengere controle (`LayerName::parse_validated`) die dit soort
+afwijkende laagnamen voortaan expliciet en duidelijk afkeurt in plaats van
+ze stilzwijgend verkeerd te lezen.
+
+Ook de nog openstaande regel over laag "X-XX-AL" uit de officiële eisen is
+nu uitgezocht en geïmplementeerd: dat bleek geen regel over hoe een
+laagnaam eruitziet, maar een regel over welke combinaties objecten zoals
+een tekenblad of titelblok in de tabel mogen hebben.
+
+Niets in je eerdere testresultaten (`--laag`-voorbeelden, de
+27306-regelige `lagenlijst.csv`) is veranderd door deze correctie — die
+blijven precies hetzelfde werken.
+
 ## Fase 1, uitbreiding — eigen kleurafwijkingen + RVV-verkeersborden
 
 - **Eigen kleur-/lijndikte-/lijntype-afwijkingen**: je kunt nu voor een laag

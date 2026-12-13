@@ -201,14 +201,19 @@ Vink aan wat klopt, en noteer bij een ❌ wat je precies zag.
   vinden automatisch een symbool. Dit moet in Fase 3 anders opgelost worden
   (bijvoorbeeld: zelf bladeren door de symbolenbibliotheek van een
   hoofdgroep, in plaats van automatisch filteren op het gekozen object).
-- **De regel over laag `X-XX-AL`** (status X mag alleen met discipline XX,
-  die weer alleen met hoofdgroep AL) uit de officiële eisen is nog niet
-  gecontroleerd door de `NLCS_CHECK`-logica — dat komt in Fase 4. Je eigen
-  RVV-verkeersbordenbibliotheek laat precies dit patroon in het echt zien:
-  de laagnamen daar (bijv. `N-WE-IE-VERKEERSTEKEN_BORD_S`) hebben een extra
-  stukje (`WE`, een discipline) tussen status en hoofdgroep, waardoor
-  `--laag` ze nu verkeerd zou uitleggen — vandaar dat `--symbolen` voor deze
-  borden alleen de ruwe laagnaam toont, geen status/hoofdgroep/object-uitleg.
+- **Opgelost**: de laagnamen in je eigen RVV-verkeersbordenbibliotheek
+  (bijv. `N-WE-IE-VERKEERSTEKEN_BORD_S`) bleken géén geldige, alleen nog
+  niet ondersteunde NLCS-laagopbouw te zijn — het zijn gewoon **niet-NLCS-
+  conforme, oudere laagnamen** uit je eigen bronbestand. Het echte,
+  NLCS-conforme bord `VERKEERSTEKEN_BORD` hoort bij hoofdgroep `VW`, niet
+  `IE` zoals die oude laag zegt, en `WE` is geen hoofdgroep maar een
+  discipline. `--symbolen` toont voor deze borden daarom terecht alleen de
+  ruwe laagnaam, niet een status/hoofdgroep/object-uitleg — dat is nu een
+  bewuste, gecontroleerde keuze (zie `DEVELOPMENT_CONTEXT.md`), geen gat.
+- **De regel over laag `X-XX-AL`** is óók opgelost, en bleek iets heel
+  anders te zijn dan gedacht: geen regel over hoe een laagnaam eruitziet,
+  maar een regel over welke combinaties van status/discipline een *object*
+  in de tabel mag hebben (gecontroleerd via `conformance::check_al_scope_rule`).
 - **Een afwijking per tekening** (die een globale afwijking kan overstemmen)
   bestaat in Fase 1 alleen als voorbereide datastructuur in `nlcs_core` —
   er is nog geen tekening om er echt een in op te slaan. Dat komt met de

@@ -11,22 +11,19 @@
 //! blocks were excluded (see `data/eigen/rvv_borden/README.md` for exactly
 //! which and why).
 //!
-//! Real-data surprise: most RVV block layers (e.g.
-//! `"N-WE-IE-VERKEERSTEKEN_BORD_S"`) do **not** validate as a 3-part
-//! `{STATUS}-{HOOFDGROEP}-{OBJECT}` NLCS layer name the way `nlcs_core`
-//! currently models it. `LayerName::parse` does not error on them (it is
-//! lenient), but it silently mis-decomposes them: it reads `"WE"` as the
-//! hoofdgroep (it is actually a *discipline* code — `WE` = "wegen" in
-//! `5.02_disciplines.csv` — not a hoofdgroep at all) and absorbs the real
-//! hoofdgroep (`IE`, `VW`, ...) into the object name instead. This looks
-//! like the same four-segment `{STATUS}-{DISCIPLINE}-{HOOFDGROEP}-{OBJECT}`
-//! pattern behind the unresolved `X-XX-AL` rule from Fase 1
-//! (`conformance.rs`). Not fixed here — the opdracht for this task
-//! explicitly says not to force `LayerName::parse` to accept these, just to
-//! report the discrepancy. `EigenSymbool::layer_name` is therefore `Some`
-//! only when parsing AND cross-validating the hoofdgroep against the real
-//! `HoofdgroepTable` both succeed, which in practice is **never** for the
-//! real RVV catalog — every entry currently carries `layer_name: None`.
+//! **Corrected finding** (an earlier version of this comment speculated that
+//! these layers used an undocumented second, 4-segment NLCS grammar — that
+//! was wrong, see `layer_name.rs`'s module doc comment for the verified
+//! story): most RVV block layers (e.g. `"N-WE-IE-VERKEERSTEKEN_BORD_S"`) are
+//! simply **non-conformant, legacy layer names** from the user's own
+//! pre-existing office DWG, not a second valid NLCS grammar. Proof: the real
+//! object `VERKEERSTEKEN_BORD` lives under hoofdgroep `VW`
+//! (`5.02-Objectentabel-VW-VerkeersmaatregelenWeg.csv`, id 2638) — not `IE`
+//! as these layers claim — and NLCS has no hoofdgroep `WE` at all (`WE` is a
+//! *discipline* code, "wegen"). `EigenSymbool::layer_name` uses
+//! [`LayerName::parse_validated`], so it is `None` for every real RVV entry
+//! today (their claimed hoofdgroep never validates) — an honest signal that
+//! these layers would be flagged by `NLCS_CHECK`, not a parser limitation.
 
 use crate::discipline::HoofdgroepTable;
 use crate::layer_name::LayerName;
@@ -91,9 +88,7 @@ impl EigenSymbolTable {
                 continue;
             }
             let layer_raw = row.get(i_layer).cloned().unwrap_or_default();
-            let layer_name = LayerName::parse(&layer_raw)
-                .ok()
-                .filter(|l| hoofdgroepen.get(&l.hoofdgroep).is_some());
+            let layer_name = LayerName::parse_validated(&layer_raw, hoofdgroepen).ok();
             symbols.push(EigenSymbool {
                 block_name,
                 layer_raw,

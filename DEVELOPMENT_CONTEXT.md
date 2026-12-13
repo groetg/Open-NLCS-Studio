@@ -220,13 +220,13 @@ TESTEN.md                  # non-developer testing guide, updated per fase
   their `_n`/`_t`/`_v` equivalents) are parsed and stored but not yet
   interpreted — their exact meaning wasn't found in the documents read in
   Fase 0/1. Left as an open item rather than guessed.
-- The requirementssoftware checklist's `X-XX-AL` layer rule (status X only
-  with discipline XX, discipline XX only with hoofdgroep AL) does not fit
-  the `{STATUS}-{HOOFDGROEP}-{OBJECT}` layer-name grammar at all ("XX" there
-  is a *discipline* code, which never appears in a layer name). Not
-  implemented in `nlcs_core::conformance` yet — needs the full normative
-  NLCS 5.0 spec PDF to clarify what kind of layer this rule actually
-  describes, not just the requirementssoftware summary.
+- **RESOLVED** — the requirementssoftware checklist's `X-XX-AL` rule (status
+  X only with discipline XX, discipline XX only with hoofdgroep AL) is not
+  about layer-name string shape at all; it validates an object-table row's
+  own `status_scope`/`discipline_scope` columns against its hoofdgroep.
+  Implemented as `conformance::check_al_scope_rule` — see the "Eigen
+  data-bronnen" section below for the full story (this was worked out while
+  fixing a related, since-corrected misreading of the real RVV layer names).
 - **LISP-generator migration to share `nlcs_core`**: not done in Fase 1,
   by choice — the opdracht allows this only "if safe", and the BricsCAD
   Python generator and `nlcs_core` currently disagree on object/hoofdgroep
@@ -314,22 +314,48 @@ far only) one:
   future UI uses to always show official NLCS content and personal additions
   as visibly distinct — a safety requirement from the user, not just a
   cosmetic label.
-- **Real-data surprise, ties back to the unresolved `X-XX-AL` rule above**:
-  the real RVV layers (e.g. `N-WE-IE-VERKEERSTEKEN_BORD_S`,
-  `N-WE-VW-VERKEERSTEKEN_BORD_A-S-200`) do **not** validate as a plain
-  `{STATUS}-{HOOFDGROEP}-{OBJECT}` NLCS layer name. `LayerName::parse` does
-  not error on them — it's lenient — but it silently misreads `WE` (a
-  *discipline* code, "wegen", from `5.02_disciplines.csv`) as the
-  hoofdgroep, absorbing the real hoofdgroep (`IE`/`VW`) into the object
-  name instead. This looks like the same four-segment
-  `{STATUS}-{DISCIPLINE}-{HOOFDGROEP}-{OBJECT}` pattern behind the
-  previously-unresolved `X-XX-AL` checklist rule — now with two concrete,
-  real-world examples of layers that actually use it. Not fixed in this
-  task (explicitly out of scope: don't force `LayerName::parse` to accept
-  these); `EigenSymbool::layer_name` is `None` for every real RVV entry as a
-  result — honestly reported, not hidden. Revisit `LayerName`'s grammar in a
-  later fase once this four-segment pattern is confirmed against the full
-  normative NLCS spec (not just the requirementssoftware summary).
+- **RESOLVED — the real RVV layers are non-conformant legacy layers, not a
+  second valid NLCS grammar.** An earlier version of this note speculated
+  that layers like `N-WE-IE-VERKEERSTEKEN_BORD_S` and
+  `N-WE-VW-VERKEERSTEKEN_BORD_A-S-200` revealed an undocumented 4-segment
+  `{STATUS}-{DISCIPLINE}-{HOOFDGROEP}-{OBJECT}` grammar, the same mechanism
+  as the `X-XX-AL` checklist rule. **That was wrong** — an inference from
+  two examples, not verified against the spec, exactly the mistake the user
+  then asked to have redone properly. The actual verified finding:
+  - `docs/functionalspecification/5-2/2.md` ("Objectgerichte laagnamen"):
+    NLCS layer names are built one-per-object from the object's own
+    identity — there is no general, optional discipline segment.
+  - Cross-checking the real object table proves it: `VERKEERSTEKEN_BORD`
+    exists under hoofdgroep **`VW`** (`5.02-Objectentabel-VW-VerkeersmaatregelenWeg.csv`,
+    id 2638, elementen `G/S`) — not `IE` as the RVV layers claim — and NLCS
+    has no hoofdgroep `WE` at all (`WE` is a *discipline* code, "wegen",
+    `5.02_disciplines.csv`). The conformant layer would be
+    `B-VW-VERKEERSTEKEN_BORD-S`, not what the RVV DWG actually uses.
+  - `docs/functionalspecification/5-2/4.md` ("VW Verkeerskunde Wegen")
+    explains why: NLCS's own *standard* convention for traffic signs is one
+    shared layer per sign *category*, not one per object type, and
+    explicitly says conformant per-object layering is optional for signs
+    ("Het staat de gebruikers en softwareleveranciers vrij..."). The user's
+    own `RVV_borden.dwg` is simply an older/office-specific drawing that
+    predates or diverges from NLCS's own per-object layering — a real,
+    permitted deviation, not a parser bug.
+  - The `X-XX-AL` checklist rule turned out to be **completely unrelated**:
+    it is not about layer-name shape at all. It validates the
+    `status_scope`/`discipline_scope` *columns* an object-table row itself
+    carries (`object.rs`, objectentabel columns 4/5), confirmed against the
+    real `AL` object table: all 33 `AL` rows have `status_scope == "X"` AND
+    `discipline_scope == "XX"` (e.g. `TEKENBLAD`, `TITELBLOK`, `VERWIJZING`,
+    `LEGENDA` — generic drawing furniture), and no other hoofdgroep uses that
+    combination. Implemented as `conformance::check_al_scope_rule`.
+  - **What changed in code**: `LayerName::parse` is unchanged (still
+    lenient, so no previously-passing behavior/tests regressed — confirmed:
+    `--laag B-VH-KANTOPSLUITING_OPSLUITBAND-G` and the 27306-row
+    `lagenlijst.csv` are byte-identical before/after). New, additive
+    `LayerName::parse_validated(name, &HoofdgroepTable)` also rejects an
+    unreal hoofdgroep with a new `LayerNameError::UnknownHoofdgroep`.
+    `eigen.rs` now uses `parse_validated`, so `EigenSymbool::layer_name` is
+    `None` for every real RVV entry for an honest, specific reason (their
+    claimed hoofdgroep doesn't validate) rather than a silent mis-decompose.
 - A handful of RVV block names repeat across multiple rows with the exact
   same layer (e.g. `OB-R2` ×4) — these are multiple **inserts** of the same
   block definition, not duplicate definitions; the catalog deduplicates by
