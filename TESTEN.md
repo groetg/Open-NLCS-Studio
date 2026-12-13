@@ -147,7 +147,11 @@ Vink aan wat klopt, en noteer bij een ❌ wat je precies zag.
   tegenhangers voor nieuw/tijdelijk/vervallen) worden wel ingelezen maar nog
   niet gebruikt — hun precieze betekenis is nog niet gevonden in de
   documentatie die in Fase 0 is bekeken.
-- Twee open naamkeuzes wachten nog op jouw beslissing (zie
+- Eén open naamkeuze wacht nog op jouw beslissing (zie
   `DEVELOPMENT_CONTEXT.md`): of de V-status "Vervallen" of "Verwijderen"
-  heet in de UI-teksten, en of een object-variant-letter "A" of "M" heet
-  (de echte data gebruikt bijna overal "A", niet "M").
+  heet in de UI-teksten.
+  (De eerdere twijfel over variant-letter "A" versus "M" is opgelost: dit
+  zijn gewoon **twee verschillende** varianten — "A" = arcering, "M" =
+  maatvoering — geen typefout of oude/nieuwe vorm van elkaar. Beide worden nu
+  los herkend en getest; "M" komt in de brondata bijna niet voor omdat
+  maatvoering meestal hoofdgroep-breed is geregeld, niet per object.)

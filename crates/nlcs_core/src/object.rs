@@ -40,11 +40,16 @@ pub struct NlcsObject {
     pub eigenschappen: StatusEigenschappen,
     /// Which element/variant suffixes this object supports, e.g. `["G"]`,
     /// `["G", "S"]`, `["G", "S", "A"]`, or a text-height code like `"T25"`.
-    /// NOTE: the opdracht's spec says the third letter is "M" (maatvoering),
-    /// but across the whole real dataset "A" appears 149 times and "M"
-    /// exactly once — see DEVELOPMENT_CONTEXT.md discrepancy note. This
-    /// field preserves the raw element string's parts verbatim; it does not
-    /// rename "A" to "M" or vice versa.
+    /// `G` = geometrie, `S` = symbool, `A` = arcering (hatching), `M` =
+    /// maatvoering (dimensioning) — four distinct, independent variant
+    /// letters (confirmed with the user), not one superseding another.
+    /// `A` is common (149 objects across the dataset carry it) because most
+    /// hatched objects declare it directly; `M` is rare in this column
+    /// (exactly one row, the dedicated marker object `(M)` in the universal
+    /// `ZZ` hoofdgroep) because maatvoering is mostly a hoofdgroep-wide
+    /// concept rather than a per-object one, not because it is a legacy or
+    /// incorrect form of `A`. This field preserves the raw element string's
+    /// parts verbatim.
     pub elementen: Vec<String>,
 }
 
@@ -261,12 +266,39 @@ mod tests {
     }
 
     #[test]
-    fn element_distribution_matches_real_data_not_the_assumed_g_s_m() {
-        // Across the whole dataset "A" vastly outnumbers "M" (149 vs 1) as
-        // the third element letter. This test pins that on just the VH table
-        // so a future data update that changes this is noticed.
+    fn arcering_element_a_is_common_in_vh() {
+        // "A" (arcering/hatching) is a common, first-class element letter —
+        // 149 objects across the whole dataset carry it, not a stand-in for
+        // "M". This test pins that on just the VH table so a future data
+        // update that changes this is noticed.
         let objects = parse_object_table(&vh_csv()).unwrap();
         let has_a = objects.iter().any(|o| o.elementen.iter().any(|e| e == "A"));
         assert!(has_a, "expected at least one object with element 'A' in VH");
+    }
+
+    fn zz_csv() -> String {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../data/nlcs/tabellen/publicatie/objectentabellen-verkort/5.02-Objectentabel-ZZ-voorallehoofdgroepen.csv"
+        );
+        std::fs::read_to_string(path).unwrap()
+    }
+
+    #[test]
+    fn maatvoering_element_m_is_its_own_distinct_variant() {
+        // "M" (maatvoering/dimensioning) is rare as a per-object element —
+        // exactly one row in the whole dataset, the dedicated marker object
+        // "(M)" (id 2699) in the universal ZZ hoofdgroep — but it is a
+        // distinct, legitimate variant in its own right, not a typo or
+        // legacy form of "A" (arcering). Confirmed with the user: A and M
+        // mean different things (hatching vs. dimensioning) and both are
+        // first-class.
+        let objects = parse_object_table(&zz_csv()).unwrap();
+        let marker = objects
+            .iter()
+            .find(|o| o.id == "2699")
+            .expect("the (M) marker object (id 2699) must exist in ZZ");
+        assert_eq!(marker.omschrijving, "(M)");
+        assert_eq!(marker.elementen, vec!["M"]);
     }
 }

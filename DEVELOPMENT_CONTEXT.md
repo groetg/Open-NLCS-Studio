@@ -187,15 +187,19 @@ TESTEN.md                  # non-developer testing guide, updated per fase
   N). A revision layer (`R-...`) is checked/colored against the object's
   **nieuw** (`_n`) properties, not its own; status `X` against **bestaand**
   (`_b`). The opdracht's spec text only listed N/B/V/T/R.
-- **The `element` column's third letter is overwhelmingly "A", not "M".**
-  Across the whole dataset: `G` alone 2753×, `G/S` 625×, `G/A` 111×,
-  `G/S/A` 32×, `G/A/S` 22×, `M` exactly **once**. The opdracht's spec says
-  object suffixes are `-G`/`-S`/`-M`; the real NLCS 5.02 data almost always
-  uses `-G`/`-S`/`-A` instead. Not yet resolved against a normative source
-  (the `requirementssoftware` checklist just says "-G, -S enzovoorts").
-  `nlcs_core` stores the raw letter(s) verbatim rather than renaming "A" to
-  "M" or vice versa — **needs your decision before this is baked into a UI
-  label.**
+- **RESOLVED (confirmed with the user): "A" and "M" are two distinct,
+  independent element variants, not a typo/legacy pair.** `A` = arcering
+  (hatching), `M` = maatvoering (dimensioning). Both are first-class in
+  `nlcs_core` — `VARIANT_SUFFIXES` (`layer_name.rs`) and `NlcsObject::elementen`
+  (`object.rs`) keep them as separate letters, and both round-trip through
+  `LayerName::build`/`parse` (tested). Earlier revisions of this document and
+  of `TESTEN.md` wrongly implied one might be a mistaken form of the other —
+  that framing has been corrected. Across the whole dataset: `G` alone
+  2753×, `G/S` 625×, `G/A` 111×, `G/S/A` 32×, `G/A/S` 22×, `M` exactly
+  **once** (the dedicated marker object `(M)`, id 2699, in the universal
+  `ZZ` hoofdgroep) — `M` is rare in this column because maatvoering is
+  mostly a hoofdgroep-wide concept rather than a per-object one, not because
+  it is deprecated or wrong.
 - **Symbol↔object name matching barely works.** The object table's own
   object name (e.g. `GWA_KOLK_COMBIKOLK`) and the symbol table's symbol name
   (e.g. `SRI-KOLK_COMBINATIE-SO`) are evidently curated independently:
@@ -231,6 +235,20 @@ TESTEN.md                  # non-developer testing guide, updated per fase
   re-validating the already-working BricsCAD plugin's output, which is out
   of scope for this fase. Revisit once Fase 1's data model has been
   reviewed and approved.
+
+### Fase 3 decisions (recorded now, not implemented yet)
+
+- **Symbol↔object linking approach: parse the normative symbol-report PDF**
+  (decided; this is NOT implemented in Fase 1 or Fase 2 — Fase 3 work only,
+  after Fase 2 is approved). The alternative considered and rejected was a
+  fallback UI where the user browses a hoofdgroep's whole symbol library
+  directly (sbibliotheek-wide, no object filtering) instead of relying on
+  automated name matching. The PDF to parse for the real object↔symbol
+  mapping is the NLCS symbol report, under `docs/archive/NLCS 5.0/` (or the
+  equivalent for whichever NLCS version is current then) on the
+  `development` branch of `nl-digigo/NLCS` — see the "Fase 1 findings" note
+  above on why `candidate_symbols`'s substring matching is not reliable
+  enough (5/1078 RI objects matched).
 
 ### Status-label open question
 

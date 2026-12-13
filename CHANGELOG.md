@@ -2,6 +2,16 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## Fase 1, correctie — "A" en "M" zijn allebei echte, losse varianten
+
+In het eerste Fase 1-rapport stond ten onrechte de suggestie dat de
+variant-letter "A" (arcering) mogelijk een vergissing was en dat "M"
+(maatvoering) eigenlijk bedoeld was, of andersom. Dat is onjuist: het zijn
+**twee verschillende, allebei bestaande** varianten. Gecorrigeerd in de code
+(commentaar en tests) en in `TESTEN.md`. Er is nu ook een test die het
+specifieke echte object `(M)` (de maatvoering-markering in hoofdgroep ZZ)
+controleert, naast de bestaande tests voor "A".
+
 ## Fase 1 — NLCS-data in Rust, nog geen tekenscherm
 
 - Alle NLCS-tabellen (statussen, disciplines, hoofdgroepen, objecten,

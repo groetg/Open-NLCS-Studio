@@ -14,9 +14,11 @@ pub const STATUS_CODES: [&str; 6] = ["N", "B", "V", "T", "X", "R"];
 
 /// Object-type ("element") suffixes and text-height suffixes seen in the
 /// real `element` column (`object.rs`), used to strip a variant off the end
-/// of a layer name. Includes both "A" (what the real data actually uses) and
-/// "M" (what the opdracht's spec text says) since only one of the two has
-/// been confirmed against a normative source so far.
+/// of a layer name. `G` = geometrie, `S` = symbool, `A` = arcering
+/// (hatching), `M` = maatvoering (dimensioning) — four distinct, independent
+/// variants (confirmed with the user), each kept as its own entry here; `A`
+/// is not a replacement for `M` or vice versa, they are just unevenly
+/// represented in the real `element` column (see `object.rs`).
 pub const VARIANT_SUFFIXES: [&str; 9] = [
     "G", "S", "A", "M", "T18", "T25", "T30", "T35", "T50", /* T70 below */
 ];
@@ -124,6 +126,27 @@ mod tests {
             let parsed = LayerName::parse(&s).unwrap();
             assert_eq!(parsed, built, "round-trip failed for {s}");
         }
+    }
+
+    #[test]
+    fn arcering_and_maatvoering_round_trip_as_distinct_variants() {
+        // -A (arcering/hatching) and -M (maatvoering/dimensioning) must each
+        // round-trip to their own variant, never to each other.
+        let arcering = LayerName::build("B", "VH", "GESLOTENVERHARDING_BENTONIET", Some("A"));
+        let s = arcering.to_layer_string();
+        assert_eq!(s, "B-VH-GESLOTENVERHARDING_BENTONIET-A");
+        let parsed = LayerName::parse(&s).unwrap();
+        assert_eq!(parsed.variant.as_deref(), Some("A"));
+        assert_eq!(parsed, arcering);
+
+        let maatvoering = LayerName::build("N", "ZZ", "(M)", Some("M"));
+        let s = maatvoering.to_layer_string();
+        assert_eq!(s, "N-ZZ-(M)-M");
+        let parsed = LayerName::parse(&s).unwrap();
+        assert_eq!(parsed.variant.as_deref(), Some("M"));
+        assert_eq!(parsed, maatvoering);
+
+        assert_ne!(arcering.variant, maatvoering.variant);
     }
 
     #[test]
