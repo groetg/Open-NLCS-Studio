@@ -1,0 +1,15 @@
+[package]
+name = "nlcs_build_data"
+version = "0.1.0"
+edition.workspace = true
+description = "Reads data/nlcs/ and writes a compact JSON snapshot, so frontends (e.g. the OCS plugin in Fase 2) can embed/ship pre-parsed data instead of re-parsing CSVs at runtime."
+license-file = "../../LICENSE"
+publish = false
+
+[[bin]]
+name = "nlcs-build-data"
+path = "src/main.rs"
+
+[dependencies]
+nlcs_core = { path = "../../crates/nlcs_core" }
+serde_json = "1"

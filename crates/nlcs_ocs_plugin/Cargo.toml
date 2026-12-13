@@ -1,0 +1,15 @@
+[package]
+name = "nlcs_ocs_plugin"
+version = "0.1.0"
+edition.workspace = true
+description = "NLCS-Opentool plugin for Open CAD Studio (ocs_plugin_api integration). GPL-3.0-only because it links ocs_plugin_api; see DEVELOPMENT_CONTEXT.md."
+license = "GPL-3.0-only"
+publish = false
+
+[dependencies]
+nlcs_core = { path = "../nlcs_core" }
+
+# ocs_plugin_api is added in Fase 2, once the plugin actually does something.
+# This crate is a scaffold for now: the license boundary (GPL-3.0-only, see
+# docs/opencad/FASE0.md question 6) is set up ahead of that, deliberately
+# kept separate from nlcs_core/nlcs_build_data so only this crate is GPL.

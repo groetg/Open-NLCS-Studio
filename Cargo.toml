@@ -1,0 +1,14 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/nlcs_core",
+    "crates/nlcs_ocs_plugin",
+    "tools/nlcs_build_data",
+    "tools/nlcs_zoek",
+]
+
+# nlcs_core and the tools are license-neutral (reusable by the proprietary
+# BricsCAD side too, see DEVELOPMENT_CONTEXT.md). Only nlcs_ocs_plugin sets
+# its own GPL-3.0-only license, because it links ocs_plugin_api.
+[workspace.package]
+edition = "2021"

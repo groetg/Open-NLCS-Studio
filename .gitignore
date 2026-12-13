@@ -17,3 +17,12 @@ htmlcov/
 .DS_Store
 Thumbs.db
 BRXSDK_*.zip
+
+# Rust (Open CAD Studio plugin workspace). Cargo.lock IS committed
+# (workspace produces binaries: nlcs-zoek, nlcs-build-data) for reproducible
+# builds across machines.
+/target/
+
+# Generated inspection output (regenerate with scripts/test-install.* or
+# `nlcs-zoek --export-lagenlijst`), not meant to be tracked.
+/test/output/
