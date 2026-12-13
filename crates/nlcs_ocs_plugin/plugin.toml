@@ -1,0 +1,17 @@
+[plugin]
+id = "nl.groet.nlcs_opentool"
+name = "NLCS-Opentool"
+version = "0.2.0"
+description = "Teken volgens de Nederlandse CAD Standaard (NLCS) zonder laagnamen te hoeven kennen."
+author = "Guido Groet"
+license = "GPL-3.0-only"
+repository = "groetg/NLCS-Opentool"
+
+[opencad]
+# API v14+: no rustc_version/acadrust_source needed, see
+# docs/opencad/FASE0.md question 6 and plugin-architecture.md
+# "Compatibility from API v14" (no Rust ABI crosses the IPC boundary).
+api_version = 66
+ribbon_order = 70
+command_prefixes = ["NLCS_"]
+xdata_apps = ["NLCS_OPENTOOL"]

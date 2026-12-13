@@ -8,7 +8,7 @@
 use crate::csv;
 use std::collections::BTreeMap;
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Status {
     /// The one-letter status code used as a layer-name prefix: `N`, `B`, `V`, `T`, `X`, `R`.
     pub code: String,

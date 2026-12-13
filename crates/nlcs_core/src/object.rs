@@ -26,7 +26,7 @@ use crate::csv;
 use crate::properties::{Eigenschappen, StatusEigenschappen};
 use std::collections::BTreeMap;
 
-#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct NlcsObject {
     pub hoofdgroep: String,
     pub id: String,

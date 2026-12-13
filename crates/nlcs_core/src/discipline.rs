@@ -64,7 +64,7 @@ impl DisciplineTable {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Hoofdgroep {
     /// The two-letter code used in layer names, e.g. "VH", "RI", "KW".
     pub afkorting: String,

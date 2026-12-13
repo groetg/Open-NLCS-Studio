@@ -2,7 +2,7 @@
 //! object tables give them per status group (`_b`, `_n`, `_t`, `_v` column
 //! suffixes — see `object.rs`).
 
-#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Eigenschappen {
     /// ACI color index (NLCS always uses index colors in these tables, never RGB).
     pub kleur: u16,
@@ -18,7 +18,7 @@ pub struct Eigenschappen {
 /// vervallen/verwijderd. There is no separate `_x`/`_r` column group: status
 /// `X` renders with `_b` and status `R` renders with `_n`
 /// (`StatusTable::weergave_als`, see `status.rs`).
-#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct StatusEigenschappen {
     pub bestaand: Eigenschappen,
     pub nieuw: Eigenschappen,

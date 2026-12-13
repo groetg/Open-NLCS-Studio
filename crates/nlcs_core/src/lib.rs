@@ -16,6 +16,7 @@ pub mod layer_name;
 pub mod object;
 pub mod overrides;
 pub mod properties;
+pub mod snapshot;
 pub mod status;
 pub mod symbol;
 
