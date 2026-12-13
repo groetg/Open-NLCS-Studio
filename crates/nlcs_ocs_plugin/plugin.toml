@@ -8,10 +8,15 @@ license = "GPL-3.0-only"
 repository = "groetg/NLCS-Opentool"
 
 [opencad]
-# API v14+: no rustc_version/acadrust_source needed, see
-# docs/opencad/FASE0.md question 6 and plugin-architecture.md
-# "Compatibility from API v14" (no Rust ABI crosses the IPC boundary).
-api_version = 66
+# Fase 0 assumed API v14+ drops rustc_version/acadrust_source - WRONG for
+# the actual installed host (v2026.49, API_VERSION 46 at the pinned commit
+# below): a floating `ocs_plugin_api` pull resolved to a newer API_VERSION
+# the live host silently refused to load. Pinned to match the host exactly,
+# confirmed against the already-working opencad.landsurvey plugin's own
+# plugin.toml on this machine. See DEVELOPMENT_CONTEXT.md.
+api_version = 46
+rustc_version = "__RUSTC_VERSION__"
+acadrust_source = "git+https://github.com/HakanSeven12/opencaddocument.git?rev=2b9c8db176d2c5145f3eebc1358a75ab90df0cd1#2b9c8db176d2c5145f3eebc1358a75ab90df0cd1"
 ribbon_order = 70
 command_prefixes = ["NLCS_"]
 xdata_apps = ["NLCS_OPENTOOL"]

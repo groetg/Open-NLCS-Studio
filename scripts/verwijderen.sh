@@ -1,14 +1,20 @@
 #!/usr/bin/env bash
-# Fase 1: er is nog geen geïnstalleerde Open CAD Studio-plugin om te
-# verwijderen. Dit script bestaat nu als placeholder; vanaf Fase 2 verwijdert
-# het de pluginmap (~/.config/OpenCADStudio/plugins/nl.groet.nlcs_opentool/).
+# Verwijdert de Open CAD Studio-plugin volledig (ook de back-up).
 set -euo pipefail
 PLUGIN_DIR="$HOME/.config/OpenCADStudio/plugins/nl.groet.nlcs_opentool"
-if [ -d "$PLUGIN_DIR" ]; then
-  echo "Gevonden: $PLUGIN_DIR"
-  echo "Dit zou in een latere fase verwijderd worden. In Fase 1 is deze map"
-  echo "nog nooit door dit project aangemaakt — als hij toch bestaat, is hij"
-  echo "niet door deze scripts neergezet en raak ik hem niet aan."
-else
-  echo "Er is in Fase 1 nog geen geïnstalleerde Open CAD Studio-plugin om te verwijderen."
+
+if [ ! -d "$PLUGIN_DIR" ] && [ ! -d "${PLUGIN_DIR}.backup" ]; then
+  echo "Er is geen NLCS-Opentool-plugin geïnstalleerd."
+  exit 0
 fi
+
+if pgrep -x opencadstudio >/dev/null 2>&1; then
+  read -r -p "Open CAD Studio draait nog. Afsluiten om te verwijderen? [j/N] " ANTWOORD
+  case "$ANTWOORD" in
+    [jJ]*) pkill -x opencadstudio; sleep 1 ;;
+    *) echo "Gestopt: sluit Open CAD Studio zelf af en probeer het opnieuw."; exit 1 ;;
+  esac
+fi
+
+rm -rf "$PLUGIN_DIR" "${PLUGIN_DIR}.backup"
+echo "NLCS-Opentool-plugin verwijderd."

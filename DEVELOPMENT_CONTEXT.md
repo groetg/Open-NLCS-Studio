@@ -367,3 +367,76 @@ additions beyond RVV (e.g. another in-house symbol or linetype library):
 new subdirectory under `data/eigen/`, its own README documenting
 provenance/exclusions, its own `nlcs_core` module tagging results with
 `SymbolSource::Eigen { bron }`, never touching `data/nlcs/`.
+
+## Fase 2 — the real plugin, and the API-version correction
+
+`crates/nlcs_ocs_plugin` is now a real, loadable `cdylib`. Key decisions and
+corrections made while bringing it up:
+
+- **`ocs_plugin_api` is pinned to commit `b261dd3cec12fae011c9560deeac9fa09ecbc1a7`**,
+  the exact commit the installed host (Open CAD Studio v2026.49) was built
+  from — confirmed by reading `opencad.landsurvey`'s own installed
+  `plugin.toml` (`~/.config/OpenCADStudio/plugins/opencad.landsurvey/`,
+  a plugin already working on this exact host) and matching its
+  `host_commit`. At that commit, `API_VERSION = 46`, not the v65+ surface a
+  floating `git = "...OpenCADStudio"` dependency (no `rev`) resolves to
+  today — **Fase 0's "API v14+ needs no rustc_version/acadrust_source"
+  finding was accurate for the *current* `ocs_plugin_api` source, but wrong
+  for what this *particular installed host build* actually accepts.** A
+  plugin declaring a newer `api_version` than the host's own compiled-in
+  max is silently refused — no error, no log line, the plugin simply never
+  appears in the loaded-plugins list. This cost real debugging time; a
+  plugin targeting a specific installed OCS version should always pin
+  `ocs_plugin_api` to that host's own build commit and copy an
+  already-working installed plugin's `plugin.toml` fields
+  (`api_version`, `acadrust_source`) rather than trust the latest upstream
+  docs.
+- At API v46, `dispatch(&self, ...)` (not `&mut self`) and plain
+  `on_notification(&mut self, command_id, notification)` with **no**
+  `HostApi` reference (`on_notification_with_host` is a v65+ addition).
+  Consequence: panel "change" events can only update in-memory state;
+  anything host-visible (search results, layer creation) must happen in
+  `dispatch`, which needs interior mutability — `Mutex<PluginState>`, not
+  `RefCell` (`BuiltinPlugin: Send + Sync`).
+- `docs/automation/README.md` confirms (line ~441): "A button in a plugin
+  panel runs the command its plugin declared for it" — so a panel
+  `Button`'s `action: Some("NLCS_ZOEKEN")` does reach `dispatch`, the same
+  path a ribbon tool's click does. The ribbon also exposes "Zoek object" and
+  "Laag aanmaken" directly as a second, independently-working path to the
+  same two commands, since this in-panel-button behavior could not be
+  confirmed with a live interactive session in this environment (see below).
+- The compiled plugin cannot parse `data/nlcs` CSVs at runtime (it's
+  installed far from this repo) — `nlcs_core::snapshot::NlcsSnapshot` is
+  built at compile time by `build.rs` (using `nlcs_core` as a
+  build-dependency) and embedded via `include_str!`. Added `Deserialize` to
+  `Status`/`Hoofdgroep`/`NlcsObject`/`Eigenschappen`/`StatusEigenschappen`
+  for this — additive, no existing behavior changed.
+- Ribbon: only "Laag" (NLCS laag kiezen, Zoek object, Laag aanmaken) and
+  "Controle" (NLCS diagnose) groups exist. "Tekenen"/"Instellingen" are
+  Fase 3/4 scope, left off entirely rather than shown disabled (`RibbonItem`
+  has no disabled state).
+
+### Verification done, and an honest gap
+
+Build-level verification is solid: `cargo test`/`clippy -D warnings`/`fmt`
+all clean (53 `nlcs_core` tests), the compiled `.so` exports the three
+required C symbols (`ocs_plugin_api_version`, `ocs_plugin_register`,
+`ocs_plugin_run`), and its `plugin.toml` fields match an already-working
+installed plugin's exactly.
+
+**Live interactive loading inside Open CAD Studio was not confirmed in this
+session.** Per the explicit safety instruction, testing used an isolated
+`HOME` and the headless `--http` automation server (`OpenCADStudio --http
+<port>`) rather than the user's real profile/running instance. That
+isolated headless server never loaded the plugin (`/api/v1/state`'s
+`plugins` list stayed `["opencad.lisp_and_ide"]`, the one first-party
+plugin bundled with the app itself) even after the API-version fix above —
+with no error logged anywhere findable (stdout, `~/.config/OpenCADStudio`,
+no `gui.log` present in headless mode). The most likely explanation,
+not confirmed: `--http`/headless mode may not load third-party
+(`~/.config/OpenCADStudio/plugins/`) plugins at all by design, independent
+of anything fixable in this plugin — `opencad.lisp_and_ide` is a
+first-party plugin bundled with the binary itself, not read from that
+directory. The real, authoritative test is the user's own interactive
+session via `scripts/test-install.sh` (`TESTEN.md`, Fase 2 section) — this
+has not happened yet as of this commit.

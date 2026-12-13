@@ -11,7 +11,14 @@ crate-type = ["cdylib"]
 
 [dependencies]
 nlcs_core = { path = "../nlcs_core" }
-ocs_plugin_api = { git = "https://github.com/HakanSeven12/OpenCADStudio", features = ["host"] }
+# Pinned to the exact commit the installed host binary (v2026.49,
+# host_commit b261dd3cec12...) was built against - confirmed via a
+# known-good installed plugin's own plugin.toml (opencad.landsurvey),
+# since a floating `main` pull resolved to a newer API_VERSION the
+# live host silently refuses to load (see DEVELOPMENT_CONTEXT.md).
+ocs_plugin_api = { git = "https://github.com/HakanSeven12/OpenCADStudio", rev = "b261dd3cec12fae011c9560deeac9fa09ecbc1a7", features = [
+    "host",
+] }
 
 [build-dependencies]
 nlcs_core = { path = "../nlcs_core" }

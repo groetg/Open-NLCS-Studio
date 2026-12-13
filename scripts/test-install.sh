@@ -1,9 +1,6 @@
 #!/usr/bin/env bash
-# Bouwt het Rust-workspace en test het. Op NixOS/Linux is er in Fase 1 nog
-# geen echte Open CAD Studio-plugin om te installeren (crates/nlcs_ocs_plugin
-# is nog een leeg scaffold) — dat komt in Fase 2. Dit script doet daarom nu:
-# gereedschap controleren, bouwen, testen, en de resultaten tonen die je met
-# TESTEN.md kunt vergelijken.
+# Bouwt het Rust-workspace, test het, en installeert de Open CAD Studio-
+# plugin lokaal zodat je hem meteen kunt uitproberen (Fase 2).
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
@@ -14,8 +11,8 @@ if ! command -v nix >/dev/null 2>&1; then
   exit 1
 fi
 
-echo "Bouwen (cargo build --workspace via de Nix devShell) ..."
-nix develop -c cargo build --workspace
+echo "Bouwen (cargo build --release --workspace via de Nix devShell) ..."
+nix develop -c cargo build --release --workspace
 
 echo ""
 echo "Testen (cargo test --workspace) ..."
@@ -25,7 +22,33 @@ echo ""
 echo "Lagenlijst.csv exporteren (voor controle in een spreadsheet) ..."
 nix develop -c cargo run -q -p nlcs_zoek -- --export-lagenlijst test/output/lagenlijst.csv
 
+PLUGIN_SRC="target/release/libnlcs_ocs_plugin.so"
+if [ ! -f "$PLUGIN_SRC" ]; then
+  echo "FOUT: $PLUGIN_SRC niet gevonden na het bouwen." >&2
+  exit 1
+fi
+
+PLUGIN_DIR="$HOME/.config/OpenCADStudio/plugins/nl.groet.nlcs_opentool"
+
+if pgrep -x opencadstudio >/dev/null 2>&1; then
+  read -r -p "Open CAD Studio draait nog. Afsluiten om de plugin te installeren? [j/N] " ANTWOORD
+  case "$ANTWOORD" in
+    [jJ]*) pkill -x opencadstudio; sleep 1 ;;
+    *) echo "Gestopt: sluit Open CAD Studio zelf af en probeer het opnieuw."; exit 1 ;;
+  esac
+fi
+
+if [ -d "$PLUGIN_DIR" ]; then
+  BACKUP_DIR="${PLUGIN_DIR}.backup"
+  echo "Vorige versie back-uppen naar $BACKUP_DIR ..."
+  rm -rf "$BACKUP_DIR"
+  cp -r "$PLUGIN_DIR" "$BACKUP_DIR"
+fi
+
+mkdir -p "$PLUGIN_DIR"
+cp "$PLUGIN_SRC" "$PLUGIN_DIR/libnlcs_ocs_plugin.so"
+RUSTC_VERSION="$(nix develop -c rustc --version)"
+sed "s|__RUSTC_VERSION__|$RUSTC_VERSION|" "crates/nlcs_ocs_plugin/plugin.toml" > "$PLUGIN_DIR/plugin.toml"
+
 echo ""
-echo "Klaar. Er is in Fase 1 nog geen Open CAD Studio-plugin om te"
-echo "installeren — dat komt in Fase 2. Gebruik 'nlcs-zoek' om de data te"
-echo "controleren, zie TESTEN.md voor voorbeelden."
+echo "Klaar. Start Open CAD Studio opnieuw."

@@ -7,6 +7,26 @@
 //! GPL-3.0-only (see this crate's `Cargo.toml`/`LICENSE`): `ocs_plugin_api`
 //! itself is GPL-3.0-only and a compiled plugin cdylib statically contains
 //! its code (`docs/opencad/FASE0.md`, question 6).
+//!
+//! **API-version correction (found while bringing this plugin up live,
+//! after Fase 0's research):** the installed host (v2026.49) understands
+//! API v46, not the v65+ surface a floating `ocs_plugin_api` pull resolves
+//! to today. At v46, `dispatch` takes `&self` (not `&mut self`) and
+//! `on_notification` carries no `HostApi` reference at all — there is no
+//! `on_notification_with_host` yet. Consequence: a panel control's "change"
+//! event can only update in-memory state (via `on_notification`, `&mut
+//! self`, no host), and anything that writes to the host (searching the
+//! object tree and showing results, creating a layer) can only happen from
+//! `dispatch`, which needs interior mutability because it only gets `&self`
+//! — a plain `RefCell` won't do since `BuiltinPlugin: Send + Sync`, so this
+//! uses a `Mutex` instead (single-threaded in practice, never contends).
+//! The panel's "Zoek"/"Laag aanmaken" buttons declare their
+//! `action` as the matching command name so a click also reaches `dispatch`
+//! the same way a ribbon tool does; the same two actions are additionally
+//! exposed as ribbon buttons as a guaranteed-to-work path, since this
+//! action-triggers-dispatch behavior for an in-panel button was not
+//! documented and is only confirmed by this plugin's own live test (see
+//! `DEVELOPMENT_CONTEXT.md`).
 
 use nlcs_core::layer_name::LayerName;
 use nlcs_core::object::ObjectTree;
@@ -20,7 +40,7 @@ use ocs_plugin_api::manifest::{ApiVersion, PluginManifest};
 use ocs_plugin_api::ribbon::{CadModule, IconKind, ModuleEvent, RibbonGroup, RibbonItem, ToolDef};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 static MANIFEST: PluginManifest = PluginManifest {
     id: "nl.groet.nlcs_opentool",
@@ -35,6 +55,10 @@ static MANIFEST: PluginManifest = PluginManifest {
 };
 
 const PANEL_ID: &str = "nlcs_laag";
+const CMD_LAAG: &str = "NLCS_LAAG";
+const CMD_DIAG: &str = "NLCS_DIAG";
+const CMD_ZOEKEN: &str = "NLCS_ZOEKEN";
+const CMD_AANMAKEN: &str = "NLCS_AANMAKEN";
 
 /// The six status labels shown in the UI, in the order the opdracht asks
 /// for (Nieuw/Bestaand/Vervallen/Tijdelijk/Revisie/Onafhankelijk), each
@@ -118,36 +142,46 @@ struct WizardState {
 }
 
 #[derive(Default)]
-pub struct NlcsOpentoolPlugin {
+struct PluginState {
     wizard: WizardState,
     /// Ring buffer of recent command-line messages for `NLCS_DIAG` (section
     /// 5.3.5: replace "send me a screenshot" with "send me this output").
     recent_messages: Vec<String>,
 }
 
+/// `dispatch` only gets `&self` at this host's API version (v46), so any
+/// state it needs to mutate (the wizard, the message ring buffer) lives
+/// behind a `Mutex` (required instead of `RefCell` because `BuiltinPlugin:
+/// Send + Sync`). The plugin runs single-threaded in its own process, so
+/// this never contends.
+#[derive(Default)]
+pub struct NlcsOpentoolPlugin {
+    state: Mutex<PluginState>,
+}
+
 impl NlcsOpentoolPlugin {
-    fn remember(&mut self, msg: String) {
-        self.recent_messages.push(msg);
-        if self.recent_messages.len() > 10 {
-            self.recent_messages.remove(0);
+    fn remember(state: &mut PluginState, msg: String) {
+        state.recent_messages.push(msg);
+        if state.recent_messages.len() > 10 {
+            state.recent_messages.remove(0);
         }
     }
 
-    fn info(&mut self, host: &mut dyn HostApi, msg: &str) {
+    fn info(state: &mut PluginState, host: &mut dyn HostApi, msg: &str) {
         host.push_info(msg);
-        self.remember(msg.to_string());
+        Self::remember(state, msg.to_string());
     }
 
-    fn error(&mut self, host: &mut dyn HostApi, msg: &str) {
+    fn error(state: &mut PluginState, host: &mut dyn HostApi, msg: &str) {
         host.push_error(msg);
-        self.remember(format!("FOUT: {msg}"));
+        Self::remember(state, format!("FOUT: {msg}"));
     }
 
     fn panel_def() -> PanelDef {
         PanelDef::new(PANEL_ID, "NLCS laag kiezen")
             .with_style(PanelStyle::Form)
             .with_width(360.0)
-            .with_command("NLCS_LAAG")
+            .with_command(CMD_LAAG)
             .with_control(DialogControl::Choice {
                 id: "status".to_string(),
                 label: "Status".to_string(),
@@ -171,7 +205,7 @@ impl NlcsOpentoolPlugin {
             .with_control(DialogControl::Button {
                 id: "zoeken".to_string(),
                 label: "Zoek".to_string(),
-                action: None,
+                action: Some(CMD_ZOEKEN.to_string()),
                 align_h: None,
                 width: None,
             })
@@ -190,7 +224,7 @@ impl NlcsOpentoolPlugin {
             .with_control(DialogControl::Button {
                 id: "aanmaken".to_string(),
                 label: "Laag aanmaken".to_string(),
-                action: None,
+                action: Some(CMD_AANMAKEN.to_string()),
                 align_h: None,
                 width: None,
             })
@@ -201,42 +235,41 @@ impl NlcsOpentoolPlugin {
             })
     }
 
-    fn handle_panel_action(
-        &mut self,
-        host: &mut dyn HostApi,
+    /// `on_notification` (no host access at this API version): record a
+    /// control's new value only. Button clicks are handled in `dispatch`
+    /// instead (see the module doc comment).
+    fn handle_panel_change(
+        state: &mut PluginState,
         control_id: &str,
         action: &str,
         value: Option<DialogValue>,
     ) {
         match (control_id, action, value) {
             ("status", "change", Some(DialogValue::Choice { index, .. })) => {
-                self.wizard.status_index = index;
+                state.wizard.status_index = index;
             }
             ("hoofdgroep", "change", Some(DialogValue::Choice { index, .. })) => {
-                self.wizard.hoofdgroep_index = index;
+                state.wizard.hoofdgroep_index = index;
             }
             ("zoek", "change", Some(DialogValue::Text(text))) => {
-                self.wizard.search_text = text;
+                state.wizard.search_text = text;
             }
-            ("zoeken", "click", _) => self.do_search(host),
             ("object", "change", Some(DialogValue::Choice { index, .. })) => {
-                self.wizard.object_index = index;
-                self.refresh_variants(host);
+                state.wizard.object_index = index;
             }
             ("variant", "change", Some(DialogValue::Choice { index, .. })) => {
-                self.wizard.variant_index = index;
+                state.wizard.variant_index = index;
             }
-            ("aanmaken", "click", _) => self.create_layer(host),
             _ => {}
         }
     }
 
-    fn do_search(&mut self, host: &mut dyn HostApi) {
+    fn do_search(state: &mut PluginState, host: &mut dyn HostApi) {
         let hoofdgroep = hoofdgroep_codes()
-            .get(self.wizard.hoofdgroep_index)
+            .get(state.wizard.hoofdgroep_index)
             .cloned()
             .unwrap_or_default();
-        let needle = self.wizard.search_text.trim().to_string();
+        let needle = state.wizard.search_text.trim().to_string();
         let mut hits: Vec<_> = object_tree()
             .search(&needle)
             .into_iter()
@@ -246,7 +279,7 @@ impl NlcsOpentoolPlugin {
         hits.truncate(50);
 
         if hits.is_empty() {
-            self.wizard.object_ids.clear();
+            state.wizard.object_ids.clear();
             let mut values = HashMap::new();
             values.insert(
                 "object".to_string(),
@@ -256,15 +289,16 @@ impl NlcsOpentoolPlugin {
                 },
             );
             host.update_panel(PANEL_ID, values);
-            self.info(
+            Self::info(
+                state,
                 host,
                 &format!("NLCS laag kiezen: geen objecten gevonden voor '{needle}'."),
             );
             return;
         }
 
-        self.wizard.object_ids = hits.iter().map(|o| o.id.clone()).collect();
-        self.wizard.object_index = 0;
+        state.wizard.object_ids = hits.iter().map(|o| o.id.clone()).collect();
+        state.wizard.object_index = 0;
         let labels: Vec<String> = hits
             .iter()
             .map(|o| format!("{} ({}) — {}", o.omschrijving, o.hoofdgroep, o.id))
@@ -278,8 +312,9 @@ impl NlcsOpentoolPlugin {
             },
         );
         host.update_panel(PANEL_ID, values);
-        self.refresh_variants(host);
-        self.info(
+        Self::refresh_variants(state, host);
+        Self::info(
+            state,
             host,
             &format!(
                 "NLCS laag kiezen: {} object(en) gevonden voor '{needle}'.",
@@ -288,13 +323,13 @@ impl NlcsOpentoolPlugin {
         );
     }
 
-    fn selected_object(&self) -> Option<&'static nlcs_core::object::NlcsObject> {
-        let id = self.wizard.object_ids.get(self.wizard.object_index)?;
+    fn selected_object(state: &PluginState) -> Option<&'static nlcs_core::object::NlcsObject> {
+        let id = state.wizard.object_ids.get(state.wizard.object_index)?;
         object_tree().get(id)
     }
 
-    fn refresh_variants(&mut self, host: &mut dyn HostApi) {
-        let Some(obj) = self.selected_object() else {
+    fn refresh_variants(state: &mut PluginState, host: &mut dyn HostApi) {
+        let Some(obj) = Self::selected_object(state) else {
             return;
         };
         let (codes, labels): (Vec<String>, Vec<String>) = if obj.elementen.is_empty() {
@@ -305,8 +340,8 @@ impl NlcsOpentoolPlugin {
                 obj.elementen.iter().map(|e| format!("-{e}")).collect(),
             )
         };
-        self.wizard.variant_codes = codes;
-        self.wizard.variant_index = 0;
+        state.wizard.variant_codes = codes;
+        state.wizard.variant_index = 0;
         let mut values = HashMap::new();
         values.insert(
             "variant".to_string(),
@@ -318,26 +353,32 @@ impl NlcsOpentoolPlugin {
         host.update_panel(PANEL_ID, values);
     }
 
-    fn create_layer(&mut self, host: &mut dyn HostApi) {
-        let Some((status_label, status_code)) = STATUS_UI.get(self.wizard.status_index) else {
-            self.error(host, "NLCS laag kiezen: geen status gekozen.");
+    fn create_layer(state: &mut PluginState, host: &mut dyn HostApi) {
+        let Some((status_label, status_code)) = STATUS_UI.get(state.wizard.status_index) else {
+            Self::error(state, host, "NLCS laag kiezen: geen status gekozen.");
             return;
         };
+        let status_code = *status_code;
+        let status_label = *status_label;
         let Some(hoofdgroep) = hoofdgroep_codes()
-            .get(self.wizard.hoofdgroep_index)
+            .get(state.wizard.hoofdgroep_index)
             .cloned()
         else {
-            self.error(host, "NLCS laag kiezen: geen hoofdgroep gekozen.");
+            Self::error(state, host, "NLCS laag kiezen: geen hoofdgroep gekozen.");
             return;
         };
-        let Some(obj) = self.selected_object() else {
-            self.error(host, "NLCS laag kiezen: eerst een object zoeken en kiezen.");
+        let Some(obj) = Self::selected_object(state) else {
+            Self::error(
+                state,
+                host,
+                "NLCS laag kiezen: eerst een object zoeken en kiezen.",
+            );
             return;
         };
-        let variant = self
+        let variant = state
             .wizard
             .variant_codes
-            .get(self.wizard.variant_index)
+            .get(state.wizard.variant_index)
             .cloned()
             .unwrap_or_default();
         let variant = if variant.is_empty() {
@@ -350,14 +391,16 @@ impl NlcsOpentoolPlugin {
         let layer_name = layer.to_layer_string();
 
         let Some(status_entry) = status_by_code(status_code) else {
-            self.error(
+            Self::error(
+                state,
                 host,
                 &format!("NLCS laag kiezen: onbekende status '{status_code}'."),
             );
             return;
         };
         let Some(nlcs_default) = obj.eigenschappen.for_status(&status_entry.weergave_als) else {
-            self.error(
+            Self::error(
+                state,
                 host,
                 &format!("NLCS laag kiezen: geen eigenschappen bekend voor status '{status_label}' op dit object."),
             );
@@ -390,7 +433,8 @@ impl NlcsOpentoolPlugin {
         if let Err(e) = host.table_operation(TableOperation::LayerSetCurrent {
             name: layer_name.clone(),
         }) {
-            self.error(
+            Self::error(
+                state,
                 host,
                 &format!("NLCS laag kiezen: kon laag '{layer_name}' niet actief maken: {e}"),
             );
@@ -406,14 +450,14 @@ impl NlcsOpentoolPlugin {
             "aangemaakt volgens NLCS-standaard"
         };
         let msg = format!("NLCS-laag '{layer_name}' {status_note}.");
-        self.info(host, &msg);
+        Self::info(state, host, &msg);
 
         let mut values = HashMap::new();
         values.insert("resultaat".to_string(), DialogValue::Text(msg));
         host.update_panel(PANEL_ID, values);
     }
 
-    fn diag_text(&self, host: &mut dyn HostApi) -> String {
+    fn diag_text(state: &PluginState) -> String {
         let install_path = std::env::current_exe()
             .map(|p| p.display().to_string())
             .unwrap_or_else(|_| "(onbekend)".to_string());
@@ -433,14 +477,13 @@ impl NlcsOpentoolPlugin {
             ),
             "Laatste meldingen:".to_string(),
         ];
-        if self.recent_messages.is_empty() {
+        if state.recent_messages.is_empty() {
             lines.push("  (nog geen meldingen deze sessie)".to_string());
         } else {
-            for m in &self.recent_messages {
+            for m in &state.recent_messages {
                 lines.push(format!("  {m}"));
             }
         }
-        let _ = host; // reserved for a future host-side detail (e.g. document path)
         lines.join("\n")
     }
 }
@@ -479,20 +522,34 @@ impl CadModule for NlcsModule {
             vec![
                 RibbonGroup {
                     title: "Laag",
-                    tools: vec![RibbonItem::LargeTool(ToolDef {
-                        id: "NLCS_LAAG",
-                        label: "NLCS laag kiezen",
-                        icon: IconKind::Glyph("L"),
-                        event: ModuleEvent::Command("NLCS_LAAG".to_string()),
-                    })],
+                    tools: vec![
+                        RibbonItem::LargeTool(ToolDef {
+                            id: CMD_LAAG,
+                            label: "NLCS laag kiezen",
+                            icon: IconKind::Glyph("L"),
+                            event: ModuleEvent::Command(CMD_LAAG.to_string()),
+                        }),
+                        RibbonItem::LargeTool(ToolDef {
+                            id: CMD_ZOEKEN,
+                            label: "Zoek object",
+                            icon: IconKind::Glyph("Z"),
+                            event: ModuleEvent::Command(CMD_ZOEKEN.to_string()),
+                        }),
+                        RibbonItem::LargeTool(ToolDef {
+                            id: CMD_AANMAKEN,
+                            label: "Laag aanmaken",
+                            icon: IconKind::Glyph("+"),
+                            event: ModuleEvent::Command(CMD_AANMAKEN.to_string()),
+                        }),
+                    ],
                 },
                 RibbonGroup {
                     title: "Controle",
                     tools: vec![RibbonItem::LargeTool(ToolDef {
-                        id: "NLCS_DIAG",
+                        id: CMD_DIAG,
                         label: "NLCS diagnose",
                         icon: IconKind::Glyph("?"),
-                        event: ModuleEvent::Command("NLCS_DIAG".to_string()),
+                        event: ModuleEvent::Command(CMD_DIAG.to_string()),
                     })],
                 },
                 // "Tekenen" (NLCS_LIJN/NLCS_SYMBOOL/NLCS_TEKST/NLCS_ARCERING) and
@@ -522,30 +579,29 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
     }
 
     fn dispatch(&self, host: &mut dyn HostApi, cmd: &str) -> bool {
-        // dispatch takes &self, not &mut self (see ocs_plugin_api::host::BuiltinPlugin),
-        // so the two commands that only toggle UI or read-only report state go
-        // through here; anything touching `self.wizard`/`self.recent_messages`
-        // happens in `on_notification_with_host` and needs &mut self there instead.
         match cmd {
-            "NLCS_LAAG" => {
+            CMD_LAAG => {
                 host.toggle_panel(PANEL_ID, Some(true));
                 true
             }
-            "NLCS_DIAG" => {
-                let text = self.diag_text(host);
+            CMD_DIAG => {
+                let text = Self::diag_text(&self.state.lock().unwrap());
                 host.push_info(&text);
+                true
+            }
+            CMD_ZOEKEN => {
+                Self::do_search(&mut self.state.lock().unwrap(), host);
+                true
+            }
+            CMD_AANMAKEN => {
+                Self::create_layer(&mut self.state.lock().unwrap(), host);
                 true
             }
             _ => false,
         }
     }
 
-    fn on_notification_with_host(
-        &mut self,
-        host: &mut dyn HostApi,
-        _command_id: Option<u64>,
-        notification: HostNotification,
-    ) {
+    fn on_notification(&mut self, _command_id: Option<u64>, notification: HostNotification) {
         if let HostNotification::PanelAction {
             panel_id,
             control_id,
@@ -554,7 +610,12 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
         } = notification
         {
             if panel_id == PANEL_ID {
-                self.handle_panel_action(host, &control_id, &action, value);
+                Self::handle_panel_change(
+                    self.state.get_mut().unwrap(),
+                    &control_id,
+                    &action,
+                    value,
+                );
             }
         }
     }

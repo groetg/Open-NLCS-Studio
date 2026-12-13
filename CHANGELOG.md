@@ -2,6 +2,28 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## Fase 2 — de echte Open CAD Studio-plugin
+
+- Er is nu een echte, installeerbare plugin voor Open CAD Studio: een
+  **NLCS-tab** op het lint met **NLCS laag kiezen** (een paneel dat je door
+  status → hoofdgroep → object zoeken → variant leidt), **NLCS diagnose**
+  (kopieerbare technische info in plaats van een screenshot), **Zoek
+  object** en **Laag aanmaken**.
+- Je eigen kleurafwijkingen uit Fase 1 werken nu ook automatisch mee in de
+  plugin.
+- Tijdens het bouwen bleek dat de plugin per ongeluk tegen een nieuwere
+  versie van Open CAD Studio's eigen programmeerkoppeling was gebouwd dan
+  de versie die hier geïnstalleerd staat — opgelost door exact aan te
+  sluiten bij wat je al werkende andere plugins (zoals Land Survey)
+  gebruiken.
+- **Belangrijk, nog niet afgerond**: ik kon de plugin dit keer niet volledig
+  zelf in een levende Open CAD Studio-sessie uittesten zonder jouw eigen
+  profiel te gebruiken (dat mocht niet, om je lopende werk niet te
+  verstoren) — mijn geïsoleerde testmethode laadde zelfgeïnstalleerde
+  plugins om een onbekende reden helemaal niet. Alle bouw- en
+  codecontroles zijn wel gedaan en groen; de echte proef op de som is aan
+  jou via `TESTEN.md`.
+
 ## Fase 1, correctie — de "rare" laagnamen in je RVV-bibliotheek uitgezocht
 
 Vorige keer meldde ik dat de laagnamen in je eigen RVV-verkeersborden

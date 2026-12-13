@@ -230,3 +230,127 @@ Vink aan wat klopt, en noteer bij een ❌ wat je precies zag.
   maatvoering — geen typefout of oude/nieuwe vorm van elkaar. Beide worden nu
   los herkend en getest; "M" komt in de brondata bijna niet voor omdat
   maatvoering meestal hoofdgroep-breed is geregeld, niet per object.)
+
+---
+
+# Fase 2 — de echte Open CAD Studio-plugin
+
+## 1. Wat is er nieuw
+
+- Er is nu een **echte, installeerbare Open CAD Studio-plugin**
+  (`nl.groet.nlcs_opentool`), geen commandoregel-hulpje meer. Hij voegt een
+  **NLCS-tab** toe aan het lint (de ribbon) met de knoppen **NLCS laag
+  kiezen**, **Zoek object**, **Laag aanmaken** en **NLCS diagnose**.
+- **NLCS laag kiezen** opent een vast paneel (geen pop-up-dialoog) waarin je
+  status, hoofdgroep, een zoekterm, het gevonden object en de variant kiest.
+- **NLCS diagnose** (`NLCS_DIAG`) zet plugin-versie, NLCS-dataversie, het
+  pluginbestand en de laatste meldingen op de commandoregel — kopieer die
+  tekst als je iets aan mij terugstuurt, in plaats van een screenshot.
+- Dezelfde eigen kleurafwijkingen uit Fase 1 (`nlcs-zoek --override-...`)
+  werken nu ook automatisch in de plugin: beide lezen hetzelfde bestand.
+- **Nog niet actief**: tekenen van lijnen/symbolen/tekst/arceringen
+  (NLCS_LIJN/NLCS_SYMBOOL/NLCS_TEKST/NLCS_ARCERING) en de
+  check/overnemen/status-wijzigen-commando's. Die komen in Fase 3/4.
+
+## 2. Installeren
+
+```bash
+cd ~/Projects/NLCS-Opentool
+git checkout opencad-studio
+git pull
+./scripts/test-install.sh
+```
+
+Dit bouwt de plugin, vraagt (als Open CAD Studio nog open staat) of hij mag
+afsluiten, maakt een back-up van een eventuele vorige versie, en kopieert de
+nieuwe plugin naar `~/.config/OpenCADStudio/plugins/nl.groet.nlcs_opentool/`.
+Start Open CAD Studio daarna zelf weer op.
+
+**Alternatief, zonder zelf te bouwen** (als er al een pre-release is):
+Open CAD Studio → **PLUGINS** (Plugin Manager) → zoek `groetg/NLCS-Opentool`
+→ installeer de laatste pre-release (bijv. `v0.2.0-fase2`). Terugzetten naar
+een eerdere versie kan in hetzelfde scherm.
+
+## 3. Testscript als stappenplan
+
+Open `test/tekeningen/fase2.dwg` (of maak zelf een lege nieuwe tekening als
+dat bestand er nog niet is: **Nieuwe tekening** → opslaan als
+`test/tekeningen/fase2.dwg`).
+
+### Stap 1 — de NLCS-tab zien
+
+**Verwacht resultaat:** een tab **NLCS** in het lint, met de groepen "Laag"
+(NLCS laag kiezen, Zoek object, Laag aanmaken) en "Controle" (NLCS diagnose).
+
+### Stap 2 — NLCS diagnose
+
+Klik **NLCS diagnose**.
+
+**Verwacht resultaat:** op de commandoregel verschijnt o.a. de plugin-versie,
+de NLCS-datacommit, het pluginbestand-pad, en "Laatste meldingen:" (eerst nog
+leeg). Kopieer deze tekst als je mij iets terugstuurt.
+
+### Stap 3 — een laag kiezen en aanmaken
+
+1. Klik **NLCS laag kiezen** — het paneel "NLCS laag kiezen" verschijnt.
+2. Status: kies **Bestaand**.
+3. Hoofdgroep: kies **VH — VerHardingen**.
+4. Zoek object: typ `opsluit`.
+5. Klik **Zoek object** (in het paneel, of de knop in het lint).
+   **Verwacht resultaat:** het veld "Object" vult zich met gevonden objecten,
+   waaronder `KANTOPSLUITING_OPSLUITBAND`; op de commandoregel verschijnt
+   "... object(en) gevonden voor 'opsluit'."
+6. Kies in "Object" de regel met `KANTOPSLUITING_OPSLUITBAND`.
+7. Kies in "Variant" **-G**.
+8. Klik **Laag aanmaken** (in het paneel, of de knop in het lint).
+   **Verwacht resultaat:** je zou nu laag `B-VH-KANTOPSLUITING_OPSLUITBAND-G`
+   moeten zien met kleur 150, lijntype `VH-OPSLUITBAND-SO`, dikte 0.18 mm —
+   en die laag is meteen actief (CLAYER). Op de commandoregel en in het
+   paneel verschijnt een bevestiging.
+
+### Stap 4 — opslaan en opnieuw openen
+
+Sla de tekening op, sluit hem, open hem opnieuw.
+
+**Verwacht resultaat:** de laag `B-VH-KANTOPSLUITING_OPSLUITBAND-G` bestaat
+nog steeds, met dezelfde kleur/lijntype/dikte — dit zit nu echt in het
+DWG-bestand, niet alleen in de huidige sessie.
+
+## 4. Checklist
+
+- [ ] ✅/❌ Stap 1: de NLCS-tab met de juiste knoppen is zichtbaar
+- [ ] ✅/❌ Stap 2: NLCS diagnose toont zinvolle, leesbare informatie
+- [ ] ✅/❌ Stap 3.5: zoeken vindt KANTOPSLUITING_OPSLUITBAND
+- [ ] ✅/❌ Stap 3.8: de laag wordt aangemaakt met kleur 150/lijntype
+      VH-OPSLUITBAND-SO/dikte 0.18 en wordt meteen actief
+- [ ] ✅/❌ Stap 4: de laag overleeft opslaan + opnieuw openen
+- [ ] Opmerkingen: ______________________________________________
+
+## 5. Wat terugsturen als iets fout gaat
+
+- De tekst van **NLCS diagnose** (kopiëren/plakken).
+- Het exacte moment in het stappenplan waar het misging.
+- Of `./scripts/test-install.sh` zelf foutloos doorliep.
+
+## 6. Bekende beperkingen van deze tussenversie
+
+- **De in-paneel-knoppen "Zoek" en "Laag aanmaken" zijn in deze versie niet
+  live door mij getest in een echte, interactieve Open CAD Studio-sessie.**
+  Reden: de installatie is uitvoerig getest op het niveau van bouwen,
+  automatische tests en het vergelijken met al werkende plugins op dit
+  systeem (zelfde API-versie, compiler en codec-bron als het al werkende
+  `opencad.landsurvey`), maar de **headless automatiseringsserver**
+  (`--http`), die ik gebruik om zonder jouw echte Open CAD Studio-profiel
+  aan te raken te kunnen testen, laadt om onbekende reden geen
+  zelfgeïnstalleerde plugins (alleen de ingebouwde). Jouw eigen test via
+  stap 3 hierboven, in je echte, interactieve Open CAD Studio, is daarom de
+  eerste keer dat dit paneel echt met een draaiende gebruiker wordt getest.
+  Als een paneelknop niets lijkt te doen: probeer de **gelijknamige knop in
+  het lint** (Zoek object / Laag aanmaken) als alternatief — die gebruikt
+  dezelfde code maar via een ander, zekerder pad.
+- Statusafwijking "Vervallen" versus "Verwijderen": nog steeds een open
+  naamkeuze, zie `DEVELOPMENT_CONTEXT.md`.
+- Nog geen "Tekenen"- of "Instellingen"-groep op het lint — die komen in
+  Fase 3/4.
+- Een afwijking **per tekening** (in plaats van globaal) is nog niet uit een
+  echte tekening te lezen/schrijven — dat is ook Fase 3/4-werk.
