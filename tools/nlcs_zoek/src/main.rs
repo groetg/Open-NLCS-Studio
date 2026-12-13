@@ -97,14 +97,19 @@ fn cmd_zoek(db: &NlcsDatabase, zoekterm: &str) {
     }
     println!("{} object(en) gevonden voor '{zoekterm}':\n", hits.len());
     for obj in hits {
-        println!("- {} (hoofdgroep {}, id {})", obj.omschrijving, obj.hoofdgroep, obj.id);
+        println!(
+            "- {} (hoofdgroep {}, id {})",
+            obj.omschrijving, obj.hoofdgroep, obj.id
+        );
         let variants: Vec<Option<&str>> = if obj.elementen.is_empty() {
             vec![None]
         } else {
             obj.elementen.iter().map(|e| Some(e.as_str())).collect()
         };
         for status in STATUS_CODES {
-            let Some(status_entry) = db.statussen.get(status) else { continue };
+            let Some(status_entry) = db.statussen.get(status) else {
+                continue;
+            };
             let Some(props) = obj.eigenschappen.for_status(&status_entry.weergave_als) else {
                 continue;
             };
@@ -145,9 +150,10 @@ fn cmd_laag(db: &NlcsDatabase, naam: &str) {
                 None => println!("  variant:    (geen)"),
             }
 
-            let object = db.objecten.iter().find(|o| {
-                o.hoofdgroep == layer.hoofdgroep && o.omschrijving == layer.object
-            });
+            let object = db
+                .objecten
+                .iter()
+                .find(|o| o.hoofdgroep == layer.hoofdgroep && o.omschrijving == layer.object);
             match object {
                 Some(obj) => {
                     let status_entry = db.statussen.get(&layer.status);
@@ -157,7 +163,9 @@ fn cmd_laag(db: &NlcsDatabase, naam: &str) {
                             "  NLCS-conform: ja (verwacht kleur={}, lijndikte={}, lijntype={})",
                             props.kleur, props.lijndikte, props.lijntype
                         ),
-                        None => println!("  NLCS-conform: onbekend (status '{weergave_als}' niet herkend)"),
+                        None => println!(
+                            "  NLCS-conform: onbekend (status '{weergave_als}' niet herkend)"
+                        ),
                     }
                 }
                 None => println!(
@@ -185,12 +193,19 @@ fn cmd_symbolen(db: &NlcsDatabase, zoekterm: &str) {
         for symbol in symbols {
             let files = db.symbol_index.files_for(&symbol.id);
             if files.is_empty() {
-                println!("  - {} : GEEN bestand gevonden op schijf (alleen in tabel)", symbol.symbool);
+                println!(
+                    "  - {} : GEEN bestand gevonden op schijf (alleen in tabel)",
+                    symbol.symbool
+                );
                 continue;
             }
             for file in files {
                 let prefix = file.status_prefix.as_deref().unwrap_or("(geen prefix)");
-                println!("  - {} [{prefix}] -> {}", symbol.symbool, file.path.display());
+                println!(
+                    "  - {} [{prefix}] -> {}",
+                    symbol.symbool,
+                    file.path.display()
+                );
             }
         }
         println!();
@@ -198,7 +213,8 @@ fn cmd_symbolen(db: &NlcsDatabase, zoekterm: &str) {
 }
 
 fn cmd_export_lagenlijst(db: &NlcsDatabase, pad: &Path) {
-    let mut out = String::from("laagnaam;hoofdgroep;object;status;variant;kleur;lijndikte;lijntype\n");
+    let mut out =
+        String::from("laagnaam;hoofdgroep;object;status;variant;kleur;lijndikte;lijntype\n");
     for obj in db.objecten.iter() {
         let variants: Vec<Option<&str>> = if obj.elementen.is_empty() {
             vec![None]
@@ -206,7 +222,9 @@ fn cmd_export_lagenlijst(db: &NlcsDatabase, pad: &Path) {
             obj.elementen.iter().map(|e| Some(e.as_str())).collect()
         };
         for status in STATUS_CODES {
-            let Some(status_entry) = db.statussen.get(status) else { continue };
+            let Some(status_entry) = db.statussen.get(status) else {
+                continue;
+            };
             let Some(props) = obj.eigenschappen.for_status(&status_entry.weergave_als) else {
                 continue;
             };
