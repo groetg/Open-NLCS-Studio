@@ -6,6 +6,9 @@
 //! InfraCAD/BricsCAD. See `TESTEN.md` for a walkthrough.
 
 use nlcs_core::layer_name::{LayerName, STATUS_CODES};
+use nlcs_core::overrides::{
+    effective_properties, EffectiveSource, GlobalOverrideStore, PropertyOverride,
+};
 use nlcs_core::symbol::candidate_symbols;
 use nlcs_core::NlcsDatabase;
 use std::path::{Path, PathBuf};
@@ -15,12 +18,37 @@ fn usage() -> ! {
         "Gebruik:\n\
          \u{20}  nlcs-zoek <zoekterm>                     Zoek objecten waarvan de naam <zoekterm> bevat\n\
          \u{20}  nlcs-zoek --laag <laagnaam>               Leg een laagnaam uit (status/hoofdgroep/object/variant)\n\
-         \u{20}  nlcs-zoek --symbolen <zoekterm>           Toon gekoppelde symbool-DWG's voor objecten die <zoekterm> bevatten\n\
+         \u{20}  nlcs-zoek --symbolen <zoekterm>           Toon gekoppelde symbool-DWG's (NLCS + eigen bibliotheken) voor <zoekterm>\n\
          \u{20}  nlcs-zoek --export-lagenlijst <pad.csv>   Exporteer alle lagen met eigenschappen naar een CSV-bestand\n\
+         \n\
+         \u{20}  nlcs-zoek --override-set <laagnaam> [--kleur <n>] [--lijndikte <f>] [--lijntype <naam>]\n\
+         \u{20}                                            Zet een persoonlijke (globale) afwijking van de NLCS-standaardkleur/-lijndikte/-lijntype\n\
+         \u{20}  nlcs-zoek --override-get <laagnaam>       Toon de NLCS-standaard, de eigen afwijking (indien aanwezig) en het resultaat\n\
+         \u{20}  nlcs-zoek --override-clear <laagnaam>     Zet een laag terug naar de NLCS-standaard (verwijdert de afwijking)\n\
+         \u{20}  nlcs-zoek --override-list                 Toon alle opgeslagen persoonlijke afwijkingen\n\
          \n\
          Optioneel: --data <pad-naar-data/nlcs> (standaard: data/nlcs vanaf de huidige map, of een bovenliggende map)."
     );
     std::process::exit(2);
+}
+
+/// Where the global override store lives: `~/.config/nlcs-opentool/overrides.json`
+/// on Linux/macOS, `%APPDATA%\NLCS-Opentool\overrides.json` on Windows. This
+/// is the same path the Fase 2+ Open CAD Studio plugin will need to read
+/// from, so the layout is fixed here deliberately rather than left ad hoc.
+fn override_store_path() -> PathBuf {
+    if cfg!(windows) {
+        let appdata = std::env::var("APPDATA").unwrap_or_default();
+        PathBuf::from(appdata)
+            .join("NLCS-Opentool")
+            .join("overrides.json")
+    } else {
+        let base = std::env::var("XDG_CONFIG_HOME")
+            .unwrap_or_else(|_| format!("{}/.config", std::env::var("HOME").unwrap_or_default()));
+        PathBuf::from(base)
+            .join("nlcs-opentool")
+            .join("overrides.json")
+    }
 }
 
 /// Find `data/nlcs` by walking up from the current directory, so the tool
@@ -36,6 +64,30 @@ fn find_data_root() -> Option<PathBuf> {
             return None;
         }
     }
+}
+
+/// Remove `--flag <value>` from argv (wherever it is) and return `<value>`.
+fn take_flag_value(args: &mut Vec<String>, flag: &str) -> Option<String> {
+    let pos = args.iter().position(|a| a == flag)?;
+    if pos + 1 >= args.len() {
+        usage();
+    }
+    let value = args.remove(pos + 1);
+    args.remove(pos);
+    Some(value)
+}
+
+/// Look up an object's NLCS-default properties for the status a layer name carries.
+fn nlcs_default_for_layer(
+    db: &NlcsDatabase,
+    layer: &LayerName,
+) -> Option<nlcs_core::properties::Eigenschappen> {
+    let obj = db
+        .objecten
+        .iter()
+        .find(|o| o.hoofdgroep == layer.hoofdgroep && o.omschrijving == layer.object)?;
+    let weergave_als = &db.statussen.get(&layer.status)?.weergave_als;
+    obj.eigenschappen.for_status(weergave_als).cloned()
 }
 
 fn load_database(data_override: Option<&str>) -> NlcsDatabase {
@@ -81,6 +133,46 @@ fn main() {
         Some("--export-lagenlijst") => {
             let Some(pad) = args.get(1) else { usage() };
             cmd_export_lagenlijst(&load_database(data_override.as_deref()), Path::new(pad));
+        }
+        Some("--override-set") => {
+            let Some(laag) = args.get(1).cloned() else {
+                usage()
+            };
+            let kleur = take_flag_value(&mut args, "--kleur").map(|v| {
+                v.parse::<u16>().unwrap_or_else(|_| {
+                    eprintln!("--kleur moet een geheel getal zijn (ACI-kleurindex), kreeg '{v}'.");
+                    std::process::exit(2);
+                })
+            });
+            let lijndikte = take_flag_value(&mut args, "--lijndikte").map(|v| {
+                v.parse::<f64>().unwrap_or_else(|_| {
+                    eprintln!("--lijndikte moet een getal zijn, kreeg '{v}'.");
+                    std::process::exit(2);
+                })
+            });
+            let lijntype = take_flag_value(&mut args, "--lijntype");
+            if kleur.is_none() && lijndikte.is_none() && lijntype.is_none() {
+                eprintln!("Geef minstens één van --kleur, --lijndikte of --lijntype op.");
+                std::process::exit(2);
+            }
+            cmd_override_set(
+                &load_database(data_override.as_deref()),
+                &laag,
+                kleur,
+                lijndikte,
+                lijntype,
+            );
+        }
+        Some("--override-get") => {
+            let Some(laag) = args.get(1) else { usage() };
+            cmd_override_get(&load_database(data_override.as_deref()), laag);
+        }
+        Some("--override-clear") => {
+            let Some(laag) = args.get(1) else { usage() };
+            cmd_override_clear(laag);
+        }
+        Some("--override-list") => {
+            cmd_override_list();
         }
         Some(zoekterm) if !zoekterm.starts_with("--") => {
             cmd_zoek(&load_database(data_override.as_deref()), zoekterm);
@@ -180,16 +272,17 @@ fn cmd_laag(db: &NlcsDatabase, naam: &str) {
 
 fn cmd_symbolen(db: &NlcsDatabase, zoekterm: &str) {
     let objects = db.objecten.search(zoekterm);
-    if objects.is_empty() {
-        println!("Geen objecten gevonden voor '{zoekterm}'.");
-        return;
-    }
-    for obj in objects {
+    let mut found_any = false;
+    for obj in &objects {
         let symbols = candidate_symbols(&db.symbolen, &obj.hoofdgroep, &obj.omschrijving);
         if symbols.is_empty() {
             continue;
         }
-        println!("{} ({}):", obj.omschrijving, obj.hoofdgroep);
+        found_any = true;
+        println!(
+            "[NLCS-standaard] {} ({}):",
+            obj.omschrijving, obj.hoofdgroep
+        );
         for symbol in symbols {
             let files = db.symbol_index.files_for(&symbol.id);
             if files.is_empty() {
@@ -209,6 +302,162 @@ fn cmd_symbolen(db: &NlcsDatabase, zoekterm: &str) {
             }
         }
         println!();
+    }
+
+    if let Some(eigen) = &db.eigen_rvv {
+        let hits = eigen.search(zoekterm);
+        if !hits.is_empty() {
+            found_any = true;
+            println!("[eigen bibliotheek: RVV-verkeersborden]");
+            for hit in hits {
+                println!(
+                    "  - {} (laag in bron: {}) -> {}",
+                    hit.block_name,
+                    hit.layer_raw,
+                    hit.dwg_path.display()
+                );
+            }
+            println!();
+        }
+    }
+
+    if !found_any {
+        println!("Geen symbolen (NLCS of eigen) gevonden voor '{zoekterm}'.");
+    }
+}
+
+fn cmd_override_set(
+    db: &NlcsDatabase,
+    laag: &str,
+    kleur: Option<u16>,
+    lijndikte: Option<f64>,
+    lijntype: Option<String>,
+) {
+    let layer = LayerName::parse(laag).unwrap_or_else(|e| {
+        eprintln!("'{laag}' is geen geldige NLCS-laagnaam: {e}");
+        std::process::exit(1);
+    });
+    if nlcs_default_for_layer(db, &layer).is_none() {
+        eprintln!(
+            "Let op: object '{}' (hoofdgroep {}) staat niet in de NLCS-objectentabel — de afwijking wordt toch opgeslagen.",
+            layer.object, layer.hoofdgroep
+        );
+    }
+
+    let path = override_store_path();
+    let mut store = GlobalOverrideStore::load(&path).unwrap_or_else(|e| {
+        eprintln!("Kon {} niet lezen: {e}", path.display());
+        std::process::exit(1);
+    });
+    store.set(
+        laag,
+        PropertyOverride {
+            kleur,
+            lijndikte,
+            lijntype,
+        },
+    );
+    store.save(&path).unwrap_or_else(|e| {
+        eprintln!("Kon {} niet opslaan: {e}", path.display());
+        std::process::exit(1);
+    });
+    println!("Afwijking opgeslagen voor '{laag}' in {}.", path.display());
+    cmd_override_get(db, laag);
+}
+
+fn cmd_override_get(db: &NlcsDatabase, laag: &str) {
+    let path = override_store_path();
+    let store = GlobalOverrideStore::load(&path).unwrap_or_else(|e| {
+        eprintln!("Kon {} niet lezen: {e}", path.display());
+        std::process::exit(1);
+    });
+    let global = store.get(laag);
+
+    let layer = match LayerName::parse(laag) {
+        Ok(l) => l,
+        Err(e) => {
+            println!("'{laag}' is geen geldige NLCS-laagnaam: {e}");
+            return;
+        }
+    };
+    let Some(nlcs_default) = nlcs_default_for_layer(db, &layer) else {
+        println!("Object '{}' (hoofdgroep {}) staat niet in de NLCS-objectentabel; kan geen standaard tonen.", layer.object, layer.hoofdgroep);
+        return;
+    };
+
+    println!("NLCS-standaard voor '{laag}':");
+    println!(
+        "  kleur={}  lijndikte={}  lijntype={}",
+        nlcs_default.kleur, nlcs_default.lijndikte, nlcs_default.lijntype
+    );
+    match global {
+        Some(o) => println!(
+            "Eigen (globale) afwijking: kleur={:?}  lijndikte={:?}  lijntype={:?}",
+            o.kleur, o.lijndikte, o.lijntype
+        ),
+        None => println!("Eigen (globale) afwijking: (geen)"),
+    }
+
+    let effective = effective_properties(&nlcs_default, global, None);
+    let bron = |s: EffectiveSource| match s {
+        EffectiveSource::NlcsDefault => "NLCS-standaard",
+        EffectiveSource::Global => "eigen afwijking (globaal)",
+        EffectiveSource::PerDrawing => "eigen afwijking (deze tekening)",
+    };
+    println!("Resultaat (wat de tekening zou krijgen):");
+    println!(
+        "  kleur={} ({})",
+        effective.kleur.value,
+        bron(effective.kleur.source)
+    );
+    println!(
+        "  lijndikte={} ({})",
+        effective.lijndikte.value,
+        bron(effective.lijndikte.source)
+    );
+    println!(
+        "  lijntype={} ({})",
+        effective.lijntype.value,
+        bron(effective.lijntype.source)
+    );
+    if effective.is_overridden() {
+        println!("Let op: deze laag wijkt af van de NLCS-standaard (AANGEPAST).");
+    }
+}
+
+fn cmd_override_clear(laag: &str) {
+    let path = override_store_path();
+    let mut store = GlobalOverrideStore::load(&path).unwrap_or_else(|e| {
+        eprintln!("Kon {} niet lezen: {e}", path.display());
+        std::process::exit(1);
+    });
+    if store.reset_to_default(laag) {
+        store.save(&path).unwrap_or_else(|e| {
+            eprintln!("Kon {} niet opslaan: {e}", path.display());
+            std::process::exit(1);
+        });
+        println!("Afwijking voor '{laag}' verwijderd — terug naar de NLCS-standaard.");
+    } else {
+        println!("Er was geen afwijking voor '{laag}' opgeslagen.");
+    }
+}
+
+fn cmd_override_list() {
+    let path = override_store_path();
+    let store = GlobalOverrideStore::load(&path).unwrap_or_else(|e| {
+        eprintln!("Kon {} niet lezen: {e}", path.display());
+        std::process::exit(1);
+    });
+    if store.is_empty() {
+        println!("Geen opgeslagen afwijkingen ({}).", path.display());
+        return;
+    }
+    println!("Opgeslagen afwijkingen ({}):", path.display());
+    for (laag, o) in store.iter() {
+        println!(
+            "  {laag}: kleur={:?} lijndikte={:?} lijntype={:?}",
+            o.kleur, o.lijndikte, o.lijntype
+        );
     }
 }
 
