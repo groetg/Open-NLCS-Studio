@@ -101,3 +101,23 @@ controleert, naast de bestaande tests voor "A".
   schermmogelijkheden (menu's, panelen, dialogen) daarvoor beschikbaar zijn.
 - Licentie-aandachtspunt gevonden en voorgelegd: de Open CAD Studio-plugin
   moet GPL-3.0 worden, los van de bestaande BricsCAD-plugin.
+
+## Fase 2, v0.2.1 — het vastlopen bij opstarten aangepakt
+
+Je meldde dat Open CAD Studio volledig vastliep na het installeren van de
+plugin (geen crash, gewoon een bevroren scherm, en de plugin kwam zelfs niet
+in het opstartlog voor). Ik heb dit onderzocht en **één concreet, reëel
+risico gevonden en verholpen**: de plugin las bij het opstarten (tijdens het
+moment dat Open CAD Studio zelf op de plugin wacht) meteen alle NLCS-data in
+om de hoofdgroepenlijst te vullen voor het paneel. Dat hoort daar niet thuis
+— nu wordt die lijst pas opgehaald op het moment dat je echt op "NLCS laag
+kiezen" klikt, niet meer tijdens het opstarten zelf.
+
+**Eerlijk gezegd**: ik kon dit vastlopen niet zelf exact naspelen. Mijn
+testomgeving bleek namelijk een eigen probleem te hebben — zelfs een plugin
+waarvan we al wéten dat hij bij jou gewoon werkt (Land Survey) liep in mijn
+testomgeving op precies dezelfde manier vast. Dat betekent dat mijn
+testmethode hier niets zinnigs over kan zeggen, in beide richtingen. De fix
+hierboven is dus gebaseerd op grondig doorlezen van de code, niet op "ik zag
+het probleem verdwijnen". De echte proef is aan jou: installeer deze versie
+(0.2.1) en test opnieuw.

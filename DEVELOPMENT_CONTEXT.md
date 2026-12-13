@@ -440,3 +440,83 @@ first-party plugin bundled with the binary itself, not read from that
 directory. The real, authoritative test is the user's own interactive
 session via `scripts/test-install.sh` (`TESTEN.md`, Fase 2 section) — this
 has not happened yet as of this commit.
+
+## Fase 2 hang — investigation, fix, and an important limit on what was verified
+
+**Symptom (reported by the user, real machine, real OpenCADStudio, not an
+isolated test):** after installing via `test-install.sh` and restarting,
+the app froze completely — no crash dump (`journalctl`, `dmesg`, OCS's own
+crashpad dir all checked and clean), `nl.groet.nlcs_opentool` never appeared
+in the startup log (not even a failure line) while the 5 pre-existing
+plugins loaded and acked `ChannelReady` normally. The process later
+disappeared without a force-kill.
+
+### What was actually proven by reproduction
+
+Built an isolated-`HOME`, full-GUI (not headless) reproduction using Xvfb
+(`xvfb-run opencadstudio`, under a hard `timeout`), since headless `--http`
+mode (used for earlier Fase 2 testing) never loads third-party plugins at
+all and so can't exercise this code path. This reproduced a hang (`timeout`
+killed it, exit 124) — **but a decisive control test also hung**: copying
+the user's own already-working `opencad.landsurvey` plugin (verbatim, its
+real installed `.so` and `plugin.toml`) into the same isolated profile
+produced the **identical** hang. A plugin that works correctly for the user
+every day hung in this test harness exactly like `nl.groet.nlcs_opentool`
+did. **This proves the Xvfb/isolated-profile reproduction method cannot
+validate third-party plugin loading in this environment at all** — the hang
+it reproduces is an artifact of Xvfb/this sandboxed test setup, not evidence
+about any specific plugin's correctness. The real bug therefore could not be
+confirmed by direct reproduction in this session; the fix below is based on
+static code review and the coordinator's own hypotheses, not on watching the
+exact failure happen and then not happen.
+
+A second isolating experiment (plugin directory containing only a
+`plugin.toml`, no `.so` at all) hung identically too, under the same broken
+harness — so that data point is also inconclusive for the same reason, not
+evidence that `plugin.toml` content was the culprit.
+
+### The fix (static-analysis based, not reproduction-confirmed)
+
+The most concrete, well-founded risk in the Fase 2 code: `on_load(&mut self,
+host: &mut dyn HostApi)` called `Self::panel_def()`, which built the
+"hoofdgroep" Choice control's options via `hoofdgroep_labels()` →
+`snapshot()` — the first access to the embedded NLCS JSON, triggering a lazy
+`OnceLock` parse of the whole dataset (statuses + hoofdgroepen + ~3700
+objects). `on_load` is a **host-waited call** during the plugin's init
+handshake (`crates/ocs_plugin_api/src/process.rs`, read in this
+investigation): the host blocks on manifest/ribbon/init requests while
+bringing a plugin process up. Doing real parsing work — however fast it
+normally is — on that specific blocking path is the kind of thing that can
+turn into "host waits on plugin, plugin hasn't replied yet" if it's ever
+slower than expected, panics, or interacts badly with the handshake timing,
+exactly matching the "froze, no crash, no log line for this plugin at all"
+symptom (the host's own "Loaded plugin: X" line
+(`process.rs:1020`) only prints *after* the manifest/ribbon exchange
+succeeds — if that exchange never completes, that line never prints, which
+matches what was observed exactly).
+
+**Fix**: `panel_def()` no longer touches the snapshot at all — the
+"hoofdgroep" Choice is registered with a static placeholder
+(`["(laden...)"]`). The real list is populated via `host.update_panel(...)`
+from `dispatch`'s `NLCS_LAAG` handler instead — an ordinary, later command
+dispatch, not part of the init handshake. `on_load` is now pure static
+string/struct construction with zero NLCS data access.
+
+**Regression test added** (`crates/nlcs_ocs_plugin/src/lib.rs`,
+`tests::panel_def_never_touches_the_embedded_snapshot`): asserts the
+`SNAPSHOT`/`OBJECT_TREE`/`HOOFDGROEP_CODES` statics are still uninitialized
+after calling `panel_def()` — a structural guarantee against reintroducing
+this exact mistake, plus a timing sanity check
+(`panel_def_is_fast`, < 50 ms).
+
+### What is honestly still unverified
+
+This fix removes the single most concrete risk found by code review, and is
+good practice regardless of whether it was the exact cause (host-blocking
+calls should never do non-trivial work). **It has not been confirmed to
+fix the user's exact hang**, because this session's test harness cannot
+reliably test third-party plugin loading at all (proven by the landsurvey
+control test above). The only environment that can actually verify this is
+the user's own real, interactive Open CAD Studio via `scripts/test-install.sh`
+— version bumped to 0.2.1 specifically so a successful vs. failed retest is
+unambiguous.
