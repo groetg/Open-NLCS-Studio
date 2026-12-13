@@ -194,7 +194,13 @@ impl NlcsOpentoolPlugin {
             .with_control(DialogControl::Choice {
                 id: "hoofdgroep".to_string(),
                 label: "Hoofdgroep".to_string(),
-                options: hoofdgroep_labels(),
+                // Placeholder only - see CMD_LAAG in dispatch(). The real
+                // list needs the embedded NLCS snapshot parsed, which must
+                // NOT happen here: `on_load` is a host-waited call (the host
+                // blocks on it during the plugin's init handshake), and
+                // this kind of work belongs in a later, ordinary dispatch
+                // instead. See DEVELOPMENT_CONTEXT.md on the Fase 2 hang.
+                options: vec!["(laden...)".to_string()],
                 default_index: 0,
             })
             .with_control(DialogControl::Text {
@@ -581,6 +587,18 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
     fn dispatch(&self, host: &mut dyn HostApi, cmd: &str) -> bool {
         match cmd {
             CMD_LAAG => {
+                // Fill in the real hoofdgroep list here, not in on_load -
+                // this is the first point where parsing the embedded NLCS
+                // snapshot cannot block the host's init handshake.
+                let mut values = HashMap::new();
+                values.insert(
+                    "hoofdgroep".to_string(),
+                    DialogValue::ChoiceOptions {
+                        options: hoofdgroep_labels(),
+                        selected_index: 0,
+                    },
+                );
+                host.update_panel(PANEL_ID, values);
                 host.toggle_panel(PANEL_ID, Some(true));
                 true
             }
@@ -618,6 +636,51 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Regression test for the Fase 2 startup hang: `on_load` (via
+    /// `panel_def`, the only thing it calls) is a host-waited call during
+    /// the plugin's init handshake and must NEVER touch the embedded NLCS
+    /// snapshot (parsing it, however fast it is for today's data size, does
+    /// not belong on that blocking path - see DEVELOPMENT_CONTEXT.md).
+    /// Asserting the `SNAPSHOT`/`OBJECT_TREE`/`HOOFDGROEP_CODES` statics
+    /// stay uninitialized after building the panel definition catches a
+    /// regression structurally, not just by timing.
+    #[test]
+    fn panel_def_never_touches_the_embedded_snapshot() {
+        let _ = NlcsOpentoolPlugin::panel_def();
+        assert!(
+            SNAPSHOT.get().is_none(),
+            "panel_def() must not parse the embedded NLCS snapshot"
+        );
+        assert!(
+            OBJECT_TREE.get().is_none(),
+            "panel_def() must not build the object tree"
+        );
+        assert!(
+            HOOFDGROEP_CODES.get().is_none(),
+            "panel_def() must not compute the hoofdgroep list"
+        );
+    }
+
+    /// `on_load`'s only call is cheap, static string/struct construction;
+    /// this pins that it stays well under any reasonable host-side
+    /// handshake timeout, as a sanity check alongside the structural
+    /// guarantee above.
+    #[test]
+    fn panel_def_is_fast() {
+        let start = std::time::Instant::now();
+        let _ = NlcsOpentoolPlugin::panel_def();
+        let elapsed = start.elapsed();
+        assert!(
+            elapsed.as_millis() < 50,
+            "panel_def() took {elapsed:?}, expected well under 50ms"
+        );
     }
 }
 
