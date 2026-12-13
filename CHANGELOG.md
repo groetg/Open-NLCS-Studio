@@ -1,0 +1,28 @@
+# Changelog
+
+In gewone taal, nieuwste bovenaan.
+
+## Fase 1 — NLCS-data in Rust, nog geen tekenscherm
+
+- Alle NLCS-tabellen (statussen, disciplines, hoofdgroepen, objecten,
+  symbolen, arceringen) worden nu gelezen door nieuwe, geteste code
+  (`nlcs_core`), rechtstreeks uit de officiële NLCS-data.
+- Nieuw commandoregel-hulpje `nlcs-zoek` om objecten, laagnamen en symbolen
+  op te zoeken zonder dat er al een tekenprogramma-scherm is.
+- Export `test/output/lagenlijst.csv` met alle 27306 gegenereerde lagen en
+  hun eigenschappen.
+- Een paar dingen in de echte NLCS-data bleken anders dan verwacht — zie
+  `DEVELOPMENT_CONTEXT.md` en `TESTEN.md` voor details: een zesde status
+  (X), een hoofdgroep die niet in deze README stond (HoutConstructies), en
+  symbolen die niet automatisch aan hun object te koppelen zijn voor de
+  meeste objecten.
+- De bestaande BricsCAD-plugin is niet aangeraakt en werkt nog precies
+  hetzelfde.
+
+## Fase 0 — onderzoek Open CAD Studio-plugin
+
+- Uitgezocht hoe een plugin voor Open CAD Studio lagen, lijntypes,
+  tekststijlen, arceringen en symbolen kan aanmaken, en welke
+  schermmogelijkheden (menu's, panelen, dialogen) daarvoor beschikbaar zijn.
+- Licentie-aandachtspunt gevonden en voorgelegd: de Open CAD Studio-plugin
+  moet GPL-3.0 worden, los van de bestaande BricsCAD-plugin.

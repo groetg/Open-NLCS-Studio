@@ -114,3 +114,127 @@ python3 install/install.py
 ```
 
 Never commit the BRX SDK ZIP. It is ignored by `.gitignore`.
+
+## Open CAD Studio plugin (branch `opencad-studio`, Fase 0/1)
+
+A second frontend is being built for Open CAD Studio
+(github.com/HakanSeven12/OpenCADStudio), on branch `opencad-studio`. The
+BricsCAD plugin above (`src/`, `install/`, `brx/`) is untouched by this work
+and keeps working as-is.
+
+### Workspace layout
+
+```
+Cargo.toml                 # workspace root
+crates/nlcs_core/          # std-only, no OCS dependency, license-neutral
+                            # (license-file = ../../LICENSE, i.e. MIT — same
+                            # as the repo's own LICENSE; note: README.md
+                            # claims "Proprietary" but the actual LICENSE
+                            # file is MIT, a pre-existing mismatch this work
+                            # did not introduce or fix)
+crates/nlcs_ocs_plugin/    # cdylib for Open CAD Studio, GPL-3.0-only
+tools/nlcs_build_data/     # reads data/nlcs/, writes a JSON snapshot
+tools/nlcs_zoek/           # CLI to inspect NLCS data without a CAD UI
+flake.nix                  # Nix devShell: plain nixpkgs rustc/cargo, no
+                            # exact pin needed for OCS API v14+ (see FASE0.md)
+docs/opencad/FASE0.md      # Fase 0 research report (6 questions on the OCS
+                            # plugin API, cited against the real source)
+TESTEN.md                  # non-developer testing guide, updated per fase
+```
+
+### Decisions locked in before Fase 1 (see `docs/opencad/FASE0.md` for the
+### full reasoning behind each)
+
+1. **Submodule pin**: kept on `main` (has the CSV/symbol/.pat/.lin/.shx data
+   needed). The normative spec documents
+   (`docs/archive/NLCS 5.0/...`, `docs/requirementssoftware/5-2/...`) only
+   exist on the `development` branch of `nl-digigo/NLCS` — consulted
+   separately when needed, not by repinning the submodule.
+2. **License split**: `ocs_plugin_api` is `GPL-3.0-only` with no dual
+   license (`crates/ocs_plugin_api/Cargo.toml` in the OCS repo). A compiled
+   plugin cdylib statically contains that code, so `nlcs_ocs_plugin` is
+   `GPL-3.0-only` (its own `LICENSE` file, copied from OpenCADStudio's own).
+   `nlcs_core` and `tools/*` stay free of any `ocs_plugin_api` dependency so
+   they remain usable by (or portable to) the proprietary BricsCAD side.
+3. **UI approach**: `NLCS_LAAG` and similar pickers will be built as a real
+   dockable panel/dialog via Open CAD Studio's `HostApi::register_panel`
+   (`PanelStyle::Form` for a dialog-like layout), not a commandline keyword
+   flow — the plugin API gained this since the opdracht's own
+   assumption was written (confirmed against `ocs_plugin_api` 0.2.1,
+   `API_VERSION = 66`).
+
+### Fase 1 findings from writing parsers against the real NLCS data (not
+### invented fixtures) — several surprises worth knowing before Fase 2/3
+
+- **`5.02-Objectentabel-WH-Waterhuishouding.csv` uses a different CSV
+  format** than all 30 other object tables: plain semicolon-delimited,
+  unquoted, instead of the usual comma-delimited doubly-quoted format.
+  `nlcs_core::csv::parse_row` detects this (a line not starting with `"`)
+  and handles both. Confirmed by checking the first byte of all 31 files.
+- **The real hoofdgroepen table has 32 entries, not the 31 in this
+  README's own list** — `HC` ("HoutConstructies") is missing from
+  README.md. It also has no `objectentabellen-verkort` file at all (every
+  other hoofdgroep has exactly one).
+- **Total real object count: 3707** (globally unique `id_nummer` across all
+  31 files, verified — no collisions). The BricsCAD Python generator
+  (`src/nlcs_generate_lisp.py`) hardcodes a 30-entry discipline→filename
+  map that is missing `HC` entirely and would also mis-parse the WH file
+  (it assumes the quoted format everywhere); `nlcs_core::database` instead
+  discovers object table files by globbing and reads the hoofdgroep from
+  each row's own `hoofdgroep` column.
+- **The real statussen table has 6 statuses, not 5**: N, B, V, T, **X**
+  ("onafhankelijk van status/fase", weergave_als B), R (revisie, weergave_als
+  N). A revision layer (`R-...`) is checked/colored against the object's
+  **nieuw** (`_n`) properties, not its own; status `X` against **bestaand**
+  (`_b`). The opdracht's spec text only listed N/B/V/T/R.
+- **The `element` column's third letter is overwhelmingly "A", not "M".**
+  Across the whole dataset: `G` alone 2753×, `G/S` 625×, `G/A` 111×,
+  `G/S/A` 32×, `G/A/S` 22×, `M` exactly **once**. The opdracht's spec says
+  object suffixes are `-G`/`-S`/`-M`; the real NLCS 5.02 data almost always
+  uses `-G`/`-S`/`-A` instead. Not yet resolved against a normative source
+  (the `requirementssoftware` checklist just says "-G, -S enzovoorts").
+  `nlcs_core` stores the raw letter(s) verbatim rather than renaming "A" to
+  "M" or vice versa — **needs your decision before this is baked into a UI
+  label.**
+- **Symbol↔object name matching barely works.** The object table's own
+  object name (e.g. `GWA_KOLK_COMBIKOLK`) and the symbol table's symbol name
+  (e.g. `SRI-KOLK_COMBINATIE-SO`) are evidently curated independently:
+  measured on the riolering (RI) table, only 5 of 1078 objects have even one
+  symbol whose name contains the object's own name as a substring. See the
+  large comment in `crates/nlcs_core/src/symbol.rs`. This is the most
+  important open problem for Fase 3's `NLCS_SYMBOOL` — a substring-matching
+  "symbol index" built purely from these two tables is not a reliable way to
+  offer symbols for a chosen object in the majority of cases.
+- Symbol DWG filenames on disk carry **their own extra status prefix** not
+  present in the symbol table's name column (e.g.
+  `SRI-KOLK_COMBINATIE-SO.dwg`, `B-SRI-KOLK_COMBINATIE-SO.dwg`, and
+  `V-SRI-KOLK_COMBINATIE-SO.dwg` all exist for the one symbol-table row).
+  `SymbolIndex` records every status variant actually found on disk, per
+  the opdracht's "never guess a block path — build an index from the table
+  AND the real filenames" rule.
+- The `kl_b_a`/`kl_b_gd`/`kl_b_gn`/`kl_b_v` secondary-color columns (and
+  their `_n`/`_t`/`_v` equivalents) are parsed and stored but not yet
+  interpreted — their exact meaning wasn't found in the documents read in
+  Fase 0/1. Left as an open item rather than guessed.
+- The requirementssoftware checklist's `X-XX-AL` layer rule (status X only
+  with discipline XX, discipline XX only with hoofdgroep AL) does not fit
+  the `{STATUS}-{HOOFDGROEP}-{OBJECT}` layer-name grammar at all ("XX" there
+  is a *discipline* code, which never appears in a layer name). Not
+  implemented in `nlcs_core::conformance` yet — needs the full normative
+  NLCS 5.0 spec PDF to clarify what kind of layer this rule actually
+  describes, not just the requirementssoftware summary.
+- **LISP-generator migration to share `nlcs_core`**: not done in Fase 1,
+  by choice — the opdracht allows this only "if safe", and the BricsCAD
+  Python generator and `nlcs_core` currently disagree on object/hoofdgroep
+  counts and on how to read the WH file (see above). Migrating now would
+  either propagate those same gaps into the BricsCAD side or require
+  re-validating the already-working BricsCAD plugin's output, which is out
+  of scope for this fase. Revisit once Fase 1's data model has been
+  reviewed and approved.
+
+### Status-label open question
+
+The opdracht's spec text calls the `V-` prefix's status "Vervallen"; the
+existing BricsCAD LISP (`src/nlcs_main.lsp:222-230`) calls it "Verwijderen".
+Same prefix (`V-`), different Dutch UI label — not yet decided which the OCS
+plugin should use.
