@@ -1,107 +1,163 @@
-# NLCS Opentool for BricsCAD op Linux
+# Open NLCS Studio
 
-BricsCAD plugin om te werken volgens de **Nederlandse CAD Standaard (NLCS) versie 5.0**.
+Een [Open CAD Studio](https://github.com/HakanSeven12/OpenCADStudio)-plugin
+die tekent volgens de **Nederlandse CAD Standaard (NLCS)** — zonder dat je de
+laagnamen, kleuren, lijntypes en lijngewichten uit je hoofd hoeft te kennen.
 
-Installeert automatisch:
-- **Lagen** (layers) met correcte kleuren, lijntypes en lijngewichten
-- **Lijntypes** (linetypes) 
-- **Arceringen** (hatches/patterns)
-- **Symbolen** (blocks) uit de NLCS bibliotheek
-- **Plotstijlen** (.ctb bestanden)
+<!--
+LET OP (review): de sectie "Waarom dit project bestaat" hieronder is een
+persoonlijke motivatietekst namens de maker, nog niet door hem goedgekeurd.
+Niet aanpassen zonder dat terug te koppelen.
+-->
 
-Ondersteunde NLCS hoofdgroepen:
-- `AL` Algemeen
-- `AM` Assen en metrering
-- `BC` Betonconstructies
-- `BV` Bermbeveiliging
-- `FC` Funderingsconstructies
-- `FV` Faunavoorzieningen
-- `GC` Grondkerende constructies
-- `GK` Grondkeringen
-- `GR` Groen
-- `GW` Grondwerken
-- `HU` Hulpconstructies
-- `IE` Inrichtingselementen
-- `IV` Installaties Vaarweg
-- `IW` Installaties Wegen
-- `KC` Kunststofconstructies
-- `KG` Kadastrale grenzen
-- `KL` Kabels en leidingen
-- `KW` Kunstwerken
-- `MC` Mechanische constructies
-- `MO` Milieuonderzoek
-- `MW` Metselwerk
-- `OB` Oever- en bodembescherming
-- `OG` Ondergrond
-- `OV` Openbare verlichting
-- `RI` Riolering
-- `SC` Staalconstructies
-- `VH` Verhardingen
-- `VV` Verkeersmaatregelen Vaarweg
-- `VW` Verkeersmaatregelen Weg
-- `WH` Waterhuishouding
-- `ZZ` Diversen (algemeen)
+## Waarom dit project bestaat
 
-## Installatie
+Ik ben civiel ontwerper in de Nederlandse weg- en waterbouw (stedenbouwkundig
+ontwerp). De NLCS is in dat vak de norm om tekeningen volgens af te leveren,
+maar de bestaande tools om dat te doen (InfraCAD, ViaNLCS en vergelijkbare
+BricsCAD/AutoCAD-plugins) zitten achter een duur jaarabonnement en worden
+daarbij nauwelijks onderhouden — en geen van alle draait native op Linux.
+Dat laatste was voor mij de directe aanleiding: ik wilde niet voor één
+tekenprogramma een Windows-VM hoeven aanhouden. Open CAD Studio is de eerste
+serieuze CAD-omgeving die dat oplost; Open NLCS Studio is er om die
+bruikbaar te maken voor NLCS-werk.
 
-### Automatisch (aanbevolen)
+Gereedschap voor een nationale standaard die door de hele sector gebruikt
+wordt, hoort naar mijn overtuiging niet achter een jaarlicentie. Dit project
+is gratis en open source, en blijft dat.
 
-1. Download de nieuwste release of clone de repo:
-   ```bash
-   git clone --recurse-submodules https://github.com/groetg/NLCS-Opentool.git
-   ```
-2. Windows: dubbelklik `install/install.py` in Windows Verkenner.
-3. Linux: voer vanuit de repository uit:
-   ```bash
-   python3 install/install.py
-   ```
-   Als BricsCAD niet automatisch gevonden wordt, geef de supportmap op:
-   ```bash
-   python3 install/install.py --support-dir "$HOME/Bricsys/BricsCAD/V24/en_US/Support"
-   ```
-4. Python 3.7+ moet geïnstalleerd zijn.
+## Verhouding tot Open Infra Studio
 
-Dit installeert alle NLCS resources en de LISP-plugin naar je BricsCAD support directory.
-De Linux-gebruikersmap van BricsCAD staat normaal onder
-`~/Bricsys/BricsCAD/V<versie>/en_US/Support`.
+Dit project is bedoeld als **aanvulling op
+[Open Infra Studio](https://github.com/OpenAEC-Foundation/Open-Infra-Studio)**,
+niet als vervanging. Open Infra Studio regelt de GIS- en
+projectlocatie-kant (BGT, kadaster, KLIC en andere NLCS-basisdata). Open NLCS
+Studio regelt de teken-kant: de juiste laag, met de juiste kleur/lijntype/
+lijndikte, het juiste symbool en de juiste status-workflow, zonder dat je
+laagnamen zelf hoeft te onthouden of op te zoeken.
 
-### Handmatig via BricsCAD (voor developers)
+Er is op dit moment **geen technische koppeling** tussen de twee plugins —
+ze zijn onafhankelijk van elkaar te installeren en te gebruiken. Dit is een
+bewuste positionering, geen claim dat ze nu al samenwerken.
 
-Na de automatische installatie:
+## Wat het doet
 
-1. Start BricsCAD opnieuw op
-2. Typ `APPLOAD` in de command line
-3. Klik **Add** en selecteer `NLCS-Opentool/nlcs_main.lsp` uit de supportmap.
-4. Typ `NLCS` om de tool te starten.
+- **NLCS laag kiezen**: een paneel dat je door status → hoofdgroep → object
+  (zoeken of een uitklapbare boomstructuur) → variant leidt, en daarna de
+  juiste laag aanmaakt of actief maakt — met de correcte kleur, lijntype en
+  lijndikte uit de officiële NLCS-tabellen.
+- **NLCS diagnose**: kopieerbare technische info (versie, databron, laatste
+  meldingen) voor als er iets misgaat.
+- **Eigen afwijkingen**: een kleur/lijndikte/lijntype bewust laten afwijken
+  van de NLCS-standaard, opgeslagen en herkenbaar gelabeld als "AANGEPAST" —
+  precies zoals NLCS dat toestaat.
+- **`nlcs-zoek`**: een command-line hulpmiddel om objecten, laagnamen en
+  symbolen op te zoeken zonder Open CAD Studio te hoeven starten.
 
-## Gebruik
+**Nog niet gebouwd** (gepland): het daadwerkelijk tekenen van lijnen,
+symbolen, tekst en arceringen volgens NLCS (`NLCS_LIJN`/`NLCS_SYMBOOL`/
+`NLCS_TEKST`/`NLCS_ARCERING`), en de controle-/overname-commando's
+(`NLCS_CHECK`/`NLCS_STATUS`/`NLCS_OVERNEMEN`). Zie `DEVELOPMENT_CONTEXT.md`
+voor de volledige stand van zaken.
 
-Na installatie verschijnt er een **NLCS** toolbar of ribbon tab met:
-
-- **Laad NLCS** — Kies disciplines en laad alle bijbehorende lagen
-- **Instellingen** — Kies plotstijl, standaard lijngewicht, etc.
-- **Help** — Link naar NLCS documentatie
-
-## Vereisten
-
-- BricsCAD v24 of hoger (Windows of Linux; Linux moet nog op de doelmachine worden gevalideerd)
-- NLCS versie 5.0.x
-
-## Ontwikkeling
+## Installeren
 
 ```bash
-# Clone met submodule
-git clone --recurse-submodules https://github.com/groetg/NLCS-Opentool.git
-cd NLCS-Opentool
-
-# Bekijk de NLCS data
-ls data/nlcs/
+git clone --recurse-submodules https://github.com/groetg/Open-NLCS-Studio.git
+cd Open-NLCS-Studio
+./scripts/test-install.sh
 ```
+
+Dit bouwt de plugin, draait alle automatische tests, en installeert hem naar
+`~/.config/OpenCADStudio/plugins/nl.groet.open_nlcs_studio/`. Op Windows
+gebruik je `scripts\test-install.ps1` (vereist de Rust-toolchain via
+[rustup.rs](https://rustup.rs); het Linux-script gebruikt in plaats daarvan
+een Nix-devShell, zie `flake.nix`).
+
+**Alternatief, zonder zelf te bouwen**: Open CAD Studio → **PLUGINS**
+(Plugin Manager) → zoek `groetg/Open-NLCS-Studio` → installeer de laatste
+release.
+
+Zie `TESTEN.md` voor een volledig stappenplan om te controleren of de
+installatie werkt, en `scripts/terugzetten.*`/`scripts/verwijderen.*` om een
+installatie terug te zetten of te verwijderen.
+
+## Ontwikkelen
+
+Rust-workspace, getest via Nix (`flake.nix`):
+
+```bash
+nix develop -c cargo test --workspace
+nix develop -c cargo build --release --workspace
+```
+
+- `crates/nlcs_core` — NLCS-datamodel en CSV-parsers (license-neutral, geen
+  CAD-afhankelijkheid).
+- `crates/nlcs_ocs_plugin` — de Open CAD Studio-plugin zelf (GPL-3.0-only,
+  omdat hij `ocs_plugin_api` linkt).
+- `tools/nlcs_zoek` — het command-line hulpmiddel.
+- `tools/nlcs_build_data` — bouwhulpmiddel voor de ingebedde NLCS-snapshot.
+- `data/nlcs` — git-submodule naar de officiële NLCS-publicatiedata
+  ([`nl-digigo/NLCS`](https://github.com/nl-digigo/NLCS)).
+
+Zie `DEVELOPMENT_CONTEXT.md` voor de volledige technische beslissingenlog
+(API-onderzoek, architectuurkeuzes, bugfixes met hun onderbouwing) en
+`CHANGELOG.md` voor een leesbaar overzicht per versie.
+
+## Ondersteunde NLCS-hoofdgroepen
+
+| Code | Naam |
+|---|---|
+| `AL` | Algemeen |
+| `AM` | Assen en metrering |
+| `BC` | Betonconstructies |
+| `BV` | Bermbeveiliging |
+| `FC` | Funderingsconstructies |
+| `FV` | Faunavoorzieningen |
+| `GC` | Grondkerende constructies |
+| `GK` | Grondkeringen |
+| `GR` | Groen |
+| `GW` | Grondwerken |
+| `HC` | HoutConstructies |
+| `HU` | Hulpconstructies |
+| `IE` | Inrichtingselementen |
+| `IV` | Installaties Vaarweg |
+| `IW` | Installaties Wegen |
+| `KC` | Kunststofconstructies |
+| `KG` | Kadastrale grenzen |
+| `KL` | Kabels en leidingen |
+| `KW` | Kunstwerken |
+| `MC` | Mechanische constructies |
+| `MO` | Milieuonderzoek |
+| `MW` | Metselwerk |
+| `OB` | Oever- en bodembescherming |
+| `OG` | Ondergrond |
+| `OV` | Openbare verlichting |
+| `RI` | Riolering |
+| `SC` | Staalconstructies |
+| `VH` | Verhardingen |
+| `VV` | Verkeersmaatregelen Vaarweg |
+| `VW` | Verkeersmaatregelen Weg |
+| `WH` | Waterhuishouding |
+| `ZZ` | Diversen (algemeen) |
+
+(Alle 32 hoofdgroepen uit de officiële NLCS-publicatie, rechtstreeks
+ingelezen — niet met de hand overgetypt.)
 
 ## Over NLCS
 
-De Nederlandse CAD Standaard (NLCS) is de nationale standaard voor infrastructuurontwerp in Nederland, beheerd door DigiGO. Zie https://github.com/nl-digigo/NLCS voor meer informatie.
+De Nederlandse CAD Standaard (NLCS) is de nationale standaard voor
+infrastructuurontwerp in Nederland, beheerd door DigiGO. Zie
+https://github.com/nl-digigo/NLCS voor meer informatie. De NLCS-data zelf
+valt onder CC BY 4.0 (DigiGO) en wordt hier als git-submodule meegenomen,
+niet overgenomen.
 
 ## Licentie
 
-Proprietary — zie LICENSE bestand. De NLCS data zelf valt onder CC BY 4.0 (DigiGO).
+- `crates/nlcs_ocs_plugin` (de Open CAD Studio-plugin): **GPL-3.0-only**
+  (`crates/nlcs_ocs_plugin/LICENSE`) — vereist omdat de plugin
+  `ocs_plugin_api` linkt, die zelf ook GPL-3.0-only is.
+- Al het overige in deze repository (`nlcs_core`, de command-line
+  hulpmiddelen, build-scripts): **MIT** (`LICENSE`), bewust
+  license-neutraal zodat ze ook los van de GPL-verplichting te gebruiken
+  zijn.
