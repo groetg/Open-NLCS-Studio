@@ -634,7 +634,9 @@ The "index is preserved, not reset to 0" half of the fix lives in
 by an automated test this round, same category of limit as the rest of
 `dispatch`.
 
-### Feature — "NLCS-objecten" tree browser
+### Feature — "NLCS-objecten" tree browser (superseded — see the v0.2.5
+### section near the end of this document for the real design it was
+### rebuilt into, and why)
 
 Requested as an addition to the same `NLCS_LAAG` panel, matching InfraCAD's
 "Objecten beheren" dialog: an expandable hoofdgroep → object hierarchy,
@@ -1033,3 +1035,172 @@ geometry). `NLCS_LAAG`'s scope stays exactly what it already is —
 creating/activating the correct `-A` layer with its correct color/
 lineweight/linetype from the NLCS tables. No hatch-pattern selector
 belongs in this panel. Recorded here so it isn't re-litigated.
+
+## Fase 2, v0.2.5 — the tree browser was never a bug to patch, it was the wrong design
+
+A third report of "the tree only lets me choose the hoofdgroep" came back
+with two things that changed the diagnosis completely: the user's exact
+click sequence, and a screenshot of InfraDesign's own NLCS object browser
+— a real competing tool they already use day to day.
+
+### What the exact repro actually showed
+
+> "Ik klik op Hoofdgroep en selecteer riolering en wil dan in de dropdown
+> NLCS-objecten (boomstructuur) op zoek gaan naar RI-Riolering en dan weer
+> een stapje lager naar DRAINAGE, maar dat kan ik dan niet."
+
+Translated: expanding RI and seeing its children (including DRAINAGE)
+worked. Expanding DRAINAGE *itself*, to see DRAINAGE's own children, did
+not. That is a real, confirmable depth bug in the v0.2.4 drill-down: its
+"Open" determined what to show next from `tree_path` — a breadcrumb that
+only grew correctly for exactly the shape "hoofdgroep, then one object
+level" that earlier testing happened to exercise. Nothing in the old code
+was actually anchored to "depth 1 only"; the bug was never isolated and
+root-caused on its own, because the second half of this report changed
+what was worth fixing.
+
+### The InfraDesign screenshot: this was a design mismatch, not a bug
+
+The screenshot showed RI-Riolering `[−]` expanded, with BOB, DRAINAGE
+`[−]` *also* expanded inside it, with PUT `[−]` *also* expanded inside
+*that*, down to BETON/PE. Every ancestor stays visibly expanded while you
+drill into a descendant — a classic persistent, multi-level expand/
+collapse tree, with every branch's state independent of every other
+branch's. The v0.2.2/v0.2.3/v0.2.4 drill-down was a fundamentally
+different model: it replaced the ENTIRE visible list with one level's
+children at a time, with "Terug" to go back up. Even with the depth bug
+fixed, a user trying to use it the way the screenshot's tree behaves —
+expecting RI and DRAINAGE to both stay visible and expanded while looking
+at DRAINAGE's children — would keep experiencing it as "stuck", because
+drilling down about always hid the level above. This explains all three
+reports better than a depth-limit bug alone does: the complaint was never
+really about depth, it was about losing context on every step down.
+
+### The rebuild
+
+No native tree/outline widget exists in this dialog API at the pinned
+host API version (v46) — unchanged from the original Fase 0/v0.2.2
+finding. What changed is which approximation to build on top of
+`ListBox`. The real multi-level behavior IS buildable on it:
+
+- **Expand state moved from a single breadcrumb (`tree_path: Vec<String>`)
+  to a persistent set (`tree_expanded: HashSet<String>`)** keyed by node
+  id — a hoofdgroep code or an `NlcsObject::id` (the two id spaces never
+  collide: hoofdgroep codes are always two letters, object ids are always
+  numeric strings, confirmed against the real data). Toggling one node's
+  membership in this set can never affect any other node's — that
+  structural property is what gives "expanding DRAINAGE must not collapse
+  RI" for free, rather than needing special-case logic to preserve
+  sibling state.
+- **`flatten_tree` renders the WHOLE visible tree in one pass**: for every
+  hoofdgroep, recursively include its children only if the hoofdgroep (or,
+  recursively, each descendant) is present in `tree_expanded`, indenting
+  by depth and prefixing a `▸` (collapsed, has children) / `▾` (expanded)
+  / blank (leaf) marker per row — a single flattened `(id, label, depth)`
+  list fed straight into the "boom" `ListBox`'s options. Depth is bounded
+  only by the real `kind_van` chain length (confirmed up to 4 levels deep
+  in real data, see the worked example below) — no depth limit is encoded
+  anywhere in `flatten_tree`/`push_tree_node`, unlike the old
+  `tree_level_entries`, which only ever handled exactly "empty path",
+  "one hoofdgroep", or "one more object" as its three match arms.
+- **"Open/dichtklappen" (`CMD_BOOM_OPEN`) is now a toggle**, not a
+  descend: `do_tree_open` removes the selected node from `tree_expanded`
+  if present, inserts it otherwise, and re-renders the whole flattened
+  tree — collapsing is clicking the same row again, exactly like
+  InfraDesign's `[−]`/`[+]`. "Terug" (`CMD_BOOM_TERUG`) no longer has a
+  reason to exist (there is no single "current level" to go back from) and
+  was removed.
+- **A real native-tree-widget gap note, since one was asked for again**:
+  `ListBox`'s "change"/"double_click" events still carry no `HostApi`
+  reference at this API version, so a row click alone still cannot
+  re-render the list by itself — every expand/collapse still needs the
+  explicit "Open/dichtklappen" button click to reach `dispatch`. This is
+  the same fundamental limitation as before; what changed is that the
+  *rendering* this limitation sits in front of is now a real persistent
+  tree instead of a single level. If a future host API version adds
+  `on_notification_with_host` (or an equivalent), the "Open" button could
+  be dropped and a `ListBox` row click alone could toggle expand state
+  directly — worth re-checking whenever the pinned API version is next
+  bumped.
+- **"Toon hoofdgroep in boom" (`CMD_BOOM_HOOFDGROEP_TONEN`) connects the
+  "hoofdgroep" dropdown to the tree**, which the user's phrasing suggested
+  might not exist at all — checked, and it didn't: selecting a different
+  hoofdgroep in the dropdown is a plain `on_notification` Choice "change"
+  event with no host access, so it could never reactively push an expand
+  into the tree by itself. This new button is the explicit, honest way to
+  ask for that connection instead of silently failing to wire it. The
+  panel also now seeds `tree_expanded` with the selected hoofdgroep the
+  FIRST time it's opened each session (matching the screenshot's starting
+  look — one hoofdgroep expanded, everything else collapsed) without
+  forcing it again on a later reopen, so it doesn't undo a user's own
+  later collapse.
+- **"Kies dit object" (`CMD_BOOM_KIES`) is unchanged in spirit**: still
+  refuses a hoofdgroep row (never itself a drawable object), still picks a
+  branch-that-is-also-an-object directly (e.g.
+  `KANTOPSLUITING_OPSLUITBAND`) without requiring it to be a leaf. The old
+  "disable Kies dit object at the hoofdgroep level" UX band-aid from
+  v0.2.3 is gone — a persistent tree has no single "hoofdgroep level" to
+  gate a button on; a hoofdgroep row can appear at depth 0 right next to
+  object rows the user is also looking at, so the refusal has to work
+  per-row (`is_hoofdgroep_id`), not per-level.
+
+### Worked example, verified against the real data (not assumed)
+
+The user's own example used Riolering (RI) → DRAINAGE → "a stapje lager".
+The real chain, found in `5.02-Objectentabel-RI-riolering.csv`, goes one
+level deeper than that:
+
+```
+RI (hoofdgroep)
+ └─ DRAINAGE                            (id 1635, root)
+     └─ DRAINAGE_PUT                    (id 1656, kind_van 1635)
+         └─ DRAINAGE_PUT_DOORSPUITPUT   (id 1657, kind_van 1656)
+             ├─ DRAINAGE_PUT_DOORSPUITPUT_BETON  (id 3596, leaf)
+             └─ DRAINAGE_PUT_DOORSPUITPUT_PE      (id 3597, leaf)
+```
+
+This matches the InfraDesign screenshot's own RI → DRAINAGE → PUT →
+DOORSPUITPUT → BETON/PE shape exactly, down to the BETON/PE leaf pair.
+Picking `DRAINAGE_PUT_DOORSPUITPUT_PE`, status Nieuw, variant `-G` (its
+only element) builds `N-RI-DRAINAGE_PUT_DOORSPUITPUT_PE-G` — four levels
+below the hoofdgroep, confirming `flatten_tree` has no depth ceiling.
+`TESTEN.md` now has this as the worked multi-level example.
+
+### Regression tests
+
+`tree_expands_at_least_three_levels_deep_without_collapsing_ancestors`
+goes through the real `dispatch`/`on_notification` path against the real
+RI/DRAINAGE data: expands RI, then DRAINAGE, then one of DRAINAGE's own
+children, asserting at each step that every ancestor is STILL expanded
+(not just that the new level appeared) — this is the test that would have
+caught the exact reported depth bug, and does catch it if the "only
+handle path length 0/1/2" mistake is reintroduced.
+`tree_reaches_kantopsluiting_opsluitband_with_ancestors_still_expanded`
+re-proves the v0.2.2-era worked example (VH ▸ KANTOPSLUITING ▸
+KANTOPSLUITING_OPSLUITBAND) against `flatten_tree` directly, checking
+depths explicitly. `toon_hoofdgroep_in_boom_expands_the_selected_hoofdgroep`
+pins the new dropdown-to-tree connection, including the sanity check that
+changing "hoofdgroep" alone does NOT expand anything (no host access from
+`on_notification`) until the button is clicked.
+`kies_dit_object_is_still_refused_for_a_hoofdgroep_row` pins that guard
+surviving the move from a per-level check to a per-row one.
+`flatten_tree_never_touches_the_embedded_snapshot_a_second_time` repeats
+the performance discipline check from v0.2.1/v0.2.2 against the new
+flattening function.
+
+### What is honestly still unverified, this round
+
+The live, sanctioned non-production OpenCADStudio session was still
+running the v0.2.4 build while this rebuild was in progress — this
+plugin's own code was never installed onto it this round (as always,
+nothing is installed onto the user's running instance without them
+re-running `scripts/test-install.sh` themselves). So unlike the previous
+round's `ocs_read op: layers` ground-truth verification, THIS round's
+verification is automated-test-only: real `dispatch`/`on_notification`
+calls against the real RI/VH data, not a real rendered GUI. Everything
+reported above as "confirmed" is confirmed at that level — the real
+visual behavior (does a collapsed branch actually show `▸`, does clicking
+"Open/dichtklappen" on the real screen feel responsive descending four
+levels deep, does InfraDesign's own indentation rhythm feel matched
+closely enough) still needs the user's own retest via
+`scripts/test-install.sh`, same as every other round.

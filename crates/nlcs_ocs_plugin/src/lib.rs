@@ -38,7 +38,7 @@ use ocs_plugin_api::host::document::types::{Color, LineWeight};
 use ocs_plugin_api::host::{BuiltinPlugin, HostApi, HostNotification, LayerConfig, TableOperation};
 use ocs_plugin_api::manifest::{ApiVersion, PluginManifest};
 use ocs_plugin_api::ribbon::{CadModule, IconKind, ModuleEvent, RibbonGroup, RibbonItem, ToolDef};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
@@ -59,18 +59,26 @@ const CMD_LAAG: &str = "NLCS_LAAG";
 const CMD_DIAG: &str = "NLCS_DIAG";
 const CMD_ZOEKEN: &str = "NLCS_ZOEKEN";
 const CMD_AANMAKEN: &str = "NLCS_AANMAKEN";
-/// Descend into the selected row's children in the "NLCS-objecten" tree
-/// browser. Panel-button-only, no ribbon item: meaningless without the
-/// panel already open and a row already selected in the tree.
+/// Toggle the selected row's expand/collapse state in the "NLCS-objecten"
+/// tree browser (a persistent multi-level tree — see `panel_def`'s
+/// "groep_boom" doc comment for why this is a toggle, not a drill-down).
+/// On a leaf (no children), reports there is nothing to open instead of
+/// silently doing nothing. Panel-button-only, no ribbon item: meaningless
+/// without the panel already open and a row already selected in the tree.
 const CMD_BOOM_OPEN: &str = "NLCS_BOOM_OPEN";
 /// Pick the selected row as the object outright, even when it also has
 /// children — real NLCS rows like "KANTOPSLUITING_OPSLUITBAND" are both a
 /// complete, drawable object AND the parent of more specific size variants
 /// ("KANTOPSLUITING_OPSLUITBAND_150X400", ...), so "has children" cannot
-/// mean "not pickable".
+/// mean "not pickable". Refused for a hoofdgroep row (never itself an
+/// object).
 const CMD_BOOM_KIES: &str = "NLCS_BOOM_KIES";
-/// Go back up one level in the tree browser.
-const CMD_BOOM_TERUG: &str = "NLCS_BOOM_TERUG";
+/// Expand the hoofdgroep currently selected in the "hoofdgroep" dropdown
+/// inside the tree browser, so the two controls actually connect —
+/// `on_notification` has no host access, so changing "hoofdgroep" alone
+/// can never push this to the tree by itself; this button is the honest
+/// way to ask for it instead of silently failing to wire the connection.
+const CMD_BOOM_HOOFDGROEP_TONEN: &str = "NLCS_BOOM_HOOFDGROEP_TONEN";
 /// Re-fetch the "variant" Choice's options for whatever "object" is
 /// currently selected — needed because selecting a *different* entry from
 /// "object" (e.g. after a search with several hits) cannot itself refresh
@@ -185,17 +193,18 @@ struct WizardState {
     /// Choice's current options; a lone empty string means "no variant".
     variant_codes: Vec<String>,
     variant_index: usize,
-    /// Breadcrumb for the "NLCS-objecten" tree browser: empty means the
-    /// "boom" ListBox is showing the hoofdgroep picker (level 0); one entry
-    /// is a hoofdgroep code and the list shows its root objects (level 1);
-    /// each further entry is an `NlcsObject::id` and the list shows
-    /// `ObjectTree::children_of` it. No native tree widget exists in this
-    /// host's dialog API (see DEVELOPMENT_CONTEXT.md) — this is a drill-down
-    /// substitute, one level visible at a time.
-    tree_path: Vec<String>,
-    /// Node ids for the current level, parallel to the "boom" ListBox's
-    /// options: hoofdgroep codes at level 0, `NlcsObject::id` at deeper
-    /// levels.
+    /// Node ids currently *expanded* in the "NLCS-objecten" tree browser —
+    /// either a hoofdgroep code or an `NlcsObject::id`. A persistent,
+    /// multi-level tree (no native tree widget exists in this host's
+    /// dialog API — see DEVELOPMENT_CONTEXT.md): every row the user has
+    /// expanded stays expanded independently, exactly like a real
+    /// expand/collapse tree (InfraDesign's own NLCS object browser was
+    /// the concrete reference), as opposed to the single-level drill-down
+    /// this replaced, which collapsed everything else whenever you went
+    /// up or down a level.
+    tree_expanded: HashSet<String>,
+    /// Node ids for the CURRENT flattened, indented rendering of the tree
+    /// (`Self::flatten_tree`), parallel to the "boom" ListBox's options.
     tree_node_ids: Vec<String>,
     tree_index: usize,
 }
@@ -334,29 +343,31 @@ impl NlcsOpentoolPlugin {
                     // is the closest list primitive, but its "change"/
                     // "double_click" events carry no `HostApi` reference at
                     // this API version, so a row click alone can never
-                    // re-render the list (only a `Button`'s declared
-                    // `action` reaches `dispatch`, which has host access).
-                    // That rules out true in-place expand/collapse rows, so
-                    // this is a drill-down instead: one level's children
-                    // visible at a time, with explicit buttons to navigate.
+                    // re-render the list by itself (only a `Button`'s
+                    // declared `action` reaches `dispatch`, which has host
+                    // access). A real multi-level expand/collapse tree is
+                    // still built on top of it, though: this ListBox is
+                    // re-rendered as a single FLATTENED, indented list
+                    // (`Self::flatten_tree`) covering every expanded
+                    // branch at once — not a single level at a time. Expand
+                    // state (`WizardState::tree_expanded`) persists
+                    // per-node independently, so expanding one branch never
+                    // collapses another, matching the InfraDesign NLCS
+                    // object browser a real user referenced as what they
+                    // expect (see DEVELOPMENT_CONTEXT.md). "Open" (below)
+                    // is the explicit action that performs a toggle and
+                    // re-renders the whole flattened list.
                     DialogControl::ListBox {
                         id: "boom".to_string(),
                         label: "Object".to_string(),
                         options: vec!["(laden...)".to_string()],
                         default_selected: vec![0],
                         multi_select: false,
-                        height: Some(220.0),
-                    },
-                    DialogControl::Button {
-                        id: "boom_terug".to_string(),
-                        label: "Terug".to_string(),
-                        action: Some(CMD_BOOM_TERUG.to_string()),
-                        align_h: None,
-                        width: None,
+                        height: Some(260.0),
                     },
                     DialogControl::Button {
                         id: "boom_open".to_string(),
-                        label: "Open".to_string(),
+                        label: "Open/dichtklappen".to_string(),
                         action: Some(CMD_BOOM_OPEN.to_string()),
                         align_h: None,
                         width: None,
@@ -370,6 +381,17 @@ impl NlcsOpentoolPlugin {
                         id: "boom_kies".to_string(),
                         label: "Kies dit object".to_string(),
                         action: Some(CMD_BOOM_KIES.to_string()),
+                        align_h: None,
+                        width: None,
+                    },
+                    // Connects the "hoofdgroep" dropdown above to this
+                    // tree explicitly — see the CMD_BOOM_HOOFDGROEP_TONEN
+                    // doc comment for why this can't just happen
+                    // automatically when "hoofdgroep" changes.
+                    DialogControl::Button {
+                        id: "boom_toon_hoofdgroep".to_string(),
+                        label: "Toon hoofdgroep in boom".to_string(),
+                        action: Some(CMD_BOOM_HOOFDGROEP_TONEN.to_string()),
                         align_h: None,
                         width: None,
                     },
@@ -540,116 +562,155 @@ impl NlcsOpentoolPlugin {
         host.update_panel(PANEL_ID, values);
     }
 
-    /// Labels for the current tree level, parallel to the ids
-    /// `render_tree_level` stores in `state.wizard.tree_node_ids`. A " ▸"
-    /// suffix hints a row leads to a deeper level ("Open / kies" descends);
-    /// no suffix means it is a leaf ("Open / kies" picks it as the object).
-    fn tree_level_entries(tree_path: &[String]) -> Vec<(String, String)> {
-        match tree_path {
-            [] => hoofdgroep_codes()
-                .iter()
-                .map(|code| (code.clone(), format!("{} ▸", hoofdgroep_label_for(code))))
-                .collect(),
-            [hoofdgroep] => {
-                let mut roots: Vec<_> = object_tree()
-                    .roots()
-                    .into_iter()
-                    .filter(|o| &o.hoofdgroep == hoofdgroep)
-                    .collect();
-                roots.sort_by(|a, b| a.omschrijving.cmp(&b.omschrijving));
-                roots
-                    .into_iter()
-                    .map(|o| {
-                        let has_children = !object_tree().children_of(&o.id).is_empty();
-                        let label = if has_children {
-                            format!("{} ▸", o.omschrijving)
-                        } else {
-                            o.omschrijving.clone()
-                        };
-                        (o.id.clone(), label)
-                    })
-                    .collect()
-            }
-            path => {
-                let parent = path.last().expect("path is non-empty in this arm");
-                let mut children = object_tree().children_of(parent);
-                children.sort_by(|a, b| a.omschrijving.cmp(&b.omschrijving));
-                children
-                    .into_iter()
-                    .map(|o| {
-                        let has_children = !object_tree().children_of(&o.id).is_empty();
-                        let label = if has_children {
-                            format!("{} ▸", o.omschrijving)
-                        } else {
-                            o.omschrijving.clone()
-                        };
-                        (o.id.clone(), label)
-                    })
-                    .collect()
+    /// Whether `id` names a hoofdgroep (vs. an `NlcsObject::id`) — the two
+    /// id spaces never collide (hoofdgroep codes are always two letters,
+    /// object ids are always numeric strings), so one `HashSet<String>` of
+    /// expanded ids can hold both kinds unambiguously.
+    fn is_hoofdgroep_id(id: &str) -> bool {
+        hoofdgroep_codes().iter().any(|c| c == id)
+    }
+
+    /// The display label for a single node, with no indentation/marker —
+    /// a hoofdgroep's "{code} — {naam}" label, or an object's own
+    /// `omschrijving`.
+    fn tree_node_label(id: &str) -> String {
+        if Self::is_hoofdgroep_id(id) {
+            hoofdgroep_label_for(id)
+        } else {
+            object_tree()
+                .get(id)
+                .map(|o| o.omschrijving.clone())
+                .unwrap_or_else(|| id.to_string())
+        }
+    }
+
+    /// `id`'s children in the tree: a hoofdgroep's root objects, or an
+    /// object's own `ObjectTree::children_of`, both sorted by
+    /// `omschrijving`. Only ever filters/sorts the already-built
+    /// `OBJECT_TREE`/`HOOFDGROEP_CODES` statics — never re-parses the
+    /// embedded snapshot (the mistake fixed for `on_load` in v0.2.1).
+    fn tree_children_ids(id: &str) -> Vec<String> {
+        if Self::is_hoofdgroep_id(id) {
+            let mut roots: Vec<_> = object_tree()
+                .roots()
+                .into_iter()
+                .filter(|o| o.hoofdgroep == id)
+                .collect();
+            roots.sort_by(|a, b| a.omschrijving.cmp(&b.omschrijving));
+            roots.into_iter().map(|o| o.id.clone()).collect()
+        } else {
+            let mut children = object_tree().children_of(id);
+            children.sort_by(|a, b| a.omschrijving.cmp(&b.omschrijving));
+            children.into_iter().map(|o| o.id.clone()).collect()
+        }
+    }
+
+    /// Breadcrumb for `id`, e.g. "VH — VerHardingen (bullet) KANTOPSLUITING
+    /// (bullet) KANTOPSLUITING_OPSLUITBAND" — walks `kind_van` up to the
+    /// root, then the hoofdgroep. Purely for orientation; nothing
+    /// downstream reads it.
+    fn tree_node_breadcrumb(id: &str) -> String {
+        if Self::is_hoofdgroep_id(id) {
+            return hoofdgroep_label_for(id);
+        }
+        let Some(start) = object_tree().get(id) else {
+            return id.to_string();
+        };
+        let mut parts = vec![start.omschrijving.clone()];
+        let mut parent_id = start.kind_van.clone();
+        while let Some(pid) = parent_id {
+            let Some(parent) = object_tree().get(&pid) else {
+                break;
+            };
+            parts.push(parent.omschrijving.clone());
+            parent_id = parent.kind_van.clone();
+        }
+        parts.push(hoofdgroep_label_for(&start.hoofdgroep));
+        parts.reverse();
+        parts.join(" \u{25B8} ")
+    }
+
+    /// Builds the full flattened, indented tree for `expanded`: every
+    /// hoofdgroep as a root row, recursively expanding any node (at any
+    /// depth) present in `expanded` — the real multi-level expand/collapse
+    /// behavior a real user pointed to (InfraDesign's own NLCS object
+    /// browser) as what they actually expect: expanding one branch must
+    /// never collapse another already-expanded branch elsewhere in the
+    /// tree, which is exactly what keying purely on *node id*, not list
+    /// position or a single "current path", gives for free. Returns
+    /// `(id, display_label, depth)` in display order. Recursion depth is
+    /// bounded by the real `kind_van` chain length (a handful of levels at
+    /// most in the real data) — no risk of runaway recursion. Only ever
+    /// filters/sorts the already-built `OBJECT_TREE`/`HOOFDGROEP_CODES`
+    /// statics — never re-parses the embedded snapshot (the mistake fixed
+    /// for `on_load` in v0.2.1; see DEVELOPMENT_CONTEXT.md).
+    fn flatten_tree(expanded: &HashSet<String>) -> Vec<(String, String, usize)> {
+        let mut rows = Vec::new();
+        for code in hoofdgroep_codes() {
+            Self::push_tree_node(&mut rows, code, 0, expanded);
+        }
+        rows
+    }
+
+    fn push_tree_node(
+        rows: &mut Vec<(String, String, usize)>,
+        id: &str,
+        depth: usize,
+        expanded: &HashSet<String>,
+    ) {
+        let children = Self::tree_children_ids(id);
+        let is_expanded = expanded.contains(id);
+        let marker = if children.is_empty() {
+            "  "
+        } else if is_expanded {
+            "\u{25BE} "
+        } else {
+            "\u{25B8} "
+        };
+        let indent = "  ".repeat(depth);
+        let label = format!("{indent}{marker}{}", Self::tree_node_label(id));
+        rows.push((id.to_string(), label, depth));
+        if is_expanded {
+            for child_id in children {
+                Self::push_tree_node(rows, &child_id, depth + 1, expanded);
             }
         }
     }
 
-    /// Breadcrumb text for the current `tree_path`, e.g. "VH ▸
-    /// KANTOPSLUITING". Does not touch `OBJECT_TREE`/`SNAPSHOT` beyond
-    /// lookups already paid for when the path was built.
-    fn tree_breadcrumb(tree_path: &[String]) -> String {
-        if tree_path.is_empty() {
-            return "(kies een hoofdgroep)".to_string();
-        }
-        let mut parts = vec![hoofdgroep_label_for(&tree_path[0])];
-        for id in &tree_path[1..] {
-            if let Some(obj) = object_tree().get(id) {
-                parts.push(obj.omschrijving.clone());
-            }
-        }
-        parts.join(" ▸ ")
-    }
-
-    /// Re-render the "boom" ListBox and "boom_pad" breadcrumb for
-    /// `state.wizard.tree_path`'s current level. Only ever filters/sorts the
-    /// already-built `OBJECT_TREE` static — never re-parses the embedded
-    /// snapshot (the mistake fixed for `on_load` in v0.2.1; see
-    /// DEVELOPMENT_CONTEXT.md).
-    ///
-    /// Also disables "Kies dit object" and "Terug" at the hoofdgroep level
-    /// (`tree_path` empty) — a real, live-confirmed source of confusion: a
-    /// hoofdgroep row is never itself pickable, and clicking "Kies dit
-    /// object" there only produced an easy-to-miss command-line error
-    /// ("een hoofdgroep is geen object"), which is consistent with the
-    /// "I can only ever choose the hoofdgroep" report (the tree genuinely
-    /// does descend correctly via "Open" — confirmed live — but nothing
-    /// visually signals that "Kies dit object" is the wrong button at this
-    /// level). See DEVELOPMENT_CONTEXT.md.
-    fn render_tree_level(state: &mut PluginState, host: &mut dyn HostApi) {
-        let entries = Self::tree_level_entries(&state.wizard.tree_path);
-        state.wizard.tree_node_ids = entries.iter().map(|(id, _)| id.clone()).collect();
-        state.wizard.tree_index = 0;
-        let options: Vec<String> = if entries.is_empty() {
+    /// Re-renders the "boom" ListBox (the full flattened tree for the
+    /// current `tree_expanded` set) and the "boom_pad" breadcrumb. When
+    /// `focus_id` names a row still present after the rebuild (e.g. the
+    /// node that was just toggled), the selection cursor follows it there
+    /// instead of resetting to the top — expanding a branch should keep
+    /// showing you that branch, not jump you away from it.
+    fn render_tree(state: &mut PluginState, host: &mut dyn HostApi, focus_id: Option<&str>) {
+        let rows = Self::flatten_tree(&state.wizard.tree_expanded);
+        state.wizard.tree_node_ids = rows.iter().map(|(id, _, _)| id.clone()).collect();
+        let selected_index = focus_id
+            .and_then(|id| state.wizard.tree_node_ids.iter().position(|x| x == id))
+            .unwrap_or(0);
+        state.wizard.tree_index = selected_index;
+        let options: Vec<String> = if rows.is_empty() {
             vec!["(leeg)".to_string()]
         } else {
-            entries.into_iter().map(|(_, label)| label).collect()
+            rows.into_iter().map(|(_, label, _)| label).collect()
         };
-        let breadcrumb = Self::tree_breadcrumb(&state.wizard.tree_path);
-        let at_hoofdgroep_level = state.wizard.tree_path.is_empty();
+        let breadcrumb = state
+            .wizard
+            .tree_node_ids
+            .get(selected_index)
+            .map(|id| Self::tree_node_breadcrumb(id))
+            .unwrap_or_else(|| "(kies een rij)".to_string());
 
         let mut values = HashMap::new();
         values.insert(
             "boom".to_string(),
             DialogValue::ChoiceOptions {
                 options,
-                selected_index: 0,
+                selected_index,
             },
         );
         values.insert("boom_pad".to_string(), DialogValue::Text(breadcrumb));
-        values.insert(
-            "boom_kies".to_string(),
-            DialogValue::Enabled(!at_hoofdgroep_level),
-        );
-        values.insert(
-            "boom_terug".to_string(),
-            DialogValue::Enabled(!at_hoofdgroep_level),
-        );
         host.update_panel(PANEL_ID, values);
     }
 
@@ -684,11 +745,14 @@ impl NlcsOpentoolPlugin {
         );
     }
 
-    /// "Open" in the tree browser: descend into the selected row's children.
-    /// Never picks anything itself — a branch row that is *also* a complete,
-    /// drawable NLCS object (e.g. "KANTOPSLUITING_OPSLUITBAND", which both
-    /// stands on its own and has size-variant children) is only picked via
-    /// the separate "Kies dit object" button (`do_tree_pick`).
+    /// "Open/dichtklappen" in the tree browser: toggle the selected row's
+    /// expand state and re-render the whole flattened tree, leaving every
+    /// OTHER node's expand state untouched (the key behavior the previous
+    /// single-level drill-down didn't have — see DEVELOPMENT_CONTEXT.md).
+    /// Never picks anything itself — a branch row that is *also* a
+    /// complete, drawable NLCS object (e.g. "KANTOPSLUITING_OPSLUITBAND",
+    /// which both stands on its own and has size-variant children) is only
+    /// picked via the separate "Kies dit object" button (`do_tree_pick`).
     fn do_tree_open(state: &mut PluginState, host: &mut dyn HostApi) {
         let Some(id) = state
             .wizard
@@ -704,51 +768,26 @@ impl NlcsOpentoolPlugin {
             return;
         };
 
-        if state.wizard.tree_path.is_empty() {
-            // Level 0: the row is a hoofdgroep code, always descends. Also
-            // sync the shared "hoofdgroep" dropdown so it reflects the tree
-            // choice too (the same desync class as the CMD_LAAG fix below).
-            if let Some(hoofdgroep_pos) = hoofdgroep_codes().iter().position(|c| c == &id) {
-                state.wizard.hoofdgroep_index = hoofdgroep_pos;
-                let mut values = HashMap::new();
-                values.insert(
-                    "hoofdgroep".to_string(),
-                    DialogValue::ChoiceOptions {
-                        options: hoofdgroep_labels(),
-                        selected_index: hoofdgroep_pos,
-                    },
-                );
-                host.update_panel(PANEL_ID, values);
-            }
-            state.wizard.tree_path.push(id);
-            Self::render_tree_level(state, host);
-            return;
-        }
-
-        if object_tree().children_of(&id).is_empty() {
+        if Self::tree_children_ids(&id).is_empty() {
             Self::info(
                 state,
                 host,
                 "NLCS laag kiezen: dit object heeft geen subniveaus; gebruik 'Kies dit object'.",
             );
-        } else {
-            state.wizard.tree_path.push(id);
-            Self::render_tree_level(state, host);
+            return;
         }
+
+        if !state.wizard.tree_expanded.remove(&id) {
+            state.wizard.tree_expanded.insert(id.clone());
+        }
+        Self::render_tree(state, host, Some(&id));
     }
 
     /// "Kies dit object" in the tree browser: pick the selected row as the
     /// object outright, whether or not it also has children (same
-    /// convergence as search; see `pick_object_from_tree`).
+    /// convergence as search; see `pick_object_from_tree`). Refused for a
+    /// hoofdgroep row — never itself a drawable object.
     fn do_tree_pick(state: &mut PluginState, host: &mut dyn HostApi) {
-        if state.wizard.tree_path.is_empty() {
-            Self::error(
-                state,
-                host,
-                "NLCS laag kiezen: een hoofdgroep is geen object — open eerst een hoofdgroep.",
-            );
-            return;
-        }
         let Some(id) = state
             .wizard
             .tree_node_ids
@@ -762,17 +801,31 @@ impl NlcsOpentoolPlugin {
             );
             return;
         };
+        if Self::is_hoofdgroep_id(&id) {
+            Self::error(
+                state,
+                host,
+                "NLCS laag kiezen: een hoofdgroep is geen object — klap een hoofdgroep open om objecten te zien.",
+            );
+            return;
+        }
         Self::pick_object_from_tree(state, host, &id);
     }
 
-    /// "Terug" in the tree browser: go up one level, or report there is
-    /// nothing above the hoofdgroep picker.
-    fn do_tree_back(state: &mut PluginState, host: &mut dyn HostApi) {
-        if state.wizard.tree_path.pop().is_none() {
-            Self::info(state, host, "NLCS laag kiezen: al op het hoogste niveau.");
+    /// "Toon hoofdgroep in boom": expand the hoofdgroep currently selected
+    /// in the "hoofdgroep" dropdown, connecting that control to the tree
+    /// explicitly (see the `CMD_BOOM_HOOFDGROEP_TONEN` doc comment for why
+    /// this needs to be a button rather than happening automatically).
+    fn do_tree_show_hoofdgroep(state: &mut PluginState, host: &mut dyn HostApi) {
+        let Some(code) = hoofdgroep_codes()
+            .get(state.wizard.hoofdgroep_index)
+            .cloned()
+        else {
+            Self::error(state, host, "NLCS laag kiezen: geen hoofdgroep gekozen.");
             return;
-        }
-        Self::render_tree_level(state, host);
+        };
+        state.wizard.tree_expanded.insert(code.clone());
+        Self::render_tree(state, host, Some(&code));
     }
 
     fn create_layer(state: &mut PluginState, host: &mut dyn HostApi) {
@@ -1079,7 +1132,17 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                     },
                 );
                 host.update_panel(PANEL_ID, values);
-                Self::render_tree_level(&mut state, host);
+                // Sane default expand state the FIRST time the panel opens
+                // this session (InfraDesign's own tree starts with just the
+                // relevant hoofdgroep expanded) — only seeded once, never
+                // forced again on a later reopen, so it doesn't undo a
+                // collapse the user made deliberately in the meantime.
+                if state.wizard.tree_expanded.is_empty() {
+                    if let Some(code) = hoofdgroep_codes().get(selected_index).cloned() {
+                        state.wizard.tree_expanded.insert(code);
+                    }
+                }
+                Self::render_tree(&mut state, host, None);
                 host.toggle_panel(PANEL_ID, Some(true));
                 true
             }
@@ -1104,8 +1167,8 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 Self::do_tree_pick(&mut self.state.lock().unwrap(), host);
                 true
             }
-            CMD_BOOM_TERUG => {
-                Self::do_tree_back(&mut self.state.lock().unwrap(), host);
+            CMD_BOOM_HOOFDGROEP_TONEN => {
+                Self::do_tree_show_hoofdgroep(&mut self.state.lock().unwrap(), host);
                 true
             }
             CMD_VARIANT_VERVERSEN => {
@@ -1309,6 +1372,24 @@ mod tests {
         );
     }
 
+    /// Selects `id`'s row in the "boom" ListBox by simulating the matching
+    /// `on_notification` the same way a real row click would — looks up
+    /// its CURRENT index in `tree_node_ids` first and releases the lock
+    /// before calling `notify_choice_change`, so this never tries to lock
+    /// the plugin's single, non-reentrant `Mutex` twice in one expression.
+    fn select_tree_row(plugin: &NlcsOpentoolPlugin, id: &str) {
+        let index = {
+            let state = plugin.state.lock().unwrap();
+            state
+                .wizard
+                .tree_node_ids
+                .iter()
+                .position(|x| x == id)
+                .unwrap_or_else(|| panic!("{id} must currently be visible in the tree"))
+        };
+        notify_choice_change(&mut plugin.state.lock().unwrap(), "boom", index);
+    }
+
     /// Regression test for the real reported bug: searching "kantopsluiting"
     /// while the "Hoofdgroep" dropdown still held its default ("AL", the
     /// alphabetically-first hoofdgroep) returned "(geen objecten gevonden)",
@@ -1350,52 +1431,124 @@ mod tests {
         );
     }
 
+    /// Regression test for the real depth-limited bug behind the third
+    /// tree report ("RI openklappen, dan DRAINAGE, en dan weer een stapje
+    /// lager lukt niet"): expanding RI's child DRAINAGE and then trying to
+    /// expand one of DRAINAGE's OWN children must not get stuck, no matter
+    /// how deep the real `kind_van` chain goes — the old single-level
+    /// drill-down was implicitly anchored to "hoofdgroep, then one level",
+    /// not "whatever node is currently selected". Goes through the real
+    /// `dispatch`/`on_notification` path. Also pins that expanding
+    /// DRAINAGE's child never collapses DRAINAGE or RI — the key behavior
+    /// the rebuilt persistent tree has and the old drill-down fundamentally
+    /// could not (every expanded branch must stay expanded independently;
+    /// see DEVELOPMENT_CONTEXT.md for the InfraDesign reference this was
+    /// rebuilt against).
+    #[test]
+    fn tree_expands_at_least_three_levels_deep_without_collapsing_ancestors() {
+        let plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+
+        select_tree_row(&plugin, "RI");
+        plugin.dispatch(&mut host, CMD_BOOM_OPEN);
+        assert!(
+            plugin
+                .state
+                .lock()
+                .unwrap()
+                .wizard
+                .tree_expanded
+                .contains("RI"),
+            "RI must now be expanded"
+        );
+
+        let drainage_id = {
+            let state = plugin.state.lock().unwrap();
+            let pos = state
+                .wizard
+                .tree_node_ids
+                .iter()
+                .position(|id| NlcsOpentoolPlugin::tree_node_label(id) == "DRAINAGE")
+                .expect("RI must have a DRAINAGE child");
+            state.wizard.tree_node_ids[pos].clone()
+        };
+        select_tree_row(&plugin, &drainage_id);
+        plugin.dispatch(&mut host, CMD_BOOM_OPEN);
+        {
+            let state = plugin.state.lock().unwrap();
+            assert!(
+                state.wizard.tree_expanded.contains(&drainage_id),
+                "DRAINAGE must now be expanded"
+            );
+            assert!(
+                state.wizard.tree_expanded.contains("RI"),
+                "expanding DRAINAGE must not have collapsed RI"
+            );
+        }
+
+        // Second level deep: expand one of DRAINAGE's own children — this
+        // is the exact step the old implementation could not do.
+        let grandchild_id = NlcsOpentoolPlugin::tree_children_ids(&drainage_id)
+            .into_iter()
+            .find(|id| !NlcsOpentoolPlugin::tree_children_ids(id).is_empty())
+            .expect("DRAINAGE must have at least one child that itself has children");
+        select_tree_row(&plugin, &grandchild_id);
+        plugin.dispatch(&mut host, CMD_BOOM_OPEN);
+
+        let state = plugin.state.lock().unwrap();
+        assert!(
+            state.wizard.tree_expanded.contains(&grandchild_id),
+            "a second level deep must expand too, not get stuck"
+        );
+        assert!(
+            state.wizard.tree_expanded.contains(&drainage_id)
+                && state.wizard.tree_expanded.contains("RI"),
+            "expanding the grandchild must not have collapsed DRAINAGE or RI"
+        );
+        assert!(
+            NlcsOpentoolPlugin::tree_children_ids(&grandchild_id)
+                .iter()
+                .all(|gc| state.wizard.tree_node_ids.contains(gc)),
+            "the grandchild's own children must now be visible in the flattened list"
+        );
+    }
+
     /// Regression test for the tree-browser bug report ("ik kan alleen de
     /// hoofdgroep kiezen"): live testing via `ocs_execute` proved the tree
     /// itself descends correctly (selecting VH then clicking "Open" DOES
     /// advance to VH's real objects, and picking one from there DOES
     /// converge on the same state a search pick would) — the dispatch path
-    /// this test exercises end-to-end was never the problem. What live
-    /// testing also showed in the plugin's own message history: a prior
-    /// click of "Kies dit object" while still at the hoofdgroep level
-    /// failed with an easy-to-miss command-line error ("een hoofdgroep is
-    /// geen object"). The fix is a UX one: disable "Kies dit object" (and
-    /// "Terug") at the hoofdgroep level so the wrong button can't be
-    /// clicked in the first place. This test pins both halves: the tree
-    /// really descends through the real `dispatch`/`on_notification` path,
-    /// and `render_tree_level` disables/enables the right buttons at each
-    /// level.
+    /// this test exercises end-to-end was never the problem on its own.
+    /// What the real report turned out to be: a UX/design mismatch (see
+    /// DEVELOPMENT_CONTEXT.md) now fixed by the rebuilt persistent,
+    /// multi-level tree this test exercises instead of the old
+    /// single-level drill-down.
     #[test]
-    fn tree_descends_via_the_real_dispatch_path_and_disables_kies_at_hoofdgroep_level() {
+    fn tree_descends_via_the_real_dispatch_path_and_converges_with_search() {
         let plugin = NlcsOpentoolPlugin::default();
         let mut host = RecordingHost::default();
         plugin.dispatch(&mut host, CMD_LAAG);
 
-        assert_eq!(
-            host.last_value("boom_kies"),
-            Some(&DialogValue::Enabled(false)),
-            "\"Kies dit object\" must start disabled at the hoofdgroep level"
-        );
-
-        let vh_index = hoofdgroep_codes()
-            .iter()
-            .position(|c| c == "VH")
-            .expect("VH must be a real hoofdgroep code");
-        notify_choice_change(&mut plugin.state.lock().unwrap(), "boom", vh_index);
+        select_tree_row(&plugin, "VH");
         plugin.dispatch(&mut host, CMD_BOOM_OPEN);
 
-        assert_eq!(
-            plugin.state.lock().unwrap().wizard.tree_path,
-            vec!["VH".to_string()],
-            "\"Open\" on a hoofdgroep row must descend into it"
-        );
-        assert_eq!(
-            host.last_value("boom_kies"),
-            Some(&DialogValue::Enabled(true)),
-            "\"Kies dit object\" must become enabled once inside a hoofdgroep"
+        assert!(
+            plugin
+                .state
+                .lock()
+                .unwrap()
+                .wizard
+                .tree_expanded
+                .contains("VH"),
+            "\"Open\" on a hoofdgroep row must expand it"
         );
 
-        notify_choice_change(&mut plugin.state.lock().unwrap(), "boom", 0);
+        let first_child = NlcsOpentoolPlugin::tree_children_ids("VH")
+            .into_iter()
+            .next()
+            .expect("VH must have at least one root object");
+        select_tree_row(&plugin, &first_child);
         plugin.dispatch(&mut host, CMD_BOOM_KIES);
 
         let state = plugin.state.lock().unwrap();
@@ -1407,6 +1560,67 @@ mod tests {
         let picked = NlcsOpentoolPlugin::selected_object(&state)
             .expect("the picked tree node must resolve via selected_object");
         assert_eq!(picked.hoofdgroep, "VH");
+    }
+
+    /// "Kies dit object" must still be refused for a hoofdgroep row itself
+    /// (never a drawable object) — the rebuilt tree keeps this guard even
+    /// though the old "disable the button at the hoofdgroep level" UX
+    /// band-aid is gone (a persistent tree has no single "hoofdgroep
+    /// level" to gate on; every row, at any depth, could be a hoofdgroep
+    /// or an object).
+    #[test]
+    fn kies_dit_object_is_still_refused_for_a_hoofdgroep_row() {
+        let plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+        // tree_index defaults to 0, the first (alphabetically) hoofdgroep row.
+        plugin.dispatch(&mut host, CMD_BOOM_KIES);
+        assert!(
+            host.error_messages
+                .iter()
+                .any(|m| m.contains("een hoofdgroep is geen object")),
+            "errors so far: {:?}",
+            host.error_messages
+        );
+    }
+
+    /// "Toon hoofdgroep in boom" connects the "hoofdgroep" dropdown to the
+    /// tree explicitly (there is no reactive way to do this at this API
+    /// version — see the `CMD_BOOM_HOOFDGROEP_TONEN` doc comment).
+    #[test]
+    fn toon_hoofdgroep_in_boom_expands_the_selected_hoofdgroep() {
+        let plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+        let ri_index = hoofdgroep_codes()
+            .iter()
+            .position(|c| c == "RI")
+            .expect("RI must be a real hoofdgroep code");
+        notify_choice_change(&mut plugin.state.lock().unwrap(), "hoofdgroep", ri_index);
+        assert!(
+            !plugin
+                .state
+                .lock()
+                .unwrap()
+                .wizard
+                .tree_expanded
+                .contains("RI"),
+            "sanity check: changing the dropdown alone must not expand the tree \
+             (on_notification has no host access to push that update)"
+        );
+
+        plugin.dispatch(&mut host, CMD_BOOM_HOOFDGROEP_TONEN);
+
+        assert!(
+            plugin
+                .state
+                .lock()
+                .unwrap()
+                .wizard
+                .tree_expanded
+                .contains("RI"),
+            "the button must expand the hoofdgroep currently selected in the dropdown"
+        );
     }
 
     /// Regression test for the Fase 2 startup hang: `on_load` (via
@@ -1694,65 +1908,83 @@ mod tests {
     }
 
     /// The tree browser must never rebuild `OBJECT_TREE`/`SNAPSHOT` itself
-    /// per level — only filter/sort what `OBJECT_TREE` already indexes.
-    /// Same risk class as the Fase 2 `on_load` hang (real parsing work on a
-    /// path that must stay responsive to every click).
+    /// when flattening — only filter/sort what `OBJECT_TREE` already
+    /// indexes. Same risk class as the Fase 2 `on_load` hang (real parsing
+    /// work on a path that must stay responsive to every click).
     #[test]
-    fn tree_level_entries_never_touches_the_embedded_snapshot_a_second_time() {
+    fn flatten_tree_never_touches_the_embedded_snapshot_a_second_time() {
         // Force first-touch once, outside of what's being measured.
         let _ = object_tree();
         let before = OBJECT_TREE.get().is_some();
-        let _ = NlcsOpentoolPlugin::tree_level_entries(&[]);
-        let _ = NlcsOpentoolPlugin::tree_level_entries(&["VH".to_string()]);
+        let mut expanded = HashSet::new();
+        let _ = NlcsOpentoolPlugin::flatten_tree(&expanded);
+        expanded.insert("VH".to_string());
+        let _ = NlcsOpentoolPlugin::flatten_tree(&expanded);
         assert!(
             before,
             "OBJECT_TREE must already be initialized by this point"
         );
         // There's only one OnceLock to re-init or not; what we're really
         // checking is that no panic/rebuild path exists for repeated calls.
-        let _ = NlcsOpentoolPlugin::tree_level_entries(&[]);
+        let _ = NlcsOpentoolPlugin::flatten_tree(&expanded);
     }
 
-    /// Worked example from the spec, matching `TESTEN.md`: "klik VH
-    /// openklappen → klik KANTOPSLUITING openklappen → kies
-    /// KANTOPSLUITING_OPSLUITBAND" — two "Open" clicks then one "Kies dit
-    /// object" click. `KANTOPSLUITING_OPSLUITBAND` is itself a complete,
-    /// drawable NLCS row that *also* has size-variant children
-    /// ("KANTOPSLUITING_OPSLUITBAND_150X400", ...), which is exactly why
-    /// "Open" and "Kies dit object" had to become two separate actions
-    /// rather than one "has children? descend : pick" button — a branch row
-    /// still had to be directly pickable.
+    /// Worked example from the spec, matching `TESTEN.md`: expand VH, then
+    /// expand KANTOPSLUITING within it, and pick
+    /// KANTOPSLUITING_OPSLUITBAND — both VH and KANTOPSLUITING must stay
+    /// expanded simultaneously in the flattened tree (the whole point of
+    /// the InfraDesign-style rebuild), and `KANTOPSLUITING_OPSLUITBAND`
+    /// must still be directly pickable even though it *also* has its own
+    /// size-variant children ("KANTOPSLUITING_OPSLUITBAND_150X400", ...).
     #[test]
-    fn tree_drill_down_reaches_kantopsluiting_opsluitband_and_converges_with_search() {
-        let mut state = PluginState::default();
+    fn tree_reaches_kantopsluiting_opsluitband_with_ancestors_still_expanded() {
+        let mut expanded = HashSet::new();
 
-        // Open VH: level 0 (hoofdgroep picker) must contain "VH".
-        let level0 = NlcsOpentoolPlugin::tree_level_entries(&[]);
+        // VH must be a real hoofdgroep.
+        let level0 = NlcsOpentoolPlugin::flatten_tree(&expanded);
         assert!(
-            level0.iter().any(|(id, _)| id == "VH"),
-            "VH must be a hoofdgroep"
+            level0
+                .iter()
+                .any(|(id, _, depth)| id == "VH" && *depth == 0),
+            "VH must be a hoofdgroep at depth 0"
         );
+        expanded.insert("VH".to_string());
 
-        // Open KANTOPSLUITING: VH's root objects must contain it, as a branch.
-        let level1 = NlcsOpentoolPlugin::tree_level_entries(&["VH".to_string()]);
+        // KANTOPSLUITING must be reachable under VH, as a branch, at depth 1.
+        let level1 = NlcsOpentoolPlugin::flatten_tree(&expanded);
         let kantopsluiting = level1
             .iter()
-            .find(|(_, label)| label == "KANTOPSLUITING ▸")
-            .map(|(id, _)| id.clone())
-            .expect(
-                "KANTOPSLUITING must be reachable under VH, with children (it has size variants)",
-            );
+            .find(|(id, _, depth)| {
+                *depth == 1 && NlcsOpentoolPlugin::tree_node_label(id) == "KANTOPSLUITING"
+            })
+            .map(|(id, _, _)| id.clone())
+            .expect("KANTOPSLUITING must be reachable under VH, with children (size variants)");
+        expanded.insert(kantopsluiting.clone());
 
-        // Kies KANTOPSLUITING_OPSLUITBAND: must be listed under KANTOPSLUITING,
-        // and — the real point of this test — it has its own children too
-        // (size variants), yet must still be directly pickable.
-        let path = vec!["VH".to_string(), kantopsluiting];
-        let level2 = NlcsOpentoolPlugin::tree_level_entries(&path);
+        // KANTOPSLUITING_OPSLUITBAND must now be visible at depth 2, with
+        // VH (depth 0) and KANTOPSLUITING (depth 1) BOTH still present and
+        // expanded — the key behavior this rebuild exists for.
+        let level2 = NlcsOpentoolPlugin::flatten_tree(&expanded);
+        assert!(
+            level2
+                .iter()
+                .any(|(id, _, depth)| id == "VH" && *depth == 0),
+            "VH must still be present (and implicitly still expanded, since its children show)"
+        );
+        assert!(
+            level2
+                .iter()
+                .any(|(id, _, depth)| id == &kantopsluiting && *depth == 1),
+            "KANTOPSLUITING must still be present at depth 1"
+        );
         let opsluitband = level2
             .iter()
-            .find(|(_, label)| label == "KANTOPSLUITING_OPSLUITBAND ▸")
-            .map(|(id, _)| id.clone())
-            .expect("KANTOPSLUITING_OPSLUITBAND must be reachable under KANTOPSLUITING");
+            .find(|(id, _, depth)| {
+                *depth == 2
+                    && NlcsOpentoolPlugin::tree_node_label(id) == "KANTOPSLUITING_OPSLUITBAND"
+            })
+            .map(|(id, _, _)| id.clone())
+            .expect("KANTOPSLUITING_OPSLUITBAND must be reachable under KANTOPSLUITING at depth 2");
         assert!(
             !object_tree().children_of(&opsluitband).is_empty(),
             "KANTOPSLUITING_OPSLUITBAND genuinely has size-variant children in the real data \
@@ -1762,6 +1994,7 @@ mod tests {
         // Picking it ("Kies dit object", not "Open") must converge on the
         // same state `selected_object` reads for `create_layer`, same as a
         // search-box pick would — regardless of it also having children.
+        let mut state = PluginState::default();
         state.wizard.object_ids = vec![opsluitband.clone()];
         state.wizard.object_index = 0;
         let picked = NlcsOpentoolPlugin::selected_object(&state).expect(

@@ -263,9 +263,15 @@ Vink aan wat klopt, en noteer bij een ❌ wat je precies zag.
   geen zeldzaamheid) gaf onterecht een foutmelding bij "Laag aanmaken" —
   zie Stap 3e. Nieuwe knop **"Vernieuw variant"** naast het Variant-veld,
   voor als je na het zoeken een ander object dan het eerste resultaat
-  kiest — zie Stap 3f. De boomstructuur is opnieuw grondig onderzocht na
-  een derde melding dat hij vastloopt; zie de toelichting bij Stap 3b als
-  dat bij jou ook gebeurt.
+  kiest — zie Stap 3f.
+- **v0.2.5: de boomstructuur is helemaal herbouwd**, na je eigen
+  klikvolgorde en de Infradesign-schermafbeelding. Het is nu een echte,
+  aanhoudende uitklapbare boom (▸/▾ per regel) in plaats van een lijst die
+  bij elke stap vervangen werd — meerdere takken blijven tegelijk open
+  staan, net als in Infradesign. "Terug" is vervallen (dichtklappen = nog
+  een keer op dezelfde regel klikken); nieuwe knop **"Toon hoofdgroep in
+  boom"** verbindt het Hoofdgroep-veld met de boom. Zie Stap 3b hieronder
+  voor het volledige, vier niveaus diepe voorbeeld.
 - **Nog niet actief**: tekenen van lijnen/symbolen/tekst/arceringen
   (NLCS_LIJN/NLCS_SYMBOOL/NLCS_TEKST/NLCS_ARCERING) en de
   check/overnemen/status-wijzigen-commando's. Die komen in Fase 3/4.
@@ -326,45 +332,64 @@ leeg). Kopieer deze tekst als je mij iets terugstuurt.
    en die laag is meteen actief (CLAYER). Op de commandoregel en in het
    paneel verschijnt een bevestiging.
 
-### Stap 3b — de boomstructuur ("NLCS-objecten")
+### Stap 3b — de boomstructuur ("NLCS-objecten"), nu een echte uitklapbare boom
 
-Nog in hetzelfde paneel "NLCS laag kiezen":
+**v0.2.5: dit is geen bugfix meer, maar een echte herbouw.** Je liet zien
+(met een schermafbeelding van Infradesign) dat je een boom verwachtte
+waarin meerdere takken TEGELIJK opengeklapt kunnen blijven staan — niet
+een lijst die bij elke stap vervangen wordt. Dat is nu zo gebouwd: elke
+regel heeft een ▸ (dichtgeklapt, heeft subniveaus), ▾ (opengeklapt) of
+geen teken (geen subniveaus). Eén tak openklappen laat nooit een andere,
+al-open tak ergens anders in de lijst dichtklappen. "Terug" bestaat niet
+meer — dichtklappen doe je door nogmaals op dezelfde regel te klikken.
+
+Werkend voorbeeld — jouw eigen casus (Riolering → DRAINAGE → "een stapje
+lager"), nagebouwd tegen de echte data, die hier nog een stapje verder
+blijkt te gaan dan in je bericht:
 
 1. Klap de sectie **"NLCS-objecten (boomstructuur)"** open (die staat
    standaard dichtgeklapt, onder "Zoeken").
-2. In de lijst zie je nu de hoofdgroepen. Kies **VH — VerHardingen** en klik
-   **Open**.
-   **Verwacht resultaat:** de lijst toont nu VH's objecten, waaronder
-   `KANTOPSLUITING ▸` (het pijltje ▸ betekent: dit object heeft zelf weer
+2. Kies **RI — RIolering** in de lijst en klik **Open/dichtklappen**.
+   **Verwacht resultaat:** RI toont nu ▾ en de lijst toont RI's objecten
+   eronder, ingesprongen, waaronder `▸ DRAINAGE`. RI zelf blijft
+   zichtbaar en opengeklapt.
+3. Kies **DRAINAGE** en klik **Open/dichtklappen**.
+   **Verwacht resultaat (dit was de fout uit de vorige twee meldingen):**
+   DRAINAGE toont nu ▾ en de lijst toont DRAINAGE's eigen objecten
+   eronder, nog verder ingesprongen, waaronder `▸ DRAINAGE_PUT`. RI blijft
+   ook nu nog zichtbaar en opengeklapt — niets klapt dicht.
+4. Kies **DRAINAGE_PUT** en klik **Open/dichtklappen**.
+   **Verwacht resultaat:** toont `▸ DRAINAGE_PUT_DOORSPUITPUT` eronder.
+   RI en DRAINAGE blijven allebei nog steeds zichtbaar en opengeklapt.
+5. Kies **DRAINAGE_PUT_DOORSPUITPUT** en klik **Open/dichtklappen**.
+   **Verwacht resultaat:** toont `DRAINAGE_PUT_DOORSPUITPUT_BETON` en
+   `DRAINAGE_PUT_DOORSPUITPUT_PE` eronder (geen subniveaus meer, dus geen
+   ▸/▾-teken) — vier niveaus onder RI, en alle vier de voorouders
+   (RI/DRAINAGE/DRAINAGE_PUT/DRAINAGE_PUT_DOORSPUITPUT) nog steeds
+   zichtbaar opengeklapt in dezelfde lijst.
+6. Kies **DRAINAGE_PUT_DOORSPUITPUT_PE** en klik ditmaal **Kies dit
+   object** (niet "Open/dichtklappen" — dit is een eindobject zonder
    subniveaus).
-3. Kies **KANTOPSLUITING ▸** en klik **Open**.
-   **Verwacht resultaat:** de lijst toont nu de soorten kantopsluiting,
-   waaronder `KANTOPSLUITING_OPSLUITBAND ▸`.
-4. Kies **KANTOPSLUITING_OPSLUITBAND ▸** en klik ditmaal **Kies dit
-   object** (niet "Open" — dit object heeft weliswaar zelf ook weer
-   subniveaus (de maatvoeringen, zoals 150X400), maar is ook een compleet,
-   zelfstandig object).
-   **Verwacht resultaat:** het veld "Object" (in de "Zoeken"-sectie) springt
-   naar `KANTOPSLUITING_OPSLUITBAND`, de Variant-lijst wordt bijgewerkt, en
-   er verschijnt een melding "... gekozen via de boomstructuur." Vanaf hier
-   werkt alles verder precies hetzelfde als na een zoekopdracht: kies een
-   status/variant en klik **Laag aanmaken**.
-5. Klik **Terug** een paar keer.
-   **Verwacht resultaat:** je komt terug bij de lijst van Stap 3 (de
-   soorten kantopsluiting), dan Stap 2 (VH's objecten), dan de
-   hoofdgroepenlijst. Nog een keer **Terug** op de hoofdgroepenlijst geeft
-   een melding "al op het hoogste niveau" en verandert verder niets.
+   **Verwacht resultaat:** het veld "Object" (in de "Zoeken"-sectie)
+   springt naar `DRAINAGE_PUT_DOORSPUITPUT_PE`, de Variant-lijst wordt
+   bijgewerkt, en er verschijnt een melding "... gekozen via de
+   boomstructuur." Status Nieuw + variant -G + **Laag aanmaken** geeft
+   laag `N-RI-DRAINAGE_PUT_DOORSPUITPUT_PE-G`.
+7. Klik nu nogmaals **Open/dichtklappen** op **RI** (helemaal bovenaan).
+   **Verwacht resultaat:** RI en alles eronder (inclusief DRAINAGE,
+   DRAINAGE_PUT, enzovoort) klapt in één keer dicht — dichtklappen is
+   gewoon nogmaals klikken op dezelfde regel.
 
-**Als stap 2 hierboven niet werkt** (de lijst blijft hoofdgroepen tonen na
-het kiezen van VH en klikken op Open): dit is al drie keer gemeld, en ik
-kan het zelf niet meer reproduceren, ook niet met de meest betrouwbare
-test die ik kon bedenken (een laag laten aanmaken via de boomstructuur en
-controleren of hij echt in de tekening staat — dat werkte bij mij wél). Ik
-kan ook geen schermafbeelding van het paneel zelf maken om te zien wat jij
-ziet. Stuur me bij een volgende poging graag de **exacte volgorde**: klik
-je eerst op een regel in de lijst (zodat hij blauw/geselecteerd wordt)
-vóórdat je op "Open" klikt, of verwacht je dat alleen klikken op een regel
-al iets doet? Gebruik je muis of toetsenbord om een regel te kiezen?
+Extra controle voor de verbinding tussen het Hoofdgroep-veld en de boom:
+
+8. Kies **VH — VerHardingen** in het Hoofdgroep-veld bovenin het paneel
+   (niet in de boom). Klap de boomstructuur-sectie open als die nog niet
+   open stond.
+   **Verwacht resultaat:** VH staat NIET automatisch opengeklapt in de
+   boom — het Hoofdgroep-veld en de boom zijn twee aparte bedieningen.
+9. Klik **"Toon hoofdgroep in boom"**.
+   **Verwacht resultaat:** VH klapt nu open in de boom, en de lijst
+   scrollt/springt ernaartoe.
 
 ### Stap 3c — de twee foutjes uit het vorige rapport, opnieuw geprobeerd
 
@@ -442,10 +467,16 @@ DWG-bestand, niet alleen in de huidige sessie.
 - [ ] ✅/❌ Stap 3.5: zoeken vindt KANTOPSLUITING_OPSLUITBAND
 - [ ] ✅/❌ Stap 3.8: de laag wordt aangemaakt met kleur 150/lijntype
       VH-OPSLUITBAND-SO/dikte 0.18 en wordt meteen actief
-- [ ] ✅/❌ Stap 3b: VH ▸ KANTOPSLUITING ▸ KANTOPSLUITING_OPSLUITBAND is te
-      vinden via de boomstructuur, "Kies dit object" werkt ook al heeft het
-      object zelf weer subniveaus, en "Terug" werkt tot aan de
-      hoofdgroepenlijst
+- [ ] ✅/❌ Stap 3b.2-5: RI ▸ DRAINAGE ▸ DRAINAGE_PUT ▸
+      DRAINAGE_PUT_DOORSPUITPUT klapt stap voor stap open, en bij elke
+      stap blijven ALLE eerdere niveaus (RI, DRAINAGE, ...) zichtbaar en
+      opengeklapt — niets klapt dicht door iets anders open te klappen
+- [ ] ✅/❌ Stap 3b.6: `DRAINAGE_PUT_DOORSPUITPUT_PE` kiezen en een laag
+      aanmaken geeft `N-RI-DRAINAGE_PUT_DOORSPUITPUT_PE-G`
+- [ ] ✅/❌ Stap 3b.7: nogmaals klikken op RI klapt RI èn alles eronder in
+      één keer dicht
+- [ ] ✅/❌ Stap 3b.8-9: "Toon hoofdgroep in boom" klapt de in het
+      Hoofdgroep-veld gekozen hoofdgroep open in de boom
 - [ ] ✅/❌ Stap 3c.1: `KANTOPSLUITING_GAZONBAND_150X400` geeft een
       duidelijke melding bij een ontbrekend lijntype, geen "...does not
       exist"
@@ -453,8 +484,6 @@ DWG-bestand, niet alleen in de huidige sessie.
       van het paneel
 - [ ] ✅/❌ Stap 3d.2: zoeken op "kantopsluiting" vindt objecten ongeacht
       het Hoofdgroep-veld
-- [ ] ✅/❌ Stap 3d.3-4: "Kies dit object"/"Terug" zijn uitgeschakeld op het
-      hoofdgroep-niveau en weer aan zodra je in een hoofdgroep zit
 - [ ] ✅/❌ Stap 3e: `KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP` (leeg
       lijntype) wordt gewoon aangemaakt, geen "linetype '' is niet geladen"
 - [ ] ✅/❌ Stap 3f: "Vernieuw variant" laat -A zien voor
@@ -467,10 +496,9 @@ DWG-bestand, niet alleen in de huidige sessie.
 - De tekst van **NLCS diagnose** (kopiëren/plakken).
 - Het exacte moment in het stappenplan waar het misging.
 - Of `./scripts/test-install.sh` zelf foutloos doorliep.
-- **Bij de boomstructuur specifiek** (stap 3b): de exacte volgorde van
-  klikken — zie de toelichting bij stap 3b hierboven. Dit is al drie keer
-  gemeld en ik kan het zelf niet reproduceren; zonder de precieze
-  klikvolgorde kom ik hier niet verder.
+- **Bij de boomstructuur specifiek** (stap 3b): bij welke exacte stap het
+  niet klopt (welk niveau klapt niet open, of klapt er iets onverwacht
+  dicht), en of je met de muis of het toetsenbord een regel kiest.
 
 ## 6. Bekende beperkingen van deze tussenversie
 
@@ -494,31 +522,24 @@ DWG-bestand, niet alleen in de huidige sessie.
   Fase 3/4.
 - Een afwijking **per tekening** (in plaats van globaal) is nog niet uit een
   echte tekening te lezen/schrijven — dat is ook Fase 3/4-werk.
-- De **boomstructuur heeft geen "echte" uitklapbare boom** zoals in
-  InfraCAD (met ▷/▴-driehoekjes per regel): Open CAD Studio's paneel-scherm
-  heeft daar geen bouwsteen voor. In plaats daarvan zie je steeds één
-  niveau tegelijk, met **Open** om een niveau dieper te gaan en **Terug** om
-  terug te gaan. Zie `DEVELOPMENT_CONTEXT.md` voor waarom, en wat een
-  betere oplossing zou vergen.
-- De fixes in v0.2.2 zijn, net als het vastlopen in v0.2.1, niet door mij
-  zelf in een levende, interactieve Open CAD Studio-sessie getest. Voor
-  **v0.2.3** kon dat voor het eerst wél, via dezelfde automatiseringskoppeling
-  die jij gebruikt: ik heb de knoppen en velden van "NLCS laag kiezen"
-  rechtstreeks aangestuurd op de draaiende plugin en de uitkomst via "NLCS
-  diagnose" nagekeken, wat precies bevestigde dat zoeken inderdaad beperkt
-  was tot één hoofdgroep en dat de boomstructuur zelf wél goed doorklikt
-  (het echte probleem zat in "Kies dit object" die te vroeg aanklikbaar
-  was). Wat ik daarbij niet kon zien: hoe de nu-uitgeschakelde knoppen er
-  op je eigen scherm écht uitzien (grijs, niet aanklikbaar). Stap 3d
-  hierboven in jouw eigen sessie blijft dus nog nodig voor dat laatste
-  stukje.
-- **De boomstructuur is nu drie keer gemeld als "blijft steken bij de
-  hoofdgroep", en ik kan dit zelf niet reproduceren** — ook niet met de
-  sterkste test die ik kon bedenken: niet alleen de knoppen aansturen,
-  maar ook écht een laag laten aanmaken voor een object dat alleen via de
-  boomstructuur te kiezen was, en de tekening zelf nakijken of die laag er
-  echt staat (dat klopte, twee keer). Ik kan ook geen schermafbeelding van
-  het paneel zelf maken — mijn gereedschap kan alleen de tekening zelf
-  vastleggen, niet de zijpanelen. Zie de toelichting bij Stap 3b: als dit
-  bij jou gebeurt, heb ik de **exacte volgorde van klikken** nodig om
-  verder te komen.
+- **De boomstructuur is sinds v0.2.5 wel een echte, aanhoudende
+  uitklapbare boom** (▸/▾ per regel, meerdere takken tegelijk open), net
+  als Infradesign's eigen NLCS-boom — dit was eerst een drill-down die
+  steeds de hele lijst verving, wat precies de drie eerdere meldingen
+  verklaart. Open CAD Studio's paneel-scherm heeft nog steeds geen echte
+  boom-bouwsteen (nog steeds een `ListBox`, zelf ingesprongen en met
+  ▸/▾-tekens opgebouwd) en een regel aanklikken vereist nog steeds een
+  knopklik ("Open/dichtklappen") om iets te laten gebeuren — zie
+  `DEVELOPMENT_CONTEXT.md` voor de precieze reden en wat er zou
+  veranderen als Open CAD Studio dat ooit wel rechtstreeks ondersteunt.
+- De fixes in v0.2.2/v0.2.4 zijn niet door mij zelf in een levende,
+  interactieve Open CAD Studio-sessie getest; voor v0.2.3 en de
+  lijntype-/variant-fix in v0.2.4 kon dat wel, via dezelfde
+  automatiseringskoppeling die jij gebruikt. **De v0.2.5-herbouw van de
+  boomstructuur kon ik dit keer niet live testen** — jouw sessie draaide
+  nog de vorige versie terwijl ik hiermee bezig was, en ik verander niets
+  aan jouw draaiende installatie zonder dat jij zelf opnieuw installeert.
+  Alle beschreven diepte-/niet-dichtklappen-gedrag is wel gedekt door
+  nieuwe geautomatiseerde tests tegen de echte RI-tabel (inclusief het
+  vier-niveaus-diepe voorbeeld hierboven) — maar Stap 3b in jouw eigen
+  sessie blijft de eerste echte test op een draaiend scherm.

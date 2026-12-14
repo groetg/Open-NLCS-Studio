@@ -2,6 +2,47 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## Fase 2, v0.2.5 — de boomstructuur helemaal opnieuw gebouwd
+
+Je stuurde de exacte klikvolgorde ("ik klik op Hoofdgroep, selecteer
+Riolering, wil dan naar RI-Riolering en dan weer een stapje lager naar
+DRAINAGE, maar dat kan ik dan niet") plus een schermafbeelding van
+Infradesign's eigen NLCS-boomstructuur. Dat maakte twee dingen duidelijk:
+
+1. **Er zat een echte dieptebeperking in de vorige versie**: dieper dan
+   één niveau onder een hoofdgroep openklappen werkte niet. Bevestigd en
+   opgelost.
+2. **Het echte probleem was het ontwerp zelf, niet een bug.** De vorige
+   boomstructuur verving steeds de hele lijst door één niveau (met
+   "Terug" om weer omhoog te gaan) — Infradesign's boom laat juist
+   meerdere takken TEGELIJK openstaan, in één doorlopende, ingesprongen
+   lijst. Dat is wat je probeerde te gebruiken, en het kon niet, want zo
+   werkte het niet.
+
+**Daarom is dit geen patch, maar een echte herbouw**: de boomstructuur is
+nu een echte, aanhoudende uitklapbare boom, met ▸/▾-tekens per regel, net
+als in Infradesign. Een tak openklappen laat nooit een andere al-open tak
+ergens anders in de boom dichtklappen — precies het gedrag uit je
+schermafbeelding. "Terug" is daardoor niet meer nodig (dichtklappen doet
+je door nogmaals op dezelfde regel te klikken) en is vervangen door een
+nieuwe knop **"Toon hoofdgroep in boom"**, die het Hoofdgroep-veld bovenin
+en de boomstructuur voor het eerst echt met elkaar verbindt.
+
+Werkend voorbeeld, met jouw eigen casus nagebouwd tegen de echte data:
+**RI ▸ DRAINAGE ▸ DRAINAGE_PUT ▸ DRAINAGE_PUT_DOORSPUITPUT ▸
+DRAINAGE_PUT_DOORSPUITPUT_PE** (laag `N-RI-DRAINAGE_PUT_DOORSPUITPUT_PE-G`)
+— vier niveaus diep, precies zoals in jouw schermafbeelding (BOB/
+DRAINAGE/PUT/DOORSPUITPUT/BETON-PE). Zie `TESTEN.md` voor de uitgeschreven
+stappen.
+
+**Eerlijk gezegd**: dit heb ik dit keer niet live tegen de draaiende
+plugin kunnen uittesten — jouw eigen sessie draaide nog de vorige versie
+toen ik hiermee bezig was (ik heb niets op jouw draaiende installatie
+veranderd, zoals altijd). Alle genoemde diepte-/niet-dichtklappen-gedrag
+is wel gedekt door nieuwe, geautomatiseerde tests tegen de echte RI-tabel
+(inclusief de hierboven genoemde viervoudige diepte). Graag opnieuw
+installeren en de stappen in `TESTEN.md` proberen.
+
 ## Fase 2, v0.2.4 — leeg lijntype, boomstructuur opnieuw onderzocht, variant-ververs-knop
 
 - **Een leeg lijntype blokkeerde "Laag aanmaken" onterecht.** Bij objecten
