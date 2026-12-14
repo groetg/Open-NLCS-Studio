@@ -59,12 +59,17 @@ const CMD_LAAG: &str = "NLCS_LAAG";
 const CMD_DIAG: &str = "NLCS_DIAG";
 const CMD_ZOEKEN: &str = "NLCS_ZOEKEN";
 const CMD_AANMAKEN: &str = "NLCS_AANMAKEN";
-/// Toggle the selected row's expand/collapse state in the "NLCS-objecten"
-/// tree browser (a persistent multi-level tree — see `panel_def`'s
-/// "groep_boom" doc comment for why this is a toggle, not a drill-down).
-/// On a leaf (no children), reports there is nothing to open instead of
-/// silently doing nothing. Panel-button-only, no ribbon item: meaningless
-/// without the panel already open and a row already selected in the tree.
+/// "Boom verversen": apply whatever branch expand/collapse toggles have
+/// already happened in `WizardState::tree_expanded` (set the instant a
+/// row is selected, in `handle_panel_change`) to the visible "boom"
+/// ListBox. A real double-click-to-expand, or a clickable ▸/▾ glyph, was
+/// investigated and ruled out — `on_notification` has no `HostApi`
+/// reference at this API version, so nothing a row click alone does can
+/// ever call `host.update_panel`; see `do_tree_open`'s doc comment and
+/// DEVELOPMENT_CONTEXT.md. On a leaf (no children), reports there is
+/// nothing to toggle instead of silently doing nothing.
+/// Panel-button-only, no ribbon item: meaningless without the panel
+/// already open and a row already selected in the tree.
 const CMD_BOOM_OPEN: &str = "NLCS_BOOM_OPEN";
 /// Pick the selected row as the object outright, even when it also has
 /// children — real NLCS rows like "KANTOPSLUITING_OPSLUITBAND" are both a
@@ -340,23 +345,30 @@ impl NlcsOpentoolPlugin {
                     // No native tree/outline widget exists in this dialog
                     // API (checked against the exact pinned host API
                     // version, v46 — see DEVELOPMENT_CONTEXT.md). `ListBox`
-                    // is the closest list primitive, but its "change"/
-                    // "double_click" events carry no `HostApi` reference at
-                    // this API version, so a row click alone can never
-                    // re-render the list by itself (only a `Button`'s
+                    // is the closest list primitive. Its "change"/
+                    // "double_click" events DO exist as distinct actions
+                    // (re-checked explicitly after a user asked for
+                    // double-click-to-expand) — but neither one carries a
+                    // `HostApi` reference at this API version, so clicking
+                    // a row, however many times or however fast, can never
+                    // re-render anything by itself; only a `Button`'s
                     // declared `action` reaches `dispatch`, which has host
-                    // access). A real multi-level expand/collapse tree is
-                    // still built on top of it, though: this ListBox is
-                    // re-rendered as a single FLATTENED, indented list
-                    // (`Self::flatten_tree`) covering every expanded
-                    // branch at once — not a single level at a time. Expand
-                    // state (`WizardState::tree_expanded`) persists
-                    // per-node independently, so expanding one branch never
+                    // access. To get as close as possible anyway: selecting
+                    // a row DOES immediately toggle its expand state (in
+                    // `handle_panel_change`, pure in-memory state, legal
+                    // from `on_notification`) — what still needs "Boom
+                    // verversen" below is only making that already-decided
+                    // state visible, not deciding it. A real multi-level
+                    // expand/collapse tree is still built on top of this
+                    // single `ListBox`, though: it is re-rendered as one
+                    // FLATTENED, indented list (`Self::flatten_tree`)
+                    // covering every expanded branch at once — not a
+                    // single level at a time. Expand state
+                    // (`WizardState::tree_expanded`) persists per-node
+                    // independently, so expanding one branch never
                     // collapses another, matching the InfraDesign NLCS
                     // object browser a real user referenced as what they
-                    // expect (see DEVELOPMENT_CONTEXT.md). "Open" (below)
-                    // is the explicit action that performs a toggle and
-                    // re-renders the whole flattened list.
+                    // expect (see DEVELOPMENT_CONTEXT.md).
                     DialogControl::ListBox {
                         id: "boom".to_string(),
                         label: "Object".to_string(),
@@ -367,7 +379,7 @@ impl NlcsOpentoolPlugin {
                     },
                     DialogControl::Button {
                         id: "boom_open".to_string(),
-                        label: "Open/dichtklappen".to_string(),
+                        label: "Boom verversen".to_string(),
                         action: Some(CMD_BOOM_OPEN.to_string()),
                         align_h: None,
                         width: None,
@@ -465,7 +477,33 @@ impl NlcsOpentoolPlugin {
             ("variant", "change", Some(DialogValue::Choice { index, .. })) => {
                 state.wizard.variant_index = index;
             }
+            // Toggles a branch's expand state the instant it's selected —
+            // this is what removes the need to press "Boom verversen" to
+            // DECIDE anything; it still needs pressing to SHOW anything,
+            // since `on_notification` has no `HostApi` reference at this
+            // API version (see `CMD_BOOM_OPEN`'s doc comment). Only on
+            // "change", never on "double_click": a real double-click
+            // delivers BOTH a "change" (the first of its two clicks) and a
+            // separate "double_click" (the second) to `on_notification`
+            // (confirmed against the pinned host's own `ListSelect`
+            // handler — `list_double_click` is called once per physical
+            // click, not once per gesture). Toggling on both would flip
+            // the same row twice for one double-click and cancel itself
+            // out net; toggling only on "change" means a double-click
+            // still toggles exactly once (via its first constituent
+            // click), matching a single click's own effect, instead of
+            // silently doing nothing.
             ("boom", "change", Some(DialogValue::Choice { index, .. })) => {
+                state.wizard.tree_index = index;
+                if let Some(id) = state.wizard.tree_node_ids.get(index).cloned() {
+                    if !Self::tree_children_ids(&id).is_empty()
+                        && !state.wizard.tree_expanded.remove(&id)
+                    {
+                        state.wizard.tree_expanded.insert(id);
+                    }
+                }
+            }
+            ("boom", "double_click", Some(DialogValue::Choice { index, .. })) => {
                 state.wizard.tree_index = index;
             }
             _ => {}
@@ -745,14 +783,29 @@ impl NlcsOpentoolPlugin {
         );
     }
 
-    /// "Open/dichtklappen" in the tree browser: toggle the selected row's
-    /// expand state and re-render the whole flattened tree, leaving every
-    /// OTHER node's expand state untouched (the key behavior the previous
-    /// single-level drill-down didn't have — see DEVELOPMENT_CONTEXT.md).
-    /// Never picks anything itself — a branch row that is *also* a
-    /// complete, drawable NLCS object (e.g. "KANTOPSLUITING_OPSLUITBAND",
-    /// which both stands on its own and has size-variant children) is only
-    /// picked via the separate "Kies dit object" button (`do_tree_pick`).
+    /// "Boom verversen" ("refresh tree") in the tree browser — renamed
+    /// from "Open/dichtklappen" because it no longer DECIDES anything: a
+    /// branch's expand state is now toggled immediately the moment it's
+    /// selected (`handle_panel_change`, `on_notification`, pure state, no
+    /// host access needed for that part). What a user still cannot get
+    /// without a button press is seeing that toggle on screen —
+    /// `on_notification` has no `HostApi` reference at this API version
+    /// (confirmed again this round: its own signature has no host
+    /// parameter at all, so this is a hard wall, not a missed trick), so
+    /// nothing can call `host.update_panel` from there. This button is
+    /// now a plain "apply/show whatever is already decided" flush — press
+    /// it once after clicking through however many rows you want to
+    /// open/close, not once per row. See DEVELOPMENT_CONTEXT.md for why a
+    /// true double-click-to-expand (or a clickable ▸/▾ glyph) was
+    /// investigated and ruled out, not just skipped.
+    ///
+    /// Still reports a clear message for a selected LEAF row instead of
+    /// silently doing nothing (there's nothing to toggle there, and
+    /// nothing changed since the last refresh either) — the one case this
+    /// function still decides anything about. Never picks anything
+    /// itself — a branch row that is *also* a complete, drawable NLCS
+    /// object (e.g. "KANTOPSLUITING_OPSLUITBAND") is only picked via the
+    /// separate "Kies dit object" button (`do_tree_pick`), unchanged.
     fn do_tree_open(state: &mut PluginState, host: &mut dyn HostApi) {
         let Some(id) = state
             .wizard
@@ -777,9 +830,8 @@ impl NlcsOpentoolPlugin {
             return;
         }
 
-        if !state.wizard.tree_expanded.remove(&id) {
-            state.wizard.tree_expanded.insert(id.clone());
-        }
+        // The toggle itself already happened in `handle_panel_change` when
+        // this row was selected — just show the result.
         Self::render_tree(state, host, Some(&id));
     }
 
@@ -1581,6 +1633,138 @@ mod tests {
                 .any(|m| m.contains("een hoofdgroep is geen object")),
             "errors so far: {:?}",
             host.error_messages
+        );
+    }
+
+    /// Selecting a branch row (a plain `ListBox` "change" notification, no
+    /// button, no dispatch at all) must toggle its expand state
+    /// immediately — the fix requested after the user asked for
+    /// double-click-to-expand: a separate button press is still needed to
+    /// SEE the result (`on_notification` cannot call `host.update_panel`),
+    /// but no longer to DECIDE it.
+    #[test]
+    fn selecting_a_branch_row_toggles_expand_state_without_any_dispatch() {
+        let mut state = PluginState::default();
+        state.wizard.tree_node_ids = hoofdgroep_codes().to_vec();
+        let ri_index = hoofdgroep_codes()
+            .iter()
+            .position(|c| c == "RI")
+            .expect("RI must be a real hoofdgroep code");
+
+        notify_choice_change(&mut state, "boom", ri_index);
+        assert!(
+            state.wizard.tree_expanded.contains("RI"),
+            "selecting RI must expand it immediately, with no button press"
+        );
+
+        notify_choice_change(&mut state, "boom", ri_index);
+        assert!(
+            !state.wizard.tree_expanded.contains("RI"),
+            "selecting the same already-expanded row again must collapse it"
+        );
+    }
+
+    /// Selecting a LEAF row must not panic or insert anything into
+    /// `tree_expanded` — there is nothing to toggle.
+    #[test]
+    fn selecting_a_leaf_row_does_not_toggle_anything() {
+        let mut state = PluginState::default();
+        let leaf = object_tree()
+            .iter()
+            .find(|o| o.omschrijving == "KANTOPSLUITING_PLAKBAND")
+            .expect("fixture object must exist");
+        assert!(
+            object_tree().children_of(&leaf.id).is_empty(),
+            "sanity check: this fixture must genuinely be a leaf"
+        );
+        state.wizard.tree_node_ids = vec![leaf.id.clone()];
+
+        notify_choice_change(&mut state, "boom", 0);
+
+        assert!(state.wizard.tree_expanded.is_empty());
+    }
+
+    /// Regression test for a bug caught before it ever shipped: a real
+    /// double-click delivers TWO separate notifications to
+    /// `on_notification` for its two constituent clicks — "change" for
+    /// the first, "double_click" for the second (confirmed against the
+    /// pinned host's own `ListSelect` handler: `list_double_click` is
+    /// called once per physical click, not once per gesture). Toggling on
+    /// BOTH would flip the same row twice per double-click and cancel out
+    /// net — this asserts a double-click still toggles exactly once,
+    /// matching what a single click does, not zero times.
+    #[test]
+    fn a_double_click_toggles_exactly_once_not_zero_times() {
+        let mut state = PluginState::default();
+        state.wizard.tree_node_ids = hoofdgroep_codes().to_vec();
+        let ri_index = hoofdgroep_codes()
+            .iter()
+            .position(|c| c == "RI")
+            .expect("RI must be a real hoofdgroep code");
+
+        // The real notification sequence for one double-click gesture.
+        NlcsOpentoolPlugin::handle_panel_change(
+            &mut state,
+            "boom",
+            "change",
+            Some(DialogValue::Choice {
+                index: ri_index,
+                text: String::new(),
+            }),
+        );
+        NlcsOpentoolPlugin::handle_panel_change(
+            &mut state,
+            "boom",
+            "double_click",
+            Some(DialogValue::Choice {
+                index: ri_index,
+                text: String::new(),
+            }),
+        );
+
+        assert!(
+            state.wizard.tree_expanded.contains("RI"),
+            "a double-click must still net exactly one toggle, not cancel itself out"
+        );
+    }
+
+    /// "Boom verversen" (`CMD_BOOM_OPEN`) must only ever SHOW the expand
+    /// state that selecting a row already decided — it must not toggle
+    /// again itself, or pressing it twice in a row (without reselecting)
+    /// would flip the row back and forth.
+    #[test]
+    fn boom_verversen_does_not_toggle_again_itself() {
+        let plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+        select_tree_row(&plugin, "RI");
+        assert!(
+            plugin
+                .state
+                .lock()
+                .unwrap()
+                .wizard
+                .tree_expanded
+                .contains("RI"),
+            "selecting RI must have already expanded it"
+        );
+
+        plugin.dispatch(&mut host, CMD_BOOM_OPEN);
+        assert!(
+            plugin
+                .state
+                .lock()
+                .unwrap()
+                .wizard
+                .tree_expanded
+                .contains("RI"),
+            "pressing \"Boom verversen\" once must not undo the toggle that already happened"
+        );
+
+        plugin.dispatch(&mut host, CMD_BOOM_OPEN);
+        assert!(
+            plugin.state.lock().unwrap().wizard.tree_expanded.contains("RI"),
+            "pressing \"Boom verversen\" again (without reselecting) must not toggle it back closed"
         );
     }
 

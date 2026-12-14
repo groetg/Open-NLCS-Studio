@@ -2,6 +2,41 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## Fase 2, v0.2.6 — een regel kiezen klapt hem meteen open/dicht
+
+Goed nieuws eerst: de herbouwde boomstructuur uit v0.2.5 werkt — bevestigd
+door jou. Dit is dus een verfijning, geen reparatie.
+
+Je vroeg om dubbelklikken op een regel (zoals in elke bestandsverkenner)
+in plaats van eerst een regel kiezen en dan een aparte knop ergens anders
+in het paneel aanklikken. Ik heb dit onderzocht en kan eerlijk zeggen:
+**dubbelklikken rechtstreeks iets laten doen is bij deze versie van Open
+CAD Studio niet mogelijk** — niet omdat ik het niet geprobeerd heb, maar
+omdat de programmeerkoppeling die ik moet gebruiken letterlijk geen
+toegang tot het scherm geeft op het moment dat een regel (dubbel)geklikt
+wordt; alleen een knop kan dat. Dat gold al voor zoveel andere dingen in
+deze plugin en geldt hier ook.
+
+**Wat wel kan, en nu is gebouwd**: een regel KIEZEN klapt hem al meteen
+open of dicht (geen aparte beslissing meer nodig over welke knop daarbij
+hoort) — alleen het ZICHTBAAR maken van die wijziging op het scherm
+vereist nog altijd één druk op de knop (nu "Boom verversen" genoemd, was
+"Open/dichtklappen"). Je hoeft dus niet meer te bedenken "is dit de juiste
+knop voor deze regel" — dat gebeurt nu vanzelf zodra je de regel kiest; je
+klikt alleen nog op "Boom verversen" om het resultaat te zien, en dat mag
+ook pas nadat je meerdere regels achter elkaar hebt aan-/uitgeklapt. "Kies
+dit object" blijft precies zoals hij was.
+
+**Eerlijk gezegd**: ook dit kon ik niet live tegen de draaiende plugin
+testen (zelfde reden als altijd — ik verander niets aan jouw installatie
+zonder dat je zelf opnieuw installeert). Wel heb ik tijdens het bouwen
+zelf een echte fout gevonden en opgelost vóórdat die ooit bij jou terecht
+was gekomen: een dubbelklik stuurt techisch gezien twee meldingen achter
+elkaar (eerst "klik", dan "dubbelklik"), en een eerste, voor de hand
+liggende aanpak zou die regel daardoor twee keer omklappen — per saldo
+dus niets doen bij een dubbelklik, terwijl een enkele klik wél zou werken.
+Dat is nu getest en opgelost.
+
 ## Fase 2, v0.2.5 — de boomstructuur helemaal opnieuw gebouwd
 
 Je stuurde de exacte klikvolgorde ("ik klik op Hoofdgroep, selecteer

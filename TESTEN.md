@@ -272,6 +272,12 @@ Vink aan wat klopt, en noteer bij een ❌ wat je precies zag.
   een keer op dezelfde regel klikken); nieuwe knop **"Toon hoofdgroep in
   boom"** verbindt het Hoofdgroep-veld met de boom. Zie Stap 3b hieronder
   voor het volledige, vier niveaus diepe voorbeeld.
+- **v0.2.6**: een regel in de boomstructuur **kiezen** beslist nu al meteen
+  of hij open- of dichtklapt — je hoeft niet meer te bedenken welke knop
+  daarbij hoort. Rechtstreeks dubbelklikken bleek bij deze versie van Open
+  CAD Studio niet mogelijk (zie Stap 3b en `DEVELOPMENT_CONTEXT.md`); de
+  knop "Open/dichtklappen" heet nu **"Boom verversen"** en laat alleen nog
+  zien wat je al gekozen hebt — ook na meerdere regels achter elkaar.
 - **Nog niet actief**: tekenen van lijnen/symbolen/tekst/arceringen
   (NLCS_LIJN/NLCS_SYMBOOL/NLCS_TEKST/NLCS_ARCERING) en de
   check/overnemen/status-wijzigen-commando's. Die komen in Fase 3/4.
@@ -343,53 +349,77 @@ geen teken (geen subniveaus). Eén tak openklappen laat nooit een andere,
 al-open tak ergens anders in de lijst dichtklappen. "Terug" bestaat niet
 meer — dichtklappen doe je door nogmaals op dezelfde regel te klikken.
 
+**v0.2.6: een regel kiezen beslist meteen, de knop laat het alleen nog
+zien.** Je vroeg om dubbelklikken op een regel in plaats van een regel
+kiezen en dan een aparte knop ergens anders aanklikken. Dat
+rechtstreeks-iets-laten-gebeuren bij een (dubbel)klik bleek bij deze
+versie van Open CAD Studio niet mogelijk (zie `DEVELOPMENT_CONTEXT.md`
+voor de precieze, nagetrokken reden) — wél mogelijk: het **kiezen** van
+een regel klapt hem nu al meteen open of dicht, zonder dat je moet
+nadenken welke knop daarbij hoort. Je hoeft alleen nog **"Boom
+verversen"** (vroeger "Open/dichtklappen") te klikken om dat zichtbaar te
+maken — en dat mag pas nadat je meerdere regels achter elkaar hebt
+aan-/uitgeklapt, niet per se na elke regel apart.
+
 Werkend voorbeeld — jouw eigen casus (Riolering → DRAINAGE → "een stapje
 lager"), nagebouwd tegen de echte data, die hier nog een stapje verder
 blijkt te gaan dan in je bericht:
 
 1. Klap de sectie **"NLCS-objecten (boomstructuur)"** open (die staat
    standaard dichtgeklapt, onder "Zoeken").
-2. Kies **RI — RIolering** in de lijst en klik **Open/dichtklappen**.
+2. Kies **RI — RIolering** in de lijst. Klik daarna **Boom verversen**.
    **Verwacht resultaat:** RI toont nu ▾ en de lijst toont RI's objecten
    eronder, ingesprongen, waaronder `▸ DRAINAGE`. RI zelf blijft
    zichtbaar en opengeklapt.
-3. Kies **DRAINAGE** en klik **Open/dichtklappen**.
+3. Kies **DRAINAGE** en klik **Boom verversen**.
    **Verwacht resultaat (dit was de fout uit de vorige twee meldingen):**
    DRAINAGE toont nu ▾ en de lijst toont DRAINAGE's eigen objecten
    eronder, nog verder ingesprongen, waaronder `▸ DRAINAGE_PUT`. RI blijft
    ook nu nog zichtbaar en opengeklapt — niets klapt dicht.
-4. Kies **DRAINAGE_PUT** en klik **Open/dichtklappen**.
+4. Kies **DRAINAGE_PUT** en klik **Boom verversen**.
    **Verwacht resultaat:** toont `▸ DRAINAGE_PUT_DOORSPUITPUT` eronder.
    RI en DRAINAGE blijven allebei nog steeds zichtbaar en opengeklapt.
-5. Kies **DRAINAGE_PUT_DOORSPUITPUT** en klik **Open/dichtklappen**.
+5. Kies **DRAINAGE_PUT_DOORSPUITPUT** en klik **Boom verversen**.
    **Verwacht resultaat:** toont `DRAINAGE_PUT_DOORSPUITPUT_BETON` en
    `DRAINAGE_PUT_DOORSPUITPUT_PE` eronder (geen subniveaus meer, dus geen
    ▸/▾-teken) — vier niveaus onder RI, en alle vier de voorouders
    (RI/DRAINAGE/DRAINAGE_PUT/DRAINAGE_PUT_DOORSPUITPUT) nog steeds
    zichtbaar opengeklapt in dezelfde lijst.
 6. Kies **DRAINAGE_PUT_DOORSPUITPUT_PE** en klik ditmaal **Kies dit
-   object** (niet "Open/dichtklappen" — dit is een eindobject zonder
-   subniveaus).
+   object** (niet "Boom verversen" — dit is een eindobject zonder
+   subniveaus, dus er valt niets open/dicht te klappen).
    **Verwacht resultaat:** het veld "Object" (in de "Zoeken"-sectie)
    springt naar `DRAINAGE_PUT_DOORSPUITPUT_PE`, de Variant-lijst wordt
    bijgewerkt, en er verschijnt een melding "... gekozen via de
    boomstructuur." Status Nieuw + variant -G + **Laag aanmaken** geeft
    laag `N-RI-DRAINAGE_PUT_DOORSPUITPUT_PE-G`.
-7. Klik nu nogmaals **Open/dichtklappen** op **RI** (helemaal bovenaan).
+7. Kies nu nogmaals **RI** (helemaal bovenaan) en klik **Boom verversen**.
    **Verwacht resultaat:** RI en alles eronder (inclusief DRAINAGE,
-   DRAINAGE_PUT, enzovoort) klapt in één keer dicht — dichtklappen is
-   gewoon nogmaals klikken op dezelfde regel.
+   DRAINAGE_PUT, enzovoort) klapt in één keer dicht — RI nogmaals kiezen
+   is wat het dichtklappen in gang zet, "Boom verversen" laat het alleen
+   zien.
+8. Probeer ook: kies **twee of drie verschillende regels achter elkaar**
+   (bijvoorbeeld twee hoofdgroepen) zonder tussendoor op "Boom verversen"
+   te klikken, en klik dan pas één keer op **Boom verversen**.
+   **Verwacht resultaat:** alle gekozen regels zijn in één keer open-of-
+   dichtgeklapt — je hoeft niet na elke regel apart te verversen.
+9. Probeer ook dubbelklikken op een regel (dat werkt net als twee keer
+   gewoon klikken — zie `DEVELOPMENT_CONTEXT.md` voor waarom er geen apart
+   dubbelklik-gedrag is).
+   **Verwacht resultaat:** dubbelklikken op een regel beslist hetzelfde
+   als twee losse klikken zouden doen (per saldo dus hetzelfde als één
+   klik) — je moet nog steeds op "Boom verversen" klikken om het te zien.
 
 Extra controle voor de verbinding tussen het Hoofdgroep-veld en de boom:
 
-8. Kies **VH — VerHardingen** in het Hoofdgroep-veld bovenin het paneel
-   (niet in de boom). Klap de boomstructuur-sectie open als die nog niet
-   open stond.
-   **Verwacht resultaat:** VH staat NIET automatisch opengeklapt in de
-   boom — het Hoofdgroep-veld en de boom zijn twee aparte bedieningen.
-9. Klik **"Toon hoofdgroep in boom"**.
-   **Verwacht resultaat:** VH klapt nu open in de boom, en de lijst
-   scrollt/springt ernaartoe.
+10. Kies **VH — VerHardingen** in het Hoofdgroep-veld bovenin het paneel
+    (niet in de boom). Klap de boomstructuur-sectie open als die nog niet
+    open stond.
+    **Verwacht resultaat:** VH staat NIET automatisch opengeklapt in de
+    boom — het Hoofdgroep-veld en de boom zijn twee aparte bedieningen.
+11. Klik **"Toon hoofdgroep in boom"**.
+    **Verwacht resultaat:** VH klapt nu open in de boom, en de lijst
+    scrollt/springt ernaartoe.
 
 ### Stap 3c — de twee foutjes uit het vorige rapport, opnieuw geprobeerd
 
@@ -468,14 +498,19 @@ DWG-bestand, niet alleen in de huidige sessie.
 - [ ] ✅/❌ Stap 3.8: de laag wordt aangemaakt met kleur 150/lijntype
       VH-OPSLUITBAND-SO/dikte 0.18 en wordt meteen actief
 - [ ] ✅/❌ Stap 3b.2-5: RI ▸ DRAINAGE ▸ DRAINAGE_PUT ▸
-      DRAINAGE_PUT_DOORSPUITPUT klapt stap voor stap open, en bij elke
-      stap blijven ALLE eerdere niveaus (RI, DRAINAGE, ...) zichtbaar en
-      opengeklapt — niets klapt dicht door iets anders open te klappen
+      DRAINAGE_PUT_DOORSPUITPUT klapt stap voor stap open (regel kiezen +
+      "Boom verversen"), en bij elke stap blijven ALLE eerdere niveaus
+      (RI, DRAINAGE, ...) zichtbaar en opengeklapt — niets klapt dicht
+      door iets anders open te klappen
 - [ ] ✅/❌ Stap 3b.6: `DRAINAGE_PUT_DOORSPUITPUT_PE` kiezen en een laag
       aanmaken geeft `N-RI-DRAINAGE_PUT_DOORSPUITPUT_PE-G`
-- [ ] ✅/❌ Stap 3b.7: nogmaals klikken op RI klapt RI èn alles eronder in
-      één keer dicht
-- [ ] ✅/❌ Stap 3b.8-9: "Toon hoofdgroep in boom" klapt de in het
+- [ ] ✅/❌ Stap 3b.7: RI opnieuw kiezen + "Boom verversen" klapt RI èn
+      alles eronder in één keer dicht
+- [ ] ✅/❌ Stap 3b.8: meerdere regels kiezen vóór één druk op "Boom
+      verversen" past ze allemaal tegelijk toe
+- [ ] ✅/❌ Stap 3b.9: dubbelklikken op een regel doet hetzelfde als een
+      gewone klik (geen apart dubbelklik-gedrag, geen "niets gebeurt"-fout)
+- [ ] ✅/❌ Stap 3b.10-11: "Toon hoofdgroep in boom" klapt de in het
       Hoofdgroep-veld gekozen hoofdgroep open in de boom
 - [ ] ✅/❌ Stap 3c.1: `KANTOPSLUITING_GAZONBAND_150X400` geeft een
       duidelijke melding bij een ontbrekend lijntype, geen "...does not
@@ -528,10 +563,16 @@ DWG-bestand, niet alleen in de huidige sessie.
   steeds de hele lijst verving, wat precies de drie eerdere meldingen
   verklaart. Open CAD Studio's paneel-scherm heeft nog steeds geen echte
   boom-bouwsteen (nog steeds een `ListBox`, zelf ingesprongen en met
-  ▸/▾-tekens opgebouwd) en een regel aanklikken vereist nog steeds een
-  knopklik ("Open/dichtklappen") om iets te laten gebeuren — zie
-  `DEVELOPMENT_CONTEXT.md` voor de precieze reden en wat er zou
-  veranderen als Open CAD Studio dat ooit wel rechtstreeks ondersteunt.
+  ▸/▾-tekens opgebouwd). Sinds v0.2.6 beslist het **kiezen** van een regel
+  al meteen of hij open- of dichtklapt; dubbelklikken op de regel zelf
+  (zoals in een bestandsverkenner) direct iets laten doen bleek niet
+  mogelijk — bij deze versie van Open CAD Studio heeft het onderdeel dat
+  op een (dubbel)klik reageert geen toegang tot het scherm, alleen een
+  knop heeft dat. Je klikt daarom nog steeds één keer op **"Boom
+  verversen"** om zichtbaar te maken wat je net gekozen hebt — zie
+  `DEVELOPMENT_CONTEXT.md` voor de precieze, nagetrokken reden en wat er
+  zou veranderen als Open CAD Studio dat ooit wel rechtstreeks
+  ondersteunt.
 - De fixes in v0.2.2/v0.2.4 zijn niet door mij zelf in een levende,
   interactieve Open CAD Studio-sessie getest; voor v0.2.3 en de
   lijntype-/variant-fix in v0.2.4 kon dat wel, via dezelfde

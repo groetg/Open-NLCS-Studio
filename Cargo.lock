@@ -549,7 +549,7 @@ dependencies = [
 
 [[package]]
 name = "nlcs_ocs_plugin"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "nlcs_core",
  "ocs_plugin_api",

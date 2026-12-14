@@ -1204,3 +1204,99 @@ visual behavior (does a collapsed branch actually show `▸`, does clicking
 levels deep, does InfraDesign's own indentation rhythm feel matched
 closely enough) still needs the user's own retest via
 `scripts/test-install.sh`, same as every other round.
+
+## Fase 2, v0.2.6 — selecting a row decides, one button still shows
+
+v0.2.5's rebuild was confirmed working by the user: VH expands/collapses
+correctly via "Open/dichtklappen", markers render correctly. The
+remaining ask was a pure UX refinement: double-click the row itself (or
+click its ▸/▾ glyph) instead of "select a row, then find and click a
+separate button elsewhere in the panel" — the expected gesture from any
+comparable tool.
+
+### Investigated, in the requested order, and ruled out
+
+1. **Does `ListBox` support a double-click event distinct from selection?**
+   Yes — re-confirmed directly against the pinned host source
+   (`src/app/update/plugins.rs`'s `ListSelect` handler and its
+   `list_double_click` helper). But reacting to it with ANY visible
+   change is impossible at this API version: `on_notification`'s own
+   signature — `fn on_notification(&mut self, _command_id: Option<u64>,
+   notification: HostNotification)` — has no `HostApi` parameter at all.
+   This is a structural fact of the trait, not a missed trick or a
+   version of the API that merely makes it awkward; there is no `&mut
+   dyn HostApi` to call `update_panel` with, full stop. Nothing a row
+   click (single or double) does alone can ever repaint anything.
+2. **Can the rendered ▸/▾ glyph have its own click target, separate from
+   the rest of the row?** No — `DialogControl::ListBox`'s `options` is a
+   plain `Vec<String>`; each row is one opaque string with no sub-regions
+   of any kind. The ▸/▾ characters are just text this plugin prepends to
+   the label (`push_tree_node`), not a separate control.
+
+Both of the preferred options are therefore hard technical walls, not
+preferences — confirmed by reading the actual trait/struct definitions,
+not inferred from behavior.
+
+### What was built instead (the requested fallback, option 3)
+
+**Selecting a row now decides immediately; one button still shows it.**
+`handle_panel_change`'s `("boom", "change", ...)` arm now toggles the
+selected row's membership in `tree_expanded` the instant it's chosen —
+pure in-memory state, legal from `on_notification`, no host access
+needed for that half. What a button press ("Boom verversen", renamed
+from "Open/dichtklappen") still does is purely apply/show whatever has
+already been decided — press it once after clicking through as many rows
+as you want to open or close, not once per row, and it no longer needs to
+re-derive what to do for the currently-selected row (that already
+happened at selection time). This removes the "which button applies to
+this row" decision entirely; it does not remove the one remaining button
+press needed to see the result, because nothing can.
+
+**A real bug caught before it could ship**: a genuine double-click
+delivers TWO separate notifications to `on_notification` for its two
+physical clicks — "change" for the first (not yet recognized as part of
+a double-click), "double_click" for the second (recognized via the
+host's own 400 ms `list_double_click` timing window). Toggling on *both*
+would flip the same row twice per double-click gesture and net zero
+change — a double-click would silently do nothing while a single click
+worked fine, exactly the kind of inconsistency that would have read as
+"flaky." Fixed by toggling only on `"change"`; `"double_click"` still
+updates `tree_index` but does not re-toggle, so a double-click nets
+exactly one toggle (via its first constituent click), matching a single
+click's own effect.
+
+Double-click does not get any behavior distinct from a single click in
+this round: anything it could plausibly do (toggle a branch, pick a leaf)
+is already covered — toggling, by the single-click fix above; picking, by
+the explicit, unchanged "Kies dit object" button, which the brief
+specifically asked to keep as the reliable path and not fold into an
+implicit double-click gesture (picking also needs `host.update_panel`, so
+a double-click "pick" could not be any more immediate than pressing "Kies
+dit object" already is — there was nothing real to gain by inventing a
+second trigger for the same outcome).
+
+### Regression tests
+
+`selecting_a_branch_row_toggles_expand_state_without_any_dispatch` proves
+the core fix with no `dispatch`/`HostApi` involved at all — pure
+`on_notification` state, selecting the same row twice toggles it open
+then closed. `selecting_a_leaf_row_does_not_toggle_anything` guards the
+no-op case. `a_double_click_toggles_exactly_once_not_zero_times` is the
+regression test for the self-cancelling bug above, simulating the real
+two-notification sequence a physical double-click produces.
+`boom_verversen_does_not_toggle_again_itself` guards `CMD_BOOM_OPEN`'s
+new, narrower job: pressing it twice in a row without reselecting must
+not flip the row closed again.
+
+### What is honestly still unverified, this round
+
+Same limitation as v0.2.5: this plugin's code was not installed onto the
+user's live instance while this round was in progress, so nothing here
+was confirmed against a real rendered screen — only against the real
+`dispatch`/`on_notification` path and real NLCS data. In particular,
+whether selecting a row via mouse click in the real GUI reliably produces
+exactly the `PanelAction` sequence assumed here (one "change" per click,
+"double_click" only on a second click within 400 ms of the same row) is
+confirmed by reading the host's own source at the exact pinned commit,
+not by watching it happen. The user's own retest via
+`scripts/test-install.sh` remains the only check that closes that gap.
