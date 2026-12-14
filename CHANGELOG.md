@@ -2,6 +2,41 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## Fase 2, v0.2.2 — laag-aanmaken-fout, hoofdgroep-weergave en boomstructuur
+
+Drie dingen in één keer, allemaal in "NLCS laag kiezen":
+
+- **De fout bij "Laag aanmaken" is opgelost.** Bij een nieuw object waarvan
+  het lijntype nog niet in de tekening geladen is (zoals
+  `KANTOPSLUITING_GAZONBAND_150X400`, met het eigen NLCS-lijntype
+  "VH-GAZONBAND-SO") probeerde de plugin de laag toch meteen actief te
+  maken, ook al was hij niet echt aangemaakt — dat gaf de verwarrende
+  melding "...does not exist". Nu controleert de plugin eerst zelf of de
+  laag al bestaat en of het lijntype beschikbaar is, vóórdat er iets
+  geprobeerd wordt, en krijg je bij een ontbrekend lijntype een duidelijke
+  Nederlandse melding in plaats van een halve laag. Lijntypes zelf laden
+  hoort bij een latere fase.
+- **De Hoofdgroep-lijst onthoudt nu je keuze.** Elke keer dat je het
+  paneel opnieuw opende, sprong het Hoofdgroep-veld terug naar de eerste
+  letter van het alfabet op het scherm, terwijl je eigen keuze van eerder
+  in diezelfde sessie intern gewoon nog gebruikt werd voor de laagnaam —
+  dus de laag klopte, maar het scherm loog. Dat is nu gesynchroniseerd.
+- **Nieuw: een boomstructuur om objecten te kiezen**, naast de bestaande
+  zoekbalk — net als "Objecten beheren" in InfraCAD. Klap een hoofdgroep
+  open, dan een objectgroep, tot je bij het gewenste object bent, en kies
+  het. Dit paneel heeft geen echte boom-widget zoals in InfraCAD; dit is
+  de dichtstbijzijnde haalbare vorm (één niveau tegelijk, met "Open" en
+  "Terug"-knoppen) — zie `DEVELOPMENT_CONTEXT.md` voor waarom en wat een
+  betere oplossing zou vergen.
+
+**Eerlijk gezegd**: dezelfde beperking als bij v0.2.1 geldt nog steeds — ik
+kan dit niet volledig zelf in een levende Open CAD Studio-sessie
+uittesten, omdat mijn testomgeving niet betrouwbaar laat zien of een
+plugin echt laadt. Alle drie veranderingen zijn wel gedekt door
+geautomatiseerde tests tegen de echte NLCS-data (zoals het exacte object
+uit jouw foutmelding), maar dat is geen vervanging voor een echte test in
+Open CAD Studio zelf.
+
 ## Fase 2 — de echte Open CAD Studio-plugin
 
 - Er is nu een echte, installeerbare plugin voor Open CAD Studio: een

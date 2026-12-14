@@ -520,3 +520,207 @@ control test above). The only environment that can actually verify this is
 the user's own real, interactive Open CAD Studio via `scripts/test-install.sh`
 — version bumped to 0.2.1 specifically so a successful vs. failed retest is
 unambiguous.
+
+**Update: confirmed.** A real-machine retest of v0.2.1 loaded the plugin
+successfully alongside the other 5 plugins, no freeze, and the full
+`NLCS_LAAG` panel flow worked through to the Variant dropdown. The fix
+above was the actual cause.
+
+## Fase 2, v0.2.2 — three fixes in one round
+
+Three changes, worked on together per an explicit instruction not to treat
+them as separate phases: a real logic bug in layer creation, a display/state
+desync in the Hoofdgroep dropdown, and a new tree-browser object picker.
+
+### Bug 1 — `add_layer`/`LayerSetCurrent` sequencing
+
+**Symptom (real machine, real report):** clicking "Laag aanmaken" for
+status Nieuw, object `KANTOPSLUITING_GAZONBAND_150X400`, no variant, failed
+with `NLCS laag kiezen: kon laag 'N-VH-KANTOPSLUITING_GAZONBAND_150X400'
+niet actief maken: layer "N-VH-KANTOPSLUITING_GAZONBAND_150X400" does not
+exist`.
+
+**Root cause:** `HostApi::add_layer`'s own doc comment (confirmed by reading
+the exact pinned v46 source, `~/.cargo/git/checkouts/opencadstudio-*/b261dd3/crates/ocs_plugin_api/src/host.rs`)
+says it "Returns `None` if the layer already exists or `config.name` is
+invalid" — two different causes, indistinguishable from the return value.
+The old code read every `None` as "already existed" and then *always* went
+on to call `LayerSetCurrent`, regardless of which was actually true. For
+`KANTOPSLUITING_GAZONBAND_150X400`, status Nieuw, the object's own NLCS
+properties set `lijntype` to `"VH-GAZONBAND-SO"` — a custom NLCS linetype,
+not a default AutoCAD one (confirmed against
+`data/nlcs/tabellen/publicatie/objectentabellen-verkort/5.02-Objectentabel-VH-verhardingen.csv`,
+row id 2377/`KANTOPSLUITING_GAZONBAND`, `lt_n` column). Loading NLCS `.lin`
+resources into a drawing is Fase 3 scope ("Resources laden"), not built
+yet, so a fresh drawing never has this linetype defined — `add_layer`
+almost certainly refuses a `LayerConfig` naming an undefined linetype,
+which looks identical to "already exists" from the return value alone.
+
+This exact live-session mechanism (does `add_layer` really refuse an
+undefined linetype, specifically) was **not empirically confirmed** this
+round — the live, sanctioned non-production OCS session's query tools
+(`ocs_read`/`ocs_inspect`/`ocs_query`) returned "Connection refused" for
+every call during this investigation (while `ocs_sessions` itself kept
+working, returning live, current panel state) — a transport-level problem
+with that bridge at the time, unrelated to this plugin. The fix below does
+not depend on that confirmation: it reads the *document's own* layer/
+linetype tables directly before calling `add_layer` at all, so it is
+correct regardless of why `add_layer` would have refused.
+
+**Fix:** `create_layer` now reads `host.document().layers.contains(&layer_name)`
+and `host.document().line_types.contains(&effective.lijntype.value)`
+*before* calling any mutating host method (`Document`/`CadDocument` expose
+these as plain public fields — `pub layers: Table<Layer>`, `pub line_types:
+Table<LineType>` — confirmed in the pinned `acadrust` checkout,
+`~/.cargo/git/checkouts/acadrust-*/a527686/src/document.rs`; `Table::contains`
+is a case-insensitive, O(1)-ish `IndexMap` lookup). A small pure function,
+`plan_layer_creation(already_existed, linetype_available) -> LayerPlan`,
+turns those two facts into exactly one of three outcomes:
+
+- `AlreadyExists` → skip `add_layer` entirely, go straight to
+  `LayerSetCurrent`.
+- `Create` → call `add_layer` for real; if it still somehow returns `None`,
+  surface a clear "kon laag niet aanmaken (ongeldige naam of
+  eigenschappen)" error instead of proceeding.
+- `MissingLinetype` → fail clearly ("linetype '...' is niet geladen in deze
+  tekening...") *before* ever calling `add_layer` or `LayerSetCurrent`.
+
+Factoring the decision into its own pure function (rather than inlining the
+branches) made it testable without a `HostApi` mock: the trait has 17
+methods with no default body (`document`, `document_mut`, `add_entity`,
+`push_undo`, `document_reader` → its own nested trait, ...), so a faithful
+mock would be substantial boilerplate for comparatively little value over
+testing the actual decision point directly.
+
+**Regression tests** (`crates/nlcs_ocs_plugin/src/lib.rs`):
+`plan_layer_creation_distinguishes_missing_linetype_from_already_exists`
+covers all three outcomes, and
+`kantopsluiting_gazonband_nieuw_uses_a_custom_nlcs_linetype` pins the real
+data fact that makes `MissingLinetype` reachable for this exact reported
+object/status, not just a hypothetical.
+
+### Bug 2 — stale Hoofdgroep dropdown
+
+**Symptom:** after searching for and creating a layer for an object
+actually in hoofdgroep VH, the Hoofdgroep dropdown still visually showed
+"AL — ALgemeen". The layer name itself was correct (`N-VH-...`), so this
+looked like a pure display bug.
+
+**Root cause:** `dispatch`'s `CMD_LAAG` arm (added in the v0.2.1 hang fix,
+to move snapshot parsing off the `on_load` path) sent the real hoofdgroep
+list with a **hardcoded** `selected_index: 0` every time — and `CMD_LAAG`
+runs again every time the user reopens the panel. `state.wizard.hoofdgroep_index`
+(the *internal* value `create_layer` actually reads) is only ever changed by
+the user picking a different option (`on_notification`'s "change" handler)
+— `host.update_panel`'s own display push never touches it. So: open panel
+→ pick VH → search → create layer (correct, uses VH) → close and reopen
+the panel (or just click the ribbon button again) → `CMD_LAAG` re-sends the
+list with index 0 ("AL") → the *display* resets to AL while the *internal*
+state silently keeps VH. Not a one-off cosmetic glitch — a real,
+deterministic display/state desync reachable by the ordinary act of
+reopening the panel, independent of any host display-API limitation.
+
+**Fix:** `CMD_LAAG` now reads `state.wizard.hoofdgroep_index` first and
+sends it (clamped into bounds) as `selected_index`, instead of a hardcoded
+`0`. The tree browser's "Open" on a hoofdgroep row does the same sync in
+the other direction (picking a hoofdgroep via the tree also updates the
+Hoofdgroep dropdown's displayed value and the shared index).
+
+**Regression test:** `hoofdgroep_index_clamps_into_bounds_instead_of_resetting_to_zero`
+pins the bounds-clamping half directly (a stale index past the end of the
+list must clamp to the last real option, not panic or silently become 0).
+The "index is preserved, not reset to 0" half of the fix lives in
+`dispatch`, which needs a live host to exercise end-to-end — not verified
+by an automated test this round, same category of limit as the rest of
+`dispatch`.
+
+### Feature — "NLCS-objecten" tree browser
+
+Requested as an addition to the same `NLCS_LAAG` panel, matching InfraCAD's
+"Objecten beheren" dialog: an expandable hoofdgroep → object hierarchy,
+alongside the existing search box, converging on the same "selected
+object" state either way.
+
+**No native tree/outline widget exists in this dialog API**, checked
+against the exact pinned host API version (v46,
+`crates/ocs_plugin_api/src/dialog.rs`'s `DialogControl` enum in the pinned
+checkout). The closest primitive is `ListBox` (API v37, scrollable,
+single/multi-select, confirmed to accept dynamic `DialogValue::ChoiceOptions`
+updates at this exact host version via `crates/ocs_ui/src/ui/window/plugin_panel.rs`
+in the pinned checkout) — but its "change"/"double_click" events carry **no**
+`HostApi` reference at this API version (only a `Button`'s declared
+`action` string reaches `dispatch`, which has host access). That rules out
+true in-place expand/collapse rows: a row click by itself can never
+re-render the list, so a flat indented list with per-row ▷/▴ toggles would
+be fragile (only the first click of any session could ever do anything).
+
+**Chosen approximation: a drill-down**, one level's children visible at a
+time (`WizardState::tree_path` as the breadcrumb, `tree_node_ids`/`tree_index`
+as the current level), navigated with two explicit buttons — "Open"
+(descend) and "Terug" (back up) — both `Button`s with an `action`, so both
+reach `dispatch`. This is the second fallback option the brief explicitly
+allowed when a true tree isn't available ("a drill-down list with back
+navigation"). A real tree/outline widget in this dialog API — one whose row
+clicks reached `dispatch` directly, or an `on_notification_with_host`
+equivalent at this API version — would be a better fit and is noted here as
+a candidate upstream OCS feature request.
+
+**"Open" and picking are two separate buttons, not one "open-or-pick"
+action** — this needed a second pass after the real NLCS data turned out
+not to match the obvious design. The naive design, matching a search result
+exactly ("has children → descend, else → pick as the object"), breaks on
+real rows like `KANTOPSLUITING_OPSLUITBAND` (id 2397, hoofdgroep VH): it is
+simultaneously a complete, drawable NLCS object (full `eigenschappen`,
+`elementen`) **and** the parent of more specific size-variant children
+(`KANTOPSLUITING_OPSLUITBAND_150X400`, `_60X200`, ..., confirmed in the VH
+object table CSV) — exactly the node the spec's own worked example picks.
+Under "has children ⇒ descend", that object could never be picked directly,
+only its leaf children could. So "Open" (`CMD_BOOM_OPEN`, always descends
+into children when present, otherwise reports there are none) and "Kies dit
+object" (`CMD_BOOM_KIES`, always picks the current row outright, children
+or not) are separate actions.
+
+**Tabs vs. coexistence:** the dialog API has no tab widget either, so
+"Zoeken" and "NLCS-objecten" are two `DialogControl::Fields` sections in
+the same panel (the simplest coexistence the brief allowed) — "Zoeken"
+expanded by default, "NLCS-objecten (boomstructuur)" collapsed by default
+so the panel doesn't open dominated by the tree. `Fields`'s own
+expand/collapse disclosure is rendered and handled entirely by the host; the
+plugin does not need to (and does not) wire up any event for it.
+
+**Performance:** `tree_level_entries` only ever filters/sorts the
+already-built `OBJECT_TREE`/`HOOFDGROEP_CODES` statics (`ObjectTree::roots`/
+`children_of`, both index lookups over the same `ObjectTree` built once at
+first use) — it never re-parses the embedded snapshot, the exact mistake
+fixed for `on_load` in v0.2.1. Regression test:
+`tree_level_entries_never_touches_the_embedded_snapshot_a_second_time`.
+
+**Convergence with search:** picking a tree leaf (`pick_object_from_tree`)
+sets `state.wizard.object_ids`/`object_index` and refreshes the "object" and
+"variant" dropdowns exactly as `do_search`'s "hits found" branch does — the
+same function other code should keep using rather than duplicating this
+logic again. Regression test (the spec's own worked example):
+`tree_drill_down_reaches_kantopsluiting_opsluitband_and_converges_with_search`
+— VH ▸ KANTOPSLUITING ▸ KANTOPSLUITING_OPSLUITBAND, picked via "Kies dit
+object" despite having its own children, resolving identically to a search
+pick via `selected_object`.
+
+### What is honestly still unverified, this round
+
+Same limitation as v0.2.1, restated because it was flagged again explicitly
+for this round: the panel-button → `dispatch` path (CMD_BOOM_OPEN,
+CMD_BOOM_KIES, CMD_BOOM_TERUG, and the CMD_LAAG hoofdgroep-index fix) can
+only be exercised end-to-end against a live, real OpenCADStudio instance —
+this session's isolated/headless test harness has repeatedly been shown
+unable to validate third-party plugin loading at all (see the v0.2.1
+section above), and this round's live, sanctioned non-production session
+additionally had its `ocs_read`/`ocs_inspect`/`ocs_query` transport refuse
+connections throughout, so not even a read-only live check was possible
+this time. Everything in this round that *could* be pinned by a pure-logic
+test (the `add_layer` decision, the index-clamping, the tree's data
+traversal against the real NLCS dataset) has a passing test; the actual
+on-screen behavior of all three fixes — does the Hoofdgroep dropdown really
+stay in sync on a real reopen, does "Laag aanmaken" really succeed now for
+`KANTOPSLUITING_GAZONBAND_150X400`, does the tree browser render and
+respond to clicks the way it's meant to — still needs a real retest via
+`scripts/test-install.sh`, same as before.

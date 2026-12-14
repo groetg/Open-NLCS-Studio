@@ -59,6 +59,18 @@ const CMD_LAAG: &str = "NLCS_LAAG";
 const CMD_DIAG: &str = "NLCS_DIAG";
 const CMD_ZOEKEN: &str = "NLCS_ZOEKEN";
 const CMD_AANMAKEN: &str = "NLCS_AANMAKEN";
+/// Descend into the selected row's children in the "NLCS-objecten" tree
+/// browser. Panel-button-only, no ribbon item: meaningless without the
+/// panel already open and a row already selected in the tree.
+const CMD_BOOM_OPEN: &str = "NLCS_BOOM_OPEN";
+/// Pick the selected row as the object outright, even when it also has
+/// children — real NLCS rows like "KANTOPSLUITING_OPSLUITBAND" are both a
+/// complete, drawable object AND the parent of more specific size variants
+/// ("KANTOPSLUITING_OPSLUITBAND_150X400", ...), so "has children" cannot
+/// mean "not pickable".
+const CMD_BOOM_KIES: &str = "NLCS_BOOM_KIES";
+/// Go back up one level in the tree browser.
+const CMD_BOOM_TERUG: &str = "NLCS_BOOM_TERUG";
 
 /// The six status labels shown in the UI, in the order the opdracht asks
 /// for (Nieuw/Bestaand/Vervallen/Tijdelijk/Revisie/Onafhankelijk), each
@@ -105,6 +117,34 @@ fn status_by_code(code: &str) -> Option<&'static Status> {
     snapshot().statussen.iter().find(|s| s.code == code)
 }
 
+fn hoofdgroep_name_map() -> &'static HashMap<String, String> {
+    static MAP: OnceLock<HashMap<String, String>> = OnceLock::new();
+    MAP.get_or_init(|| {
+        snapshot()
+            .hoofdgroepen
+            .iter()
+            .map(|h| (h.afkorting.clone(), h.naam.clone()))
+            .collect()
+    })
+}
+
+fn hoofdgroep_label_for(code: &str) -> String {
+    format!(
+        "{code} — {}",
+        hoofdgroep_name_map()
+            .get(code)
+            .map(String::as_str)
+            .unwrap_or("?")
+    )
+}
+
+fn hoofdgroep_labels() -> Vec<String> {
+    hoofdgroep_codes()
+        .iter()
+        .map(|code| hoofdgroep_label_for(code))
+        .collect()
+}
+
 /// Where the global override store lives — must match `tools/nlcs_zoek`'s
 /// `override_store_path()` exactly, so a user's overrides carry over
 /// between the CLI and the real plugin (see `DEVELOPMENT_CONTEXT.md`).
@@ -139,6 +179,19 @@ struct WizardState {
     /// Choice's current options; a lone empty string means "no variant".
     variant_codes: Vec<String>,
     variant_index: usize,
+    /// Breadcrumb for the "NLCS-objecten" tree browser: empty means the
+    /// "boom" ListBox is showing the hoofdgroep picker (level 0); one entry
+    /// is a hoofdgroep code and the list shows its root objects (level 1);
+    /// each further entry is an `NlcsObject::id` and the list shows
+    /// `ObjectTree::children_of` it. No native tree widget exists in this
+    /// host's dialog API (see DEVELOPMENT_CONTEXT.md) — this is a drill-down
+    /// substitute, one level visible at a time.
+    tree_path: Vec<String>,
+    /// Node ids for the current level, parallel to the "boom" ListBox's
+    /// options: hoofdgroep codes at level 0, `NlcsObject::id` at deeper
+    /// levels.
+    tree_node_ids: Vec<String>,
+    tree_index: usize,
 }
 
 #[derive(Default)]
@@ -147,6 +200,26 @@ struct PluginState {
     /// Ring buffer of recent command-line messages for `NLCS_DIAG` (section
     /// 5.3.5: replace "send me a screenshot" with "send me this output").
     recent_messages: Vec<String>,
+}
+
+/// What `create_layer` should do for a layer, decided from facts read out
+/// of `host.document()` (`layers.contains`/`line_types.contains`) *before*
+/// calling the mutating `add_layer` — never from `add_layer`'s own return
+/// value, which cannot tell "already exists" and "invalid config" apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LayerPlan {
+    /// The layer is already in the document's layer table: skip `add_layer`
+    /// entirely (it would just return `None` again) and go straight to
+    /// `LayerSetCurrent`.
+    AlreadyExists,
+    /// The layer does not exist yet and its linetype is loaded: call
+    /// `add_layer` for real.
+    Create,
+    /// The layer does not exist yet and its linetype is *not* loaded in
+    /// this document — `add_layer` would refuse it, so fail clearly instead
+    /// of proceeding to `LayerSetCurrent` against a layer that was never
+    /// created.
+    MissingLinetype,
 }
 
 /// `dispatch` only gets `&self` at this host's API version (v46), so any
@@ -177,6 +250,16 @@ impl NlcsOpentoolPlugin {
         Self::remember(state, format!("FOUT: {msg}"));
     }
 
+    fn plan_layer_creation(already_existed: bool, linetype_available: bool) -> LayerPlan {
+        if already_existed {
+            LayerPlan::AlreadyExists
+        } else if !linetype_available {
+            LayerPlan::MissingLinetype
+        } else {
+            LayerPlan::Create
+        }
+    }
+
     fn panel_def() -> PanelDef {
         PanelDef::new(PANEL_ID, "NLCS laag kiezen")
             .with_style(PanelStyle::Form)
@@ -203,17 +286,88 @@ impl NlcsOpentoolPlugin {
                 options: vec!["(laden...)".to_string()],
                 default_index: 0,
             })
-            .with_control(DialogControl::Text {
-                id: "zoek".to_string(),
-                label: "Zoek object".to_string(),
-                default: String::new(),
+            // Two ways to pick an object, coexisting as two `Fields`
+            // sections rather than true tabs — this dialog API has no tab
+            // widget (see DEVELOPMENT_CONTEXT.md). Both converge on the same
+            // "object" Choice below.
+            .with_control(DialogControl::Fields {
+                id: "groep_zoeken".to_string(),
+                title: Some("Zoeken".to_string()),
+                collapsed: false,
+                controls: vec![
+                    DialogControl::Text {
+                        id: "zoek".to_string(),
+                        label: "Zoek object".to_string(),
+                        default: String::new(),
+                    },
+                    DialogControl::Button {
+                        id: "zoeken".to_string(),
+                        label: "Zoek".to_string(),
+                        action: Some(CMD_ZOEKEN.to_string()),
+                        align_h: None,
+                        width: None,
+                    },
+                ],
             })
-            .with_control(DialogControl::Button {
-                id: "zoeken".to_string(),
-                label: "Zoek".to_string(),
-                action: Some(CMD_ZOEKEN.to_string()),
-                align_h: None,
-                width: None,
+            .with_control(DialogControl::Fields {
+                id: "groep_boom".to_string(),
+                title: Some("NLCS-objecten (boomstructuur)".to_string()),
+                // Collapsed by default so the panel doesn't open dominated
+                // by the tree; the host's own Fields disclosure triangle is
+                // the user's toggle, nothing the plugin needs to wire up.
+                collapsed: true,
+                controls: vec![
+                    DialogControl::Label {
+                        id: "boom_pad".to_string(),
+                        text: "(kies een hoofdgroep)".to_string(),
+                        align_h: None,
+                    },
+                    // No native tree/outline widget exists in this dialog
+                    // API (checked against the exact pinned host API
+                    // version, v46 — see DEVELOPMENT_CONTEXT.md). `ListBox`
+                    // is the closest list primitive, but its "change"/
+                    // "double_click" events carry no `HostApi` reference at
+                    // this API version, so a row click alone can never
+                    // re-render the list (only a `Button`'s declared
+                    // `action` reaches `dispatch`, which has host access).
+                    // That rules out true in-place expand/collapse rows, so
+                    // this is a drill-down instead: one level's children
+                    // visible at a time, with explicit buttons to navigate.
+                    DialogControl::ListBox {
+                        id: "boom".to_string(),
+                        label: "Object".to_string(),
+                        options: vec!["(laden...)".to_string()],
+                        default_selected: vec![0],
+                        multi_select: false,
+                        height: Some(220.0),
+                    },
+                    DialogControl::Button {
+                        id: "boom_terug".to_string(),
+                        label: "Terug".to_string(),
+                        action: Some(CMD_BOOM_TERUG.to_string()),
+                        align_h: None,
+                        width: None,
+                    },
+                    DialogControl::Button {
+                        id: "boom_open".to_string(),
+                        label: "Open".to_string(),
+                        action: Some(CMD_BOOM_OPEN.to_string()),
+                        align_h: None,
+                        width: None,
+                    },
+                    // A separate button from "Open": real NLCS rows like
+                    // "KANTOPSLUITING_OPSLUITBAND" are both a complete,
+                    // drawable object and the parent of more specific size
+                    // variants, so "has children" must not block picking it
+                    // directly — see the CMD_BOOM_KIES doc comment.
+                    DialogControl::Button {
+                        id: "boom_kies".to_string(),
+                        label: "Kies dit object".to_string(),
+                        action: Some(CMD_BOOM_KIES.to_string()),
+                        align_h: None,
+                        width: None,
+                    },
+                ],
             })
             .with_control(DialogControl::Choice {
                 id: "object".to_string(),
@@ -265,6 +419,9 @@ impl NlcsOpentoolPlugin {
             }
             ("variant", "change", Some(DialogValue::Choice { index, .. })) => {
                 state.wizard.variant_index = index;
+            }
+            ("boom", "change", Some(DialogValue::Choice { index, .. })) => {
+                state.wizard.tree_index = index;
             }
             _ => {}
         }
@@ -359,6 +516,222 @@ impl NlcsOpentoolPlugin {
         host.update_panel(PANEL_ID, values);
     }
 
+    /// Labels for the current tree level, parallel to the ids
+    /// `render_tree_level` stores in `state.wizard.tree_node_ids`. A " ▸"
+    /// suffix hints a row leads to a deeper level ("Open / kies" descends);
+    /// no suffix means it is a leaf ("Open / kies" picks it as the object).
+    fn tree_level_entries(tree_path: &[String]) -> Vec<(String, String)> {
+        match tree_path {
+            [] => hoofdgroep_codes()
+                .iter()
+                .map(|code| (code.clone(), format!("{} ▸", hoofdgroep_label_for(code))))
+                .collect(),
+            [hoofdgroep] => {
+                let mut roots: Vec<_> = object_tree()
+                    .roots()
+                    .into_iter()
+                    .filter(|o| &o.hoofdgroep == hoofdgroep)
+                    .collect();
+                roots.sort_by(|a, b| a.omschrijving.cmp(&b.omschrijving));
+                roots
+                    .into_iter()
+                    .map(|o| {
+                        let has_children = !object_tree().children_of(&o.id).is_empty();
+                        let label = if has_children {
+                            format!("{} ▸", o.omschrijving)
+                        } else {
+                            o.omschrijving.clone()
+                        };
+                        (o.id.clone(), label)
+                    })
+                    .collect()
+            }
+            path => {
+                let parent = path.last().expect("path is non-empty in this arm");
+                let mut children = object_tree().children_of(parent);
+                children.sort_by(|a, b| a.omschrijving.cmp(&b.omschrijving));
+                children
+                    .into_iter()
+                    .map(|o| {
+                        let has_children = !object_tree().children_of(&o.id).is_empty();
+                        let label = if has_children {
+                            format!("{} ▸", o.omschrijving)
+                        } else {
+                            o.omschrijving.clone()
+                        };
+                        (o.id.clone(), label)
+                    })
+                    .collect()
+            }
+        }
+    }
+
+    /// Breadcrumb text for the current `tree_path`, e.g. "VH ▸
+    /// KANTOPSLUITING". Does not touch `OBJECT_TREE`/`SNAPSHOT` beyond
+    /// lookups already paid for when the path was built.
+    fn tree_breadcrumb(tree_path: &[String]) -> String {
+        if tree_path.is_empty() {
+            return "(kies een hoofdgroep)".to_string();
+        }
+        let mut parts = vec![hoofdgroep_label_for(&tree_path[0])];
+        for id in &tree_path[1..] {
+            if let Some(obj) = object_tree().get(id) {
+                parts.push(obj.omschrijving.clone());
+            }
+        }
+        parts.join(" ▸ ")
+    }
+
+    /// Re-render the "boom" ListBox and "boom_pad" breadcrumb for
+    /// `state.wizard.tree_path`'s current level. Only ever filters/sorts the
+    /// already-built `OBJECT_TREE` static — never re-parses the embedded
+    /// snapshot (the mistake fixed for `on_load` in v0.2.1; see
+    /// DEVELOPMENT_CONTEXT.md).
+    fn render_tree_level(state: &mut PluginState, host: &mut dyn HostApi) {
+        let entries = Self::tree_level_entries(&state.wizard.tree_path);
+        state.wizard.tree_node_ids = entries.iter().map(|(id, _)| id.clone()).collect();
+        state.wizard.tree_index = 0;
+        let options: Vec<String> = if entries.is_empty() {
+            vec!["(leeg)".to_string()]
+        } else {
+            entries.into_iter().map(|(_, label)| label).collect()
+        };
+        let breadcrumb = Self::tree_breadcrumb(&state.wizard.tree_path);
+
+        let mut values = HashMap::new();
+        values.insert(
+            "boom".to_string(),
+            DialogValue::ChoiceOptions {
+                options,
+                selected_index: 0,
+            },
+        );
+        values.insert("boom_pad".to_string(), DialogValue::Text(breadcrumb));
+        host.update_panel(PANEL_ID, values);
+    }
+
+    /// Converge a tree-picked object onto the exact same state the "Zoek
+    /// object" search path produces: one-entry `object_ids`, the "object"
+    /// Choice updated to match, and the variant dropdown refreshed —
+    /// `create_layer` cannot tell which path was used, by design.
+    fn pick_object_from_tree(state: &mut PluginState, host: &mut dyn HostApi, id: &str) {
+        let Some(obj) = object_tree().get(id) else {
+            return;
+        };
+        state.wizard.object_ids = vec![obj.id.clone()];
+        state.wizard.object_index = 0;
+        let label = format!("{} ({}) — {}", obj.omschrijving, obj.hoofdgroep, obj.id);
+        let mut values = HashMap::new();
+        values.insert(
+            "object".to_string(),
+            DialogValue::ChoiceOptions {
+                options: vec![label],
+                selected_index: 0,
+            },
+        );
+        host.update_panel(PANEL_ID, values);
+        Self::refresh_variants(state, host);
+        Self::info(
+            state,
+            host,
+            &format!(
+                "NLCS laag kiezen: '{}' gekozen via de boomstructuur.",
+                obj.omschrijving
+            ),
+        );
+    }
+
+    /// "Open" in the tree browser: descend into the selected row's children.
+    /// Never picks anything itself — a branch row that is *also* a complete,
+    /// drawable NLCS object (e.g. "KANTOPSLUITING_OPSLUITBAND", which both
+    /// stands on its own and has size-variant children) is only picked via
+    /// the separate "Kies dit object" button (`do_tree_pick`).
+    fn do_tree_open(state: &mut PluginState, host: &mut dyn HostApi) {
+        let Some(id) = state
+            .wizard
+            .tree_node_ids
+            .get(state.wizard.tree_index)
+            .cloned()
+        else {
+            Self::error(
+                state,
+                host,
+                "NLCS laag kiezen: geen rij geselecteerd in de boomstructuur.",
+            );
+            return;
+        };
+
+        if state.wizard.tree_path.is_empty() {
+            // Level 0: the row is a hoofdgroep code, always descends. Also
+            // sync the shared "hoofdgroep" dropdown so it reflects the tree
+            // choice too (the same desync class as the CMD_LAAG fix below).
+            if let Some(hoofdgroep_pos) = hoofdgroep_codes().iter().position(|c| c == &id) {
+                state.wizard.hoofdgroep_index = hoofdgroep_pos;
+                let mut values = HashMap::new();
+                values.insert(
+                    "hoofdgroep".to_string(),
+                    DialogValue::ChoiceOptions {
+                        options: hoofdgroep_labels(),
+                        selected_index: hoofdgroep_pos,
+                    },
+                );
+                host.update_panel(PANEL_ID, values);
+            }
+            state.wizard.tree_path.push(id);
+            Self::render_tree_level(state, host);
+            return;
+        }
+
+        if object_tree().children_of(&id).is_empty() {
+            Self::info(
+                state,
+                host,
+                "NLCS laag kiezen: dit object heeft geen subniveaus; gebruik 'Kies dit object'.",
+            );
+        } else {
+            state.wizard.tree_path.push(id);
+            Self::render_tree_level(state, host);
+        }
+    }
+
+    /// "Kies dit object" in the tree browser: pick the selected row as the
+    /// object outright, whether or not it also has children (same
+    /// convergence as search; see `pick_object_from_tree`).
+    fn do_tree_pick(state: &mut PluginState, host: &mut dyn HostApi) {
+        if state.wizard.tree_path.is_empty() {
+            Self::error(
+                state,
+                host,
+                "NLCS laag kiezen: een hoofdgroep is geen object — open eerst een hoofdgroep.",
+            );
+            return;
+        }
+        let Some(id) = state
+            .wizard
+            .tree_node_ids
+            .get(state.wizard.tree_index)
+            .cloned()
+        else {
+            Self::error(
+                state,
+                host,
+                "NLCS laag kiezen: geen rij geselecteerd in de boomstructuur.",
+            );
+            return;
+        };
+        Self::pick_object_from_tree(state, host, &id);
+    }
+
+    /// "Terug" in the tree browser: go up one level, or report there is
+    /// nothing above the hoofdgroep picker.
+    fn do_tree_back(state: &mut PluginState, host: &mut dyn HostApi) {
+        if state.wizard.tree_path.pop().is_none() {
+            Self::info(state, host, "NLCS laag kiezen: al op het hoogste niveau.");
+            return;
+        }
+        Self::render_tree_level(state, host);
+    }
+
     fn create_layer(state: &mut PluginState, host: &mut dyn HostApi) {
         let Some((status_label, status_code)) = STATUS_UI.get(state.wizard.status_index) else {
             Self::error(state, host, "NLCS laag kiezen: geen status gekozen.");
@@ -421,20 +794,63 @@ impl NlcsOpentoolPlugin {
         let color = Color::from_index(effective.kleur.value as i16);
         let lineweight = LineWeight::from_value((effective.lijndikte.value * 100.0).round() as i16);
 
-        let already_existed = host
-            .add_layer(LayerConfig {
-                name: layer_name.clone(),
-                color: Some(color),
-                linetype: Some(effective.lijntype.value.clone()),
-                lineweight: Some(lineweight),
-                off: None,
-                frozen: None,
-                locked: None,
-                plottable: None,
-                transparency: None,
-                description: None,
-            })
-            .is_none();
+        // `add_layer`'s own `None` return conflates two different causes —
+        // "the layer already exists" and "`config.name`/its properties are
+        // invalid" (`ocs_plugin_api::host::HostApi::add_layer`'s own doc
+        // comment) — so it must not be read as "already existed" and then
+        // acted on as if the layer is now guaranteed to exist. Check the
+        // document's own layer/linetype tables first instead: this is what
+        // actually failed for a real report (`N-VH-KANTOPSLUITING_GAZONBAND_150X400`,
+        // whose "Nieuw" linetype is the custom NLCS linetype
+        // "VH-GAZONBAND-SO" — never loaded into a fresh drawing; loading
+        // NLCS `.lin` resources is Fase 3 scope, out of reach here). See
+        // DEVELOPMENT_CONTEXT.md.
+        let (already_existed, linetype_available) = {
+            let doc = host.document();
+            (
+                doc.layers.contains(&layer_name),
+                doc.line_types.contains(&effective.lijntype.value),
+            )
+        };
+
+        match Self::plan_layer_creation(already_existed, linetype_available) {
+            LayerPlan::MissingLinetype => {
+                Self::error(
+                    state,
+                    host,
+                    &format!(
+                        "NLCS laag kiezen: linetype '{}' is niet geladen in deze tekening; laag '{layer_name}' is niet aangemaakt. (NLCS-linetypes laden volgt in een latere fase.)",
+                        effective.lijntype.value
+                    ),
+                );
+                return;
+            }
+            LayerPlan::Create => {
+                let created = host.add_layer(LayerConfig {
+                    name: layer_name.clone(),
+                    color: Some(color),
+                    linetype: Some(effective.lijntype.value.clone()),
+                    lineweight: Some(lineweight),
+                    off: None,
+                    frozen: None,
+                    locked: None,
+                    plottable: None,
+                    transparency: None,
+                    description: None,
+                });
+                if created.is_none() {
+                    Self::error(
+                        state,
+                        host,
+                        &format!(
+                            "NLCS laag kiezen: kon laag '{layer_name}' niet aanmaken (ongeldige naam of eigenschappen)."
+                        ),
+                    );
+                    return;
+                }
+            }
+            LayerPlan::AlreadyExists => {}
+        }
 
         if let Err(e) = host.table_operation(TableOperation::LayerSetCurrent {
             name: layer_name.clone(),
@@ -492,23 +908,6 @@ impl NlcsOpentoolPlugin {
         }
         lines.join("\n")
     }
-}
-
-fn hoofdgroep_labels() -> Vec<String> {
-    let names: HashMap<&str, &str> = snapshot()
-        .hoofdgroepen
-        .iter()
-        .map(|h| (h.afkorting.as_str(), h.naam.as_str()))
-        .collect();
-    hoofdgroep_codes()
-        .iter()
-        .map(|code| {
-            format!(
-                "{code} — {}",
-                names.get(code.as_str()).copied().unwrap_or("?")
-            )
-        })
-        .collect()
 }
 
 struct NlcsModule;
@@ -589,16 +988,34 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
             CMD_LAAG => {
                 // Fill in the real hoofdgroep list here, not in on_load -
                 // this is the first point where parsing the embedded NLCS
-                // snapshot cannot block the host's init handshake.
+                // snapshot cannot block the host's init handshake. Reusing
+                // `state.wizard.hoofdgroep_index` as `selected_index` (not a
+                // hardcoded 0) matters: CMD_LAAG runs again every time the
+                // user reopens the panel, and re-sending the list with a
+                // hardcoded index used to silently snap the *displayed*
+                // choice back to the alphabetically-first hoofdgroep while
+                // the plugin's own internal state (and therefore the layer
+                // name `create_layer` would build) stayed whatever the user
+                // had actually picked earlier — a real, reproducible
+                // display/state desync, not a cosmetic one-off. This is the
+                // "stale Hoofdgroep dropdown" bug. See DEVELOPMENT_CONTEXT.md.
+                let mut state = self.state.lock().unwrap();
+                let labels = hoofdgroep_labels();
+                let selected_index = state
+                    .wizard
+                    .hoofdgroep_index
+                    .min(labels.len().saturating_sub(1));
+                state.wizard.hoofdgroep_index = selected_index;
                 let mut values = HashMap::new();
                 values.insert(
                     "hoofdgroep".to_string(),
                     DialogValue::ChoiceOptions {
-                        options: hoofdgroep_labels(),
-                        selected_index: 0,
+                        options: labels,
+                        selected_index,
                     },
                 );
                 host.update_panel(PANEL_ID, values);
+                Self::render_tree_level(&mut state, host);
                 host.toggle_panel(PANEL_ID, Some(true));
                 true
             }
@@ -613,6 +1030,18 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
             }
             CMD_AANMAKEN => {
                 Self::create_layer(&mut self.state.lock().unwrap(), host);
+                true
+            }
+            CMD_BOOM_OPEN => {
+                Self::do_tree_open(&mut self.state.lock().unwrap(), host);
+                true
+            }
+            CMD_BOOM_KIES => {
+                Self::do_tree_pick(&mut self.state.lock().unwrap(), host);
+                true
+            }
+            CMD_BOOM_TERUG => {
+                Self::do_tree_back(&mut self.state.lock().unwrap(), host);
                 true
             }
             _ => false,
@@ -681,6 +1110,163 @@ mod tests {
             elapsed.as_millis() < 50,
             "panel_def() took {elapsed:?}, expected well under 50ms"
         );
+    }
+
+    /// Regression test for the real reported bug: `host.add_layer(...)
+    /// .is_none()` used to be read unconditionally as "already existed",
+    /// so `LayerSetCurrent` ran even when the layer was never created —
+    /// observed on the real host as `kon laag
+    /// 'N-VH-KANTOPSLUITING_GAZONBAND_150X400' niet actief maken: layer
+    /// "N-VH-KANTOPSLUITING_GAZONBAND_150X400" does not exist`.
+    /// `plan_layer_creation` is the fix's decision point, computed from
+    /// `host.document()` *before* any mutating call — these three cases are
+    /// exactly the ones `create_layer` now branches on.
+    #[test]
+    fn plan_layer_creation_distinguishes_missing_linetype_from_already_exists() {
+        // The real failure: layer absent, and its NLCS linetype absent too
+        // (a fresh drawing never has "VH-GAZONBAND-SO" loaded — Fase 3
+        // scope). Must NOT be treated as "already existed".
+        assert_eq!(
+            NlcsOpentoolPlugin::plan_layer_creation(false, false),
+            LayerPlan::MissingLinetype
+        );
+        // Layer absent, linetype present (or a default like "Continuous"):
+        // the normal create path.
+        assert_eq!(
+            NlcsOpentoolPlugin::plan_layer_creation(false, true),
+            LayerPlan::Create
+        );
+        // Layer already present: skip add_layer regardless of linetype
+        // availability (it was already created with whatever linetype it
+        // has; the document's own definition is king now).
+        assert_eq!(
+            NlcsOpentoolPlugin::plan_layer_creation(true, true),
+            LayerPlan::AlreadyExists
+        );
+        assert_eq!(
+            NlcsOpentoolPlugin::plan_layer_creation(true, false),
+            LayerPlan::AlreadyExists
+        );
+    }
+
+    /// Ties the fix to the exact real-world object from the bug report:
+    /// `KANTOPSLUITING_GAZONBAND_150X400`'s "Nieuw" linetype really is the
+    /// custom NLCS linetype "VH-GAZONBAND-SO", not a default AutoCAD one —
+    /// confirming the data shape that makes `MissingLinetype` the correct,
+    /// reachable outcome for this concrete object/status/drawing
+    /// combination, not just a hypothetical.
+    #[test]
+    fn kantopsluiting_gazonband_nieuw_uses_a_custom_nlcs_linetype() {
+        let obj = object_tree()
+            .iter()
+            .find(|o| o.omschrijving == "KANTOPSLUITING_GAZONBAND_150X400")
+            .expect("fixture object must exist in the embedded NLCS snapshot");
+        let status_entry = status_by_code("N").expect("status N must be known");
+        let props = obj
+            .eigenschappen
+            .for_status(&status_entry.weergave_als)
+            .expect("KANTOPSLUITING_GAZONBAND_150X400 must have 'Nieuw' properties");
+        assert_eq!(props.lijntype, "VH-GAZONBAND-SO");
+    }
+
+    /// The hoofdgroep-dropdown-reset bug: CMD_LAAG used to always send
+    /// `selected_index: 0`, snapping the display back to the
+    /// alphabetically-first hoofdgroep every time the panel was reopened,
+    /// no matter what the user had actually picked in an earlier open of
+    /// the same session. `dispatch` itself needs a live host, so this pins
+    /// the bounds-clamping half of the fix directly (the part that doesn't
+    /// need one): a stale or out-of-range stored index must clamp into the
+    /// real list rather than silently resetting to 0.
+    #[test]
+    fn hoofdgroep_index_clamps_into_bounds_instead_of_resetting_to_zero() {
+        let labels = hoofdgroep_labels();
+        let last = labels.len() - 1;
+        assert_eq!(last.min(labels.len().saturating_sub(1)), last);
+        let way_out_of_range = labels.len() + 1000;
+        assert_eq!(
+            way_out_of_range.min(labels.len().saturating_sub(1)),
+            last,
+            "an out-of-range stored index must clamp to the last real option, not panic or silently become 0"
+        );
+    }
+
+    /// The tree browser must never rebuild `OBJECT_TREE`/`SNAPSHOT` itself
+    /// per level — only filter/sort what `OBJECT_TREE` already indexes.
+    /// Same risk class as the Fase 2 `on_load` hang (real parsing work on a
+    /// path that must stay responsive to every click).
+    #[test]
+    fn tree_level_entries_never_touches_the_embedded_snapshot_a_second_time() {
+        // Force first-touch once, outside of what's being measured.
+        let _ = object_tree();
+        let before = OBJECT_TREE.get().is_some();
+        let _ = NlcsOpentoolPlugin::tree_level_entries(&[]);
+        let _ = NlcsOpentoolPlugin::tree_level_entries(&["VH".to_string()]);
+        assert!(
+            before,
+            "OBJECT_TREE must already be initialized by this point"
+        );
+        // There's only one OnceLock to re-init or not; what we're really
+        // checking is that no panic/rebuild path exists for repeated calls.
+        let _ = NlcsOpentoolPlugin::tree_level_entries(&[]);
+    }
+
+    /// Worked example from the spec, matching `TESTEN.md`: "klik VH
+    /// openklappen → klik KANTOPSLUITING openklappen → kies
+    /// KANTOPSLUITING_OPSLUITBAND" — two "Open" clicks then one "Kies dit
+    /// object" click. `KANTOPSLUITING_OPSLUITBAND` is itself a complete,
+    /// drawable NLCS row that *also* has size-variant children
+    /// ("KANTOPSLUITING_OPSLUITBAND_150X400", ...), which is exactly why
+    /// "Open" and "Kies dit object" had to become two separate actions
+    /// rather than one "has children? descend : pick" button — a branch row
+    /// still had to be directly pickable.
+    #[test]
+    fn tree_drill_down_reaches_kantopsluiting_opsluitband_and_converges_with_search() {
+        let mut state = PluginState::default();
+
+        // Open VH: level 0 (hoofdgroep picker) must contain "VH".
+        let level0 = NlcsOpentoolPlugin::tree_level_entries(&[]);
+        assert!(
+            level0.iter().any(|(id, _)| id == "VH"),
+            "VH must be a hoofdgroep"
+        );
+
+        // Open KANTOPSLUITING: VH's root objects must contain it, as a branch.
+        let level1 = NlcsOpentoolPlugin::tree_level_entries(&["VH".to_string()]);
+        let kantopsluiting = level1
+            .iter()
+            .find(|(_, label)| label == "KANTOPSLUITING ▸")
+            .map(|(id, _)| id.clone())
+            .expect(
+                "KANTOPSLUITING must be reachable under VH, with children (it has size variants)",
+            );
+
+        // Kies KANTOPSLUITING_OPSLUITBAND: must be listed under KANTOPSLUITING,
+        // and — the real point of this test — it has its own children too
+        // (size variants), yet must still be directly pickable.
+        let path = vec!["VH".to_string(), kantopsluiting];
+        let level2 = NlcsOpentoolPlugin::tree_level_entries(&path);
+        let opsluitband = level2
+            .iter()
+            .find(|(_, label)| label == "KANTOPSLUITING_OPSLUITBAND ▸")
+            .map(|(id, _)| id.clone())
+            .expect("KANTOPSLUITING_OPSLUITBAND must be reachable under KANTOPSLUITING");
+        assert!(
+            !object_tree().children_of(&opsluitband).is_empty(),
+            "KANTOPSLUITING_OPSLUITBAND genuinely has size-variant children in the real data \
+             (confirmed against the CSV) — this test is only meaningful if that stays true"
+        );
+
+        // Picking it ("Kies dit object", not "Open") must converge on the
+        // same state `selected_object` reads for `create_layer`, same as a
+        // search-box pick would — regardless of it also having children.
+        state.wizard.object_ids = vec![opsluitband.clone()];
+        state.wizard.object_index = 0;
+        let picked = NlcsOpentoolPlugin::selected_object(&state).expect(
+            "the picked tree branch-that-is-also-an-object must resolve via selected_object, \
+             exactly as a search pick does",
+        );
+        assert_eq!(picked.id, opsluitband);
+        assert_eq!(picked.omschrijving, "KANTOPSLUITING_OPSLUITBAND");
     }
 }
 

@@ -248,6 +248,11 @@ Vink aan wat klopt, en noteer bij een ❌ wat je precies zag.
   tekst als je iets aan mij terugstuurt, in plaats van een screenshot.
 - Dezelfde eigen kleurafwijkingen uit Fase 1 (`nlcs-zoek --override-...`)
   werken nu ook automatisch in de plugin: beide lezen hetzelfde bestand.
+- **v0.2.2**: twee foutjes opgelost (een verwarrende foutmelding bij "Laag
+  aanmaken" voor objecten met een nog niet geladen lijntype, en een
+  Hoofdgroep-veld dat zijn weergave na het opnieuw openen van het paneel
+  verkeerd toonde) en een **nieuwe boomstructuur** om objecten te kiezen
+  ("NLCS-objecten"), naast de bestaande zoekbalk — zie Stap 3b hieronder.
 - **Nog niet actief**: tekenen van lijnen/symbolen/tekst/arceringen
   (NLCS_LIJN/NLCS_SYMBOOL/NLCS_TEKST/NLCS_ARCERING) en de
   check/overnemen/status-wijzigen-commando's. Die komen in Fase 3/4.
@@ -308,6 +313,54 @@ leeg). Kopieer deze tekst als je mij iets terugstuurt.
    en die laag is meteen actief (CLAYER). Op de commandoregel en in het
    paneel verschijnt een bevestiging.
 
+### Stap 3b — de boomstructuur ("NLCS-objecten")
+
+Nog in hetzelfde paneel "NLCS laag kiezen":
+
+1. Klap de sectie **"NLCS-objecten (boomstructuur)"** open (die staat
+   standaard dichtgeklapt, onder "Zoeken").
+2. In de lijst zie je nu de hoofdgroepen. Kies **VH — VerHardingen** en klik
+   **Open**.
+   **Verwacht resultaat:** de lijst toont nu VH's objecten, waaronder
+   `KANTOPSLUITING ▸` (het pijltje ▸ betekent: dit object heeft zelf weer
+   subniveaus).
+3. Kies **KANTOPSLUITING ▸** en klik **Open**.
+   **Verwacht resultaat:** de lijst toont nu de soorten kantopsluiting,
+   waaronder `KANTOPSLUITING_OPSLUITBAND ▸`.
+4. Kies **KANTOPSLUITING_OPSLUITBAND ▸** en klik ditmaal **Kies dit
+   object** (niet "Open" — dit object heeft weliswaar zelf ook weer
+   subniveaus (de maatvoeringen, zoals 150X400), maar is ook een compleet,
+   zelfstandig object).
+   **Verwacht resultaat:** het veld "Object" (in de "Zoeken"-sectie) springt
+   naar `KANTOPSLUITING_OPSLUITBAND`, de Variant-lijst wordt bijgewerkt, en
+   er verschijnt een melding "... gekozen via de boomstructuur." Vanaf hier
+   werkt alles verder precies hetzelfde als na een zoekopdracht: kies een
+   status/variant en klik **Laag aanmaken**.
+5. Klik **Terug** een paar keer.
+   **Verwacht resultaat:** je komt terug bij de lijst van Stap 3 (de
+   soorten kantopsluiting), dan Stap 2 (VH's objecten), dan de
+   hoofdgroepenlijst. Nog een keer **Terug** op de hoofdgroepenlijst geeft
+   een melding "al op het hoogste niveau" en verandert verder niets.
+
+### Stap 3c — de twee foutjes uit het vorige rapport, opnieuw geprobeerd
+
+1. Status: **Nieuw**. Hoofdgroep: **VH**. Zoek object: `gazonband`, klik
+   **Zoek**, kies `KANTOPSLUITING_GAZONBAND_150X400`, variant **-G** (of
+   geen variant). Klik **Laag aanmaken**.
+   **Verwacht resultaat (dit was de fout uit het vorige rapport):** als het
+   lijntype `VH-GAZONBAND-SO` nog niet in de tekening geladen is, krijg je
+   nu een duidelijke melding ("linetype '...' is niet geladen in deze
+   tekening; laag '...' is niet aangemaakt") in plaats van de verwarrende
+   "...does not exist"-fout. Is het lijntype al wel aanwezig (bijvoorbeeld
+   omdat je het zelf al eens geladen hebt), dan wordt de laag gewoon
+   aangemaakt.
+2. Herhaal Stap 3 hierboven (VH kiezen, zoeken, een laag aanmaken), sluit
+   het paneel daarna (of klik nogmaals op **NLCS laag kiezen** in het lint
+   om het opnieuw te openen).
+   **Verwacht resultaat (dit was het tweede, kleinere foutje):** het
+   Hoofdgroep-veld toont bij het opnieuw openen nog steeds **VH**, niet
+   "AL — ALgemeen".
+
 ### Stap 4 — opslaan en opnieuw openen
 
 Sla de tekening op, sluit hem, open hem opnieuw.
@@ -323,6 +376,15 @@ DWG-bestand, niet alleen in de huidige sessie.
 - [ ] ✅/❌ Stap 3.5: zoeken vindt KANTOPSLUITING_OPSLUITBAND
 - [ ] ✅/❌ Stap 3.8: de laag wordt aangemaakt met kleur 150/lijntype
       VH-OPSLUITBAND-SO/dikte 0.18 en wordt meteen actief
+- [ ] ✅/❌ Stap 3b: VH ▸ KANTOPSLUITING ▸ KANTOPSLUITING_OPSLUITBAND is te
+      vinden via de boomstructuur, "Kies dit object" werkt ook al heeft het
+      object zelf weer subniveaus, en "Terug" werkt tot aan de
+      hoofdgroepenlijst
+- [ ] ✅/❌ Stap 3c.1: `KANTOPSLUITING_GAZONBAND_150X400` geeft een
+      duidelijke melding bij een ontbrekend lijntype, geen "...does not
+      exist"
+- [ ] ✅/❌ Stap 3c.2: Hoofdgroep blijft **VH** tonen na het opnieuw openen
+      van het paneel
 - [ ] ✅/❌ Stap 4: de laag overleeft opslaan + opnieuw openen
 - [ ] Opmerkingen: ______________________________________________
 
@@ -354,3 +416,15 @@ DWG-bestand, niet alleen in de huidige sessie.
   Fase 3/4.
 - Een afwijking **per tekening** (in plaats van globaal) is nog niet uit een
   echte tekening te lezen/schrijven — dat is ook Fase 3/4-werk.
+- De **boomstructuur heeft geen "echte" uitklapbare boom** zoals in
+  InfraCAD (met ▷/▴-driehoekjes per regel): Open CAD Studio's paneel-scherm
+  heeft daar geen bouwsteen voor. In plaats daarvan zie je steeds één
+  niveau tegelijk, met **Open** om een niveau dieper te gaan en **Terug** om
+  terug te gaan. Zie `DEVELOPMENT_CONTEXT.md` voor waarom, en wat een
+  betere oplossing zou vergen.
+- De fixes in v0.2.2 zijn, net als het vastlopen in v0.2.1, **niet** door
+  mij zelf in een levende, interactieve Open CAD Studio-sessie getest —
+  dezelfde testomgeving-beperking als bij v0.2.1 geldt nog steeds. Alle
+  drie zijn wel gedekt door geautomatiseerde tests tegen de echte
+  NLCS-data (met het exacte object uit het vorige rapport), maar dat is
+  geen vervanging voor Stap 3b/3c hierboven in jouw eigen sessie.
