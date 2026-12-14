@@ -259,6 +259,13 @@ Vink aan wat klopt, en noteer bij een ❌ wat je precies zag.
   aanklikbaar zodra je ook echt binnen een hoofdgroep zit, zodat je niet
   meer per ongeluk op "Kies dit object" klikt terwijl alleen "Open"
   daar iets doet.
+- **v0.2.4**: een leeg lijntype (komt voor bij 84 van de 3707 objecten,
+  geen zeldzaamheid) gaf onterecht een foutmelding bij "Laag aanmaken" —
+  zie Stap 3e. Nieuwe knop **"Vernieuw variant"** naast het Variant-veld,
+  voor als je na het zoeken een ander object dan het eerste resultaat
+  kiest — zie Stap 3f. De boomstructuur is opnieuw grondig onderzocht na
+  een derde melding dat hij vastloopt; zie de toelichting bij Stap 3b als
+  dat bij jou ook gebeurt.
 - **Nog niet actief**: tekenen van lijnen/symbolen/tekst/arceringen
   (NLCS_LIJN/NLCS_SYMBOOL/NLCS_TEKST/NLCS_ARCERING) en de
   check/overnemen/status-wijzigen-commando's. Die komen in Fase 3/4.
@@ -348,6 +355,17 @@ Nog in hetzelfde paneel "NLCS laag kiezen":
    hoofdgroepenlijst. Nog een keer **Terug** op de hoofdgroepenlijst geeft
    een melding "al op het hoogste niveau" en verandert verder niets.
 
+**Als stap 2 hierboven niet werkt** (de lijst blijft hoofdgroepen tonen na
+het kiezen van VH en klikken op Open): dit is al drie keer gemeld, en ik
+kan het zelf niet meer reproduceren, ook niet met de meest betrouwbare
+test die ik kon bedenken (een laag laten aanmaken via de boomstructuur en
+controleren of hij echt in de tekening staat — dat werkte bij mij wél). Ik
+kan ook geen schermafbeelding van het paneel zelf maken om te zien wat jij
+ziet. Stuur me bij een volgende poging graag de **exacte volgorde**: klik
+je eerst op een regel in de lijst (zodat hij blauw/geselecteerd wordt)
+vóórdat je op "Open" klikt, of verwacht je dat alleen klikken op een regel
+al iets doet? Gebruik je muis of toetsenbord om een regel te kiezen?
+
 ### Stap 3c — de twee foutjes uit het vorige rapport, opnieuw geprobeerd
 
 1. Status: **Nieuw**. Hoofdgroep: **VH**. Zoek object: `gazonband`, klik
@@ -383,6 +401,32 @@ Nog in hetzelfde paneel "NLCS laag kiezen":
    **Verwacht resultaat:** zodra je binnen een hoofdgroep zit, worden
    **Kies dit object** en **Terug** weer aanklikbaar.
 
+### Stap 3e — een leeg lijntype is geen fout meer
+
+1. Status: **Nieuw**. Hoofdgroep: **VH**. Zoek object:
+   `trottoirband_130x150`, klik **Zoek**, kies
+   `KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP`, variant **-G**. Klik
+   **Laag aanmaken**.
+   **Verwacht resultaat (dit was de fout uit het vorige rapport):** de
+   laag wordt gewoon aangemaakt (dit object heeft voor status Nieuw geen
+   eigen lijntype in de NLCS-tabel — dat betekent "gebruik de standaard",
+   niet een fout). Vroeger gaf dit "linetype '' is niet geladen".
+
+### Stap 3f — "Vernieuw variant" na het wisselen van object
+
+1. Hoofdgroep: **VH**. Zoek object: `gesloten`, klik **Zoek**.
+   **Verwacht resultaat:** meerdere objecten, waaronder
+   `GESLOTENVERHARDING_BENTONIET` (heeft de varianten -G, -S én -A).
+2. Kies in "Object" een ANDER resultaat dan `GESLOTENVERHARDING_BENTONIET`
+   zelf (bijvoorbeeld het eerste resultaat in de lijst), en kijk naar de
+   Variant-lijst.
+3. Kies nu alsnog `GESLOTENVERHARDING_BENTONIET` in "Object".
+   **Verwacht resultaat (dit was het probleem):** de Variant-lijst toont
+   nog steeds de varianten van het VORIGE object, niet -A.
+4. Klik **Vernieuw variant** (nieuwe knop, naast het Variant-veld).
+   **Verwacht resultaat:** de Variant-lijst toont nu -G, -S én -A — de
+   echte varianten van `GESLOTENVERHARDING_BENTONIET`.
+
 ### Stap 4 — opslaan en opnieuw openen
 
 Sla de tekening op, sluit hem, open hem opnieuw.
@@ -411,6 +455,10 @@ DWG-bestand, niet alleen in de huidige sessie.
       het Hoofdgroep-veld
 - [ ] ✅/❌ Stap 3d.3-4: "Kies dit object"/"Terug" zijn uitgeschakeld op het
       hoofdgroep-niveau en weer aan zodra je in een hoofdgroep zit
+- [ ] ✅/❌ Stap 3e: `KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP` (leeg
+      lijntype) wordt gewoon aangemaakt, geen "linetype '' is niet geladen"
+- [ ] ✅/❌ Stap 3f: "Vernieuw variant" laat -A zien voor
+      `GESLOTENVERHARDING_BENTONIET` na het wisselen van object
 - [ ] ✅/❌ Stap 4: de laag overleeft opslaan + opnieuw openen
 - [ ] Opmerkingen: ______________________________________________
 
@@ -419,6 +467,10 @@ DWG-bestand, niet alleen in de huidige sessie.
 - De tekst van **NLCS diagnose** (kopiëren/plakken).
 - Het exacte moment in het stappenplan waar het misging.
 - Of `./scripts/test-install.sh` zelf foutloos doorliep.
+- **Bij de boomstructuur specifiek** (stap 3b): de exacte volgorde van
+  klikken — zie de toelichting bij stap 3b hierboven. Dit is al drie keer
+  gemeld en ik kan het zelf niet reproduceren; zonder de precieze
+  klikvolgorde kom ik hier niet verder.
 
 ## 6. Bekende beperkingen van deze tussenversie
 
@@ -460,3 +512,13 @@ DWG-bestand, niet alleen in de huidige sessie.
   op je eigen scherm écht uitzien (grijs, niet aanklikbaar). Stap 3d
   hierboven in jouw eigen sessie blijft dus nog nodig voor dat laatste
   stukje.
+- **De boomstructuur is nu drie keer gemeld als "blijft steken bij de
+  hoofdgroep", en ik kan dit zelf niet reproduceren** — ook niet met de
+  sterkste test die ik kon bedenken: niet alleen de knoppen aansturen,
+  maar ook écht een laag laten aanmaken voor een object dat alleen via de
+  boomstructuur te kiezen was, en de tekening zelf nakijken of die laag er
+  echt staat (dat klopte, twee keer). Ik kan ook geen schermafbeelding van
+  het paneel zelf maken — mijn gereedschap kan alleen de tekening zelf
+  vastleggen, niet de zijpanelen. Zie de toelichting bij Stap 3b: als dit
+  bij jou gebeurt, heb ik de **exacte volgorde van klikken** nodig om
+  verder te komen.

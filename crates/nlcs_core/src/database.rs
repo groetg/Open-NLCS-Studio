@@ -141,6 +141,45 @@ mod tests {
         assert_eq!(eigen.len(), 602);
     }
 
+    /// Pins the real blast radius of "this object's status row has no
+    /// custom linetype at all" (an empty `lt_b`/`lt_n`/`lt_t`/`lt_v`
+    /// column — real NLCS data, not a parsing gap: confirmed against
+    /// `KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP`, whose `lt_n` is
+    /// blank, which the real `nlcs-zoek --laag` already treats as
+    /// NLCS-conform). 84 of 3707 objects (2.3%) have at least one empty
+    /// status linetype — "Nieuw" alone affects 53, nowhere near a rare
+    /// edge case. `nlcs_ocs_plugin::create_layer` must treat an empty
+    /// `effective.lijntype.value` as "use the host's own default", never
+    /// as a specific-but-missing linetype name to block layer creation on
+    /// (see that crate's `DEVELOPMENT_CONTEXT.md`).
+    #[test]
+    fn eighty_four_real_objects_have_an_empty_linetype_for_some_status() {
+        let db = NlcsDatabase::load(&nlcs_root()).unwrap();
+        let mut any_empty = 0usize;
+        let mut per_status = [0usize; 4];
+        for obj in db.objecten.iter() {
+            let props = [
+                &obj.eigenschappen.bestaand,
+                &obj.eigenschappen.nieuw,
+                &obj.eigenschappen.tijdelijk,
+                &obj.eigenschappen.vervallen,
+            ];
+            let mut this_one = false;
+            for (i, p) in props.iter().enumerate() {
+                if p.lijntype.trim().is_empty() {
+                    per_status[i] += 1;
+                    this_one = true;
+                }
+            }
+            if this_one {
+                any_empty += 1;
+            }
+        }
+        assert_eq!(any_empty, 84);
+        // [bestaand, nieuw, tijdelijk, vervallen]
+        assert_eq!(per_status, [26, 53, 68, 61]);
+    }
+
     #[test]
     fn every_discovered_object_file_contributed_its_own_hoofdgroep() {
         let db = NlcsDatabase::load(&nlcs_root()).unwrap();

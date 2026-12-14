@@ -872,3 +872,164 @@ router respects it) was confirmed via the `view_field_item`/
 `view_control_inner` source read, not by looking at an actual rendered
 screen. The user's own retest via `scripts/test-install.sh` is still the
 only check that closes that last gap.
+
+## Fase 2, v0.2.4 — an empty linetype, a third tree report, and a real stale-dropdown fix
+
+### Bug — empty linetype treated as a missing one
+
+**Symptom:** creating a layer for `KANTOPSLUITING_TROTTOIRBAND_130X150-OP
+DE KOP`, status Nieuw, failed with `linetype '' is niet geladen in deze
+tekening`. Checked against the real data (`nlcs-zoek --laag`): this object
+genuinely has a blank `lt_n` column — NLCS-conform, meaning "no custom
+linetype for this status, use the default," not a data error.
+
+**Root cause:** v0.2.2's `plan_layer_creation` fix (see above) checked
+`doc.line_types.contains(&effective.lijntype.value)` unconditionally,
+reading an *empty* value the same as a *specific, missing* one. The two
+are different: `HostApi::add_layer`'s own doc comment says `LayerConfig.
+linetype: None` ("standard CAD defaults are applied") is exactly how to
+say "no particular linetype" — the bug was forwarding `Some("")` instead
+of using that existing, correct mechanism.
+
+**Blast radius, measured, not guessed** (`nlcs_core::database::tests::
+eighty_four_real_objects_have_an_empty_linetype_for_some_status`,
+scanning the real submodule): 84 of 3707 objects (2.3%) have an empty
+linetype for at least one status; broken down per status — bestaand 26,
+nieuw 53, tijdelijk 68, vervallen 61. 53 objects affected at "Nieuw" alone
+is nowhere near a rare edge case, confirming this was a significant,
+not cosmetic, regression from the v0.2.2 fix.
+
+**Fix:** `create_layer` now treats a blank (after `.trim()`) linetype as
+always "available" (skipping the loaded-linetype check entirely) and
+passes `linetype: None` to `add_layer` in that case, instead of
+`Some(effective.lijntype.value.clone())`.
+
+**Regression tests**: the real object's blank "Nieuw" linetype is pinned
+directly (`kantopsluiting_trottoirband_op_de_kop_nieuw_has_an_empty_
+linetype`), and `create_layer_succeeds_for_a_real_object_with_an_empty_
+linetype` goes through the real `dispatch(CMD_AANMAKEN)` path with a
+`RecordingHost` whose `line_types` table is completely empty (the worst
+case — nothing loaded at all) and asserts no "niet geladen" error occurs
+and the layer is actually created.
+
+### Bug 2, reported a third time — still not reproduced, even with document-level proof
+
+**What changed about how this was investigated this round:** previous
+rounds treated a `panel_action`/`panel_button` call completing with
+`"ok": true` and a matching follow-up message in `recent_messages` as
+sufficient proof. The coordinator correctly flagged that this is a
+round-trip through code this plugin wrote and reads back itself — it
+proves the *dispatch* path works, not that the *real rendered GUI*
+behaves the way the user experiences it. Two things were tried this round
+specifically because of that:
+
+1. **`ocs_capture` with `scope: "window"`**, to screenshot the actual
+   docked panel before/after a click, was attempted and refused outright:
+   `"scope 'window' requires a live GUI window; use scope 'viewport' for
+   off-screen layout/aspect_fit capture"`, regardless of parameters tried
+   (with/without `document_id`, with/without an active session). This MCP
+   capture tool can only render the drawing *viewport* off-screen — it has
+   no access to the application's window chrome or docked side panels at
+   all, in this environment. **This is a hard capability limit, not
+   something retried differently would fix** — visually verifying this
+   plugin's actual rendered panel is not possible through any tool
+   available in this session.
+
+2. **Document-level ground truth instead of a text-message round-trip.**
+   Rather than trusting `recent_messages` again, the tree was driven live
+   (`panel_action` select hoofdgroep VH → `panel_button` "Open" → select a
+   child → `panel_button` "Kies dit object" → set status → `panel_button`
+   "Laag aanmaken"), and the result was checked via `ocs_read op: layers`
+   — the actual DWG layer table, a data source this plugin cannot
+   influence the correctness of by itself misreporting success. Twice,
+   with different objects (`BEDRIJFSVLOERPLAAT`, root-level under VH; and
+   a second run right after deliberately reproducing the Bug 1 linetype
+   error first, to test the coordinator's specific hypothesis that a
+   failed `create_layer` call leaves the panel "in an odd state"), the
+   layer that only the tree browser could have produced
+   (`B-VH-BEDRIJFSVLOERPLAAT`, color 170, Continuous — exactly the real
+   CSV's "Bestaand" properties for that object) genuinely existed in the
+   document afterward, with `current` set to it. This is about as strong
+   evidence as this session's tools can produce that "Open"/"Kies dit
+   object" reach `dispatch`, mutate `tree_path`/`tree_node_ids` correctly,
+   and converge on the right object — **it is not a simulated
+   self-report, it is the actual resulting document state.**
+
+   Along the way, a separate false lead was ruled out: a `op: command`
+   call immediately after the (deliberately reproduced) Bug 1 error
+   started returning an empty `result.output` for every subsequent
+   command, including unrelated ones (`NLCS_ZOEKEN`), which briefly looked
+   like it might indicate a poisoned `Mutex` or a dead dispatch path.
+   Re-verifying via `ocs_read op: layers` instead (document ground truth,
+   not text output) showed dispatch was working fine throughout — the
+   empty `output` was a bridge/host-side artifact of the output-capturing
+   mechanism after a failed command, unrelated to this plugin's own
+   correctness. Noted here so a future investigation doesn't re-chase it.
+
+   Also re-read `render_tree_level`'s `Enabled` toggling line by line,
+   specifically checking the coordinator's hypothesis that it might
+   accidentally also gate "Open": it does not — only `"boom_kies"` and
+   `"boom_terug"` are ever touched by `DialogValue::Enabled`; `"boom_open"`
+   is never disabled anywhere in this plugin's code.
+
+**Honest conclusion:** the tree-browser mechanism itself is, as far as
+this session's tools can establish, proven correct — through the real
+`dispatch`/`on_notification` pipeline, confirmed by the actual resulting
+document state, not merely a self-consistent round-trip. What remains
+unverified, and cannot be checked with any tool available here, is
+whether the *real, rendered GUI* behaves identically — in particular
+whether the ListBox's visible rows actually redraw when `update_panel`
+replaces its options (a plausible UI-framework-level rendering/redraw gap
+that would be invisible to every check performed this round, since all
+of them observe the *data*, not the *pixels*). Per the coordinator's
+instruction, the next step is not another round of this same kind of
+test — it's the user's own exact click sequence (do they click a row
+before "Open", or expect selection alone to advance the list; mouse or
+keyboard; does scrolling play a role) communicated back through the
+coordinator, since this round's repro attempts, however thorough, did not
+reproduce the symptom.
+
+### Stale "Variant" dropdown after picking a different search result
+
+**Found while checking the coordinator's request to verify the Variant
+dropdown offers every element `nlcs_core` allows.** `nlcs_core`/
+`refresh_variants` themselves are complete — confirmed with a real VH
+object carrying three elements, `GESLOTENVERHARDING_BENTONIET` (G/S/A) —
+`refresh_variants` reads `obj.elementen` directly with no narrowing.
+
+The real gap was elsewhere: `refresh_variants` is only ever called from
+`do_search`'s "hits found" branch and `pick_object_from_tree`'s
+convergence. Selecting a *different* entry from the "object" dropdown
+directly (e.g. after a search returns several hits and the first isn't
+the wanted one) is a pure `on_notification` Choice "change" event with no
+host access at this API version — it updates `object_index` but could
+never refresh "variant" for the newly-selected object. The dropdown kept
+showing whichever object was selected *first*, which is a very plausible
+explanation for "I'm not confident I can reach G/A/M" — the data was
+always there, the displayed list just wasn't for the object actually
+selected.
+
+**Fix:** a new button, "Vernieuw variant" (`CMD_VARIANT_VERVERSEN`), next
+to the Variant dropdown — the same button-reaches-`dispatch` pattern
+already used throughout this panel — calls `refresh_variants` for
+whichever object is currently selected.
+
+**Regression tests**: `refresh_variants_offers_every_element_nlcs_core_
+allows` pins the data-completeness half (G/S/A all present for the real
+fixture object). `variant_ververs_fixes_a_stale_variant_list_after_
+changing_the_object_dropdown` reproduces the exact bug through the real
+dispatch/notification path — two real objects with different element
+sets, select the second via a simulated `on_notification` Choice change
+(no refresh happens, confirming the bug), then dispatch
+`CMD_VARIANT_VERVERSEN` and confirm "variant" now shows the second
+object's real elements including "A".
+
+### Decision: no hatch-pattern picker in `NLCS_LAAG`
+
+Asked and confirmed by the user: choosing a *specific* hatch pattern for
+an Arcering (`-A`) variant happens later, in Fase 3's planned
+`NLCS_ARCERING` command (which will apply a chosen pattern to actual
+geometry). `NLCS_LAAG`'s scope stays exactly what it already is —
+creating/activating the correct `-A` layer with its correct color/
+lineweight/linetype from the NLCS tables. No hatch-pattern selector
+belongs in this panel. Recorded here so it isn't re-litigated.

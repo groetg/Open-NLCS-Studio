@@ -2,6 +2,49 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## Fase 2, v0.2.4 — leeg lijntype, boomstructuur opnieuw onderzocht, variant-ververs-knop
+
+- **Een leeg lijntype blokkeerde "Laag aanmaken" onterecht.** Bij objecten
+  waarvan de NLCS-tabel voor een status helemaal geen eigen lijntype
+  opgeeft (zoals `KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP` bij
+  status Nieuw) gaf de plugin de onzinnige melding "linetype '' is niet
+  geladen". Dat was onterecht: een leeg lijntype in de NLCS-tabel betekent
+  gewoon "geen eigen lijntype, gebruik de standaard" — niet "een lijntype
+  dat ontbreekt". Dit bleek **geen zeldzame uitzondering**: 84 van de 3707
+  objecten hebben ergens een leeg lijntype, waarvan 53 alleen al bij status
+  Nieuw. Nu wordt een leeg lijntype gewoon als "gebruik de standaard"
+  behandeld.
+- **De boomstructuur opnieuw grondig onderzocht**, na een derde melding dat
+  hij niet verder komt dan de hoofdgroep. Ik heb dit keer niet alleen de
+  knoppen aangestuurd en teruggelezen wat de plugin zelf zegt, maar ook
+  **echt een laag laten aanmaken** voor een object dat alleen via de
+  boomstructuur te kiezen was, en gecontroleerd of die laag écht in de
+  tekening staat — en dat klopte, twee keer. Ik kan dit probleem dus nog
+  steeds niet zelf reproduceren; zie "Eerlijk gezegd" hieronder.
+- **Nieuwe knop "Vernieuw variant"** naast het Variant-veld. Als je na het
+  zoeken een ánder object uit de lijst "Object" kiest dan het eerste
+  resultaat, bleef het Variant-veld de varianten van het EERSTE resultaat
+  tonen — dat kon zomaar de reden zijn dat een variant als Arcering (-A)
+  onbereikbaar leek, terwijl die wel degelijk bestaat voor het object dat
+  je net gekozen had. Klik na het wisselen van object op "Vernieuw
+  variant" om de lijst kloppend te maken.
+- Beslissing vastgelegd: het kiezen van een specifiek arceringspatroon
+  gebeurt pas in Fase 3's `NLCS_ARCERING`, niet hier in `NLCS_LAAG` — zie
+  `DEVELOPMENT_CONTEXT.md`.
+
+**Eerlijk gezegd, over de boomstructuur**: dit is de derde melding dat hij
+vastloopt bij de hoofdgroep, en ik kan het zelf — met de meest
+betrouwbare test die ik kon bedenken (een laag écht laten aanmaken en de
+tekening zelf nakijken, niet alleen een tekstmelding teruglezen) — niet
+reproduceren. Ik kan ook geen schermafbeelding van het paneel zelf maken
+(mijn screenshot-gereedschap kan alleen de tekening zelf vastleggen, niet
+de zijpanelen). Ik heb daarom de code nogmaals helemaal doorgelezen en kan
+geen fout vinden die "Open" zou kunnen blokkeren. Kun je me de **exacte
+volgorde van klikken** doorgeven die bij jou vastloopt? Bijvoorbeeld: klik
+je eerst op een regel in de lijst vóórdat je op "Open" klikt, of klik je
+meteen op "Open"? Gebruik je het toetsenbord of de muis om een regel te
+selecteren? Dat helpt enorm om dit verder te kunnen uitzoeken.
+
 ## Fase 2, v0.2.3 — zoeken niet meer beperkt tot één hoofdgroep, boomstructuur duidelijker
 
 Twee dingen, gevonden na jouw test van v0.2.2 ("ik kan alleen de hoofdgroep

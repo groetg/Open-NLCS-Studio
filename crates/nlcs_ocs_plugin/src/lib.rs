@@ -71,6 +71,12 @@ const CMD_BOOM_OPEN: &str = "NLCS_BOOM_OPEN";
 const CMD_BOOM_KIES: &str = "NLCS_BOOM_KIES";
 /// Go back up one level in the tree browser.
 const CMD_BOOM_TERUG: &str = "NLCS_BOOM_TERUG";
+/// Re-fetch the "variant" Choice's options for whatever "object" is
+/// currently selected — needed because selecting a *different* entry from
+/// "object" (e.g. after a search with several hits) cannot itself refresh
+/// "variant" at this API version (see `DialogControl::Button` for
+/// "variant_ververs" in `panel_def`).
+const CMD_VARIANT_VERVERSEN: &str = "NLCS_VARIANT_VERVERSEN";
 
 /// The six status labels shown in the UI, in the order the opdracht asks
 /// for (Nieuw/Bestaand/Vervallen/Tijdelijk/Revisie/Onafhankelijk), each
@@ -380,6 +386,23 @@ impl NlcsOpentoolPlugin {
                 label: "Variant".to_string(),
                 options: vec!["(kies eerst een object)".to_string()],
                 default_index: 0,
+            })
+            // Selecting a DIFFERENT entry from "object" (e.g. a search
+            // returned several hits and the first isn't the right one) is a
+            // pure Choice "change" event — `on_notification` has no host
+            // access at this API version, so it cannot itself refresh
+            // "variant" for the newly-picked object (that refresh normally
+            // only happens right after a fresh search/tree pick). Without
+            // this button, "variant" would keep showing whichever object
+            // was selected *first*, which is exactly the kind of mismatch
+            // that makes a real G/S/A/M variant look unreachable even
+            // though `nlcs_core` offers it. See DEVELOPMENT_CONTEXT.md.
+            .with_control(DialogControl::Button {
+                id: "variant_ververs".to_string(),
+                label: "Vernieuw variant".to_string(),
+                action: Some(CMD_VARIANT_VERVERSEN.to_string()),
+                align_h: None,
+                width: None,
             })
             .with_control(DialogControl::Button {
                 id: "aanmaken".to_string(),
@@ -825,11 +848,28 @@ impl NlcsOpentoolPlugin {
         // "VH-GAZONBAND-SO" — never loaded into a fresh drawing; loading
         // NLCS `.lin` resources is Fase 3 scope, out of reach here). See
         // DEVELOPMENT_CONTEXT.md.
+        //
+        // An EMPTY `effective.lijntype.value` is not "a specific linetype
+        // that happens to be missing" — the real NLCS tables leave `lt_n`/
+        // `lt_b`/etc. blank for many objects to mean "no custom linetype,
+        // just use the host's own default" (confirmed live: real object
+        // `KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP`, status Nieuw,
+        // has blank `lt_n`; `nlcs-zoek --laag` already treats
+        // `lijntype=` as NLCS-conform, not an error). Treating "" as a
+        // missing custom linetype produced the nonsensical "linetype '' is
+        // niet geladen" and blocked a likely-common case (any object whose
+        // status row simply has no linetype override at all). `add_layer`
+        // itself already does the right thing for an absent linetype
+        // (`LayerConfig.linetype: None` → "standard CAD defaults are
+        // applied", per its own doc comment) — the fix is to route an
+        // empty value there instead of checking/forwarding it as if it
+        // named a real linetype.
+        let linetype_value = effective.lijntype.value.trim();
         let (already_existed, linetype_available) = {
             let doc = host.document();
             (
                 doc.layers.contains(&layer_name),
-                doc.line_types.contains(&effective.lijntype.value),
+                linetype_value.is_empty() || doc.line_types.contains(linetype_value),
             )
         };
 
@@ -849,7 +889,11 @@ impl NlcsOpentoolPlugin {
                 let created = host.add_layer(LayerConfig {
                     name: layer_name.clone(),
                     color: Some(color),
-                    linetype: Some(effective.lijntype.value.clone()),
+                    linetype: if linetype_value.is_empty() {
+                        None
+                    } else {
+                        Some(linetype_value.to_string())
+                    },
                     lineweight: Some(lineweight),
                     off: None,
                     frozen: None,
@@ -1064,6 +1108,10 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 Self::do_tree_back(&mut self.state.lock().unwrap(), host);
                 true
             }
+            CMD_VARIANT_VERVERSEN => {
+                Self::refresh_variants(&mut self.state.lock().unwrap(), host);
+                true
+            }
             _ => false,
         }
     }
@@ -1123,6 +1171,8 @@ mod tests {
         doc: ocs_plugin_api::host::Document,
         /// Every `update_panel` call, in order: (panel_id, values).
         panel_updates: Vec<(String, HashMap<String, DialogValue>)>,
+        error_messages: Vec<String>,
+        info_messages: Vec<String>,
     }
 
     impl RecordingHost {
@@ -1176,9 +1226,13 @@ mod tests {
         }
         fn push_undo(&mut self, _label: &str) {}
         fn set_dirty(&mut self) {}
-        fn push_info(&mut self, _msg: &str) {}
+        fn push_info(&mut self, msg: &str) {
+            self.info_messages.push(msg.to_string());
+        }
         fn push_output(&mut self, _msg: &str) {}
-        fn push_error(&mut self, _msg: &str) {}
+        fn push_error(&mut self, msg: &str) {
+            self.error_messages.push(msg.to_string());
+        }
         fn start_interactive(&mut self, _command: Box<dyn InteractiveCommand>) {}
         fn plugin_state_any(&self, _plugin_id: &str) -> Option<&(dyn std::any::Any + Send + Sync)> {
             None
@@ -1203,6 +1257,36 @@ mod tests {
         fn update_panel(&mut self, panel_id: &str, values: HashMap<String, DialogValue>) -> bool {
             self.panel_updates.push((panel_id.to_string(), values));
             true
+        }
+
+        /// Mirrors the real host's own documented behavior closely enough
+        /// for `create_layer`'s tests: refuses an already-present layer
+        /// name or a linetype not in `self.doc.line_types` (matching
+        /// `LayerConfig.linetype: None` always succeeding, since "standard
+        /// CAD defaults are applied" per `HostApi::add_layer`'s own doc
+        /// comment). Does not actually insert into `self.doc.layers` —
+        /// no test here needs a second create against the same name to
+        /// see "already exists".
+        fn add_layer(&mut self, config: LayerConfig) -> Option<ocs_plugin_api::host::Handle> {
+            if self.doc.layers.contains(&config.name) {
+                return None;
+            }
+            if let Some(lt) = &config.linetype {
+                if !self.doc.line_types.contains(lt) {
+                    return None;
+                }
+            }
+            Some(ocs_plugin_api::host::Handle::NULL)
+        }
+
+        fn table_operation(
+            &mut self,
+            operation: TableOperation,
+        ) -> Result<ocs_plugin_api::host::Handle, String> {
+            match operation {
+                TableOperation::LayerSetCurrent { .. } => Ok(ocs_plugin_api::host::Handle::NULL),
+                _ => Err("not supported by RecordingHost".to_string()),
+            }
         }
     }
 
@@ -1420,6 +1504,172 @@ mod tests {
             .for_status(&status_entry.weergave_als)
             .expect("KANTOPSLUITING_GAZONBAND_150X400 must have 'Nieuw' properties");
         assert_eq!(props.lijntype, "VH-GAZONBAND-SO");
+    }
+
+    /// Ties the Bug 1 fix to the exact real-world object from the report:
+    /// `KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP`'s "Nieuw" linetype
+    /// really is blank in the real NLCS table — not a parsing gap, and not
+    /// a rare case either (84 real objects have this somewhere, 53 for
+    /// "Nieuw" alone — see `nlcs_core::database::tests::
+    /// eighty_four_real_objects_have_an_empty_linetype_for_some_status`).
+    #[test]
+    fn kantopsluiting_trottoirband_op_de_kop_nieuw_has_an_empty_linetype() {
+        let obj = object_tree()
+            .iter()
+            .find(|o| o.omschrijving == "KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP")
+            .expect("fixture object must exist in the embedded NLCS snapshot");
+        let status_entry = status_by_code("N").expect("status N must be known");
+        let props = obj
+            .eigenschappen
+            .for_status(&status_entry.weergave_als)
+            .expect("this object must have 'Nieuw' properties, even if blank");
+        assert_eq!(props.lijntype, "");
+    }
+
+    /// Regression test for the real reported bug: creating a layer for
+    /// `KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP`, status Nieuw, used
+    /// to fail with the nonsensical "linetype '' is niet geladen in deze
+    /// tekening" — an empty linetype was treated as a specific-but-missing
+    /// one instead of "no custom linetype, use the default". Goes through
+    /// the real `dispatch` path with a `RecordingHost` whose `line_types`
+    /// table is empty (the worst case: nothing loaded at all) to prove the
+    /// empty-linetype path no longer depends on any linetype being present.
+    #[test]
+    fn create_layer_succeeds_for_a_real_object_with_an_empty_linetype() {
+        let plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+
+        let obj_id = object_tree()
+            .iter()
+            .find(|o| o.omschrijving == "KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP")
+            .expect("fixture object must exist")
+            .id
+            .clone();
+        {
+            let mut state = plugin.state.lock().unwrap();
+            state.wizard.status_index = 0; // "Nieuw"
+            let vh_index = hoofdgroep_codes()
+                .iter()
+                .position(|c| c == "VH")
+                .expect("VH must be a real hoofdgroep code");
+            state.wizard.hoofdgroep_index = vh_index;
+            state.wizard.object_ids = vec![obj_id];
+            state.wizard.object_index = 0;
+            state.wizard.variant_codes = vec!["G".to_string()];
+            state.wizard.variant_index = 0;
+        }
+
+        plugin.dispatch(&mut host, CMD_AANMAKEN);
+
+        assert!(
+            !host
+                .error_messages
+                .iter()
+                .any(|m| m.contains("niet geladen")),
+            "an empty linetype must not be treated as a missing one; errors so far: {:?}",
+            host.error_messages
+        );
+        assert!(
+            host.info_messages
+                .iter()
+                .any(|m| m.contains("N-VH-KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP-G")),
+            "the layer must actually be created; info messages so far: {:?}",
+            host.info_messages
+        );
+    }
+
+    /// Confirms the "Variant" dropdown's source data is complete — this is
+    /// a `nlcs_core` data-shape fact, not a plugin narrowing: a real VH
+    /// object with THREE variants including Arcering ("A"),
+    /// `GESLOTENVERHARDING_BENTONIET` (G/S/A), must offer all three through
+    /// `refresh_variants`, the exact function the dropdown is populated
+    /// from. (The user's doubt about reachability turned out to be a
+    /// different, real bug — see the test below — not a narrower source
+    /// list than `nlcs_core` computes.)
+    #[test]
+    fn refresh_variants_offers_every_element_nlcs_core_allows() {
+        let mut state = PluginState::default();
+        let mut host = RecordingHost::default();
+        let obj = object_tree()
+            .iter()
+            .find(|o| o.omschrijving == "GESLOTENVERHARDING_BENTONIET")
+            .expect("fixture object must exist in the embedded NLCS snapshot");
+        assert_eq!(obj.elementen, vec!["G", "S", "A"]);
+        state.wizard.object_ids = vec![obj.id.clone()];
+        state.wizard.object_index = 0;
+
+        NlcsOpentoolPlugin::refresh_variants(&mut state, &mut host);
+
+        assert_eq!(state.wizard.variant_codes, vec!["G", "S", "A"]);
+        let Some(DialogValue::ChoiceOptions { options, .. }) = host.last_value("variant") else {
+            panic!("refresh_variants must send ChoiceOptions for \"variant\"");
+        };
+        assert_eq!(
+            options,
+            &vec!["-G".to_string(), "-S".to_string(), "-A".to_string()]
+        );
+    }
+
+    /// Regression test for the real gap behind "ik ben er niet zeker van
+    /// dat ik G/A/M allemaal kan bereiken": selecting a DIFFERENT entry
+    /// from the "object" dropdown (e.g. after a search with several hits)
+    /// is a pure Choice "change" event with no host access, so it could
+    /// never refresh "variant" for the newly-picked object — the dropdown
+    /// kept showing whichever object was selected *first*. "Vernieuw
+    /// variant" (`CMD_VARIANT_VERVERSEN`) fixes this: dispatching it after
+    /// an object-dropdown change (simulated the same way a real
+    /// `PanelAction` "change" notification would arrive) must update
+    /// "variant" to the newly-selected object's own elements.
+    #[test]
+    fn variant_ververs_fixes_a_stale_variant_list_after_changing_the_object_dropdown() {
+        let plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+
+        // First object has only "G" — picked via a search, as do_search
+        // would do (sets object_ids/object_index and calls refresh_variants).
+        let first = object_tree()
+            .iter()
+            .find(|o| o.omschrijving == "KANTOPSLUITING_PLAKBAND")
+            .expect("fixture object must exist");
+        assert_eq!(first.elementen, vec!["G", "S"]);
+        let second = object_tree()
+            .iter()
+            .find(|o| o.omschrijving == "GESLOTENVERHARDING_BENTONIET")
+            .expect("fixture object must exist");
+        {
+            let mut state = plugin.state.lock().unwrap();
+            state.wizard.object_ids = vec![first.id.clone(), second.id.clone()];
+            state.wizard.object_index = 0;
+            NlcsOpentoolPlugin::refresh_variants(&mut state, &mut host);
+        }
+        assert_eq!(
+            plugin.state.lock().unwrap().wizard.variant_codes,
+            vec!["G", "S"],
+            "sanity check: starts on the first object's variants"
+        );
+
+        // User picks the second row from "object" directly — a pure
+        // on_notification state change, no host access, same shape a real
+        // ListBox/Choice "change" notification carries.
+        notify_choice_change(&mut plugin.state.lock().unwrap(), "object", 1);
+        assert_eq!(
+            plugin.state.lock().unwrap().wizard.variant_codes,
+            vec!["G", "S"],
+            "this is the bug being fixed: variant_codes is now stale, still the first object's"
+        );
+
+        // "Vernieuw variant" must correct it.
+        plugin.dispatch(&mut host, CMD_VARIANT_VERVERSEN);
+        assert_eq!(
+            plugin.state.lock().unwrap().wizard.variant_codes,
+            vec!["G", "S", "A"],
+            "must now reflect GESLOTENVERHARDING_BENTONIET's real elements, including A"
+        );
+        let Some(DialogValue::ChoiceOptions { options, .. }) = host.last_value("variant") else {
+            panic!("CMD_VARIANT_VERVERSEN must send ChoiceOptions for \"variant\"");
+        };
+        assert!(options.contains(&"-A".to_string()));
     }
 
     /// The hoofdgroep-dropdown-reset bug: CMD_LAAG used to always send
