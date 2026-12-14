@@ -427,17 +427,18 @@ impl NlcsOpentoolPlugin {
         }
     }
 
+    /// Searches across every hoofdgroep, deliberately not scoped to
+    /// whatever the "Hoofdgroep" dropdown currently holds: that dropdown is
+    /// a NAMING choice for the layer about to be built (which hoofdgroep
+    /// code goes into the laagnaam), not a search filter, exactly like
+    /// `tools/nlcs_zoek`'s own flat `db.objecten.search(zoekterm)` — real
+    /// report: searching "kantopsluiting" while Hoofdgroep still held its
+    /// default ("AL") returned zero results, because
+    /// `KANTOPSLUITING_OPSLUITBAND` etc. are hoofdgroep VH, not AL. See
+    /// DEVELOPMENT_CONTEXT.md.
     fn do_search(state: &mut PluginState, host: &mut dyn HostApi) {
-        let hoofdgroep = hoofdgroep_codes()
-            .get(state.wizard.hoofdgroep_index)
-            .cloned()
-            .unwrap_or_default();
         let needle = state.wizard.search_text.trim().to_string();
-        let mut hits: Vec<_> = object_tree()
-            .search(&needle)
-            .into_iter()
-            .filter(|o| hoofdgroep.is_empty() || o.hoofdgroep == hoofdgroep)
-            .collect();
+        let mut hits: Vec<_> = object_tree().search(&needle).into_iter().collect();
         hits.sort_by(|a, b| a.omschrijving.cmp(&b.omschrijving));
         hits.truncate(50);
 
@@ -587,6 +588,16 @@ impl NlcsOpentoolPlugin {
     /// already-built `OBJECT_TREE` static — never re-parses the embedded
     /// snapshot (the mistake fixed for `on_load` in v0.2.1; see
     /// DEVELOPMENT_CONTEXT.md).
+    ///
+    /// Also disables "Kies dit object" and "Terug" at the hoofdgroep level
+    /// (`tree_path` empty) — a real, live-confirmed source of confusion: a
+    /// hoofdgroep row is never itself pickable, and clicking "Kies dit
+    /// object" there only produced an easy-to-miss command-line error
+    /// ("een hoofdgroep is geen object"), which is consistent with the
+    /// "I can only ever choose the hoofdgroep" report (the tree genuinely
+    /// does descend correctly via "Open" — confirmed live — but nothing
+    /// visually signals that "Kies dit object" is the wrong button at this
+    /// level). See DEVELOPMENT_CONTEXT.md.
     fn render_tree_level(state: &mut PluginState, host: &mut dyn HostApi) {
         let entries = Self::tree_level_entries(&state.wizard.tree_path);
         state.wizard.tree_node_ids = entries.iter().map(|(id, _)| id.clone()).collect();
@@ -597,6 +608,7 @@ impl NlcsOpentoolPlugin {
             entries.into_iter().map(|(_, label)| label).collect()
         };
         let breadcrumb = Self::tree_breadcrumb(&state.wizard.tree_path);
+        let at_hoofdgroep_level = state.wizard.tree_path.is_empty();
 
         let mut values = HashMap::new();
         values.insert(
@@ -607,6 +619,14 @@ impl NlcsOpentoolPlugin {
             },
         );
         values.insert("boom_pad".to_string(), DialogValue::Text(breadcrumb));
+        values.insert(
+            "boom_kies".to_string(),
+            DialogValue::Enabled(!at_hoofdgroep_level),
+        );
+        values.insert(
+            "boom_terug".to_string(),
+            DialogValue::Enabled(!at_hoofdgroep_level),
+        );
         host.update_panel(PANEL_ID, values);
     }
 
@@ -1071,6 +1091,239 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ocs_plugin_api::host::{
+        DocumentReader, ExtendedDataRecord, InteractiveCommand, ReaderEntity,
+    };
+
+    /// A real, minimal `HostApi` that records every `update_panel` call
+    /// instead of discarding it — the gap the previous round's tests had:
+    /// calling `tree_level_entries`/`do_tree_open` etc. directly proves the
+    /// data traversal is correct, but says nothing about whether `dispatch`
+    /// and `on_notification` are wired to the *same* fields/strings a real
+    /// `PanelAction` notification and button click actually carry. This
+    /// mock exercises the full `dispatch`/`on_notification` surface instead
+    /// (still not a substitute for the real host's IPC timing/ordering,
+    /// which only a live retest can confirm — see DEVELOPMENT_CONTEXT.md).
+    struct NoopReader;
+    impl DocumentReader for NoopReader {
+        fn entity_count(&self) -> usize {
+            0
+        }
+        fn for_each_entity(&self, _f: &mut dyn FnMut(ReaderEntity<'_>)) {}
+        fn layer_name(&self, _handle: ocs_plugin_api::host::Handle) -> Option<&str> {
+            None
+        }
+        fn app_id_name(&self, _handle: ocs_plugin_api::host::Handle) -> Option<&str> {
+            None
+        }
+    }
+
+    #[derive(Default)]
+    struct RecordingHost {
+        doc: ocs_plugin_api::host::Document,
+        /// Every `update_panel` call, in order: (panel_id, values).
+        panel_updates: Vec<(String, HashMap<String, DialogValue>)>,
+    }
+
+    impl RecordingHost {
+        /// The most recent value sent for `control_id` across every
+        /// `update_panel` call so far, or `None` if it was never touched.
+        fn last_value(&self, control_id: &str) -> Option<&DialogValue> {
+            self.panel_updates
+                .iter()
+                .rev()
+                .find_map(|(_, values)| values.get(control_id))
+        }
+    }
+
+    impl HostApi for RecordingHost {
+        fn tab_index(&self) -> usize {
+            0
+        }
+        fn document(&self) -> &ocs_plugin_api::host::Document {
+            &self.doc
+        }
+        fn document_mut(&mut self) -> &mut ocs_plugin_api::host::Document {
+            &mut self.doc
+        }
+        fn add_entity(
+            &mut self,
+            _entity: ocs_plugin_api::host::EntityType,
+        ) -> ocs_plugin_api::host::Handle {
+            ocs_plugin_api::host::Handle::NULL
+        }
+        fn bump_geometry(&mut self) {}
+        fn read_record(
+            &self,
+            _handle: ocs_plugin_api::host::Handle,
+            _app_name: &str,
+        ) -> Option<&ExtendedDataRecord> {
+            None
+        }
+        fn write_record(
+            &mut self,
+            _handle: ocs_plugin_api::host::Handle,
+            _record: ExtendedDataRecord,
+        ) -> bool {
+            false
+        }
+        fn remove_record(
+            &mut self,
+            _handle: ocs_plugin_api::host::Handle,
+            _app_name: &str,
+        ) -> bool {
+            false
+        }
+        fn push_undo(&mut self, _label: &str) {}
+        fn set_dirty(&mut self) {}
+        fn push_info(&mut self, _msg: &str) {}
+        fn push_output(&mut self, _msg: &str) {}
+        fn push_error(&mut self, _msg: &str) {}
+        fn start_interactive(&mut self, _command: Box<dyn InteractiveCommand>) {}
+        fn plugin_state_any(&self, _plugin_id: &str) -> Option<&(dyn std::any::Any + Send + Sync)> {
+            None
+        }
+        fn plugin_state_any_mut(
+            &mut self,
+            _plugin_id: &str,
+        ) -> Option<&mut (dyn std::any::Any + Send + Sync)> {
+            None
+        }
+        fn ensure_plugin_state_any(
+            &mut self,
+            _plugin_id: &'static str,
+            _init: &mut dyn FnMut() -> Box<dyn std::any::Any + Send + Sync>,
+        ) -> Option<&mut (dyn std::any::Any + Send + Sync)> {
+            None
+        }
+        fn document_reader(&self) -> Box<dyn DocumentReader + '_> {
+            Box::new(NoopReader)
+        }
+
+        fn update_panel(&mut self, panel_id: &str, values: HashMap<String, DialogValue>) -> bool {
+            self.panel_updates.push((panel_id.to_string(), values));
+            true
+        }
+    }
+
+    /// Simulates the host delivering a `PanelAction` "change" notification
+    /// for a Choice-shaped control (Choice or single-select ListBox) — the
+    /// same shape `on_notification` receives for a real ListBox row click
+    /// or dropdown selection. Goes through `handle_panel_change` (what
+    /// `on_notification` itself calls) directly, since `on_notification`
+    /// needs an exclusive `&mut self` the tests below can't offer while a
+    /// `state.lock()` guard is already held.
+    fn notify_choice_change(state: &mut PluginState, control_id: &str, index: usize) {
+        NlcsOpentoolPlugin::handle_panel_change(
+            state,
+            control_id,
+            "change",
+            Some(DialogValue::Choice {
+                index,
+                text: String::new(),
+            }),
+        );
+    }
+
+    /// Regression test for the real reported bug: searching "kantopsluiting"
+    /// while the "Hoofdgroep" dropdown still held its default ("AL", the
+    /// alphabetically-first hoofdgroep) returned "(geen objecten gevonden)",
+    /// because `do_search` filtered hits by the currently-selected
+    /// hoofdgroep — confirmed live against the real host via `ocs_execute`
+    /// (`op: panel_action`/`panel_button`) before this fix: the exact same
+    /// search succeeded only after the Hoofdgroep dropdown was changed to
+    /// VH. The dropdown is a NAMING choice for the layer being built, not a
+    /// search filter — `tools/nlcs_zoek`'s own search has never been scoped
+    /// this way. Goes through the real `dispatch` path (not a direct call
+    /// to a traversal helper), so a reintroduced hoofdgroep filter inside
+    /// `do_search` would fail this test the same way it failed live.
+    #[test]
+    fn search_finds_objects_outside_the_currently_selected_hoofdgroep() {
+        let plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+        // Leave "hoofdgroep" at its default (index 0, alphabetically "AL")
+        // — deliberately NOT selecting VH, matching the real report.
+        plugin.state.lock().unwrap().wizard.search_text = "kantopsluiting".to_string();
+        plugin.dispatch(&mut host, CMD_ZOEKEN);
+
+        let state = plugin.state.lock().unwrap();
+        assert_eq!(
+            state.wizard.hoofdgroep_index, 0,
+            "this test is only meaningful while the Hoofdgroep dropdown is NOT VH"
+        );
+        assert!(
+            !state.wizard.object_ids.is_empty(),
+            "'kantopsluiting' must be found regardless of the selected hoofdgroep \
+             (found objects are all hoofdgroep VH, not AL)"
+        );
+        let Some(DialogValue::ChoiceOptions { options, .. }) = host.last_value("object") else {
+            panic!("do_search must send ChoiceOptions for \"object\"");
+        };
+        assert!(
+            options.iter().any(|o| o.contains("KANTOPSLUITING")),
+            "expected a KANTOPSLUITING_* object among the results, got {options:?}"
+        );
+    }
+
+    /// Regression test for the tree-browser bug report ("ik kan alleen de
+    /// hoofdgroep kiezen"): live testing via `ocs_execute` proved the tree
+    /// itself descends correctly (selecting VH then clicking "Open" DOES
+    /// advance to VH's real objects, and picking one from there DOES
+    /// converge on the same state a search pick would) — the dispatch path
+    /// this test exercises end-to-end was never the problem. What live
+    /// testing also showed in the plugin's own message history: a prior
+    /// click of "Kies dit object" while still at the hoofdgroep level
+    /// failed with an easy-to-miss command-line error ("een hoofdgroep is
+    /// geen object"). The fix is a UX one: disable "Kies dit object" (and
+    /// "Terug") at the hoofdgroep level so the wrong button can't be
+    /// clicked in the first place. This test pins both halves: the tree
+    /// really descends through the real `dispatch`/`on_notification` path,
+    /// and `render_tree_level` disables/enables the right buttons at each
+    /// level.
+    #[test]
+    fn tree_descends_via_the_real_dispatch_path_and_disables_kies_at_hoofdgroep_level() {
+        let plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+
+        assert_eq!(
+            host.last_value("boom_kies"),
+            Some(&DialogValue::Enabled(false)),
+            "\"Kies dit object\" must start disabled at the hoofdgroep level"
+        );
+
+        let vh_index = hoofdgroep_codes()
+            .iter()
+            .position(|c| c == "VH")
+            .expect("VH must be a real hoofdgroep code");
+        notify_choice_change(&mut plugin.state.lock().unwrap(), "boom", vh_index);
+        plugin.dispatch(&mut host, CMD_BOOM_OPEN);
+
+        assert_eq!(
+            plugin.state.lock().unwrap().wizard.tree_path,
+            vec!["VH".to_string()],
+            "\"Open\" on a hoofdgroep row must descend into it"
+        );
+        assert_eq!(
+            host.last_value("boom_kies"),
+            Some(&DialogValue::Enabled(true)),
+            "\"Kies dit object\" must become enabled once inside a hoofdgroep"
+        );
+
+        notify_choice_change(&mut plugin.state.lock().unwrap(), "boom", 0);
+        plugin.dispatch(&mut host, CMD_BOOM_KIES);
+
+        let state = plugin.state.lock().unwrap();
+        assert_eq!(
+            state.wizard.object_ids.len(),
+            1,
+            "picking a tree node must converge on exactly one selected object, as a search pick does"
+        );
+        let picked = NlcsOpentoolPlugin::selected_object(&state)
+            .expect("the picked tree node must resolve via selected_object");
+        assert_eq!(picked.hoofdgroep, "VH");
+    }
 
     /// Regression test for the Fase 2 startup hang: `on_load` (via
     /// `panel_def`, the only thing it calls) is a host-waited call during

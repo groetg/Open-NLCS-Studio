@@ -2,6 +2,38 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## Fase 2, v0.2.3 — zoeken niet meer beperkt tot één hoofdgroep, boomstructuur duidelijker
+
+Twee dingen, gevonden na jouw test van v0.2.2 ("ik kan alleen de hoofdgroep
+kiezen" en zoeken op "kantopsluiting" dat niets vond):
+
+- **"Zoek object" doorzoekt nu weer alles**, ongeacht wat er op dat moment
+  in het Hoofdgroep-veld staat — precies zoals `nlcs-zoek` op de
+  commandoregel altijd al deed. De vorige versie filterde zoekresultaten
+  stilletjes op de op dat moment gekozen hoofdgroep; met Hoofdgroep nog op
+  de standaardwaarde ("AL") leverde zoeken op "kantopsluiting" dan niets
+  op, terwijl die objecten gewoon bestaan (ze horen bij hoofdgroep VH). Dit
+  heb ik live tegen de draaiende plugin bevestigd: dezelfde zoekopdracht
+  vond pas iets zodra Hoofdgroep op VH stond — en vindt nu, met deze fix,
+  meteen iets ongeacht het Hoofdgroep-veld.
+- **De boomstructuur werkte in werkelijkheid al correct** — dat heb ik ook
+  live bevestigd: hoofdgroep VH kiezen en op **Open** klikken liet wel
+  degelijk de objecten daaronder zien. Het echte probleem was dat "Kies dit
+  object" óók al op het hoofdgroep-niveau aanklikbaar was, en daar altijd
+  een foutmelding gaf die makkelijk over het hoofd te zien is (onderaan de
+  commandoregel, niet in het paneel zelf). Nu is "Kies dit object" (en
+  "Terug") pas aanklikbaar zodra je ook echt binnen een hoofdgroep zit —
+  op het hoofdgroep-niveau is alleen **Open** nog beschikbaar, zodat de
+  verkeerde knop niet meer per ongeluk te kiezen is.
+
+**Eerlijk gezegd, en dit keer met beter nieuws dan de vorige rondes**: deze
+twee dingen kon ik dit keer wél live tegen de echte, draaiende plugin
+narekenen — niet alleen in een geïsoleerde testomgeving. Via de
+automatiseringskoppeling kon ik precies dezelfde knoppen en velden
+aansturen als jijzelf, en zag ik de precieze foutmelding die jij waarschijnlijk
+over het hoofd had gezien. Dat is een verbetering ten opzichte van v0.2.1/
+v0.2.2, waar ik dat soort directe bevestiging niet kon krijgen.
+
 ## Fase 2, v0.2.2 — laag-aanmaken-fout, hoofdgroep-weergave en boomstructuur
 
 Drie dingen in één keer, allemaal in "NLCS laag kiezen":

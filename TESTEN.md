@@ -253,6 +253,12 @@ Vink aan wat klopt, en noteer bij een ❌ wat je precies zag.
   Hoofdgroep-veld dat zijn weergave na het opnieuw openen van het paneel
   verkeerd toonde) en een **nieuwe boomstructuur** om objecten te kiezen
   ("NLCS-objecten"), naast de bestaande zoekbalk — zie Stap 3b hieronder.
+- **v0.2.3**: "Zoek object" doorzoekt nu weer alles, ongeacht wat er in het
+  Hoofdgroep-veld staat (was per ongeluk beperkt tot één hoofdgroep — zie
+  Stap 3d). In de boomstructuur zijn "Kies dit object" en "Terug" nu pas
+  aanklikbaar zodra je ook echt binnen een hoofdgroep zit, zodat je niet
+  meer per ongeluk op "Kies dit object" klikt terwijl alleen "Open"
+  daar iets doet.
 - **Nog niet actief**: tekenen van lijnen/symbolen/tekst/arceringen
   (NLCS_LIJN/NLCS_SYMBOOL/NLCS_TEKST/NLCS_ARCERING) en de
   check/overnemen/status-wijzigen-commando's. Die komen in Fase 3/4.
@@ -361,6 +367,22 @@ Nog in hetzelfde paneel "NLCS laag kiezen":
    Hoofdgroep-veld toont bij het opnieuw openen nog steeds **VH**, niet
    "AL — ALgemeen".
 
+### Stap 3d — zoeken niet meer beperkt tot één hoofdgroep, boomstructuur duidelijker
+
+1. Open (of heropen) het paneel "NLCS laag kiezen". Laat Hoofdgroep op de
+   standaardwaarde staan (de eerste letter van het alfabet, niet VH).
+2. Zoek object: typ `kantopsluiting`, klik **Zoek**.
+   **Verwacht resultaat (dit was de fout uit het vorige rapport):** het
+   veld "Object" vult zich gewoon met `KANTOPSLUITING_*`-objecten, ook al
+   staat Hoofdgroep niet op VH. Vroeger gaf dit "(geen objecten gevonden)".
+3. Klap de sectie "NLCS-objecten (boomstructuur)" open, zonder een
+   hoofdgroep te kiezen.
+   **Verwacht resultaat:** de knoppen **Kies dit object** en **Terug**
+   zijn grijs/niet aanklikbaar — alleen **Open** doet op dit niveau iets.
+4. Kies een hoofdgroep (bijv. VH) en klik **Open**.
+   **Verwacht resultaat:** zodra je binnen een hoofdgroep zit, worden
+   **Kies dit object** en **Terug** weer aanklikbaar.
+
 ### Stap 4 — opslaan en opnieuw openen
 
 Sla de tekening op, sluit hem, open hem opnieuw.
@@ -385,6 +407,10 @@ DWG-bestand, niet alleen in de huidige sessie.
       exist"
 - [ ] ✅/❌ Stap 3c.2: Hoofdgroep blijft **VH** tonen na het opnieuw openen
       van het paneel
+- [ ] ✅/❌ Stap 3d.2: zoeken op "kantopsluiting" vindt objecten ongeacht
+      het Hoofdgroep-veld
+- [ ] ✅/❌ Stap 3d.3-4: "Kies dit object"/"Terug" zijn uitgeschakeld op het
+      hoofdgroep-niveau en weer aan zodra je in een hoofdgroep zit
 - [ ] ✅/❌ Stap 4: de laag overleeft opslaan + opnieuw openen
 - [ ] Opmerkingen: ______________________________________________
 
@@ -422,9 +448,15 @@ DWG-bestand, niet alleen in de huidige sessie.
   niveau tegelijk, met **Open** om een niveau dieper te gaan en **Terug** om
   terug te gaan. Zie `DEVELOPMENT_CONTEXT.md` voor waarom, en wat een
   betere oplossing zou vergen.
-- De fixes in v0.2.2 zijn, net als het vastlopen in v0.2.1, **niet** door
-  mij zelf in een levende, interactieve Open CAD Studio-sessie getest —
-  dezelfde testomgeving-beperking als bij v0.2.1 geldt nog steeds. Alle
-  drie zijn wel gedekt door geautomatiseerde tests tegen de echte
-  NLCS-data (met het exacte object uit het vorige rapport), maar dat is
-  geen vervanging voor Stap 3b/3c hierboven in jouw eigen sessie.
+- De fixes in v0.2.2 zijn, net als het vastlopen in v0.2.1, niet door mij
+  zelf in een levende, interactieve Open CAD Studio-sessie getest. Voor
+  **v0.2.3** kon dat voor het eerst wél, via dezelfde automatiseringskoppeling
+  die jij gebruikt: ik heb de knoppen en velden van "NLCS laag kiezen"
+  rechtstreeks aangestuurd op de draaiende plugin en de uitkomst via "NLCS
+  diagnose" nagekeken, wat precies bevestigde dat zoeken inderdaad beperkt
+  was tot één hoofdgroep en dat de boomstructuur zelf wél goed doorklikt
+  (het echte probleem zat in "Kies dit object" die te vroeg aanklikbaar
+  was). Wat ik daarbij niet kon zien: hoe de nu-uitgeschakelde knoppen er
+  op je eigen scherm écht uitzien (grijs, niet aanklikbaar). Stap 3d
+  hierboven in jouw eigen sessie blijft dus nog nodig voor dat laatste
+  stukje.

@@ -724,3 +724,151 @@ stay in sync on a real reopen, does "Laag aanmaken" really succeed now for
 `KANTOPSLUITING_GAZONBAND_150X400`, does the tree browser render and
 respond to clicks the way it's meant to — still needs a real retest via
 `scripts/test-install.sh`, same as before.
+
+## Fase 2, v0.2.3 — a real live-testing breakthrough, and what it actually found
+
+v0.2.2 was retested by the user on the real machine. Two things came back:
+searching "kantopsluiting" found nothing (Bug A), and the tree browser
+never seemed to descend past the hoofdgroep level ("ik kan alleen de
+hoofdgroep kiezen") (Bug B). This round is the first time this plugin's
+panel interactions were confirmed — not just hypothesized — against the
+live, running plugin, using a previously-unexplored MCP tool surface
+(`ocs_execute` with `op: panel_action` / `panel_button` / `command`).
+That changes the honesty calculus for this round: both bugs below have
+live, reproduced evidence, not static-analysis guesses.
+
+### The live-testing methodology that actually worked
+
+`ocs_read`/`ocs_inspect`/`ocs_query` (the tools used, and found broken,
+earlier in this session) are read-only inspection tools. `ocs_execute`'s
+`op: panel_action`, `op: panel_button` and `op: panel_input` fire the
+*exact* `Message` a real click/selection-change would send into this
+host's own panel update loop — not a simulation of it. Running
+`NLCS_LAAG`/`NLCS_DIAG`/etc. via `op: command` (not `op: run`) also
+reliably reached `dispatch`, and critically, `op: command`'s `result.output`
+array captures everything the command pushed via `push_info`/`push_error`
+— including `recent_messages`, the plugin's own ring buffer from
+`NLCS_DIAG`. That ring buffer turned out to be the single most useful
+instrument available this round: it is shared by the one long-running
+plugin process behind a session, so it captured a mix of the user's own
+prior real clicks *and* this round's live-driven test clicks in one
+place, letting messages from the user's actual session be read back
+after the fact.
+
+**A read-side pitfall found along the way, worth flagging but not fixable
+from here:** `ocs_sessions`/`ocs_read`'s `plugin_panels` field reflects
+this plugin's `PanelDef` roughly as *registered*, not as later
+`update_panel` calls change it — the "hoofdgroep" Choice's options stayed
+`["(laden...)"]` across this entire investigation, even right after a
+confirmed-successful live `CMD_LAAG` dispatch (confirmed successful via
+the message-based test below), and anything nested inside a
+`DialogControl::Fields` group is serialized as a raw Rust `Debug` string
+(e.g. `"Fields { id: \"groep_boom\", ... }"`) rather than structured JSON
+at all. Both are bugs in the MCP bridge's own panel-state serialization,
+not in this plugin, and they are why this round's verification had to go
+through `recent_messages`/`NLCS_DIAG` instead of reading panel state
+directly — a secondary, real finding worth reporting upstream separately
+from this plugin's own issue tracker.
+
+### Bug A — "Zoek object" was scoped to the Hoofdgroep dropdown
+
+**Live reproduction:** with the Hoofdgroep dropdown at its default (index
+0, alphabetically "AL"), dispatching `NLCS_ZOEKEN` with search text
+"kantopsluiting" (via `panel_action`/`panel_button`, then confirmed via
+`NLCS_DIAG`'s `recent_messages`) produced "geen objecten gevonden voor
+'kantopsluiting'" three times in a row. After driving the tree browser to
+select hoofdgroep VH (see below), the *exact same* search immediately
+produced "50 object(en) gevonden voor 'kantopsluiting'" — proving the
+Hoofdgroep dropdown's value, not the search text or the data, was the
+cause.
+
+**Root cause:** `do_search` filtered `object_tree().search(&needle)` hits
+by `o.hoofdgroep == hoofdgroep_codes()[hoofdgroep_index]`. The Hoofdgroep
+dropdown is a *naming* choice — which hoofdgroep code goes into the
+laagnaam about to be built — not a search filter, and was never meant to
+restrict the object search. `tools/nlcs_zoek`'s own search
+(`db.objecten.search(zoekterm)`) has never been scoped this way.
+
+**Fix:** removed the hoofdgroep filter from `do_search` entirely; it now
+searches exactly like `nlcs-zoek`, across every hoofdgroep.
+
+**Regression test:** `search_finds_objects_outside_the_currently_selected_hoofdgroep`
+goes through the real `dispatch` path (not a direct call to a traversal
+helper) with the Hoofdgroep dropdown deliberately left at its default, and
+asserts "kantopsluiting" is still found — this would have failed exactly
+as it failed live, before the fix.
+
+### Bug B — the tree browser's real bug was a UX trap, not a wiring bug
+
+**Live reproduction, methodically:** selecting hoofdgroep VH (index 27 —
+confirmed against `data/nlcs/tabellen/publicatie/5.02_hoofdgroepen.csv`,
+32 real hoofdgroepen, not the 31 guessable from object-table filenames
+alone — `HC` has no object table of its own) and dispatching
+`NLCS_BOOM_OPEN` **did** advance `tree_path` to `["VH"]` and rebuild the
+tree's options with VH's real root objects. Selecting the new list's first
+entry and dispatching `NLCS_BOOM_KIES` **did** converge on a real object
+("BEDRIJFSVLOERPLAAT") exactly as a search pick would. In other words:
+**the tree genuinely descends correctly, end to end, through the real
+dispatch/notification pipeline** — the drill-down mechanism added in
+v0.2.2 was never broken.
+
+What *was* broken, found by reading `recent_messages`'s accumulated
+history (which mixed the user's own real clicks with this round's test
+clicks, since both hit the same long-running plugin process): an entry
+reading `FOUT: NLCS laag kiezen: een hoofdgroep is geen object — open
+eerst een hoofdgroep.` — `do_tree_pick`'s own error for clicking "Kies dit
+object" while still at the hoofdgroep level. That error has existed since
+v0.2.2 and is correct, but it is a command-line message, easy to miss when
+attention is on the panel itself, and nothing in the panel visually
+signals that "Kies dit object" is the wrong button at that level. The
+most likely explanation for "ik kan alleen de hoofdgroep kiezen": the user
+tried "Kies dit object" (the more final-sounding of the two labels) before
+"Open" at the hoofdgroep level, got a silent-feeling refusal, and had no
+visual cue to try the other button instead.
+
+**Fix:** `render_tree_level` now sends `DialogValue::Enabled(false)` for
+both "Kies dit object" and "Terug" whenever `tree_path` is empty (the
+hoofdgroep-picker level), and `Enabled(true)` once inside a hoofdgroep —
+confirmed these dynamic `Enabled` updates are honored for a `Button`
+nested inside a `Fields` group, the same way `ChoiceOptions` on a nested
+`ListBox` was confirmed for v0.2.2 (checked against the exact pinned host
+API v46 source). The existing `do_tree_pick`/`do_tree_back` error messages
+stay as defense in depth — disabling a button is advisory UI state; this
+round's own `ocs_execute` testing proved that, so a scripted caller (or an
+unrelated control bypassing `disabled_controls`) could still reach them.
+
+**Regression test:**
+`tree_descends_via_the_real_dispatch_path_and_disables_kies_at_hoofdgroep_level`
+is the first test in this plugin to exercise `dispatch`/`on_notification`
+together through a real `HostApi` implementation (`RecordingHost`, a
+minimal mock recording every `update_panel` call) rather than calling an
+internal helper directly — closing exactly the gap the previous round's
+`tree_drill_down_reaches_...` test left open (it only called
+`tree_level_entries`, never `dispatch`/`on_notification`, and so could not
+have caught a wiring bug even if one had existed). It asserts, in order:
+"Kies dit object" starts disabled at the hoofdgroep level; selecting VH
+and dispatching `NLCS_BOOM_OPEN` both advances `tree_path` and re-enables
+"Kies dit object"; selecting the new level's first entry and dispatching
+`NLCS_BOOM_KIES` converges on exactly one selected object. `RecordingHost`
+implements the full `HostApi` trait's required methods (17 of them, since
+`BuiltinPlugin`'s `dispatch`/`on_notification` need a real `&mut dyn
+HostApi`/the real notification enum, not a stand-in) with trivial bodies
+except `update_panel`, which records every call for assertions — a
+`Document::default()` satisfies `document()`/`document_mut()` since
+`acadrust::CadDocument` derives `Default`.
+
+### What is honestly still unverified, this round
+
+The live `ocs_execute` testing above is real evidence from the real
+plugin process, running the real `--ocs-plugin-runner` subprocess — a
+step up from every previous round's static-analysis-only verification.
+It is still not identical to a mouse click in the GUI: `panel_action`'s
+own description calls it "the same Message the rendered widget would
+send," which is accurate for the *logical* event, but says nothing about
+whether the real GUI's own rendering of a `Fields`-nested, now-disabled
+button actually looks and behaves as the user expects (greyed out,
+unclickable) — `Enabled` being honored structurally (the host's event
+router respects it) was confirmed via the `view_field_item`/
+`view_control_inner` source read, not by looking at an actual rendered
+screen. The user's own retest via `scripts/test-install.sh` is still the
+only check that closes that last gap.
