@@ -1,4 +1,4 @@
-# NLCS Opentool - Development Context
+# Open NLCS Studio - Development Context
 
 > **Historical note (v0.3.0, project renamed to Open NLCS Studio):** the
 > project was originally a BricsCAD/AutoLISP plugin, with the Open CAD
@@ -11,7 +11,12 @@
 > current project. In particular, any "the BricsCAD plugin stays
 > unaffected"/"don't break the BricsCAD build" language below (e.g. the
 > note right before that heading) was a real constraint at the time and
-> no longer applies — it is not something to re-honor.
+> no longer applies — it is not something to re-honor. The purely
+> operational BricsCAD-era planning sections — the BRX SDK build plan,
+> the AutoLISP modal-UI limitation, and the `install/install.py` sync
+> workflow — were moved into a single clearly-labeled "Historical" block
+> further down in this cleanup, since they no longer describe anything
+> live and the sync workflow actively referenced a now-deleted file.
 
 ## Project
 
@@ -79,14 +84,42 @@ data model with two frontends:
 - Symbol library metadata is `data/nlcs/tabellen/publicatie/5.02-sbibliotheken.csv`.
 - There are about 3570 DWG files under `data/nlcs/symbolen/autocad/`.
 
-## Current limitation
+## NLCS_SYMBOOL design notes (forward-looking, Fase 3)
+
+This started life as BricsCAD-era "block integration" planning, but the
+underlying idea is still relevant design thinking for the future
+`NLCS_SYMBOOL` command on the Open CAD Studio plugin side (not implemented
+yet — see "Fase 3 decisions" further below). Rewritten here without the
+BricsCAD-specific framing:
+
+Do not guess block/symbol paths from object names alone. Build an index from
+the NLCS symbol table and the actual DWG filenames (the same kind of
+object-to-data index `NLCS_LAAG` already builds for layers). Intended
+workflow:
+
+1. Select an NLCS object (via the same hierarchy picker as `NLCS_LAAG`).
+2. Show the linked symbol/block choices for that object.
+3. Select a DWG symbol.
+4. Apply the selected status and object layer.
+5. Insert the symbol at the picked point and keep the correct layer current.
+
+## Historical: dead BricsCAD-era sections (removed v0.3.0)
+
+The three sections below described operational guidance for the
+BricsCAD/AutoLISP codebase (`src/`, `install/`, `brx/`) deleted in v0.3.0 (see
+the historical note at the top of this document). None of it describes this
+project's current state — the install workflow in particular referenced
+`install/install.py`, a file that no longer exists in this repository.
+Preserved here as history, not as current guidance.
+
+### Current limitation (historical)
 
 Standard AutoLISP/DCL is modal. It cannot provide a persistent modeless
 Infradesign-like panel while the user draws. The BRX modeless frontend is not
 built yet. The current LISP version closes after layer creation and makes the
 new layer current.
 
-## BRX plan
+### BRX plan (historical)
 
 - Download the all-platform BRX SDK from Bricsys Developer Resources. The SDK
   is separate from BricsCAD and is available to registered developers.
@@ -98,18 +131,7 @@ new layer current.
   user's BricsCAD support directory.
 - BRX is available for BricsCAD Pro and higher, not Lite.
 
-## Block integration plan
-
-Do not guess block paths from object names alone. Build an index from the
-NLCS symbol table and the actual DWG filenames. The intended workflow is:
-
-1. Select an NLCS object in the hierarchy.
-2. Show linked symbol/block choices.
-3. Select a DWG symbol.
-4. Apply the selected status and object layer.
-5. Insert the DWG at the picked point and keep the correct layer current.
-
-## Synchronization workflow
+### Synchronization workflow (historical)
 
 On Windows after changes:
 
