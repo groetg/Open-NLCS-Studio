@@ -1,4 +1,4 @@
-//! NLCS-Opentool plugin for Open CAD Studio (Fase 2).
+//! Open NLCS Studio plugin for Open CAD Studio (Fase 2).
 //!
 //! Thin UI + `HostApi` layer only — every NLCS rule (layer naming, status
 //! resolution, color/linetype/lineweight, property overrides) comes from
@@ -43,14 +43,14 @@ use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
 static MANIFEST: PluginManifest = PluginManifest {
-    id: "nl.groet.nlcs_opentool",
-    name: "NLCS-Opentool",
+    id: "nl.groet.open_nlcs_studio",
+    name: "Open NLCS Studio",
     version: env!("CARGO_PKG_VERSION"),
     description:
         "Teken volgens de Nederlandse CAD Standaard (NLCS) zonder laagnamen te hoeven kennen.",
     api_version: ApiVersion::CURRENT,
     ribbon_order: 70,
-    xdata_apps: &["NLCS_OPENTOOL"],
+    xdata_apps: &["OPEN_NLCS_STUDIO"],
     command_prefixes: &["NLCS_"],
 };
 
@@ -94,8 +94,7 @@ const CMD_VARIANT_VERVERSEN: &str = "NLCS_VARIANT_VERVERSEN";
 /// The six status labels shown in the UI, in the order the opdracht asks
 /// for (Nieuw/Bestaand/Vervallen/Tijdelijk/Revisie/Onafhankelijk), each
 /// paired with its real NLCS code (`status.rs`). "Vervallen" is used for
-/// `V` per the opdracht's own text; `DEVELOPMENT_CONTEXT.md` still has this
-/// as an open naming question versus "Verwijderen" in the BricsCAD LISP.
+/// `V`, per the opdracht's own text.
 const STATUS_UI: [(&str, &str); 6] = [
     ("Nieuw", "N"),
     ("Bestaand", "B"),
@@ -167,17 +166,21 @@ fn hoofdgroep_labels() -> Vec<String> {
 /// Where the global override store lives — must match `tools/nlcs_zoek`'s
 /// `override_store_path()` exactly, so a user's overrides carry over
 /// between the CLI and the real plugin (see `DEVELOPMENT_CONTEXT.md`).
+/// Renamed with the project in v0.3.0 (was `NLCS-Opentool`/`nlcs-opentool`)
+/// — an override file saved under the old path is not migrated, since
+/// overrides are a lightweight, re-settable preference, not data worth a
+/// migration step.
 fn override_store_path() -> PathBuf {
     if cfg!(windows) {
         let appdata = std::env::var("APPDATA").unwrap_or_default();
         PathBuf::from(appdata)
-            .join("NLCS-Opentool")
+            .join("Open-NLCS-Studio")
             .join("overrides.json")
     } else {
         let base = std::env::var("XDG_CONFIG_HOME")
             .unwrap_or_else(|_| format!("{}/.config", std::env::var("HOME").unwrap_or_default()));
         PathBuf::from(base)
-            .join("nlcs-opentool")
+            .join("open-nlcs-studio")
             .join("overrides.json")
     }
 }
@@ -1053,7 +1056,7 @@ impl NlcsOpentoolPlugin {
             .map(|p| p.display().to_string())
             .unwrap_or_else(|_| "(onbekend)".to_string());
         let mut lines = vec![
-            format!("NLCS-Opentool versie: {}", MANIFEST.version),
+            format!("Open NLCS Studio versie: {}", MANIFEST.version),
             format!("NLCS-data commit: {}", env!("NLCS_DATA_COMMIT")),
             format!(
                 "Plugin gebouwd tegen API-versie: {}",
@@ -1148,7 +1151,9 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
 
     fn on_load(&mut self, host: &mut dyn HostApi) {
         if !host.register_panel(Self::panel_def()) {
-            host.push_error("NLCS-Opentool: kon het 'NLCS laag kiezen'-paneel niet registreren.");
+            host.push_error(
+                "Open NLCS Studio: kon het 'NLCS laag kiezen'-paneel niet registreren.",
+            );
         }
     }
 

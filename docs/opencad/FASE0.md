@@ -1,9 +1,20 @@
 # Fase 0 — Onderzoeksrapport: NLCS-Opentool voor Open CAD Studio
 
+> **Historisch document, vóór de hernoeming naar Open NLCS Studio (v0.3.0).**
+> Geschreven toen dit project nog twee kanten had: een bestaande, proprietaire
+> BricsCAD/AutoLISP-plugin én een nieuw te bouwen Open CAD Studio-plugin, met
+> als expliciete eis dat de BricsCAD-kant niet geraakt mocht worden. Die
+> BricsCAD/AutoLISP-code is in v0.3.0 volledig verwijderd — het project is nu
+> alleen nog de Open CAD Studio-plugin. De BricsCAD-verwijzingen hieronder
+> zijn dus geschiedenis, geen actuele beperking; de technische
+> onderzoeksbevindingen over de Open CAD Studio-plugin-API zelf blijven
+> geldig en zijn de reden dat dit document bewaard is.
+
 Dit document beantwoordt de 6 onderzoeksvragen uit de opdracht, met verwijzingen
 naar bestand en regel in de daadwerkelijke broncode. Onderzocht:
 
-- `groetg/NLCS-Opentool` (dit project), commit van clone-moment.
+- `groetg/NLCS-Opentool` (dit project, inmiddels hernoemd naar
+  `groetg/Open-NLCS-Studio`), commit van clone-moment.
 - `nl-digigo/NLCS` submodule, pinned op commit `2d5b907b` (2026-04-29, op de
   `main`-branch van die repo).
 - `HakanSeven12/OpenCADStudio`, shallow clone van de `main`-branch

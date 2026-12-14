@@ -25,7 +25,8 @@ if (-not (Test-Path $PluginSrc)) {
     exit 1
 }
 
-$PluginDir = Join-Path $env:APPDATA "OpenCADStudio\plugins\nl.groet.nlcs_opentool"
+$PluginDir = Join-Path $env:APPDATA "OpenCADStudio\plugins\nl.groet.open_nlcs_studio"
+$OldPluginDir = Join-Path $env:APPDATA "OpenCADStudio\plugins\nl.groet.nlcs_opentool"
 
 if (Get-Process -Name "OpenCADStudio" -ErrorAction SilentlyContinue) {
     $antwoord = Read-Host "Open CAD Studio draait nog. Afsluiten om de plugin te installeren? [j/N]"
@@ -35,6 +36,20 @@ if (Get-Process -Name "OpenCADStudio" -ErrorAction SilentlyContinue) {
     } else {
         Write-Host "Gestopt: sluit Open CAD Studio zelf af en probeer het opnieuw."
         exit 1
+    }
+}
+
+# De plugin-id is in v0.3.0 veranderd (nl.groet.nlcs_opentool ->
+# nl.groet.open_nlcs_studio, samen met de projectnaam NLCS-Opentool ->
+# Open NLCS Studio) - de oude map wordt niet meer gebruikt en blijft anders
+# als wees achter.
+if (Test-Path $OldPluginDir) {
+    Write-Host "Gevonden: oude pluginmap $OldPluginDir (vóór de hernoeming naar Open NLCS Studio)."
+    $antwoord = Read-Host "Verwijderen? [j/N]"
+    if ($antwoord -match '^[jJ]') {
+        Remove-Item -Recurse -Force $OldPluginDir
+    } else {
+        Write-Host "Overgeslagen: de oude map blijft staan, Open CAD Studio zal hem niet meer laden."
     }
 }
 

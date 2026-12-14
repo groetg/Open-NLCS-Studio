@@ -2,7 +2,7 @@
 name = "nlcs_core"
 version = "0.1.0"
 edition.workspace = true
-description = "NLCS data model and CSV parsers, shared by every NLCS-Opentool frontend (BricsCAD LISP, Open CAD Studio plugin, CLI tools). No CAD-host dependency."
+description = "NLCS data model and CSV parsers for Open NLCS Studio (Open CAD Studio plugin, CLI tools). No CAD-host dependency."
 license-file = "../../LICENSE"
 publish = false
 

@@ -1,8 +1,9 @@
-//! Shared NLCS data model and CSV parsers for every NLCS-Opentool frontend.
+//! Shared NLCS data model and CSV parsers for Open NLCS Studio.
 //!
-//! `std`-only, no CAD-host dependency (no `ocs_plugin_api`, no AutoLISP
-//! bridge) — this crate is meant to be usable by the proprietary BricsCAD
-//! plugin and the GPL-3.0 Open CAD Studio plugin alike. See
+//! `std`-only, no CAD-host dependency (no `ocs_plugin_api`) — kept
+//! license-neutral and separate from the GPL-3.0 Open CAD Studio plugin
+//! crate so the CLI tools (`nlcs-zoek`, `nlcs_build_data`) stay usable
+//! without pulling in `ocs_plugin_api`'s own GPL-3.0 terms. See
 //! `DEVELOPMENT_CONTEXT.md` for the license-split rationale.
 
 pub mod conformance;

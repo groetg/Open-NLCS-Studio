@@ -3,12 +3,12 @@
 //! the real files rather than assuming one format throughout:
 //!
 //! - Most files: each row wrapped once in an extra pair of quotes, with
-//!   fields inside separated by `,""`. This is a faithful Rust port of the
-//!   algorithm in `src/nlcs_csv.py::_parse_nlcs_row` (the BricsCAD plugin's
-//!   already-debugged parser, see `DEVELOPMENT_CONTEXT.md`: "NLCS CSV parser
-//!   fixed for the quoted NLCS 5.02 export format") — not a reimplementation
-//!   from first principles, to avoid reintroducing a bug already found and
-//!   fixed there.
+//!   fields inside separated by `,""`. This is a faithful Rust port of an
+//!   already-debugged parsing algorithm from this project's earlier,
+//!   since-removed BricsCAD/AutoLISP prototype (see `DEVELOPMENT_CONTEXT.md`:
+//!   "NLCS CSV parser fixed for the quoted NLCS 5.02 export format") — not a
+//!   reimplementation from first principles, to avoid reintroducing a bug
+//!   already found and fixed there.
 //! - `objectentabellen-verkort/5.02-Objectentabel-WH-Waterhuishouding.csv`
 //!   alone: plain semicolon-delimited, unquoted CSV, with no quoting at all.
 //!   Every other object table (checked: all 30 others) uses the quoted

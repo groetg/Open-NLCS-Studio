@@ -2,6 +2,48 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## v0.3.0 — hernoemd naar Open NLCS Studio, BricsCAD-kant vervallen
+
+Een bewuste koerswijziging, geen bugfix-ronde. De BricsCAD/AutoLISP-kant
+van dit project is helemaal losgelaten; alle aandacht gaat voortaan naar
+Open CAD Studio. Het project heet vanaf nu **Open NLCS Studio** (was
+NLCS-Opentool).
+
+- GitHub-repository hernoemd: `groetg/NLCS-Opentool` →
+  `groetg/Open-NLCS-Studio`.
+- Plugin-id, naam en XDATA-app-naam overal hernoemd
+  (`nl.groet.nlcs_opentool` → `nl.groet.open_nlcs_studio`,
+  "NLCS-Opentool" → "Open NLCS Studio"). De commando's zelf
+  (`NLCS_LAAG`, `NLCS_DIAG`, ...) blijven **ongewijzigd** — alleen de
+  identiteit eromheen is hernoemd.
+- De map voor eigen afwijkingen is meeverhuisd:
+  `~/.config/nlcs-opentool/` → `~/.config/open-nlcs-studio/`
+  (`%APPDATA%\NLCS-Opentool\` → `%APPDATA%\Open-NLCS-Studio\` op Windows).
+  Een bestaande afwijking op de oude plek wordt niet automatisch
+  overgezet — dat is een lichte, snel opnieuw in te stellen voorkeur, geen
+  data die een migratie verdient.
+- De hele BricsCAD/AutoLISP-codebase is verwijderd (`src/`, `install/`,
+  `brx/`) — dit project is nu uitsluitend nog de Open CAD Studio-plugin.
+- `scripts/test-install.sh`/`.ps1` bieden nu aan om de oude, wees geworden
+  pluginmap (`nl.groet.nlcs_opentool`) op te ruimen bij een nieuwe
+  installatie.
+- Positionering aangescherpt: Open NLCS Studio is bedoeld als aanvulling op
+  [Open Infra Studio](https://github.com/OpenAEC-Foundation/Open-Infra-Studio)
+  — die laatste regelt de GIS-/locatiekant (BGT, kadaster, KLIC), Open NLCS
+  Studio de teken-/laagnaamkant. Er is nu geen technische koppeling tussen
+  de twee, dat wordt eerlijk zo benoemd.
+- `README.md` helemaal herschreven rond de nieuwe naam en positionering,
+  inclusief een persoonlijke motivatietekst — die laatste is bewust nog
+  niet meegenomen in deze push zonder jouw akkoord, zie het bijbehorende
+  terugkoppelbericht.
+
+**Wat niet veranderd is**: het NLCS-datamodel, de laagnaamregels, de
+status-workflow — kortom, alles wat de plugin daadwerkelijk doet. Dit was
+een naam-/documentatieronde, geen gedragswijziging. Geen nieuwe
+geautomatiseerde tests nodig voor een pure hernoeming; dat de bestaande
+70 tests gewoon blijven slagen ná de hernoeming is de controle dat er
+niets kapot is gegaan.
+
 ## Fase 2, v0.2.6 — een regel kiezen klapt hem meteen open/dicht
 
 Goed nieuws eerst: de herbouwde boomstructuur uit v0.2.5 werkt — bevestigd

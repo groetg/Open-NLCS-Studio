@@ -1,7 +1,7 @@
 # Testen — Fase 1 (nlcs_core + nlcs-zoek)
 
 Dit document leg uit hoe je Fase 1 van de Open CAD Studio-kant van
-NLCS-Opentool test. Er is in deze fase **nog geen tekenprogramma-scherm** —
+Open NLCS Studio test. Er is in deze fase **nog geen tekenprogramma-scherm** —
 die komt in Fase 2. Fase 1 bouwt alleen de NLCS-datalaag (`nlcs_core`) en een
 commandoregel-hulpje (`nlcs-zoek`) waarmee je die data kunt controleren.
 
@@ -33,7 +33,7 @@ Je hebt [Nix](https://nixos.org/download) nodig (op NixOS zit dat er al op).
 Daarmee hoef je zelf geen Rust te installeren.
 
 ```bash
-cd ~/Projects/NLCS-Opentool   # of waar je de repo hebt gecloned
+cd ~/Projects/Open-NLCS-Studio   # of waar je de repo hebt gecloned
 git checkout opencad-studio
 git pull
 ./scripts/test-install.sh
@@ -146,10 +146,10 @@ afwijking; `--override-clear` verwijdert hem weer (en zegt dat met zoveel
 woorden), waarna `--override-get` weer "(geen)" toont.
 
 Deze afwijkingen worden opgeslagen in
-`~/.config/nlcs-opentool/overrides.json` (Linux/macOS) of
-`%APPDATA%\NLCS-Opentool\overrides.json` (Windows) — dezelfde plek die de
-Open CAD Studio-plugin vanaf Fase 2 zal gebruiken, zodat je instellingen
-straks ook in de echte plugin terugkomen. Een afwijking **per tekening**
+`~/.config/open-nlcs-studio/overrides.json` (Linux/macOS) of
+`%APPDATA%\Open-NLCS-Studio\overrides.json` (Windows) — dezelfde plek die de
+Open CAD Studio-plugin vanaf Fase 2 gebruikt, zodat je instellingen ook in
+de echte plugin terugkomen. Een afwijking **per tekening**
 (die een globale afwijking kan overstemmen) is in Fase 1 alleen als
 datastructuur voorbereid; het lezen/schrijven daarvan uit een echte tekening
 is Fase 2+ werk.
@@ -238,7 +238,7 @@ Vink aan wat klopt, en noteer bij een ❌ wat je precies zag.
 ## 1. Wat is er nieuw
 
 - Er is nu een **echte, installeerbare Open CAD Studio-plugin**
-  (`nl.groet.nlcs_opentool`), geen commandoregel-hulpje meer. Hij voegt een
+  (`nl.groet.open_nlcs_studio`), geen commandoregel-hulpje meer. Hij voegt een
   **NLCS-tab** toe aan het lint (de ribbon) met de knoppen **NLCS laag
   kiezen**, **Zoek object**, **Laag aanmaken** en **NLCS diagnose**.
 - **NLCS laag kiezen** opent een vast paneel (geen pop-up-dialoog) waarin je
@@ -285,21 +285,23 @@ Vink aan wat klopt, en noteer bij een ❌ wat je precies zag.
 ## 2. Installeren
 
 ```bash
-cd ~/Projects/NLCS-Opentool
+cd ~/Projects/Open-NLCS-Studio
 git checkout opencad-studio
 git pull
 ./scripts/test-install.sh
 ```
 
 Dit bouwt de plugin, vraagt (als Open CAD Studio nog open staat) of hij mag
-afsluiten, maakt een back-up van een eventuele vorige versie, en kopieert de
-nieuwe plugin naar `~/.config/OpenCADStudio/plugins/nl.groet.nlcs_opentool/`.
-Start Open CAD Studio daarna zelf weer op.
+afsluiten, biedt aan de oude `nl.groet.nlcs_opentool`-map op te ruimen als
+die van vóór de v0.3.0-hernoeming nog bestaat, maakt een back-up van een
+eventuele vorige versie, en kopieert de nieuwe plugin naar
+`~/.config/OpenCADStudio/plugins/nl.groet.open_nlcs_studio/`. Start Open
+CAD Studio daarna zelf weer op.
 
 **Alternatief, zonder zelf te bouwen** (als er al een pre-release is):
-Open CAD Studio → **PLUGINS** (Plugin Manager) → zoek `groetg/NLCS-Opentool`
-→ installeer de laatste pre-release (bijv. `v0.2.0-fase2`). Terugzetten naar
-een eerdere versie kan in hetzelfde scherm.
+Open CAD Studio → **PLUGINS** (Plugin Manager) → zoek
+`groetg/Open-NLCS-Studio` → installeer de laatste pre-release. Terugzetten
+naar een eerdere versie kan in hetzelfde scherm.
 
 ## 3. Testscript als stappenplan
 

@@ -1,10 +1,10 @@
 # Verwijdert de Open CAD Studio-plugin volledig (ook de back-up).
 $ErrorActionPreference = "Stop"
-$PluginDir = Join-Path $env:APPDATA "OpenCADStudio\plugins\nl.groet.nlcs_opentool"
+$PluginDir = Join-Path $env:APPDATA "OpenCADStudio\plugins\nl.groet.open_nlcs_studio"
 $BackupDir = "$PluginDir.backup"
 
 if (-not (Test-Path $PluginDir) -and -not (Test-Path $BackupDir)) {
-    Write-Host "Er is geen NLCS-Opentool-plugin geïnstalleerd."
+    Write-Host "Er is geen Open NLCS Studio-plugin geïnstalleerd."
     exit 0
 }
 
@@ -21,4 +21,4 @@ if (Get-Process -Name "OpenCADStudio" -ErrorAction SilentlyContinue) {
 
 Remove-Item -Recurse -Force $PluginDir -ErrorAction SilentlyContinue
 Remove-Item -Recurse -Force $BackupDir -ErrorAction SilentlyContinue
-Write-Host "NLCS-Opentool-plugin verwijderd."
+Write-Host "Open NLCS Studio-plugin verwijderd."

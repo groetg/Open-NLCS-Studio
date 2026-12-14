@@ -2,7 +2,7 @@
 # Zet de vorige versie van de Open CAD Studio-plugin terug vanuit de backup
 # die test-install.sh maakte vóór de laatste installatie.
 set -euo pipefail
-PLUGIN_DIR="$HOME/.config/OpenCADStudio/plugins/nl.groet.nlcs_opentool"
+PLUGIN_DIR="$HOME/.config/OpenCADStudio/plugins/nl.groet.open_nlcs_studio"
 BACKUP_DIR="${PLUGIN_DIR}.backup"
 
 if [ ! -d "$BACKUP_DIR" ]; then

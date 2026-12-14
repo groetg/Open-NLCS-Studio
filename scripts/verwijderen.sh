@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Verwijdert de Open CAD Studio-plugin volledig (ook de back-up).
 set -euo pipefail
-PLUGIN_DIR="$HOME/.config/OpenCADStudio/plugins/nl.groet.nlcs_opentool"
+PLUGIN_DIR="$HOME/.config/OpenCADStudio/plugins/nl.groet.open_nlcs_studio"
 
 if [ ! -d "$PLUGIN_DIR" ] && [ ! -d "${PLUGIN_DIR}.backup" ]; then
-  echo "Er is geen NLCS-Opentool-plugin geïnstalleerd."
+  echo "Er is geen Open NLCS Studio-plugin geïnstalleerd."
   exit 0
 fi
 
@@ -17,4 +17,4 @@ if pgrep -x opencadstudio >/dev/null 2>&1; then
 fi
 
 rm -rf "$PLUGIN_DIR" "${PLUGIN_DIR}.backup"
-echo "NLCS-Opentool-plugin verwijderd."
+echo "Open NLCS Studio-plugin verwijderd."

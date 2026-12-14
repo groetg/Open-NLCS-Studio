@@ -28,13 +28,27 @@ if [ ! -f "$PLUGIN_SRC" ]; then
   exit 1
 fi
 
-PLUGIN_DIR="$HOME/.config/OpenCADStudio/plugins/nl.groet.nlcs_opentool"
+PLUGIN_DIR="$HOME/.config/OpenCADStudio/plugins/nl.groet.open_nlcs_studio"
+OLD_PLUGIN_DIR="$HOME/.config/OpenCADStudio/plugins/nl.groet.nlcs_opentool"
 
 if pgrep -x opencadstudio >/dev/null 2>&1; then
   read -r -p "Open CAD Studio draait nog. Afsluiten om de plugin te installeren? [j/N] " ANTWOORD
   case "$ANTWOORD" in
     [jJ]*) pkill -x opencadstudio; sleep 1 ;;
     *) echo "Gestopt: sluit Open CAD Studio zelf af en probeer het opnieuw."; exit 1 ;;
+  esac
+fi
+
+# De plugin-id is in v0.3.0 veranderd (nl.groet.nlcs_opentool ->
+# nl.groet.open_nlcs_studio, samen met de projectnaam NLCS-Opentool ->
+# Open NLCS Studio) - de oude map wordt niet meer gebruikt en blijft anders
+# als wees achter.
+if [ -d "$OLD_PLUGIN_DIR" ]; then
+  echo "Gevonden: oude pluginmap $OLD_PLUGIN_DIR (vóór de hernoeming naar Open NLCS Studio)."
+  read -r -p "Verwijderen? [j/N] " ANTWOORD
+  case "$ANTWOORD" in
+    [jJ]*) rm -rf "$OLD_PLUGIN_DIR" ;;
+    *) echo "Overgeslagen: de oude map blijft staan, Open CAD Studio zal hem niet meer laden." ;;
   esac
 fi
 

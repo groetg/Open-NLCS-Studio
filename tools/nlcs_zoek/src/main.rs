@@ -32,21 +32,23 @@ fn usage() -> ! {
     std::process::exit(2);
 }
 
-/// Where the global override store lives: `~/.config/nlcs-opentool/overrides.json`
-/// on Linux/macOS, `%APPDATA%\NLCS-Opentool\overrides.json` on Windows. This
-/// is the same path the Fase 2+ Open CAD Studio plugin will need to read
-/// from, so the layout is fixed here deliberately rather than left ad hoc.
+/// Where the global override store lives: `~/.config/open-nlcs-studio/overrides.json`
+/// on Linux/macOS, `%APPDATA%\Open-NLCS-Studio\overrides.json` on Windows. This
+/// is the same path the Open CAD Studio plugin needs to read from, so the
+/// layout is fixed here deliberately rather than left ad hoc. Renamed with
+/// the project in v0.3.0 (was `NLCS-Opentool`/`nlcs-opentool`) — not
+/// migrated, since overrides are a lightweight, re-settable preference.
 fn override_store_path() -> PathBuf {
     if cfg!(windows) {
         let appdata = std::env::var("APPDATA").unwrap_or_default();
         PathBuf::from(appdata)
-            .join("NLCS-Opentool")
+            .join("Open-NLCS-Studio")
             .join("overrides.json")
     } else {
         let base = std::env::var("XDG_CONFIG_HOME")
             .unwrap_or_else(|_| format!("{}/.config", std::env::var("HOME").unwrap_or_default()));
         PathBuf::from(base)
-            .join("nlcs-opentool")
+            .join("open-nlcs-studio")
             .join("overrides.json")
     }
 }

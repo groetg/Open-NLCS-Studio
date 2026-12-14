@@ -3,7 +3,7 @@ name: release
 # Build the nlcs_ocs_plugin cdylib for each desktop platform and attach the
 # binaries (plus plugin.toml) to a GitHub Release on a v* tag. Open CAD
 # Studio's Plugin Manager reads the assets, picks the one matching the
-# user's OS/arch, and installs it (PLUGINS -> search groetg/NLCS-Opentool).
+# user's OS/arch, and installs it (PLUGINS -> search groetg/Open-NLCS-Studio).
 # Based on docs/plugin-template's release.yml from HakanSeven12/OpenCADStudio.
 on:
   push:
@@ -22,13 +22,13 @@ jobs:
         include:
           - os: ubuntu-latest
             ext: so
-            asset: nl.groet.nlcs_opentool-linux-x86_64.so
+            asset: nl.groet.open_nlcs_studio-linux-x86_64.so
           - os: windows-latest
             ext: dll
-            asset: nl.groet.nlcs_opentool-windows-x86_64.dll
+            asset: nl.groet.open_nlcs_studio-windows-x86_64.dll
           - os: macos-latest
             ext: dylib
-            asset: nl.groet.nlcs_opentool-macos-aarch64.dylib
+            asset: nl.groet.open_nlcs_studio-macos-aarch64.dylib
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

@@ -1,10 +1,24 @@
 # NLCS Opentool - Development Context
 
+> **Historical note (v0.3.0, project renamed to Open NLCS Studio):** the
+> project was originally a BricsCAD/AutoLISP plugin, with the Open CAD
+> Studio plugin added later as a second frontend alongside it. In v0.3.0
+> the user decided to drop BricsCAD/AutoLISP entirely and focus 100% on
+> Open CAD Studio; the `src/`, `install/` and `brx/` directories this
+> section describes have been deleted. Everything below up to "Open CAD
+> Studio plugin (branch `opencad-studio`, Fase 0/1)" describes that
+> removed codebase — kept here as history, not as a description of the
+> current project. In particular, any "the BricsCAD plugin stays
+> unaffected"/"don't break the BricsCAD build" language below (e.g. the
+> note right before that heading) was a real constraint at the time and
+> no longer applies — it is not something to re-honor.
+
 ## Project
 
-Repository: `https://github.com/groetg/NLCS-Opentool`
+Repository: `https://github.com/groetg/Open-NLCS-Studio` (renamed from
+`groetg/NLCS-Opentool` in v0.3.0)
 
-The project is a BricsCAD plugin for NLCS. Development is being done on a
+The project was originally a BricsCAD plugin for NLCS. Development was done on a
 Windows Framework 16 laptop and tested on a Linux Mint LaptopRevive machine.
 The Linux test machine runs BricsCAD Pro V26.2.07 x64.
 
@@ -117,10 +131,13 @@ Never commit the BRX SDK ZIP. It is ignored by `.gitignore`.
 
 ## Open CAD Studio plugin (branch `opencad-studio`, Fase 0/1)
 
-A second frontend is being built for Open CAD Studio
-(github.com/HakanSeven12/OpenCADStudio), on branch `opencad-studio`. The
-BricsCAD plugin above (`src/`, `install/`, `brx/`) is untouched by this work
-and keeps working as-is.
+A second frontend was built for Open CAD Studio
+(github.com/HakanSeven12/OpenCADStudio), on branch `opencad-studio`. At the
+time this was written, the BricsCAD plugin above (`src/`, `install/`,
+`brx/`) was a hard constraint: untouched by this work, kept working as-is.
+**That constraint no longer exists as of v0.3.0** — the user chose to drop
+BricsCAD/AutoLISP entirely, those three directories are deleted, and this
+project is now exclusively the Open CAD Studio plugin.
 
 ### Workspace layout
 
@@ -128,10 +145,11 @@ and keeps working as-is.
 Cargo.toml                 # workspace root
 crates/nlcs_core/          # std-only, no OCS dependency, license-neutral
                             # (license-file = ../../LICENSE, i.e. MIT — same
-                            # as the repo's own LICENSE; note: README.md
-                            # claims "Proprietary" but the actual LICENSE
-                            # file is MIT, a pre-existing mismatch this work
-                            # did not introduce or fix)
+                            # as the repo's own LICENSE; README.md was
+                            # fixed in v0.3.0 to say so correctly, it used
+                            # to claim "Proprietary" — a pre-existing
+                            # mismatch from the original BricsCAD-only
+                            # README that nothing had corrected until then)
 crates/nlcs_ocs_plugin/    # cdylib for Open CAD Studio, GPL-3.0-only
 tools/nlcs_build_data/     # reads data/nlcs/, writes a JSON snapshot
 tools/nlcs_zoek/           # CLI to inspect NLCS data without a CAD UI
@@ -155,7 +173,11 @@ TESTEN.md                  # non-developer testing guide, updated per fase
    plugin cdylib statically contains that code, so `nlcs_ocs_plugin` is
    `GPL-3.0-only` (its own `LICENSE` file, copied from OpenCADStudio's own).
    `nlcs_core` and `tools/*` stay free of any `ocs_plugin_api` dependency so
-   they remain usable by (or portable to) the proprietary BricsCAD side.
+   they stay usable under their own, more permissive MIT license (the
+   repository's own `LICENSE`) rather than inheriting the plugin's GPL-3.0
+   terms — this reasoning was never about BricsCAD portability specifically
+   (that was simply true at the time too) and stands unchanged after the
+   v0.3.0 BricsCAD removal.
 3. **UI approach**: `NLCS_LAAG` and similar pickers will be built as a real
    dockable panel/dialog via Open CAD Studio's `HostApi::register_panel`
    (`PanelStyle::Form` for a dialog-like layout), not a commandline keyword
@@ -227,14 +249,15 @@ TESTEN.md                  # non-developer testing guide, updated per fase
   Implemented as `conformance::check_al_scope_rule` — see the "Eigen
   data-bronnen" section below for the full story (this was worked out while
   fixing a related, since-corrected misreading of the real RVV layer names).
-- **LISP-generator migration to share `nlcs_core`**: not done in Fase 1,
-  by choice — the opdracht allows this only "if safe", and the BricsCAD
-  Python generator and `nlcs_core` currently disagree on object/hoofdgroep
-  counts and on how to read the WH file (see above). Migrating now would
-  either propagate those same gaps into the BricsCAD side or require
-  re-validating the already-working BricsCAD plugin's output, which is out
-  of scope for this fase. Revisit once Fase 1's data model has been
-  reviewed and approved.
+- **MOOT as of v0.3.0** — "LISP-generator migration to share `nlcs_core`":
+  not done in Fase 1, by choice — the opdracht allowed this only "if
+  safe", and the BricsCAD Python generator and `nlcs_core` disagreed on
+  object/hoofdgroep counts and on how to read the WH file (see above).
+  Migrating then would have either propagated those same gaps into the
+  BricsCAD side or required re-validating the already-working BricsCAD
+  plugin's output. There is no BricsCAD side left to migrate or revisit
+  this for — the whole question is moot now that `src/`/`install/`/`brx/`
+  are deleted.
 
 ### Fase 3 decisions (recorded now, not implemented yet)
 
@@ -250,12 +273,16 @@ TESTEN.md                  # non-developer testing guide, updated per fase
   above on why `candidate_symbols`'s substring matching is not reliable
   enough (5/1078 RI objects matched).
 
-### Status-label open question
+### Status-label open question — MOOT as of v0.3.0
 
-The opdracht's spec text calls the `V-` prefix's status "Vervallen"; the
-existing BricsCAD LISP (`src/nlcs_main.lsp:222-230`) calls it "Verwijderen".
-Same prefix (`V-`), different Dutch UI label — not yet decided which the OCS
-plugin should use.
+The opdracht's spec text called the `V-` prefix's status "Vervallen"; the
+since-removed BricsCAD LISP called it "Verwijderen" instead. Same prefix
+(`V-`), different Dutch UI label — this was an open question about which
+label to use while both frontends existed, so one choice wouldn't
+contradict the other. With the BricsCAD side gone, there is no second
+frontend to stay consistent with: the OCS plugin's `STATUS_UI` already
+uses "Vervallen" (per the opdracht's own text), and that's simply the
+answer now, not a pending decision.
 
 ## Layer property overrides (`crates/nlcs_core/src/overrides.rs`)
 
@@ -270,10 +297,13 @@ remembered. Design, locked in:
   already a dependency), one `PropertyOverride` per layer name. Path
   resolution is deliberately **not** in `nlcs_core` (path injection, so unit
   tests never touch a real OS config dir) — `tools/nlcs_zoek` resolves it to
-  `~/.config/nlcs-opentool/overrides.json` (Linux/macOS) or
-  `%APPDATA%\NLCS-Opentool\overrides.json` (Windows). **The Fase 2+ plugin
+  `~/.config/open-nlcs-studio/overrides.json` (Linux/macOS) or
+  `%APPDATA%\Open-NLCS-Studio\overrides.json` (Windows; renamed with the
+  project in v0.3.0, was `nlcs-opentool`/`NLCS-Opentool`). **The OCS plugin
   must use this exact same path** so a user's overrides carry over between
-  the CLI and the real plugin.
+  the CLI and the real plugin — both copies of `override_store_path()`
+  (`tools/nlcs_zoek/src/main.rs` and `crates/nlcs_ocs_plugin/src/lib.rs`)
+  were updated together.
 - `PerDrawingOverrides`: in-memory only in Fase 1 — reading/writing this
   from a live drawing's XDATA is Fase 2+ plugin work.
 - `check_with_overrides` distinguishes a layer that matches a *recorded*
@@ -1300,3 +1330,83 @@ exactly the `PanelAction` sequence assumed here (one "change" per click,
 confirmed by reading the host's own source at the exact pinned commit,
 not by watching it happen. The user's own retest via
 `scripts/test-install.sh` remains the only check that closes that gap.
+
+## v0.3.0 — project renamed to Open NLCS Studio, BricsCAD/AutoLISP dropped
+
+A deliberate project pivot, not a bugfix round. The user decided to drop
+the BricsCAD/AutoLISP side of this project entirely and focus 100% on
+Open CAD Studio — the GPL-3.0 licensing decision from v0.2.x stands
+unchanged (see the "License split" note above: it was always about
+linking `ocs_plugin_api`, independent of whether BricsCAD existed).
+
+**What changed:**
+
+- **Repository renamed**: `groetg/NLCS-Opentool` → `groetg/Open-NLCS-Studio`
+  (done by the user on GitHub; the local clone's `origin` remote was
+  updated to match rather than relying on GitHub's redirect).
+- **Plugin identity renamed, everywhere it appears**: plugin id
+  `nl.groet.nlcs_opentool` → `nl.groet.open_nlcs_studio`; `plugin.toml`'s
+  `name` "NLCS-Opentool" → "Open NLCS Studio"; XDATA app name
+  `NLCS_OPENTOOL` → `OPEN_NLCS_STUDIO`. The **command prefix stays
+  `NLCS_`** (`NLCS_LAAG`, `NLCS_DIAG`, etc.) — unchanged, still accurate,
+  and renaming live command names for a cosmetic identity change would
+  only have added churn. The global override store's path also moved
+  (`~/.config/nlcs-opentool/` → `~/.config/open-nlcs-studio/`,
+  `%APPDATA%\NLCS-Opentool\` → `%APPDATA%\Open-NLCS-Studio\`, in both
+  `nlcs_ocs_plugin` and `tools/nlcs_zoek`, which must stay in lock-step —
+  see `override_store_path()` in both crates) — not migrated, since an
+  override is a lightweight, re-settable preference, not data worth a
+  migration step.
+- **Rust crate/package names were deliberately NOT renamed**
+  (`nlcs_core`, `nlcs_ocs_plugin`, `nlcs_zoek`, `nlcs_build_data` all keep
+  their names) — not asked for, these names stay accurate (still NLCS
+  data/tooling), and renaming them would have meant directory renames,
+  `Cargo.lock`/import-path churn across the whole workspace for a request
+  that was about product identity, not source-tree internals.
+- **The entire BricsCAD/AutoLISP codebase was deleted**: `src/`
+  (`nlcs_main.lsp`, `nlcs_layers.lsp`, the Python generator/installer
+  scripts), `install/install.py`, and `brx/` (the planned BRX/C++
+  modeless interface, never built past scaffolding). See the historical
+  banner at the top of this document — everything that section describes
+  no longer exists in the repository; it is kept as history, not as a
+  description of the current project.
+- **Install scripts updated** (`scripts/test-install.sh`/`.ps1`) to
+  install under the new plugin-id directory, and to offer to remove the
+  now-orphaned old directory
+  (`~/.config/OpenCADStudio/plugins/nl.groet.nlcs_opentool/` /
+  `%APPDATA%\OpenCADStudio\plugins\nl.groet.nlcs_opentool\`) if found —
+  the same interactive-confirmation pattern the scripts already use for
+  "Open CAD Studio is still running, close it?", so this didn't need a
+  new UX pattern, just reuse of the existing one. **This only helps for
+  future installs run through the script** — the user's own
+  already-installed old-id directory on this machine was NOT touched by
+  this round's work (nothing here runs `test-install.sh` itself); it
+  stays orphaned until the next time the user runs the script themselves,
+  which will now offer to clean it up.
+- **README.md rewritten** around the new identity and an explicit
+  positioning as a companion to [Open Infra
+  Studio](https://github.com/OpenAEC-Foundation/Open-Infra-Studio) (the
+  GIS/NLCS-basisdata plugin already installed alongside Open CAD Studio
+  on this machine): Open Infra Studio for GIS/project-location/NLCS base
+  data (BGT, kadaster, KLIC), Open NLCS Studio for the drafting/
+  layer-naming side. Stated honestly as "designed to complement" — there
+  is no technical integration between the two plugins today, and the
+  README does not claim one. **The README's new personal motivation
+  section is a draft pending the user's own review before it ships** —
+  it speaks in the user's voice about why this project exists (frustration
+  with expensive, barely-maintained commercial NLCS tooling and the lack
+  of a Linux-native option), and since that is the user's own statement,
+  not neutral technical documentation, it was not pushed without their
+  sign-off first. See the coordinator report for this round for the
+  current draft text and status.
+- **Docs swept for now-stale "BricsCAD plugin stays unaffected"/"don't
+  break the BricsCAD build" constraint language** (this document, mostly)
+  — marked as historical/moot with an explanation, not silently deleted,
+  since each one was a real decision at the time it was written.
+
+**What did NOT change**: the NLCS data model, layer-naming rules, status
+workflow, and everything else `nlcs_core`/`nlcs_ocs_plugin` actually do —
+this round touched identity and documentation, not behavior. No new
+automated tests were needed for a pure rename; the existing test suite
+(70 tests across `nlcs_core`/`nlcs_ocs_plugin`) re-passing after the
+rename is the verification that nothing was broken in the process.

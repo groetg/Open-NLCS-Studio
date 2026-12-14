@@ -1,5 +1,5 @@
 {
-  description = "NLCS-Opentool development shell (Rust workspace: nlcs_core, nlcs_ocs_plugin, tools)";
+  description = "Open NLCS Studio development shell (Rust workspace: nlcs_core, nlcs_ocs_plugin, tools)";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";

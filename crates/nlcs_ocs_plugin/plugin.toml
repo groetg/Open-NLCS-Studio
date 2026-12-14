@@ -1,11 +1,11 @@
 [plugin]
-id = "nl.groet.nlcs_opentool"
-name = "NLCS-Opentool"
-version = "0.2.6"
+id = "nl.groet.open_nlcs_studio"
+name = "Open NLCS Studio"
+version = "0.3.0"
 description = "Teken volgens de Nederlandse CAD Standaard (NLCS) zonder laagnamen te hoeven kennen."
 author = "Guido Groet"
 license = "GPL-3.0-only"
-repository = "groetg/NLCS-Opentool"
+repository = "groetg/Open-NLCS-Studio"
 
 [opencad]
 # Fase 0 assumed API v14+ drops rustc_version/acadrust_source - WRONG for
@@ -19,4 +19,4 @@ rustc_version = "__RUSTC_VERSION__"
 acadrust_source = "git+https://github.com/HakanSeven12/opencaddocument.git?rev=2b9c8db176d2c5145f3eebc1358a75ab90df0cd1#2b9c8db176d2c5145f3eebc1358a75ab90df0cd1"
 ribbon_order = 70
 command_prefixes = ["NLCS_"]
-xdata_apps = ["NLCS_OPENTOOL"]
+xdata_apps = ["OPEN_NLCS_STUDIO"]

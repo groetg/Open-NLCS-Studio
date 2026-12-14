@@ -1,22 +1,10 @@
-__pycache__/
-*.pyc
-*.pyo
-.env
-.venv/
-venv/
-*.egg-info/
-dist/
-build/
-*.egg
-*.whl
-.coverage
-htmlcov/
-.tox/
-.eggs/
-*.so
 .DS_Store
 Thumbs.db
-BRXSDK_*.zip
+
+# Generic stray build output (e.g. a local run of the release.yml staging
+# steps outside CI).
+/dist/
+/build/
 
 # Rust (Open CAD Studio plugin workspace). Cargo.lock IS committed
 # (workspace produces binaries: nlcs-zoek, nlcs-build-data) for reproducible

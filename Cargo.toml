@@ -7,8 +7,9 @@ members = [
     "tools/nlcs_zoek",
 ]
 
-# nlcs_core and the tools are license-neutral (reusable by the proprietary
-# BricsCAD side too, see DEVELOPMENT_CONTEXT.md). Only nlcs_ocs_plugin sets
-# its own GPL-3.0-only license, because it links ocs_plugin_api.
+# nlcs_core and the tools are license-neutral. Only nlcs_ocs_plugin sets
+# its own GPL-3.0-only license, because it links ocs_plugin_api — see
+# DEVELOPMENT_CONTEXT.md for that rationale (independent of the v0.3.0
+# BricsCAD/AutoLISP removal; it was always about linking ocs_plugin_api).
 [workspace.package]
 edition = "2021"

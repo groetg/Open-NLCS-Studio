@@ -1,7 +1,7 @@
 # Zet de vorige versie van de Open CAD Studio-plugin terug vanuit de backup
 # die test-install.ps1 maakte vóór de laatste installatie.
 $ErrorActionPreference = "Stop"
-$PluginDir = Join-Path $env:APPDATA "OpenCADStudio\plugins\nl.groet.nlcs_opentool"
+$PluginDir = Join-Path $env:APPDATA "OpenCADStudio\plugins\nl.groet.open_nlcs_studio"
 $BackupDir = "$PluginDir.backup"
 
 if (-not (Test-Path $BackupDir)) {

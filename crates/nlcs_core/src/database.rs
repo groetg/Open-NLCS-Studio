@@ -1,16 +1,17 @@
 //! Loads a complete NLCS publication data directory (normally
 //! `data/nlcs/tabellen/publicatie` plus `data/nlcs/symbolen/autocad`) into
-//! one in-memory `NlcsDatabase` — the single source of truth every frontend
-//! (BricsCAD LISP generator, OCS plugin, `nlcs-zoek`, `nlcs_build_data`)
+//! one in-memory `NlcsDatabase` — the single source of truth every Open
+//! NLCS Studio frontend (the OCS plugin, `nlcs-zoek`, `nlcs_build_data`)
 //! should read from.
 //!
 //! Object table files are discovered by globbing
 //! `objectentabellen-verkort/5.02-Objectentabel-*.csv` rather than a
-//! hardcoded hoofdgroep→filename map (the BricsCAD Python generator hardcodes
-//! 30 filename suffixes and is missing "HC", see `DEVELOPMENT_CONTEXT.md`).
-//! Object ids are verified globally unique across all 31 files (checked
-//! against the real data while writing this parser), so every file's objects
-//! can be merged into one `ObjectTree`.
+//! hardcoded hoofdgroep→filename map — a hardcoded 30-filename-suffix list
+//! was tried early on and found to be missing "HC" (see
+//! `DEVELOPMENT_CONTEXT.md`), which is exactly the class of bug globbing
+//! avoids. Object ids are verified globally unique across all 31 files
+//! (checked against the real data while writing this parser), so every
+//! file's objects can be merged into one `ObjectTree`.
 
 use crate::discipline::{DisciplineTable, HoofdgroepTable};
 use crate::eigen::EigenSymbolTable;
