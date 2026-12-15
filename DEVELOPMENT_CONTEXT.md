@@ -1899,3 +1899,86 @@ architecture change). **Not verified**: how the shortened labels actually
 render in a live panel — the user's own next test (after restarting
 OpenCADStudio properly, per the stale-shadow-copy note above) covers
 that.
+
+## v0.5.2 — fixed the real cause of "approved but still running stale code"
+
+After installing v0.5.0 and a confirmed-fresh restart (new PID, new nix
+store path), the shadow-copied plugin binary OpenCADStudio actually ran
+still had the pre-0.5.0 sha256 — and no approval dialog ever appeared.
+The working hypothesis coming in was that pre-writing the approved hash
+into `plugin.lock.json` (the v0.4.0-era `test-install.sh` change that
+lets one restart suffice instead of two) might itself be *skipping*
+whatever step re-stages the binary into the runtime shadow-copy cache.
+
+That hypothesis does not hold up once you read the real host source
+(re-cloned at the exact pinned tag, `HakanSeven12/OpenCADStudio@v2026.51`,
+commit `ea0f51e...`, not guessed from memory):
+
+- `shadow_copy_cdylib` (`crates/ocs_plugin_api/src/process.rs`) copies the
+  on-disk binary into a fresh `/tmp/ocs-plugin-shadow/{pid}-{seq}-{...}`
+  path on *every* `PluginProcess::spawn` call, unconditionally. There is
+  no hash check or caching at this layer that a pre-written hash could
+  possibly short-circuit.
+- `load_at_startup` (`src/app/plugin/external.rs`) runs
+  `evaluate_plugin_trust` fresh on every cold boot, comparing the real
+  on-disk sha256 against `plugin.lock.json` right then — no cross-restart
+  cache either.
+
+So the pre-approve write is not the bug. The real cause is one level up,
+in `discover_root()` (same file): it scans every *immediate* child
+directory of `~/.config/OpenCADStudio/plugins/` for a `plugin.toml`, and
+keys each discovered plugin into a `BTreeMap<String, ExternalPlugin>` by
+the `id` *declared inside that file* — not by the directory's name — via
+a plain `found.insert(p.id.clone(), p)` with no collision check.
+
+`test-install.sh`'s own backup step, `cp -r "$PLUGIN_DIR"
+"${PLUGIN_DIR}.backup"`, created exactly such a collision: a full copy of
+the plugin directory — `plugin.toml` included, declaring the *same*
+`id = "nl.groet.open_nlcs_studio"` — sitting as a direct sibling inside
+the exact folder `discover_root()` scans. Since `read_dir` order isn't
+guaranteed, which of the two `found.insert()` calls "wins" is
+non-deterministic across runs: sometimes the real, just-updated
+directory, sometimes the stale `.backup` copy from the *previous*
+install. That fully explains the symptom — a correctly-approved,
+correctly-hashed new binary sitting unused on disk while the host loads
+an old one from a directory the user never asked it to load — without
+needing any bug in the shadow-copy or trust-evaluation code at all.
+
+Fix, applied to all four install/restore scripts
+(`test-install.sh`/`.ps1`, `terugzetten.sh`/`.ps1`):
+
+- The backup now lives outside the scanned plugins root entirely —
+  `~/.config/open-nlcs-studio/backups/nl.groet.open_nlcs_studio` on
+  Linux, `%APPDATA%\Open-NLCS-Studio\backups\nl.groet.open_nlcs_studio`
+  on Windows (reusing the same base directory `overrides.json` already
+  lives under) — so a backup can never again be mistaken for a second
+  installed plugin.
+- Each install script now looks for a stale backup at the *old*,
+  bug-prone location (`${PLUGIN_DIR}.backup`) and offers to remove it,
+  same interactive-prompt pattern as the existing `OLD_PLUGIN_DIR`
+  (pre-rename) cleanup.
+- Each install script ends with a guard that re-scans every immediate
+  child of the plugins directory (mirroring the host's own non-recursive
+  `discover_root()` scan exactly) and loudly warns on stderr if it finds
+  *any other* directory whose `plugin.toml` declares our plugin id — this
+  is the closest thing to an automated regression test for a bug class
+  that is otherwise invisible (`plugin.lock.json` looks correct, no
+  dialog, no error — it just quietly runs the wrong code). Verified by
+  reproducing the exact collision in a scratch fixture (a real plugin
+  directory plus an `id`-colliding `.backup` sibling) and confirming the
+  guard's detection logic flags it.
+- `terugzetten.sh`/`.ps1` also now re-run the same `plugin.lock.json`
+  update step after restoring a backup, for the same reason
+  `test-install.sh` does it on install: without it, restoring an older
+  binary leaves the lock file pointing at the newer hash, so the
+  *restored* version would itself need the full two-restart
+  approval-dialog flow to load.
+
+Bumped 0.5.1 → 0.5.2 (patch — install tooling, no plugin behavior or
+grammar change). `cargo build/test/fmt/clippy --workspace` clean (77
+tests, unchanged — this fix lives entirely in shell/PowerShell scripts,
+outside the Rust test suite). **Not verified**: the actual end-to-end
+install flow on the user's real machine with the new backup location and
+guard in place — only the guard's detection logic itself was exercised,
+in a scratch fixture, not a full `test-install.sh` run against a real
+OpenCADStudio installation.

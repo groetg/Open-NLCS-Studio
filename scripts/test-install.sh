@@ -52,9 +52,32 @@ if [ -d "$OLD_PLUGIN_DIR" ]; then
   esac
 fi
 
+# De back-up van de vorige versie staat NIET meer naast de echte pluginmap
+# (zie BACKUP_DIR hieronder) - die stond tot v0.5.2 op
+# "${PLUGIN_DIR}.backup", binnen dezelfde map die Open CAD Studio zelf
+# aftast op elke submap met een eigen plugin.toml. Omdat die back-up een
+# volledige kopie was - dus óók met plugin.toml, met hetzelfde plugin-id
+# erin - werd hij soms zelf als een tweede, losse installatie van dezelfde
+# plugin gezien. Welke van de twee de host dan echt laadt hangt af van de
+# (niet-gegarandeerde) volgorde waarin het besturingssysteem mappen
+# teruggeeft - soms de juiste, soms de oude back-up, zonder enige
+# foutmelding. Dat verklaart een eerder gemeld raadsel: de plugin leek
+# succesvol bijgewerkt (plugin.lock.json klopte, geen goedkeuringsdialoog),
+# maar gedroeg zich toch als een oudere versie. Zie DEVELOPMENT_CONTEXT.md.
+OLD_STYLE_BACKUP_DIR="${PLUGIN_DIR}.backup"
+if [ -d "$OLD_STYLE_BACKUP_DIR" ]; then
+  echo "Gevonden: een back-up op de oude (foutgevoelige) plek: $OLD_STYLE_BACKUP_DIR."
+  read -r -p "Verwijderen? [j/N] " ANTWOORD
+  case "$ANTWOORD" in
+    [jJ]*) rm -rf "$OLD_STYLE_BACKUP_DIR" ;;
+    *) echo "Overgeslagen: let op, deze map kan de plugin-installatie blijven verstoren." ;;
+  esac
+fi
+
 if [ -d "$PLUGIN_DIR" ]; then
-  BACKUP_DIR="${PLUGIN_DIR}.backup"
+  BACKUP_DIR="$HOME/.config/open-nlcs-studio/backups/nl.groet.open_nlcs_studio"
   echo "Vorige versie back-uppen naar $BACKUP_DIR ..."
+  mkdir -p "$(dirname "$BACKUP_DIR")"
   rm -rf "$BACKUP_DIR"
   cp -r "$PLUGIN_DIR" "$BACKUP_DIR"
 fi
@@ -87,6 +110,30 @@ else
   echo "Niet gelukt (zie hierboven): installatie is wel geslaagd, maar reken erop" >&2
   echo "dat je de wijziging in Open CAD Studio moet goedkeuren en daarna nog" >&2
   echo "een keer moet herstarten voordat de plugin echt laadt." >&2
+fi
+
+
+# Guard against the exact bug class above recurring from any other cause:
+# Open CAD Studio discovers a plugin by scanning every *immediate* child
+# folder of plugins/ for its own plugin.toml and keying purely on the id
+# declared inside it - never on the folder's name. A second folder
+# declaring our id (stray copy, manual experiment, ...) would silently and
+# non-deterministically race this one. This only checks direct children,
+# matching the host's own non-recursive scan exactly.
+STRAY_DIRS=""
+for dir in "$HOME/.config/OpenCADStudio/plugins/"*/; do
+  [ -f "${dir}plugin.toml" ] || continue
+  [ "$(cd "$dir" && pwd)" = "$(cd "$PLUGIN_DIR" && pwd)" ] && continue
+  if grep -q "^id = \"$PLUGIN_ID\"\$" "${dir}plugin.toml" 2>/dev/null; then
+    STRAY_DIRS="$STRAY_DIRS $dir"
+  fi
+done
+if [ -n "$STRAY_DIRS" ]; then
+  echo "" >&2
+  echo "WAARSCHUWING: nog meer map(pen) met plugin-id '$PLUGIN_ID' gevonden:" >&2
+  echo "$STRAY_DIRS" >&2
+  echo "Open CAD Studio kan per ongeluk een van deze in plaats van de" >&2
+  echo "zojuist geïnstalleerde versie laden. Verwijder ze handmatig." >&2
 fi
 
 echo ""

@@ -53,9 +53,33 @@ if (Test-Path $OldPluginDir) {
     }
 }
 
+# De back-up van de vorige versie staat NIET meer naast de echte pluginmap
+# (zie $BackupDir hieronder) - die stond tot v0.5.2 op "$PluginDir.backup",
+# binnen dezelfde map die Open CAD Studio zelf aftast op elke submap met een
+# eigen plugin.toml. Omdat die back-up een volledige kopie was - dus óók met
+# plugin.toml, met hetzelfde plugin-id erin - werd hij soms zelf als een
+# tweede, losse installatie van dezelfde plugin gezien. Welke van de twee de
+# host dan echt laadt hangt af van de (niet-gegarandeerde) volgorde waarin
+# het besturingssysteem mappen teruggeeft - soms de juiste, soms de oude
+# back-up, zonder enige foutmelding. Dat verklaart een eerder gemeld
+# raadsel: de plugin leek succesvol bijgewerkt (plugin.lock.json klopte,
+# geen goedkeuringsdialoog), maar gedroeg zich toch als een oudere versie.
+# Zie DEVELOPMENT_CONTEXT.md.
+$OldStyleBackupDir = "$PluginDir.backup"
+if (Test-Path $OldStyleBackupDir) {
+    Write-Host "Gevonden: een back-up op de oude (foutgevoelige) plek: $OldStyleBackupDir."
+    $antwoord = Read-Host "Verwijderen? [j/N]"
+    if ($antwoord -match '^[jJ]') {
+        Remove-Item -Recurse -Force $OldStyleBackupDir
+    } else {
+        Write-Host "Overgeslagen: let op, deze map kan de plugin-installatie blijven verstoren."
+    }
+}
+
 if (Test-Path $PluginDir) {
-    $BackupDir = "$PluginDir.backup"
+    $BackupDir = Join-Path $env:APPDATA "Open-NLCS-Studio\backups\nl.groet.open_nlcs_studio"
     Write-Host "Vorige versie back-uppen naar $BackupDir ..."
+    New-Item -ItemType Directory -Force -Path (Split-Path $BackupDir -Parent) | Out-Null
     Remove-Item -Recurse -Force $BackupDir -ErrorAction SilentlyContinue
     Copy-Item -Recurse $PluginDir $BackupDir
 }
@@ -88,6 +112,30 @@ if ($LASTEXITCODE -eq 0) {
     Write-Host "Gelukt: $LockFile is bijgewerkt, één herstart zou genoeg moeten zijn."
 } else {
     Write-Warning "Niet gelukt (zie hierboven): installatie is wel geslaagd, maar reken erop dat je de wijziging in Open CAD Studio moet goedkeuren en daarna nog een keer moet herstarten voordat de plugin echt laadt."
+}
+
+# Guard against the exact bug class above recurring from any other cause:
+# Open CAD Studio discovers a plugin by scanning every *immediate* child
+# folder of plugins/ for its own plugin.toml and keying purely on the id
+# declared inside it - never on the folder's name. A second folder
+# declaring our id (stray copy, manual experiment, ...) would silently and
+# non-deterministically race this one. This only checks direct children,
+# matching the host's own non-recursive scan exactly.
+$PluginsRoot = Join-Path $env:APPDATA "OpenCADStudio\plugins"
+$StrayDirs = @()
+Get-ChildItem -Path $PluginsRoot -Directory -ErrorAction SilentlyContinue | ForEach-Object {
+    $candidateToml = Join-Path $_.FullName "plugin.toml"
+    if ((Test-Path $candidateToml) -and ($_.FullName -ne $PluginDir)) {
+        $candidateId = [regex]::Match((Get-Content $candidateToml -Raw), '(?m)^id = "(.*)"').Groups[1].Value
+        if ($candidateId -eq $PluginId) {
+            $StrayDirs += $_.FullName
+        }
+    }
+}
+if ($StrayDirs.Count -gt 0) {
+    Write-Warning "nog meer map(pen) met plugin-id '$PluginId' gevonden:"
+    $StrayDirs | ForEach-Object { Write-Warning "  $_" }
+    Write-Warning "Open CAD Studio kan per ongeluk een van deze in plaats van de zojuist geïnstalleerde versie laden. Verwijder ze handmatig."
 }
 
 Write-Host ""

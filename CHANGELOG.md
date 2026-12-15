@@ -2,6 +2,28 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## v0.5.2 — echte oorzaak van "goedgekeurd, maar draait toch de oude versie" opgelost
+
+Na het installeren van v0.5.0 en een bevestigde volledig verse herstart
+bleek de geladen plugin toch de oude binary te zijn — zonder dat er ooit
+een goedkeuringsvenster verscheen. De oorzaak bleek niet te zitten in het
+vooraf wegschrijven van de goedgekeurde hash (zoals eerst gedacht), maar
+in de back-upmap die `test-install.sh` zelf maakte: die stond als volle
+kopie (mét een `plugin.toml` met hetzelfde plugin-id) rechtstreeks naast
+de echte pluginmap, binnen precies de map die Open CAD Studio zelf aftast
+op elke submap met een eigen plugin.toml. Welke van de twee mappen de
+host dan laadt hangt af van een niet-gegarandeerde besturingssysteem-
+volgorde — soms de juiste, soms de oude back-up, zonder foutmelding.
+Vastgesteld door de echte broncode van Open CAD Studio zelf te lezen op
+de exacte vastgepinde versie (v2026.51), niet door te gokken.
+
+Opgelost in alle vier de installatie-/terugzetscripts: de back-up staat
+nu buiten de map die Open CAD Studio aftast, een oude back-up op de
+foutgevoelige plek wordt bij de volgende installatie herkend en mag
+verwijderd worden, en elk installatiescript eindigt met een controle die
+waarschuwt als er toch nog een andere map met hetzelfde plugin-id
+gevonden wordt. Zie `DEVELOPMENT_CONTEXT.md` voor de volledige analyse.
+
 ## v0.5.1 — boomregels tonen alleen hun eigen naamdeel
 
 Een regel in de boomstructuur toonde de volledige, onderstreepte objectnaam,
