@@ -1844,3 +1844,58 @@ first checking whether it held real saved overrides. It's a
 lightweight, easily-recreated preference store by design (see the v0.3.0
 section above), but deleting it without checking first was still
 careless and should not have happened without asking.
+
+## v0.5.1 — tree rows show only their own name segment, not the full ancestry
+
+Also surfaced while the user was finally able to test v0.5.0 properly
+(after discovering their earlier feedback was against a stale
+hot-reloaded v0.4.0 shadow copy, confirmed via `sha256sum` not matching
+the real v0.5.0 binary on disk — a restart fixed that, unrelated to this
+fix). Browsing VH → KANTOPSLUITING, each child's tree label was the full,
+underscore-joined object name (`KANTOPSLUITING_GELEIDEBAND`, then
+`KANTOPSLUITING_GELEIDEBAND_50X200`), repeating every ancestor's name at
+each level — not what InfraDesign's own NLCS tree does, per a screenshot
+the user attached: there, each row shows only its own trailing segment
+(`GELEIDEBAND`, then `50X200`).
+
+`tree_node_label` (`crates/nlcs_ocs_plugin/src/lib.rs`) gained a
+`parent_id: Option<&str>` parameter: given a parent, it strips
+`"{parent's full name}_"` or `"{parent's full name}-"` as a prefix from
+the child's own full name when present, showing only the remainder;
+`None` (or no match) falls back to the full name unchanged.
+`push_tree_node`/`flatten_tree` now thread the actual parent id through
+the recursion instead of computing each label in isolation. Root-level
+objects (hoofdgroep is the "parent") are unaffected by construction — a
+hoofdgroep code was never a prefix of any real object name anyway.
+
+**Checked against the real data before trusting the pattern, not
+assumed**: a throwaway `cargo run --example` (written, run, and deleted —
+never committed) walked every one of the ~3700 real objects' `kind_van`
+relationships. Result: 3182 parent/child pairs use `_` as the joining
+character, 107 use `-` (every single one of them a "...-OPNIEUW STELLEN"
+child — the same hyphen-vs-underscore exception `layer_name.rs` already
+documented for a different reason), and **zero** needed the full-name
+fallback. The fallback code path stays in for robustness against a future
+NLCS data update that might break the pattern, not because it's currently
+reachable — confirmed by a dedicated test
+(`no_real_object_gets_an_empty_or_unchanged_tree_label_when_shortening_fails`)
+that asserts the measured fallback count is exactly 0 today, so a future
+regression in the real data shows up as a failing assertion, not a silent
+assumption.
+
+Deliberately **not** changed: `tree_node_breadcrumb` (the "VH — VerHardingen
+▸ KANTOPSLUITING ▸ ..." trail shown above the tree) still shows each
+ancestor's full name — the user's ask was specifically about tree row
+labels, and the breadcrumb's whole purpose is showing full lineage, where
+repeating each ancestor's name isn't the same redundancy problem.
+
+Two new tests: `kantopsluiting_tree_labels_shorten_relative_to_their_parent`
+(the user's own reported branch, including both separator styles) and
+`no_real_object_gets_an_empty_or_unchanged_tree_label_when_shortening_fails`
+(the whole-hierarchy check above). 77 tests total (75 + 2 new), `cargo
+fmt`/`clippy --workspace --all-targets -- -D warnings` clean. Bumped
+0.5.0 → 0.5.1 (patch — a focused label-rendering fix, not a grammar or
+architecture change). **Not verified**: how the shortened labels actually
+render in a live panel — the user's own next test (after restarting
+OpenCADStudio properly, per the stale-shadow-copy note above) covers
+that.

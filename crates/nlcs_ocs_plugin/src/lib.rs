@@ -651,16 +651,47 @@ impl NlcsOpentoolPlugin {
 
     /// The display label for a single node, with no indentation/marker —
     /// a hoofdgroep's "{code} — {naam}" label, or an object's own
-    /// `omschrijving`.
-    fn tree_node_label(id: &str) -> String {
+    /// `omschrijving`, shortened relative to `parent_id` the same way
+    /// InfraDesign's own NLCS tree does: a child's label drops its
+    /// parent's full name (plus the connecting separator) as a prefix when
+    /// present, e.g. "KANTOPSLUITING_GELEIDEBAND" shows as just
+    /// "GELEIDEBAND" under "KANTOPSLUITING". `parent_id: None` (or a
+    /// hoofdgroep parent, where no object-name prefix relationship could
+    /// ever apply) always returns the full name — used by tests that look
+    /// up a node by its real, unshortened name, and naturally correct for
+    /// root-level objects (direct hoofdgroep children), which were never
+    /// prefixed with anything to begin with.
+    ///
+    /// Checked against the real data (`kind_van` hierarchy, not assumed):
+    /// every one of the 3289 real parent/child pairs in the embedded
+    /// snapshot has the child's full name starting with either
+    /// `"{parent}_"` (3182 cases) or `"{parent}-"` (107 cases — all the
+    /// "...-OPNIEUW STELLEN" children, which use a hyphen where everything
+    /// else uses an underscore); zero needed the fallback. The fallback
+    /// (show the full name) still exists for robustness against a future
+    /// NLCS data update that breaks the pattern, not because it's
+    /// currently reachable.
+    fn tree_node_label(id: &str, parent_id: Option<&str>) -> String {
         if Self::is_hoofdgroep_id(id) {
-            hoofdgroep_label_for(id)
-        } else {
-            object_tree()
-                .get(id)
-                .map(|o| o.omschrijving.clone())
-                .unwrap_or_else(|| id.to_string())
+            return hoofdgroep_label_for(id);
         }
+        let Some(obj) = object_tree().get(id) else {
+            return id.to_string();
+        };
+        let full = obj.omschrijving.as_str();
+        if let Some(parent_id) = parent_id {
+            if let Some(parent) = object_tree().get(parent_id) {
+                for separator in ['_', '-'] {
+                    let prefix = format!("{}{separator}", parent.omschrijving);
+                    if let Some(rest) = full.strip_prefix(prefix.as_str()) {
+                        if !rest.is_empty() {
+                            return rest.to_string();
+                        }
+                    }
+                }
+            }
+        }
+        full.to_string()
     }
 
     /// `id`'s children in the tree: a hoofdgroep's root objects, or an
@@ -726,7 +757,7 @@ impl NlcsOpentoolPlugin {
     fn flatten_tree(expanded: &HashSet<String>) -> Vec<(String, String, usize)> {
         let mut rows = Vec::new();
         for code in hoofdgroep_codes() {
-            Self::push_tree_node(&mut rows, code, 0, expanded);
+            Self::push_tree_node(&mut rows, code, None, 0, expanded);
         }
         rows
     }
@@ -734,6 +765,7 @@ impl NlcsOpentoolPlugin {
     fn push_tree_node(
         rows: &mut Vec<(String, String, usize)>,
         id: &str,
+        parent_id: Option<&str>,
         depth: usize,
         expanded: &HashSet<String>,
     ) {
@@ -747,11 +779,11 @@ impl NlcsOpentoolPlugin {
             "\u{25B8} "
         };
         let indent = "  ".repeat(depth);
-        let label = format!("{indent}{marker}{}", Self::tree_node_label(id));
+        let label = format!("{indent}{marker}{}", Self::tree_node_label(id, parent_id));
         rows.push((id.to_string(), label, depth));
         if is_expanded {
             for child_id in children {
-                Self::push_tree_node(rows, &child_id, depth + 1, expanded);
+                Self::push_tree_node(rows, &child_id, Some(id), depth + 1, expanded);
             }
         }
     }
@@ -1559,7 +1591,7 @@ mod tests {
                 .wizard
                 .tree_node_ids
                 .iter()
-                .position(|id| NlcsOpentoolPlugin::tree_node_label(id) == "DRAINAGE")
+                .position(|id| NlcsOpentoolPlugin::tree_node_label(id, None) == "DRAINAGE")
                 .expect("RI must have a DRAINAGE child");
             state.wizard.tree_node_ids[pos].clone()
         };
@@ -2193,7 +2225,7 @@ mod tests {
         let kantopsluiting = level1
             .iter()
             .find(|(id, _, depth)| {
-                *depth == 1 && NlcsOpentoolPlugin::tree_node_label(id) == "KANTOPSLUITING"
+                *depth == 1 && NlcsOpentoolPlugin::tree_node_label(id, None) == "KANTOPSLUITING"
             })
             .map(|(id, _, _)| id.clone())
             .expect("KANTOPSLUITING must be reachable under VH, with children (size variants)");
@@ -2219,7 +2251,7 @@ mod tests {
             .iter()
             .find(|(id, _, depth)| {
                 *depth == 2
-                    && NlcsOpentoolPlugin::tree_node_label(id) == "KANTOPSLUITING_OPSLUITBAND"
+                    && NlcsOpentoolPlugin::tree_node_label(id, None) == "KANTOPSLUITING_OPSLUITBAND"
             })
             .map(|(id, _, _)| id.clone())
             .expect("KANTOPSLUITING_OPSLUITBAND must be reachable under KANTOPSLUITING at depth 2");
@@ -2241,6 +2273,121 @@ mod tests {
         );
         assert_eq!(picked.id, opsluitband);
         assert_eq!(picked.omschrijving, "KANTOPSLUITING_OPSLUITBAND");
+    }
+
+    /// Regression test for the real reported UX gap: a tree row showed its
+    /// child's FULL, underscore-joined object name (e.g.
+    /// "KANTOPSLUITING_GELEIDEBAND" under "KANTOPSLUITING", then
+    /// "KANTOPSLUITING_GELEIDEBAND_50X200" under that), repeating every
+    /// ancestor's name at each level instead of just the node's own
+    /// trailing segment — not what InfraDesign's own NLCS tree does (a
+    /// screenshot showed each node there labeled with only its own
+    /// segment: "GELEIDEBAND", then "50X200"). Exercises the user's own
+    /// reported branch specifically.
+    #[test]
+    fn kantopsluiting_tree_labels_shorten_relative_to_their_parent() {
+        let kantopsluiting = object_tree()
+            .iter()
+            .find(|o| o.omschrijving == "KANTOPSLUITING")
+            .expect("fixture object must exist")
+            .id
+            .clone();
+        let geleideband = object_tree()
+            .iter()
+            .find(|o| o.omschrijving == "KANTOPSLUITING_GELEIDEBAND")
+            .expect("fixture object must exist")
+            .id
+            .clone();
+        let geleideband_50x200 = object_tree()
+            .iter()
+            .find(|o| o.omschrijving == "KANTOPSLUITING_GELEIDEBAND_50X200")
+            .expect("fixture object must exist")
+            .id
+            .clone();
+        // A hyphen-joined child ("...-OPNIEUW STELLEN"), the other real
+        // separator found in the data (see the broader check below).
+        let geleideband_opnieuw_stellen = object_tree()
+            .iter()
+            .find(|o| o.omschrijving == "KANTOPSLUITING_GELEIDEBAND-OPNIEUW STELLEN")
+            .expect("fixture object must exist")
+            .id
+            .clone();
+
+        // Root-level (parent is the hoofdgroep "VH", not an object): no
+        // object-name prefix relationship could ever apply, full name
+        // shown as-is — matching InfraDesign's own top-level rows too.
+        assert_eq!(
+            NlcsOpentoolPlugin::tree_node_label(&kantopsluiting, Some("VH")),
+            "KANTOPSLUITING"
+        );
+        assert_eq!(
+            NlcsOpentoolPlugin::tree_node_label(&geleideband, Some(&kantopsluiting)),
+            "GELEIDEBAND",
+            "a direct child must show only its own trailing segment, not the full name"
+        );
+        assert_eq!(
+            NlcsOpentoolPlugin::tree_node_label(&geleideband_50x200, Some(&geleideband)),
+            "50X200",
+            "a grandchild must shorten relative to ITS OWN parent (GELEIDEBAND), not the root"
+        );
+        assert_eq!(
+            NlcsOpentoolPlugin::tree_node_label(&geleideband_opnieuw_stellen, Some(&geleideband)),
+            "OPNIEUW STELLEN",
+            "the hyphen-joined variant must shorten too, not just the underscore-joined ones"
+        );
+        // Sanity check: the full, unshortened name is still what the real
+        // object data (search results, layer-name construction, ids) uses
+        // underneath — only the tree's own display label is affected.
+        assert_eq!(
+            object_tree().get(&geleideband).unwrap().omschrijving,
+            "KANTOPSLUITING_GELEIDEBAND"
+        );
+    }
+
+    /// Broader check across the WHOLE real hierarchy (not just one branch):
+    /// confirms the parent-prefix pattern `tree_node_label` relies on is
+    /// actually universal in the real data before trusting it, and that
+    /// the fallback (full name shown as-is) never produces an empty or
+    /// otherwise garbled label for any of the ~3700 real objects.
+    #[test]
+    fn no_real_object_gets_an_empty_or_unchanged_tree_label_when_shortening_fails() {
+        let mut shortened = 0;
+        let mut fell_back_to_full_name = 0;
+        for obj in object_tree().iter() {
+            let Some(parent_id) = &obj.kind_van else {
+                continue;
+            };
+            let label = NlcsOpentoolPlugin::tree_node_label(&obj.id, Some(parent_id));
+            assert!(
+                !label.is_empty(),
+                "tree_node_label must never be empty for a real object (id {})",
+                obj.id
+            );
+            if label == obj.omschrijving {
+                fell_back_to_full_name += 1;
+            } else {
+                shortened += 1;
+                assert!(
+                    obj.omschrijving.ends_with(&label),
+                    "a shortened label must always be a real trailing segment of the full \
+                     name, got label {label:?} for {:?}",
+                    obj.omschrijving
+                );
+            }
+        }
+        assert!(
+            shortened > 3000,
+            "the overwhelming majority of real parent/child pairs must shorten cleanly, got {shortened}"
+        );
+        // Not asserted to be exactly 0: this documents the real, measured
+        // count today (checked directly against the embedded snapshot
+        // while building this fix) rather than assuming the pattern is
+        // eternally perfect — a future NLCS data update breaking it here
+        // should be visible as a changed number, not a silent assumption.
+        assert_eq!(
+            fell_back_to_full_name, 0,
+            "no real object needed the full-name fallback as of this NLCS data version"
+        );
     }
 }
 

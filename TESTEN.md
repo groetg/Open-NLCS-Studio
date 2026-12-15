@@ -319,6 +319,12 @@ Vink aan wat klopt, en noteer bij een ❌ wat je precies zag.
   bestaat niet meer), en de boom opent voortaan altijd volledig
   dichtgeklapt (geen automatische eerste-keer-openklap meer, omdat er geen
   "huidige hoofdgroep" meer is om op te seeden).
+- **v0.5.1: boomregels tonen voortaan alleen hun eigen naamdeel**, niet de
+  hele onderstreepte objectnaam herhaald bij elk niveau (bijv.
+  `GELEIDEBAND` onder `KANTOPSLUITING`, niet `KANTOPSLUITING_GELEIDEBAND`)
+  — zie Stap 3b hieronder. Puur een wijziging van wat een regel in de
+  boom LAAT ZIEN; de echte objectnaam (zoeken, laagnamen, ...) blijft
+  overal hetzelfde volledige woord.
 - **Nog niet actief**: tekenen van lijnen/symbolen/tekst/arceringen
   (NLCS_LIJN/NLCS_SYMBOOL/NLCS_TEKST/NLCS_ARCERING) en de
   check/overnemen/status-wijzigen-commando's. Die komen in Fase 3/4.
@@ -421,6 +427,17 @@ zien gebeuren nu allebei in dezelfde klik. Het onderstaande voorbeeld is
 dus simpeler dan in eerdere versies: geen aparte "Boom verversen"-stap
 meer nodig.
 
+**v0.5.1: elke regel toont voortaan alleen zijn EIGEN naamdeel, niet de
+volledige onderstreepte objectnaam.** Je liet (met een Infradesign-
+schermafbeelding) zien dat een regel als `KANTOPSLUITING_GELEIDEBAND`
+onder `KANTOPSLUITING` gewoon `GELEIDEBAND` zou moeten tonen, en
+`KANTOPSLUITING_GELEIDEBAND_50X200` daaronder gewoon `50X200` — niet de
+hele naam herhaald bij elk niveau. Dat is nu zo: elke regel laat alleen
+het stuk zien dat NA zijn eigen bovenliggende regel komt. De onderliggende
+echte objectnaam (voor zoeken, laagnamen, enzovoort) verandert niet — dit
+is puur hoe een regel in de boom wordt getoond. Het onderstaande voorbeeld
+is bijgewerkt om de verkorte namen te laten zien.
+
 Werkend voorbeeld — jouw eigen casus (Riolering → DRAINAGE → "een stapje
 lager"), nagebouwd tegen de echte data, die hier nog een stapje verder
 blijkt te gaan dan in je bericht:
@@ -429,27 +446,31 @@ blijkt te gaan dan in je bericht:
    standaard dichtgeklapt, onder "Zoeken").
 2. Kies **RI — RIolering** in de lijst.
    **Verwacht resultaat:** RI toont meteen ▾ en de lijst toont RI's
-   objecten eronder, ingesprongen, waaronder `▸ DRAINAGE` — geen aparte
-   klik nodig om dit te zien.
+   objecten eronder, ingesprongen, waaronder `▸ DRAINAGE` (een object op
+   het hoogste niveau toont nog altijd zijn volledige naam — er is niets
+   om van af te korten) — geen aparte klik nodig om dit te zien.
 3. Kies **DRAINAGE**.
    **Verwacht resultaat (dit was de fout uit eerdere meldingen):**
    DRAINAGE toont nu ▾ en de lijst toont DRAINAGE's eigen objecten
-   eronder, nog verder ingesprongen, waaronder `▸ DRAINAGE_PUT`. RI blijft
-   ook nu nog zichtbaar en opengeklapt — niets klapt dicht.
-4. Kies **DRAINAGE_PUT**.
-   **Verwacht resultaat:** toont `▸ DRAINAGE_PUT_DOORSPUITPUT` eronder.
-   RI en DRAINAGE blijven allebei nog steeds zichtbaar en opengeklapt.
-5. Kies **DRAINAGE_PUT_DOORSPUITPUT**.
-   **Verwacht resultaat:** toont `DRAINAGE_PUT_DOORSPUITPUT_BETON` en
-   `DRAINAGE_PUT_DOORSPUITPUT_PE` eronder (geen subniveaus meer, dus geen
+   eronder, nog verder ingesprongen, waaronder `▸ PUT` (verkort van het
+   echte `DRAINAGE_PUT` — alleen het stuk na "DRAINAGE_"). RI blijft ook
+   nu nog zichtbaar en opengeklapt — niets klapt dicht.
+4. Kies **PUT**.
+   **Verwacht resultaat:** toont `▸ DOORSPUITPUT` eronder (verkort van
+   `DRAINAGE_PUT_DOORSPUITPUT`). RI en DRAINAGE blijven allebei nog steeds
+   zichtbaar en opengeklapt.
+5. Kies **DOORSPUITPUT**.
+   **Verwacht resultaat:** toont `BETON` en `PE` eronder (verkort van
+   `DRAINAGE_PUT_DOORSPUITPUT_BETON`/`_PE`; geen subniveaus meer, dus geen
    ▸/▾-teken) — vier niveaus onder RI, en alle vier de voorouders
-   (RI/DRAINAGE/DRAINAGE_PUT/DRAINAGE_PUT_DOORSPUITPUT) nog steeds
-   zichtbaar opengeklapt in dezelfde lijst.
-6. Kies **DRAINAGE_PUT_DOORSPUITPUT_PE** en klik **Kies dit object**
+   (RI/DRAINAGE/PUT/DOORSPUITPUT) nog steeds zichtbaar opengeklapt in
+   dezelfde lijst.
+6. Kies **PE** en klik **Kies dit object**
    (dit is een eindobject zonder subniveaus, dus er valt niets
    open/dicht te klappen — kiezen alleen verandert hier niets zichtbaars).
    **Verwacht resultaat:** het veld "Object" (in de "Zoeken"-sectie)
-   springt naar `DRAINAGE_PUT_DOORSPUITPUT_PE`, de Variant-lijst wordt
+   springt naar `DRAINAGE_PUT_DOORSPUITPUT_PE` (dáár, buiten de boom, zie
+   je nog steeds de volledige, echte naam), de Variant-lijst wordt
    bijgewerkt, en er verschijnt een melding "... gekozen via de
    boomstructuur." Status Nieuw + variant -G + **Laag aanmaken** geeft
    laag `N-WE-RI-DRAINAGE_PUT_DOORSPUITPUT_PE-G` (Vakdiscipline staat nog

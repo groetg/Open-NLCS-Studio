@@ -2,6 +2,22 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## v0.5.1 — boomregels tonen alleen hun eigen naamdeel
+
+Een regel in de boomstructuur toonde de volledige, onderstreepte objectnaam,
+die bij elk niveau dieper de hele naam van alle voorouders herhaalde (bijv.
+`KANTOPSLUITING_GELEIDEBAND` onder `KANTOPSLUITING`, en daaronder weer
+`KANTOPSLUITING_GELEIDEBAND_50X200`) — niet wat Infradesign's eigen
+NLCS-boom doet (daar toont elke regel alleen zijn eigen stuk: `GELEIDEBAND`,
+dan `50X200`). Dat is nu gecorrigeerd: een regel laat alleen het deel zien
+dat ná zijn bovenliggende regel komt. Gecontroleerd tegen de hele echte
+NLCS-objecthiërarchie (niet alleen de ene tak uit het rapport): van de 3289
+echte ouder/kind-paren gebruikt 3182 een liggend streepje (`_`) als
+scheidingsteken en 107 een koppelteken (`-`, alle "...-OPNIEUW STELLEN"-
+objecten) — geen enkele wijkt af. Puur een wijziging van wat een boomregel
+LAAT ZIEN: de echte objectnaam (zoeken, laagnaam-opbouw, ...) blijft overal
+ongewijzigd het volledige woord.
+
 ## v0.5.0 — discipline is een echt laagnaamsegment: een correctie, geen gewone feature
 
 Dit is geen nieuwe functie maar het rechtzetten van een eerdere, foute
