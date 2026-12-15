@@ -2,6 +2,24 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## Ontwikkelhulpmiddel — `test-install.*` schrijft de plugin-hash nu zelf weg
+
+Geen pluginwijziging, dus geen nieuwe versie — dit verandert alleen hoe
+`scripts/test-install.sh`/`.ps1` installeren, niet wat de plugin doet.
+
+Open CAD Studio onthoudt per plugin een vertrouwde sha256 in
+`plugin.lock.json`. Omdat het installatiescript het plugin-bestand steeds
+in dezelfde map overschrijft, klopte die hash na elke nieuwe build niet
+meer — Open CAD Studio toonde dan een goedkeuringsdialoog die pas bij de
+*volgende* herstart inging, dus elke versie-bump kostte twee herstarts in
+plaats van één. Het installatiescript berekent nu zelf de sha256 van de
+zojuist gebouwde plugin en schrijft die direct in `plugin.lock.json`
+(via een nieuw, niet voor gebruikers bedoeld hulpprogramma,
+`nlcs-lock-update`), zodat één herstart voortaan genoeg is. Lukt dat om
+wat voor reden dan ook niet, dan meldt het script dat expliciet en val je
+terug op het oude twee-herstarts-gedrag — er wordt nooit geraden aan een
+`plugin.lock.json` met een onverwachte vorm.
+
 ## v0.3.0 — hernoemd naar Open NLCS Studio, BricsCAD-kant vervallen
 
 Een bewuste koerswijziging, geen bugfix-ronde. De BricsCAD/AutoLISP-kant

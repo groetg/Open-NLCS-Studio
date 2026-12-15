@@ -1432,3 +1432,61 @@ this round touched identity and documentation, not behavior. No new
 automated tests were needed for a pure rename; the existing test suite
 (70 tests across `nlcs_core`/`nlcs_ocs_plugin`) re-passing after the
 rename is the verification that nothing was broken in the process.
+
+## Dev experience — `test-install.*` now writes the trusted hash itself, so one restart is enough
+
+**The problem**: OpenCADStudio tracks a trusted sha256 per installed
+plugin in `~/.config/OpenCADStudio/plugins/plugin.lock.json`
+(`%APPDATA%\...` on Windows). `test-install.sh`/`.ps1` overwrites the
+plugin's `.so`/`.dll` in place, so the hash the host has on file goes
+stale; on the next launch the host notices and shows an "approve this
+change" dialog — but that approval only updates the lock file for the
+*following* launch, so the rebuilt plugin didn't actually get loaded as a
+`--ocs-plugin-runner` subprocess until a second restart. Every version
+bump during this whole project cost two restarts because of this.
+
+**The fix**: a new internal helper crate, `tools/nlcs_lock_update`
+(binary `nlcs-lock-update`, not user-facing — it's only ever invoked by
+the install scripts), using `serde_json` with the `preserve_order`
+feature so it doesn't reshuffle the other plugins' key order on write.
+Both `test-install.sh` and `.ps1` now, right after copying the freshly
+built binary into place: compute its sha256, read the `id`/`version`/
+`repository` back out of the just-templated `plugin.toml`, and call
+`nlcs-lock-update <lockfile> <id> <sha256> <library> <version>
+<repository>`. That writes/updates only our own plugin's entry.
+
+Deliberately conservative, per explicit instruction: if an entry for our
+plugin id already exists in the lock file, **only its `sha256` field is
+touched** — `library`/`version`/`repository` are left exactly as found,
+even though they'll drift from the real values on every version bump,
+because we aren't fully certain the host doesn't use those fields for
+something else and a full schema isn't documented anywhere we could
+verify against. Only a *new* entry (first install under this plugin id)
+gets the full shape populated, matching what's observed on the other
+already-installed plugins (`cl.steerline`, `openaec.open-infra`,
+`openaec.open-infra-civiel`, `opencad.landsurvey`). If the lock file
+doesn't exist yet (fresh install, no prior Plugin Manager state), a
+minimal valid `{"version": 1, "plugins": {}}` is created first. If the
+file exists but doesn't have the expected `plugins`-object shape, the
+helper refuses to touch it and exits non-zero rather than guess — the
+install scripts treat that as a soft failure: the install itself still
+succeeded, you just fall back to the old two-restart approval flow, and
+the script prints that explicitly.
+
+**What was verified**: `nlcs-lock-update` was exercised directly against
+a copy of the real, live `plugin.lock.json` from this machine (not a
+fabricated fixture) — confirmed it adds a correctly-shaped new entry,
+confirmed updating an already-existing entry touches only `sha256` and
+leaves bogus-on-purpose `library`/`version`/`repository` arguments
+unused, confirmed a missing lock file is created from scratch correctly,
+and confirmed a deliberately malformed lock file (`{"not": "the expected
+shape"}`) is left byte-for-byte untouched with a non-zero exit. Then the
+full `test-install.sh` was dry-run end to end (pointed at scratch paths,
+not the real `~/.config/OpenCADStudio`) against a seeded fake "previous
+install" lock-file entry: all 74 workspace tests passed, and the
+resulting lock file's sha256 for our entry was confirmed byte-for-byte
+equal to the real `sha256sum` of the binary the script had just built and
+copied into place. What was **not** verified: an actual live
+OpenCADStudio restart cycle confirming the approval dialog is really
+skipped — same standing limitation as everywhere else in this document,
+this agent doesn't drive the user's live GUI session.

@@ -1,0 +1,14 @@
+[package]
+name = "nlcs_lock_update"
+version = "0.1.0"
+edition.workspace = true
+description = "Internal helper for scripts/test-install.*: after a fresh local build, writes this plugin's new sha256 directly into OpenCADStudio's plugin.lock.json, so the host treats the rebuilt binary as already-approved on the next launch instead of needing a second restart. Not a user-facing tool."
+license-file = "../../LICENSE"
+publish = false
+
+[[bin]]
+name = "nlcs-lock-update"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = { version = "1", features = ["preserve_order"] }

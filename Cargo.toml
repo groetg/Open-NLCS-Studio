@@ -4,6 +4,7 @@ members = [
     "crates/nlcs_core",
     "crates/nlcs_ocs_plugin",
     "tools/nlcs_build_data",
+    "tools/nlcs_lock_update",
     "tools/nlcs_zoek",
 ]
 

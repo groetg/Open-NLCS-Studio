@@ -61,10 +61,34 @@ if (Test-Path $PluginDir) {
 }
 
 New-Item -ItemType Directory -Force -Path $PluginDir | Out-Null
-Copy-Item $PluginSrc (Join-Path $PluginDir "nlcs_ocs_plugin.dll")
+$LibraryName = "nlcs_ocs_plugin.dll"
+Copy-Item $PluginSrc (Join-Path $PluginDir $LibraryName)
 $RustcVersion = (cargo --version; rustc --version) | Select-Object -Last 1
 (Get-Content "crates\nlcs_ocs_plugin\plugin.toml") -replace '__RUSTC_VERSION__', $RustcVersion |
     Set-Content (Join-Path $PluginDir "plugin.toml")
+
+# OpenCADStudio tracks a trusted sha256 per plugin in plugin.lock.json and
+# only loads a changed binary as a subprocess once that hash is approved —
+# an approval triggered by the host's own "approve this change"-dialog only
+# takes effect on the *following* launch, so without this every version
+# bump needs two restarts. Writing the freshly-built hash in ourselves lets
+# the host treat it as already-approved on the very next launch. Best
+# effort: if it fails, the install itself still succeeded, you'll just be
+# back to the normal two-restart approval flow.
+Write-Host ""
+Write-Host "plugin.lock.json bijwerken (zodat één herstart volstaat) ..."
+$PluginToml = Get-Content (Join-Path $PluginDir "plugin.toml") -Raw
+$PluginId = [regex]::Match($PluginToml, '(?m)^id = "(.*)"').Groups[1].Value
+$PluginVersion = [regex]::Match($PluginToml, '(?m)^version = "(.*)"').Groups[1].Value
+$PluginRepository = [regex]::Match($PluginToml, '(?m)^repository = "(.*)"').Groups[1].Value
+$PluginSha256 = (Get-FileHash (Join-Path $PluginDir $LibraryName) -Algorithm SHA256).Hash.ToLower()
+$LockFile = Join-Path $env:APPDATA "OpenCADStudio\plugins\plugin.lock.json"
+cargo run -q -p nlcs_lock_update -- $LockFile $PluginId $PluginSha256 $LibraryName $PluginVersion $PluginRepository
+if ($LASTEXITCODE -eq 0) {
+    Write-Host "Gelukt: $LockFile is bijgewerkt, één herstart zou genoeg moeten zijn."
+} else {
+    Write-Warning "Niet gelukt (zie hierboven): installatie is wel geslaagd, maar reken erop dat je de wijziging in Open CAD Studio moet goedkeuren en daarna nog een keer moet herstarten voordat de plugin echt laadt."
+}
 
 Write-Host ""
 Write-Host "Klaar. Start Open CAD Studio opnieuw."

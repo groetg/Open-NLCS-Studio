@@ -295,8 +295,16 @@ Dit bouwt de plugin, vraagt (als Open CAD Studio nog open staat) of hij mag
 afsluiten, biedt aan de oude `nl.groet.nlcs_opentool`-map op te ruimen als
 die van vóór de v0.3.0-hernoeming nog bestaat, maakt een back-up van een
 eventuele vorige versie, en kopieert de nieuwe plugin naar
-`~/.config/OpenCADStudio/plugins/nl.groet.open_nlcs_studio/`. Start Open
-CAD Studio daarna zelf weer op.
+`~/.config/OpenCADStudio/plugins/nl.groet.open_nlcs_studio/`. Het script
+werkt daarna ook meteen de sha256 van de plugin bij in Open CAD Studio's
+eigen `plugin.lock.json`, zodat **één herstart genoeg is** om de nieuwe
+versie echt te laden — zonder die stap zou Open CAD Studio bij elke nieuwe
+build een "wijziging goedkeuren"-dialoog tonen die pas bij de *volgende*
+herstart ingaat, dus twee herstarts nodig maken. Lukt het bijwerken van
+`plugin.lock.json` onverhoopt niet (het script meldt dat expliciet), dan
+val je terug op dat oude twee-herstarts-gedrag: gewoon de dialoog
+goedkeuren en nog een keer herstarten. Start Open CAD Studio daarna zelf op
+(of opnieuw op, als hij nog openstond).
 
 **Alternatief, zonder zelf te bouwen** (als er al een pre-release is):
 Open CAD Studio → **PLUGINS** (Plugin Manager) → zoek

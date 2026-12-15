@@ -60,9 +60,34 @@ if [ -d "$PLUGIN_DIR" ]; then
 fi
 
 mkdir -p "$PLUGIN_DIR"
-cp "$PLUGIN_SRC" "$PLUGIN_DIR/libnlcs_ocs_plugin.so"
+LIBRARY_NAME="libnlcs_ocs_plugin.so"
+cp "$PLUGIN_SRC" "$PLUGIN_DIR/$LIBRARY_NAME"
 RUSTC_VERSION="$(nix develop -c rustc --version)"
 sed "s|__RUSTC_VERSION__|$RUSTC_VERSION|" "crates/nlcs_ocs_plugin/plugin.toml" > "$PLUGIN_DIR/plugin.toml"
+
+# OpenCADStudio tracks a trusted sha256 per plugin in plugin.lock.json and
+# only loads a changed binary as a subprocess once that hash is approved —
+# an approval triggered by the host's own "wijziging goedkeuren"-dialog only
+# takes effect on the *following* launch, so without this every version
+# bump needs two restarts. Writing the freshly-built hash in ourselves lets
+# the host treat it as already-approved on the very next launch. This is a
+# best-effort step: if it fails for any reason, the install itself still
+# succeeded, you'll just be back to the normal two-restart approval flow.
+echo ""
+echo "plugin.lock.json bijwerken (zodat één herstart volstaat) ..."
+PLUGIN_ID="$(sed -n 's/^id = "\(.*\)"/\1/p' "$PLUGIN_DIR/plugin.toml")"
+PLUGIN_VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$PLUGIN_DIR/plugin.toml")"
+PLUGIN_REPOSITORY="$(sed -n 's/^repository = "\(.*\)"/\1/p' "$PLUGIN_DIR/plugin.toml")"
+PLUGIN_SHA256="$(sha256sum "$PLUGIN_DIR/$LIBRARY_NAME" | cut -d' ' -f1)"
+LOCK_FILE="$HOME/.config/OpenCADStudio/plugins/plugin.lock.json"
+if nix develop -c cargo run -q -p nlcs_lock_update -- \
+    "$LOCK_FILE" "$PLUGIN_ID" "$PLUGIN_SHA256" "$LIBRARY_NAME" "$PLUGIN_VERSION" "$PLUGIN_REPOSITORY"; then
+  echo "Gelukt: $LOCK_FILE is bijgewerkt, één herstart zou genoeg moeten zijn."
+else
+  echo "Niet gelukt (zie hierboven): installatie is wel geslaagd, maar reken erop" >&2
+  echo "dat je de wijziging in Open CAD Studio moet goedkeuren en daarna nog" >&2
+  echo "een keer moet herstarten voordat de plugin echt laadt." >&2
+fi
 
 echo ""
 echo "Klaar. Start Open CAD Studio opnieuw."
