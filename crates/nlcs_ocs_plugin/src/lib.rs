@@ -88,6 +88,17 @@ const CMD_BOOM_KIES: &str = "NLCS_BOOM_KIES";
 /// left as a button for this round since it wasn't part of what this
 /// upgrade was asked to fix; see DEVELOPMENT_CONTEXT.md.
 const CMD_VARIANT_VERVERSEN: &str = "NLCS_VARIANT_VERVERSEN";
+/// "Direct tekenen" buttons (Fase 3, v0.7.0): the user selects an object
+/// (tree or search) and picks one of these instead of a separate NLCS_LAAG
+/// trip, exactly the `docs/opencad/FASE0.md` §5 flow
+/// (`LayerSetCurrent` then the user's own native command) — see
+/// `Self::draw_trigger`.
+const CMD_TEKEN_GEOMETRIE: &str = "NLCS_TEKEN_GEOMETRIE";
+const CMD_TEKEN_SYMBOLEN: &str = "NLCS_TEKEN_SYMBOLEN";
+const CMD_TEKEN_ARCERING: &str = "NLCS_TEKEN_ARCERING";
+const CMD_TEKEN_VLAKVULLING: &str = "NLCS_TEKEN_VLAKVULLING";
+const CMD_TEKEN_TEKST: &str = "NLCS_TEKEN_TEKST";
+const CMD_TEKEN_MAATVOERING: &str = "NLCS_TEKEN_MAATVOERING";
 
 /// The six status labels shown in the UI, in the order the opdracht asks
 /// for (Nieuw/Bestaand/Vervallen/Tijdelijk/Revisie/Onafhankelijk), each
@@ -100,6 +111,71 @@ const STATUS_UI: [(&str, &str); 6] = [
     ("Tijdelijk", "T"),
     ("Revisie", "R"),
     ("Onafhankelijk van status/fase", "X"),
+];
+
+/// The plugin-side "Elementcode" (v0.7.0): a *view type*, combined with
+/// `variant` into one of `requirementscadmodels` §5.1.6's own tables
+/// before reaching `nlcs_core::layer_name::LayerName` — see
+/// `layer_name.rs`'s module doc comment for why this is not a `LayerName`
+/// field. The suffix is appended directly to the base variant letter
+/// (`G`+Doorsnede → `"GD"`), never as an independent segment of its own.
+///
+/// **Flagged discrepancy, not silently resolved**: the user described this
+/// as "Bovenaanzicht"/"Dwarsaanzicht (D)"/"Niet zichtbaar Bovenaanzicht",
+/// asking directly whether that matches the formal spec text. It mostly
+/// does, with two real differences, confirmed against the raw HTML of
+/// `requirementscadmodels` §5.1.6 (fetched fresh, not assumed):
+/// 1. The spec's own term is **"Doorsnede"** (cross-section) — "Dwarsaanzicht"
+///    does not appear anywhere in the document. Used here instead of the
+///    user's wording.
+/// 2. The spec never shows "D" as an independent segment appended after
+///    the whole layer name "regardless of variant" — it is spelled out as
+///    three specific *combined* codes in their own table ("Elementen voor
+///    doorsnedes": `GD`="Geometrie in Doorsnede", `AD`="Arcering in
+///    doorsnede", `SD`="Symbool in doorsnede"), i.e. appended to the base
+///    ELEMENT letter itself, and only for G/A/S. Likewise "Niet zichtbaar"
+///    is its own table ("Aanvullende elementen voor constructief
+///    tekenwerk": `GN`, `SN` only — there is no `AN`, `MN` or `T**N`).
+///    `create_layer` enforces exactly this restriction rather than the
+///    unconditional append the user described, and reports a clear error
+///    for a combination the real tables don't define (e.g. Doorsnede with
+///    Maatvoering).
+const WEERGAVE_UI: [(&str, &str); 3] = [
+    ("Bovenaanzicht", ""),
+    ("Doorsnede", "D"),
+    ("Niet zichtbaar", "N"),
+];
+
+/// §5.1.7 SCHAAL as a fixed dropdown (v0.7.0), verbatim from the user's own
+/// real list, exact order, Dutch thousand-separator dots kept as given —
+/// not a free-text field (that let through values the real NLCS scale
+/// list never has). The second element of each pair is what gets embedded
+/// in the layer name (just the bare denominator, matching the real
+/// `-S-200`/`-S-500` RVV layers and the spec's own `-T25-1000` example);
+/// `None` for "Annotatief" — read as `requirementscadmodels` §5.1.7's own
+/// "schaalonafhankelijke weergave" case, i.e. no SCHAAL segment at all.
+/// This "Annotatief" mapping is this project's own inference, not a
+/// literal spec table row — flagged as such rather than asserted as fact.
+const SCHAAL_UI: [(&str, Option<&str>); 19] = [
+    ("Annotatief", None),
+    ("1:1", Some("1")),
+    ("1:2", Some("2")),
+    ("1:5", Some("5")),
+    ("1:10", Some("10")),
+    ("1:20", Some("20")),
+    ("1:50", Some("50")),
+    ("1:100", Some("100")),
+    ("1:200", Some("200")),
+    ("1:250", Some("250")),
+    ("1:500", Some("500")),
+    ("1:1.000", Some("1000")),
+    ("1:2.000", Some("2000")),
+    ("1:2.500", Some("2500")),
+    ("1:5.000", Some("5000")),
+    ("1:10.000", Some("10000")),
+    ("1:20.000", Some("20000")),
+    ("1:50.000", Some("50000")),
+    ("1:100.000", Some("100000")),
 ];
 
 static SNAPSHOT: OnceLock<NlcsSnapshot> = OnceLock::new();
@@ -265,10 +341,17 @@ struct WizardState {
     /// Choice's current options; a lone empty string means "no variant".
     variant_codes: Vec<String>,
     variant_index: usize,
-    /// Free-form, optional schaal text (§5.1.7), e.g. "200" for 1:200 —
-    /// only meaningful alongside a chosen elementcode, checked in
-    /// `create_layer`.
-    schaal_text: String,
+    /// Index into `WEERGAVE_UI` — the plugin-side "Elementcode"
+    /// (Bovenaanzicht/Doorsnede/Niet zichtbaar), combined with `variant` at
+    /// creation time into one of `requirementscadmodels` §5.1.6's own
+    /// combined codes (`GD`, `SN`, ...). Default (index 0) is Bovenaanzicht
+    /// — the ordinary, unmarked case.
+    weergave_index: usize,
+    /// Index into `SCHAAL_UI` (§5.1.7) — a fixed dropdown, not free text
+    /// (v0.7.0: a free-text field let through values the real NLCS scale
+    /// list never has). Default (index 0) is "Annotatief", which embeds no
+    /// numeric segment at all.
+    schaal_index: usize,
     /// Node ids currently *expanded* in the "NLCS-objecten" tree browser —
     /// either a hoofdgroep code or an `NlcsObject::id`. A persistent,
     /// multi-level tree (no native tree widget exists in this host's
@@ -363,21 +446,34 @@ impl NlcsOpentoolPlugin {
         .with_style(PanelStyle::Form)
         .with_width(360.0)
         .with_command(CMD_LAAG)
-        .with_control(DialogControl::Choice {
-            id: "status".to_string(),
-            label: "Status".to_string(),
-            options: STATUS_UI
-                .iter()
-                .map(|(label, _)| label.to_string())
-                .collect(),
-            default_index: 1, // "Bestaand" — the most common choice
-        })
-        // §5.1.1: optional "01"-"99" glued onto the status letter at
-        // creation time ("N03") - free text, empty means no substatus.
-        .with_control(DialogControl::Text {
-            id: "substatus".to_string(),
-            label: "Substatus (01-99, optioneel)".to_string(),
-            default: String::new(),
+        // Status and Substatus share a row (v0.7.0) — "to the right of
+        // Status", requested so the panel fits on one screen without
+        // scrolling. `DialogControl::Row` is a pure layout wrapper; the
+        // host still addresses "status"/"substatus" individually by id in
+        // every notification, exactly like the children of a `Fields`
+        // section already do.
+        .with_control(DialogControl::Row {
+            controls: vec![
+                DialogControl::Choice {
+                    id: "status".to_string(),
+                    label: "Status".to_string(),
+                    options: STATUS_UI
+                        .iter()
+                        .map(|(label, _)| label.to_string())
+                        .collect(),
+                    default_index: 1, // "Bestaand" — the most common choice
+                },
+                // §5.1.1: optional "01"-"99" glued onto the status letter
+                // at creation time ("N03") - free text, empty means no
+                // substatus.
+                DialogControl::Text {
+                    id: "substatus".to_string(),
+                    label: "Substatus (01-99)".to_string(),
+                    default: String::new(),
+                },
+            ],
+            align_h: None,
+            align_v: None,
         })
         .with_control(DialogControl::Choice {
             id: "discipline".to_string(),
@@ -394,26 +490,10 @@ impl NlcsOpentoolPlugin {
         // Two ways to pick an object, coexisting as two `Fields`
         // sections rather than true tabs — this dialog API has no tab
         // widget (see DEVELOPMENT_CONTEXT.md). Both converge on the same
-        // "object" Choice below.
-        .with_control(DialogControl::Fields {
-            id: "groep_zoeken".to_string(),
-            title: Some("Zoeken".to_string()),
-            collapsed: false,
-            controls: vec![
-                DialogControl::Text {
-                    id: "zoek".to_string(),
-                    label: "Zoek object".to_string(),
-                    default: String::new(),
-                },
-                DialogControl::Button {
-                    id: "zoeken".to_string(),
-                    label: "Zoek".to_string(),
-                    action: Some(CMD_ZOEKEN.to_string()),
-                    align_h: None,
-                    width: None,
-                },
-            ],
-        })
+        // "object" Choice below. Tree FIRST, search SECOND (v0.7.0,
+        // swapped from the original order) — requested so the panel fits
+        // on one screen; this ordering has no effect on behavior, only on
+        // which section a user sees first.
         .with_control(DialogControl::Fields {
             id: "groep_boom".to_string(),
             title: Some("NLCS-objecten (boomstructuur)".to_string()),
@@ -472,6 +552,25 @@ impl NlcsOpentoolPlugin {
                 },
             ],
         })
+        .with_control(DialogControl::Fields {
+            id: "groep_zoeken".to_string(),
+            title: Some("Zoeken".to_string()),
+            collapsed: false,
+            controls: vec![
+                DialogControl::Text {
+                    id: "zoek".to_string(),
+                    label: "Zoek object".to_string(),
+                    default: String::new(),
+                },
+                DialogControl::Button {
+                    id: "zoeken".to_string(),
+                    label: "Zoek".to_string(),
+                    action: Some(CMD_ZOEKEN.to_string()),
+                    align_h: None,
+                    width: None,
+                },
+            ],
+        })
         .with_control(DialogControl::Choice {
             id: "object".to_string(),
             label: "Object".to_string(),
@@ -480,7 +579,7 @@ impl NlcsOpentoolPlugin {
         })
         .with_control(DialogControl::Choice {
             id: "variant".to_string(),
-            label: "Elementcode".to_string(),
+            label: "Variant".to_string(),
             options: vec!["(kies eerst een object)".to_string()],
             default_index: 0,
         })
@@ -491,24 +590,38 @@ impl NlcsOpentoolPlugin {
         // fresh search/tree pick). Without this button, "variant"
         // would keep showing whichever object was selected *first*,
         // which is exactly the kind of mismatch that makes a real
-        // G/S/A/M element look unreachable even though `nlcs_core`
+        // G/S/A/M variant look unreachable even though `nlcs_core`
         // offers it. See DEVELOPMENT_CONTEXT.md and the
         // CMD_VARIANT_VERVERSEN doc comment.
         .with_control(DialogControl::Button {
             id: "variant_ververs".to_string(),
-            label: "Vernieuw elementcode".to_string(),
+            label: "Vernieuw variant".to_string(),
             action: Some(CMD_VARIANT_VERVERSEN.to_string()),
             align_h: None,
             width: None,
         })
-        // §5.1.7: optional, purely-numeric, only meaningful alongside an
-        // elementcode (enforced in `create_layer`, not here - this
-        // control alone cannot see whether "variant" is currently
-        // empty).
-        .with_control(DialogControl::Text {
+        // §5.1.6's view-type modifier — see `WEERGAVE_UI`'s doc comment
+        // for the exact spec citation and the discrepancy flagged against
+        // the user's own description of this field.
+        .with_control(DialogControl::Choice {
+            id: "weergave".to_string(),
+            label: "Elementcode".to_string(),
+            options: WEERGAVE_UI
+                .iter()
+                .map(|(label, _)| label.to_string())
+                .collect(),
+            default_index: 0,
+        })
+        // §5.1.7: a fixed dropdown (v0.7.0, was free text) — see
+        // `SCHAAL_UI`'s doc comment.
+        .with_control(DialogControl::Choice {
             id: "schaal".to_string(),
-            label: "Schaal (optioneel, bijv. 200 voor 1:200)".to_string(),
-            default: String::new(),
+            label: "Schaal".to_string(),
+            options: SCHAAL_UI
+                .iter()
+                .map(|(label, _)| label.to_string())
+                .collect(),
+            default_index: 0,
         })
         .with_control(DialogControl::Button {
             id: "aanmaken".to_string(),
@@ -516,6 +629,73 @@ impl NlcsOpentoolPlugin {
             action: Some(CMD_AANMAKEN.to_string()),
             align_h: None,
             width: None,
+        })
+        // "Direct tekenen" (Fase 3, v0.7.0): each button creates/activates
+        // the matching variant's layer on the currently selected object,
+        // then the user draws normally with OCS's own native commands
+        // (PLINE, CIRCLE, ...) landing on the already-current layer — see
+        // `Self::draw_trigger`. Grouped two rows of three (not six
+        // separate rows) purely to fit on one screen.
+        .with_control(DialogControl::Fields {
+            id: "groep_tekenen".to_string(),
+            title: Some("Tekenen direct vanuit een object".to_string()),
+            collapsed: false,
+            controls: vec![
+                DialogControl::Row {
+                    controls: vec![
+                        DialogControl::Button {
+                            id: "teken_geometrie".to_string(),
+                            label: "Geometrie".to_string(),
+                            action: Some(CMD_TEKEN_GEOMETRIE.to_string()),
+                            align_h: None,
+                            width: None,
+                        },
+                        DialogControl::Button {
+                            id: "teken_symbolen".to_string(),
+                            label: "Symbolen".to_string(),
+                            action: Some(CMD_TEKEN_SYMBOLEN.to_string()),
+                            align_h: None,
+                            width: None,
+                        },
+                        DialogControl::Button {
+                            id: "teken_arcering".to_string(),
+                            label: "Arcering".to_string(),
+                            action: Some(CMD_TEKEN_ARCERING.to_string()),
+                            align_h: None,
+                            width: None,
+                        },
+                    ],
+                    align_h: None,
+                    align_v: None,
+                },
+                DialogControl::Row {
+                    controls: vec![
+                        DialogControl::Button {
+                            id: "teken_vlakvulling".to_string(),
+                            label: "Vlakvulling".to_string(),
+                            action: Some(CMD_TEKEN_VLAKVULLING.to_string()),
+                            align_h: None,
+                            width: None,
+                        },
+                        DialogControl::Button {
+                            id: "teken_tekst".to_string(),
+                            label: "Tekst".to_string(),
+                            action: Some(CMD_TEKEN_TEKST.to_string()),
+                            align_h: None,
+                            width: None,
+                        },
+                        DialogControl::Button {
+                            id: "teken_maatvoering".to_string(),
+                            label: "Maatvoering".to_string(),
+                            action: Some(CMD_TEKEN_MAATVOERING.to_string()),
+                            align_h: None,
+                            width: None,
+                        },
+                    ],
+                    align_h: None,
+                    align_v: None,
+                },
+            ],
         })
         .with_control(DialogControl::Label {
             id: "resultaat".to_string(),
@@ -556,8 +736,11 @@ impl NlcsOpentoolPlugin {
             ("variant", "change", Some(DialogValue::Choice { index, .. })) => {
                 state.wizard.variant_index = index;
             }
-            ("schaal", "change", Some(DialogValue::Text(text))) => {
-                state.wizard.schaal_text = text;
+            ("weergave", "change", Some(DialogValue::Choice { index, .. })) => {
+                state.wizard.weergave_index = index;
+            }
+            ("schaal", "change", Some(DialogValue::Choice { index, .. })) => {
+                state.wizard.schaal_index = index;
             }
             // Toggles a branch's expand state the instant it's selected.
             // `on_notification_with_host` (v0.4.0+) also redraws the tree
@@ -982,7 +1165,7 @@ impl NlcsOpentoolPlugin {
         let variant = if variant.is_empty() {
             None
         } else {
-            Some(variant.as_str())
+            Some(variant)
         };
 
         // Substatus (requirementscadmodels §5.1.1): a free-form, optional
@@ -1006,29 +1189,65 @@ impl NlcsOpentoolPlugin {
             }
         };
 
-        // Schaal (§5.1.7): only meaningful attached to an elementcode — the
-        // spec only ever shows SCHAAL following an ELEMENT, never standing
-        // alone.
-        let schaal_text = state.wizard.schaal_text.trim();
-        let schaal = if schaal_text.is_empty() {
-            None
-        } else if variant.is_none() {
-            Self::error(
-                state,
-                host,
-                "NLCS laag kiezen: schaal kan alleen samen met een elementcode worden opgegeven.",
-            );
+        // Elementcode (§5.1.6's own Doorsnede/Niet-zichtbaar tables — see
+        // WEERGAVE_UI's doc comment): combines with `variant` into one
+        // flat code before `LayerName` ever sees it. Only valid for the
+        // base variants the real tables actually list a combined code for
+        // — `GD`/`AD`/`SD` and `GN`/`SN`, nothing else.
+        let Some((_, weergave_suffix)) = WEERGAVE_UI.get(state.wizard.weergave_index) else {
+            Self::error(state, host, "NLCS laag kiezen: geen elementcode gekozen.");
             return;
-        } else if !schaal_text.chars().all(|c| c.is_ascii_digit()) {
-            Self::error(
-                state,
-                host,
-                "NLCS laag kiezen: schaal moet een getal zijn (bijv. 200 voor 1:200).",
-            );
-            return;
-        } else {
-            Some(schaal_text)
         };
+        let variant =
+            if weergave_suffix.is_empty() {
+                variant
+            } else {
+                match (&variant, *weergave_suffix) {
+                    (Some(v), "D") if matches!(v.as_str(), "G" | "A" | "S") => {
+                        Some(format!("{v}D"))
+                    }
+                    (Some(v), "N") if matches!(v.as_str(), "G" | "S") => Some(format!("{v}N")),
+                    (Some(v), suffix) => {
+                        Self::error(
+                            state,
+                            host,
+                            &format!(
+                            "NLCS laag kiezen: Elementcode '{}' bestaat niet voor variant '{v}' \
+                             (zie requirementscadmodels §5.1.6 — alleen G/A/S hebben een \
+                             Doorsnede-vorm, alleen G/S een Niet-zichtbaar-vorm).",
+                            if suffix == "D" { "Doorsnede" } else { "Niet zichtbaar" }
+                        ),
+                        );
+                        return;
+                    }
+                    (None, _) => {
+                        Self::error(
+                        state,
+                        host,
+                        "NLCS laag kiezen: Doorsnede/Niet zichtbaar vereist een gekozen variant \
+                         (G/A/S/M/T..).",
+                    );
+                        return;
+                    }
+                }
+            };
+        let variant = variant.as_deref();
+
+        // Schaal (§5.1.7): a fixed dropdown now (v0.7.0), only meaningful
+        // attached to a variant — the spec only ever shows SCHAAL
+        // following an ELEMENT, never standing alone.
+        let Some((_, schaal)) = SCHAAL_UI.get(state.wizard.schaal_index) else {
+            Self::error(state, host, "NLCS laag kiezen: geen schaal gekozen.");
+            return;
+        };
+        if schaal.is_some() && variant.is_none() {
+            Self::error(
+                state,
+                host,
+                "NLCS laag kiezen: schaal kan alleen samen met een variant worden opgegeven.",
+            );
+            return;
+        }
 
         let layer = LayerName::build(
             status_code,
@@ -1037,7 +1256,7 @@ impl NlcsOpentoolPlugin {
             &hoofdgroep,
             &obj.omschrijving,
             variant,
-            schaal,
+            *schaal,
         );
         let layer_name = layer.to_layer_string();
 
@@ -1172,6 +1391,60 @@ impl NlcsOpentoolPlugin {
         host.update_panel(PANEL_ID, values);
     }
 
+    /// The six "direct tekenen" buttons (Fase 3, v0.7.0) — each one forces
+    /// "variant" onto the matching code for the currently selected object
+    /// (if it isn't already there) and then runs the exact same
+    /// `create_layer` path "Laag aanmaken" uses, so the layer gets created
+    /// AND set current (`TableOperation::LayerSetCurrent`) — the user then
+    /// draws with OCS's own native commands (PLINE, CIRCLE, ...), which
+    /// land on that layer because it is already CLAYER, matching
+    /// `docs/opencad/FASE0.md` §5's flow and InfraCAD's own left-side icon
+    /// set the user referenced. `matches` is a plain `fn`, never a
+    /// capturing closure, so every call site stays a zero-alloc comparison
+    /// — `|c| c == "G"` for the single-letter buttons, `|c|
+    /// c.starts_with('T')` for Tekst (any text-height variant).
+    ///
+    /// Deliberately does NOT start a native command itself (no
+    /// `execute_command("PLINE")`): the user's own message described
+    /// picking an object, clicking a button, and THEN giving a geometry
+    /// command themselves — not the plugin choosing which command to run
+    /// for them.
+    fn draw_trigger(
+        state: &mut PluginState,
+        host: &mut dyn HostApi,
+        label: &str,
+        matches: fn(&str) -> bool,
+    ) {
+        if Self::selected_object(state).is_some() {
+            let already_ok = state
+                .wizard
+                .variant_codes
+                .get(state.wizard.variant_index)
+                .is_some_and(|c| matches(c.as_str()));
+            if !already_ok {
+                match state
+                    .wizard
+                    .variant_codes
+                    .iter()
+                    .position(|c| matches(c.as_str()))
+                {
+                    Some(idx) => state.wizard.variant_index = idx,
+                    None => {
+                        Self::error(
+                            state,
+                            host,
+                            &format!(
+                                "NLCS laag kiezen: dit object heeft geen {label}-variant beschikbaar."
+                            ),
+                        );
+                        return;
+                    }
+                }
+            }
+        }
+        Self::create_layer(state, host);
+    }
+
     fn diag_text(state: &PluginState) -> String {
         let install_path = std::env::current_exe()
             .map(|p| p.display().to_string())
@@ -1250,8 +1523,55 @@ impl CadModule for NlcsModule {
                         event: ModuleEvent::Command(CMD_DIAG.to_string()),
                     })],
                 },
-                // "Tekenen" (NLCS_LIJN/NLCS_SYMBOOL/NLCS_TEKST/NLCS_ARCERING) and
-                // "Instellingen" groups are Fase 3/4 scope — deliberately left
+                // "Tekenen" (v0.7.0 — this is Fase 3 starting, see
+                // DEVELOPMENT_CONTEXT.md): matches InfraDesign's own
+                // left-side icon set. Each tool sets the matching variant's
+                // layer current on the selected object; the user then
+                // draws with OCS's own native commands — see
+                // `Self::draw_trigger`. "Instellingen" remains Fase 4
+                // scope, still deliberately left off the ribbon.
+                RibbonGroup {
+                    title: "Tekenen",
+                    tools: vec![
+                        RibbonItem::LargeTool(ToolDef {
+                            id: CMD_TEKEN_GEOMETRIE,
+                            label: "Geometrie",
+                            icon: IconKind::Glyph("G"),
+                            event: ModuleEvent::Command(CMD_TEKEN_GEOMETRIE.to_string()),
+                        }),
+                        RibbonItem::LargeTool(ToolDef {
+                            id: CMD_TEKEN_SYMBOLEN,
+                            label: "Symbolen",
+                            icon: IconKind::Glyph("S"),
+                            event: ModuleEvent::Command(CMD_TEKEN_SYMBOLEN.to_string()),
+                        }),
+                        RibbonItem::LargeTool(ToolDef {
+                            id: CMD_TEKEN_ARCERING,
+                            label: "Arcering",
+                            icon: IconKind::Glyph("A"),
+                            event: ModuleEvent::Command(CMD_TEKEN_ARCERING.to_string()),
+                        }),
+                        RibbonItem::LargeTool(ToolDef {
+                            id: CMD_TEKEN_VLAKVULLING,
+                            label: "Vlakvulling",
+                            icon: IconKind::Glyph("V"),
+                            event: ModuleEvent::Command(CMD_TEKEN_VLAKVULLING.to_string()),
+                        }),
+                        RibbonItem::LargeTool(ToolDef {
+                            id: CMD_TEKEN_TEKST,
+                            label: "Tekst",
+                            icon: IconKind::Glyph("T"),
+                            event: ModuleEvent::Command(CMD_TEKEN_TEKST.to_string()),
+                        }),
+                        RibbonItem::LargeTool(ToolDef {
+                            id: CMD_TEKEN_MAATVOERING,
+                            label: "Maatvoering",
+                            icon: IconKind::Glyph("M"),
+                            event: ModuleEvent::Command(CMD_TEKEN_MAATVOERING.to_string()),
+                        }),
+                    ],
+                },
+                // "Instellingen" remains Fase 4 scope — deliberately left
                 // off the ribbon for now rather than shown disabled, since OCS's
                 // RibbonItem has no "disabled" state to show a clear "nog niet
                 // actief" without a dummy command that would do nothing when
@@ -1345,6 +1665,42 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
             }
             CMD_VARIANT_VERVERSEN => {
                 Self::refresh_variants(&mut self.state.lock().unwrap(), host);
+                true
+            }
+            CMD_TEKEN_GEOMETRIE => {
+                Self::draw_trigger(&mut self.state.lock().unwrap(), host, "Geometrie", |c| {
+                    c == "G"
+                });
+                true
+            }
+            CMD_TEKEN_SYMBOLEN => {
+                Self::draw_trigger(&mut self.state.lock().unwrap(), host, "Symbolen", |c| {
+                    c == "S"
+                });
+                true
+            }
+            CMD_TEKEN_ARCERING => {
+                Self::draw_trigger(&mut self.state.lock().unwrap(), host, "Arcering", |c| {
+                    c == "A"
+                });
+                true
+            }
+            CMD_TEKEN_VLAKVULLING => {
+                Self::draw_trigger(&mut self.state.lock().unwrap(), host, "Vlakvulling", |c| {
+                    c == "V"
+                });
+                true
+            }
+            CMD_TEKEN_TEKST => {
+                Self::draw_trigger(&mut self.state.lock().unwrap(), host, "Tekst", |c| {
+                    c.starts_with('T')
+                });
+                true
+            }
+            CMD_TEKEN_MAATVOERING => {
+                Self::draw_trigger(&mut self.state.lock().unwrap(), host, "Maatvoering", |c| {
+                    c == "M"
+                });
                 true
             }
             _ => false,
@@ -1991,19 +2347,38 @@ mod tests {
     /// Asserting the `SNAPSHOT`/`OBJECT_TREE`/`HOOFDGROEP_CODES` statics
     /// stay uninitialized after building the panel definition catches a
     /// regression structurally, not just by timing.
+    ///
+    /// Compares a before/after snapshot of each `OnceLock` rather than
+    /// asserting `is_none()` outright (v0.7.0 fix): these statics are
+    /// process-global, so a *different* test in the same `cargo test`
+    /// binary touching `object_tree()`/`snapshot()` first (there are many,
+    /// and the default test runner is multi-threaded with no ordering
+    /// guarantee) used to make this test fail on a true positive — the
+    /// static was "already" initialized before `panel_def()` ever ran,
+    /// not because of it. Comparing before/after still catches the real
+    /// regression (`panel_def()` causing a none→some transition) and is
+    /// no longer order-dependent; it only degrades to "inconclusive" (not
+    /// a false failure) on a run where something upstream already forced
+    /// initialization.
     #[test]
     fn panel_def_never_touches_the_embedded_snapshot() {
+        let snapshot_was_initialized = SNAPSHOT.get().is_some();
+        let tree_was_initialized = OBJECT_TREE.get().is_some();
+        let hoofdgroep_was_initialized = HOOFDGROEP_CODES.get().is_some();
         let _ = NlcsOpentoolPlugin::panel_def();
-        assert!(
-            SNAPSHOT.get().is_none(),
+        assert_eq!(
+            SNAPSHOT.get().is_some(),
+            snapshot_was_initialized,
             "panel_def() must not parse the embedded NLCS snapshot"
         );
-        assert!(
-            OBJECT_TREE.get().is_none(),
+        assert_eq!(
+            OBJECT_TREE.get().is_some(),
+            tree_was_initialized,
             "panel_def() must not build the object tree"
         );
-        assert!(
-            HOOFDGROEP_CODES.get().is_none(),
+        assert_eq!(
+            HOOFDGROEP_CODES.get().is_some(),
+            hoofdgroep_was_initialized,
             "panel_def() must not compute the hoofdgroep list"
         );
     }
@@ -2021,6 +2396,68 @@ mod tests {
             panel.title,
             format!("NLCS laag kiezen — v{}", MANIFEST.version)
         );
+    }
+
+    /// v0.7.0 layout request: Substatus sits to the RIGHT of Status (one
+    /// `DialogControl::Row`, not two stacked controls), and the tree
+    /// ("NLCS-objecten") comes BEFORE the search box ("Zoeken") — both
+    /// specifically so the panel fits on one screen without scrolling.
+    #[test]
+    fn status_and_substatus_share_a_row_and_the_tree_comes_before_search() {
+        let panel = NlcsOpentoolPlugin::panel_def();
+
+        let status_row = panel.controls.iter().find_map(|c| match c {
+            DialogControl::Row { controls, .. } => Some(controls),
+            _ => None,
+        });
+        let Some(row_controls) = status_row else {
+            panic!("expected a DialogControl::Row somewhere in the panel");
+        };
+        let ids: Vec<&str> = row_controls
+            .iter()
+            .map(|c| match c {
+                DialogControl::Choice { id, .. } | DialogControl::Text { id, .. } => id.as_str(),
+                _ => "",
+            })
+            .collect();
+        assert_eq!(
+            ids,
+            vec!["status", "substatus"],
+            "expected Status and Substatus in the same row, in that order"
+        );
+
+        let tree_pos = panel
+            .controls
+            .iter()
+            .position(|c| matches!(c, DialogControl::Fields { id, .. } if id == "groep_boom"));
+        let search_pos = panel
+            .controls
+            .iter()
+            .position(|c| matches!(c, DialogControl::Fields { id, .. } if id == "groep_zoeken"));
+        assert!(
+            tree_pos < search_pos,
+            "expected the tree (groep_boom) before the search box (groep_zoeken): tree at {tree_pos:?}, search at {search_pos:?}"
+        );
+    }
+
+    /// Schaal is a fixed `Choice` dropdown (v0.7.0), not free text — a
+    /// free-text field let through scale values the real NLCS list never
+    /// has (see `SCHAAL_UI`'s doc comment).
+    #[test]
+    fn schaal_control_is_a_choice_with_the_exact_real_dropdown_list() {
+        let panel = NlcsOpentoolPlugin::panel_def();
+        let Some(DialogControl::Choice { options, .. }) = panel
+            .controls
+            .iter()
+            .find(|c| matches!(c, DialogControl::Choice { id, .. } if id == "schaal"))
+        else {
+            panic!("expected \"schaal\" to be a DialogControl::Choice");
+        };
+        let expected: Vec<String> = SCHAAL_UI
+            .iter()
+            .map(|(label, _)| label.to_string())
+            .collect();
+        assert_eq!(options, &expected);
     }
 
     /// `on_load`'s only call is cheap, static string/struct construction;
@@ -2238,10 +2675,101 @@ mod tests {
         );
     }
 
-    /// §5.1.7: a schaal typed into the new "Schaal" field must end up
-    /// chained after the elementcode in the created layer's name.
+    /// §5.1.7: a schaal chosen from the fixed "Schaal" dropdown must end
+    /// up chained after the variant in the created layer's name.
     #[test]
-    fn create_layer_with_a_schaal_chains_it_after_the_elementcode() {
+    fn create_layer_with_a_schaal_chains_it_after_the_variant() {
+        let plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+
+        let obj_id = object_tree()
+            .iter()
+            .find(|o| o.omschrijving == "KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP")
+            .expect("fixture object must exist")
+            .id
+            .clone();
+        let schaal_1_200 = SCHAAL_UI
+            .iter()
+            .position(|(label, _)| *label == "1:200")
+            .expect("1:200 must be in SCHAAL_UI");
+        {
+            let mut state = plugin.state.lock().unwrap();
+            state.wizard.status_index = 0;
+            state.wizard.object_ids = vec![obj_id];
+            state.wizard.object_index = 0;
+            state.wizard.variant_codes = vec!["G".to_string()];
+            state.wizard.variant_index = 0;
+            state.wizard.schaal_index = schaal_1_200;
+        }
+
+        plugin.dispatch(&mut host, CMD_AANMAKEN);
+
+        assert!(
+            host.info_messages
+                .iter()
+                .any(|m| m.contains("N-WE-VH-KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP-G-200")),
+            "the schaal must be chained after the variant; info messages so far: {:?}",
+            host.info_messages
+        );
+    }
+
+    /// A schaal without a variant is refused — the spec only ever shows
+    /// SCHAAL following an ELEMENT, never standing alone.
+    #[test]
+    fn create_layer_rejects_a_schaal_without_a_variant() {
+        let plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+
+        let obj_id = object_tree()
+            .iter()
+            .find(|o| o.omschrijving == "KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP")
+            .expect("fixture object must exist")
+            .id
+            .clone();
+        let schaal_1_200 = SCHAAL_UI
+            .iter()
+            .position(|(label, _)| *label == "1:200")
+            .expect("1:200 must be in SCHAAL_UI");
+        {
+            let mut state = plugin.state.lock().unwrap();
+            state.wizard.status_index = 0;
+            state.wizard.object_ids = vec![obj_id];
+            state.wizard.object_index = 0;
+            state.wizard.variant_codes = vec![String::new()];
+            state.wizard.variant_index = 0;
+            state.wizard.schaal_index = schaal_1_200;
+        }
+
+        plugin.dispatch(&mut host, CMD_AANMAKEN);
+
+        assert!(
+            host.error_messages
+                .iter()
+                .any(|m| m.contains("alleen samen met een variant")),
+            "expected a schaal-without-variant error; errors so far: {:?}",
+            host.error_messages
+        );
+        assert!(
+            host.info_messages.is_empty(),
+            "no layer should be created for a schaal without a variant"
+        );
+    }
+
+    fn weergave_index(label: &str) -> usize {
+        WEERGAVE_UI
+            .iter()
+            .position(|(l, _)| *l == label)
+            .unwrap_or_else(|| panic!("{label} must be in WEERGAVE_UI"))
+    }
+
+    /// §5.1.6: picking "Doorsnede" combines with variant G into the real
+    /// `GD` code ("Geometrie in Doorsnede"), not an independently-appended
+    /// "D" segment — see `WEERGAVE_UI`'s doc comment for the exact spec
+    /// citation this corrects against the user's own description.
+    #[test]
+    fn create_layer_with_doorsnede_combines_into_the_real_gd_code() {
         let plugin = NlcsOpentoolPlugin::default();
         let mut host = RecordingHost::default();
         plugin.dispatch(&mut host, CMD_LAAG);
@@ -2259,7 +2787,7 @@ mod tests {
             state.wizard.object_index = 0;
             state.wizard.variant_codes = vec!["G".to_string()];
             state.wizard.variant_index = 0;
-            state.wizard.schaal_text = "200".to_string();
+            state.wizard.weergave_index = weergave_index("Doorsnede");
         }
 
         plugin.dispatch(&mut host, CMD_AANMAKEN);
@@ -2267,16 +2795,88 @@ mod tests {
         assert!(
             host.info_messages
                 .iter()
-                .any(|m| m.contains("N-WE-VH-KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP-G-200")),
-            "the schaal must be chained after the elementcode; info messages so far: {:?}",
+                .any(|m| m.contains("N-WE-VH-KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP-GD")),
+            "expected the combined GD code, not a separately-appended D; info messages so far: {:?}",
             host.info_messages
         );
     }
 
-    /// A schaal without an elementcode is refused — the spec only ever
-    /// shows SCHAAL following an ELEMENT, never standing alone.
+    /// Only G/A/S have a real "Doorsnede" code in `requirementscadmodels`
+    /// §5.1.6 (`GD`/`AD`/`SD`) — there is no `MD`. Picking Doorsnede for a
+    /// Maatvoering variant must be refused, not silently produce a code
+    /// the spec never defines.
     #[test]
-    fn create_layer_rejects_a_schaal_without_an_elementcode() {
+    fn create_layer_rejects_doorsnede_for_a_variant_with_no_combined_code() {
+        let plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+
+        let obj_id = object_tree()
+            .iter()
+            .find(|o| o.omschrijving == "(M)")
+            .expect("fixture object must exist")
+            .id
+            .clone();
+        {
+            let mut state = plugin.state.lock().unwrap();
+            state.wizard.status_index = 0;
+            state.wizard.object_ids = vec![obj_id];
+            state.wizard.object_index = 0;
+            state.wizard.variant_codes = vec!["M".to_string()];
+            state.wizard.variant_index = 0;
+            state.wizard.weergave_index = weergave_index("Doorsnede");
+        }
+
+        plugin.dispatch(&mut host, CMD_AANMAKEN);
+
+        assert!(
+            host.error_messages.iter().any(|m| m.contains("§5.1.6")),
+            "expected a clear error citing §5.1.6; errors so far: {:?}",
+            host.error_messages
+        );
+        assert!(host.info_messages.is_empty());
+    }
+
+    /// Only G/S have a real "Niet zichtbaar" code (`GN`/`SN`) — there is
+    /// no `AN`. Picking Niet zichtbaar for an Arcering variant must be
+    /// refused the same way.
+    #[test]
+    fn create_layer_rejects_niet_zichtbaar_for_arcering_since_an_is_not_real() {
+        let plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+
+        let obj_id = object_tree()
+            .iter()
+            .find(|o| o.omschrijving == "GESLOTENVERHARDING_BENTONIET")
+            .expect("fixture object must exist")
+            .id
+            .clone();
+        {
+            let mut state = plugin.state.lock().unwrap();
+            state.wizard.status_index = 0;
+            state.wizard.object_ids = vec![obj_id];
+            state.wizard.object_index = 0;
+            state.wizard.variant_codes = vec!["A".to_string()];
+            state.wizard.variant_index = 0;
+            state.wizard.weergave_index = weergave_index("Niet zichtbaar");
+        }
+
+        plugin.dispatch(&mut host, CMD_AANMAKEN);
+
+        assert!(
+            host.error_messages.iter().any(|m| m.contains("§5.1.6")),
+            "errors so far: {:?}",
+            host.error_messages
+        );
+        assert!(host.info_messages.is_empty());
+    }
+
+    /// Doorsnede/Niet zichtbaar always modify a variant letter — picking
+    /// one with no variant chosen at all must be refused, not silently
+    /// ignored.
+    #[test]
+    fn create_layer_rejects_an_elementcode_view_type_without_a_variant() {
         let plugin = NlcsOpentoolPlugin::default();
         let mut host = RecordingHost::default();
         plugin.dispatch(&mut host, CMD_LAAG);
@@ -2294,7 +2894,7 @@ mod tests {
             state.wizard.object_index = 0;
             state.wizard.variant_codes = vec![String::new()];
             state.wizard.variant_index = 0;
-            state.wizard.schaal_text = "200".to_string();
+            state.wizard.weergave_index = weergave_index("Doorsnede");
         }
 
         plugin.dispatch(&mut host, CMD_AANMAKEN);
@@ -2302,14 +2902,88 @@ mod tests {
         assert!(
             host.error_messages
                 .iter()
-                .any(|m| m.contains("alleen samen met een elementcode")),
-            "expected a schaal-without-elementcode error; errors so far: {:?}",
+                .any(|m| m.contains("vereist een gekozen variant")),
+            "errors so far: {:?}",
             host.error_messages
         );
-        assert!(
-            host.info_messages.is_empty(),
-            "no layer should be created for a schaal without an elementcode"
+        assert!(host.info_messages.is_empty());
+    }
+
+    /// The "Geometrie" direct-tekenen button must pick the "G" variant on
+    /// its own (even though the panel's variant dropdown is sitting on a
+    /// different element after the previous search) and then create/
+    /// activate the layer exactly like "Laag aanmaken" would.
+    #[test]
+    fn teken_geometrie_button_forces_the_g_variant_and_creates_the_layer() {
+        let plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+
+        let obj_id = object_tree()
+            .iter()
+            .find(|o| o.omschrijving == "GESLOTENVERHARDING_BENTONIET")
+            .expect("fixture object must exist")
+            .id
+            .clone();
+        {
+            let mut state = plugin.state.lock().unwrap();
+            state.wizard.status_index = 0;
+            state.wizard.object_ids = vec![obj_id];
+            state.wizard.object_index = 0;
+            state.wizard.variant_codes = vec!["G".to_string(), "S".to_string(), "A".to_string()];
+            state.wizard.variant_index = 2; // sitting on "A", not "G"
+        }
+
+        plugin.dispatch(&mut host, CMD_TEKEN_GEOMETRIE);
+
+        assert_eq!(
+            plugin.state.lock().unwrap().wizard.variant_index,
+            0,
+            "the button must force variant_index onto \"G\""
         );
+        assert!(
+            host.info_messages
+                .iter()
+                .any(|m| m.contains("N-WE-VH-GESLOTENVERHARDING_BENTONIET-G")),
+            "info messages so far: {:?}",
+            host.info_messages
+        );
+    }
+
+    /// A "direct tekenen" button for a variant the selected object simply
+    /// doesn't have must fail clearly, not create a nonsensical layer or
+    /// silently fall back to whatever the dropdown happened to show.
+    #[test]
+    fn teken_arcering_button_fails_clearly_when_the_object_has_no_arcering_variant() {
+        let plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+
+        let obj_id = object_tree()
+            .iter()
+            .find(|o| o.omschrijving == "KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP")
+            .expect("fixture object must exist")
+            .id
+            .clone();
+        {
+            let mut state = plugin.state.lock().unwrap();
+            state.wizard.status_index = 0;
+            state.wizard.object_ids = vec![obj_id];
+            state.wizard.object_index = 0;
+            state.wizard.variant_codes = vec!["G".to_string()];
+            state.wizard.variant_index = 0;
+        }
+
+        plugin.dispatch(&mut host, CMD_TEKEN_ARCERING);
+
+        assert!(
+            host.error_messages
+                .iter()
+                .any(|m| m.contains("geen Arcering-variant beschikbaar")),
+            "errors so far: {:?}",
+            host.error_messages
+        );
+        assert!(host.info_messages.is_empty());
     }
 
     /// Confirms the "Variant" dropdown's source data is complete — this is

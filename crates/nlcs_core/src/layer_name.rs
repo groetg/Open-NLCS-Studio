@@ -1,7 +1,22 @@
 //! Build and parse NLCS layer names:
-//! `{STATUS}[{SUBSTATUS}]-{DISCIPLINE}-{HOOFDGROEP}-{OBJECT}[-{ELEMENT}[-{SCHAAL}]]`,
+//! `{STATUS}[{SUBSTATUS}]-{DISCIPLINE}-{HOOFDGROEP}-{OBJECT}[-{VARIANT}[-{SCHAAL}]]`,
 //! e.g. `N-WE-VH-KANTOPSLUITING_TROTTOIRBAND_130X150_250-G` or, with a
 //! substatus and a scale, `N03-WE-VW-VERKEERSTEKEN_BORD_A-S-200`.
+//!
+//! **v0.7.0 — "Variant" and "Elementcode" un-conflated, after getting this
+//! wrong twice.** v0.6.0 renamed this field from `variant` to `element`,
+//! reasoning that `requirementscadmodels` §5.1.6 literally calls the
+//! G/A/S/M/T** concept ELEMENT. That premise was correct, but the user
+//! pointed out directly ("Elementcode G is niet goed") that in practice
+//! these are two separate, parallel concepts for them: "Variant" (this
+//! field — G/A/S/M/T18-T70) and a genuinely different "Elementcode" (the
+//! Bovenaanzicht/Doorsnede/Niet-zichtbaar *view type* a drawn element has —
+//! see the plugin's `weergave` field, which combines with this one: e.g.
+//! `G` + Doorsnede = NLCS's real `GD` code). So this field is named
+//! `variant` again, per explicit instruction, even though
+//! `requirementscadmodels` itself calls the underlying concept ELEMENT —
+//! that renaming direction turned out to not match how this is actually
+//! used/talked about, so it's reverted rather than defended.
 //!
 //! **Corrected grammar (v0.5.0) — this project previously got this wrong.**
 //! An earlier round concluded DISCIPLINE was not a real layer-name segment,
@@ -25,9 +40,9 @@
 //! like `N-WE-IE-VERKEERSTEKEN_BORD_S` are **fully conformant** — `N`=status,
 //! `WE`=discipline ("wegen", a real code in `5.02_disciplines.csv`),
 //! `IE`=hoofdgroep, `VERKEERSTEKEN_BORD_S`=object (the `_S` is joined with an
-//! underscore, not a hyphen, so it is not a separate element segment here —
+//! underscore, not a hyphen, so it is not a separate variant segment here —
 //! contrast `N-WE-IE-VERKEERSTEKEN_BORD_KLEUR_WIT-S`, a different real
-//! catalog entry, where a hyphenated `-S` *is* stripped as the element). The
+//! catalog entry, where a hyphenated `-S` *is* stripped as the variant). The
 //! earlier framing (treating the 4-segment shape as
 //! non-conformant because `VERKEERSTEKEN_BORD`'s hoofdgroep in the object
 //! table is `VW`, not `IE`) mis-attributed a real, valid discipline segment
@@ -45,8 +60,8 @@
 //! (Algemeen) object table's own `status_scope`/`discipline_scope` columns
 //! (`object.rs`) — see `conformance::check_al_scope_rule`.
 //!
-//! **SUBSTATUS, ELEMENT and SCHAAL (v0.6.0), read from
-//! `requirementscadmodels` §5.1.1/§5.1.5–§5.1.7, not assumed:**
+//! **SUBSTATUS and SCHAAL (v0.6.0), read from `requirementscadmodels`
+//! §5.1.1/§5.1.5/§5.1.7, not assumed:**
 //!
 //! - §5.1.1 STATUS: *"De STATUS kan, indien nodig, worden voorzien van een
 //!   SUBSTATUS in de vorm van een getal van 01-99"* (example: `N03`) — glued
@@ -61,19 +76,10 @@
 //!   assembles) — so there is no separate `bewerking` field here; it lives
 //!   inside `object`, as it already did before this section was read
 //!   properly.
-//! - §5.1.6 ELEMENT: *"Aan elke laagnaam met een OBJECT of SUBOBJECT MOET
-//!   een ELEMENT worden toegevoegd."* This is the field this module used to
-//!   call `variant` — renamed to `element` to match the name `object.rs`'s
-//!   `NlcsObject::elementen` already used for the exact same concept (`G`
-//!   geometrie, `A` arcering, `S` symbool, `M` maatvoering, `T**` teksten,
-//!   ...). `variant`/`VARIANT_SUFFIXES` were a pre-correction name for the
-//!   same thing; kept lenient (not validated against a closed code list),
-//!   matching the project's existing hoofdgroep/discipline-lenience
-//!   precedent.
 //! - §5.1.7 SCHAAL: *"Aan het ELEMENT kan bij arcering (A), symbool (S),
 //!   tekst (T), maatvoering (M) en bepaalde lijntypen optioneel een SCHAAL
 //!   worden toegevoegd"* — a second, purely-numeric segment chained after
-//!   ELEMENT (e.g. `N-WE-AM-AS-T25-1000` in the spec's own example). This
+//!   the variant (e.g. `N-WE-AM-AS-T25-1000` in the spec's own example). This
 //!   is not hypothetical for this project's own data: two real RVV layers in
 //!   `data/eigen/rvv_borden/catalog.csv` — `N-WE-VW-VERKEERSTEKEN_BORD_A-S-200`
 //!   and `B-WE-VW-VERKEERSTEKEN_BORD_ONDERBORD-S-500` — have exactly this
@@ -82,6 +88,18 @@
 //!   misparsing both (see `parse_validated_accepts_the_real_rvv_layers_as_conformant`,
 //!   corrected alongside this).
 //!
+//! **"Elementcode" (v0.7.0) is a plugin-side concept, not a `LayerName`
+//! field.** It is the Bovenaanzicht/Doorsnede/Niet-zichtbaar *view type*
+//! §5.1.6 ELEMENT's own tables describe — e.g. `G` (bovenaanzicht,
+//! default), `GD` (Geometrie in Doorsnede), `GN` (Geometrie Niet
+//! zichtbaar). Rather than add a second field here, the plugin computes the
+//! *combined* code (`G`+Doorsnede → `"GD"`) before calling [`build`](Self::build),
+//! so this module only ever sees one flat variant string — consistent with
+//! how the real layer-name string itself has no separate segment for it
+//! either. `VARIANT_SUFFIXES` below includes the combined `GD`/`AD`/`SD`/
+//! `GN`/`SN` codes for exactly this reason: `parse` must still recognize
+//! them when decomposing a real layer name that used one.
+//!
 //! Parsing a normal layer name is not a naive hyphen-split: some real object
 //! names contain a hyphen themselves (e.g.
 //! `KANTOPSLUITING_OPSLUITBAND-OPNIEUW STELLEN`, a real child object in
@@ -89,9 +107,9 @@
 //! are stripped from the front positionally (lenient: any two-letter-or-more
 //! uppercase token is accepted as *a* discipline or hoofdgroep, matching the
 //! pre-correction behavior for hoofdgroep so it never silently changes
-//! meaning for already-passing callers), and element/schaal are stripped
-//! from the back by first trying the two-segment `-{element}-{digits}` shape
-//! (more specific) and only then the one-segment `-{element}` shape; whatever
+//! meaning for already-passing callers), and variant/schaal are stripped
+//! from the back by first trying the two-segment `-{variant}-{digits}` shape
+//! (more specific) and only then the one-segment `-{variant}` shape; whatever
 //! remains in the middle is the object name verbatim. [`parse_validated`] is
 //! the additive, strict sibling that also rejects a discipline or hoofdgroep
 //! that isn't a real NLCS one.
@@ -100,17 +118,24 @@
 /// listed five, missing `X`).
 pub const STATUS_CODES: [&str; 6] = ["N", "B", "V", "T", "X", "R"];
 
-/// Object-type ("element") suffixes and text-height suffixes seen in the
-/// real `element` column (`object.rs`), used to strip an element code off
-/// the end of a layer name. `G` = geometrie, `S` = symbool, `A` = arcering
+/// Object-type ("variant") suffixes and text-height suffixes seen in the
+/// real `element` column (`object.rs`), used to strip a variant off the end
+/// of a layer name. `G` = geometrie, `S` = symbool, `A` = arcering
 /// (hatching), `M` = maatvoering (dimensioning) — four distinct, independent
-/// elements (confirmed with the user), each kept as its own entry here; `A`
+/// variants (confirmed with the user), each kept as its own entry here; `A`
 /// is not a replacement for `M` or vice versa, they are just unevenly
-/// represented in the real `element` column (see `object.rs`). Named
-/// `VARIANT_SUFFIXES` before v0.6.0, when this module didn't yet know these
-/// were NLCS's own ELEMENT codes (`requirementscadmodels` §5.1.6).
-pub const ELEMENT_SUFFIXES: [&str; 9] = [
-    "G", "S", "A", "M", "T18", "T25", "T30", "T35", "T50", /* T70 below */
+/// represented in the real `element` column (see `object.rs`). `V`
+/// (Vlakvulling) and `O` (Oppervlak) are the two remaining plain
+/// "bovenaanzicht" codes from `requirementscadmodels` §5.1.6's own table,
+/// not yet exposed through the plugin UI but real NLCS codes all the same.
+/// `GD`/`AD`/`SD` (Geometrie/Arcering/Symbool in Doorsnede) and `GN`/`SN`
+/// (idem, Niet zichtbaar) are the plugin-side "Elementcode" view-type
+/// combined with a base variant — see the module doc comment's "Elementcode"
+/// section for why those live here as flat strings rather than as a second
+/// `LayerName` field.
+pub const VARIANT_SUFFIXES: [&str; 16] = [
+    "G", "S", "A", "M", "V", "O", "GD", "AD", "SD", "GN", "SN", "T18", "T25", "T30", "T35",
+    "T50", /* T70 below */
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -126,12 +151,14 @@ pub struct LayerName {
     pub discipline: String,
     pub hoofdgroep: String,
     pub object: String,
-    /// NLCS's own ELEMENT code (§5.1.6), e.g. `G`/`A`/`S`/`M`/`T25`. Called
-    /// `variant` before v0.6.0 — see the module doc comment for why that was
-    /// a pre-correction name for the same NLCS concept.
-    pub element: Option<String>,
+    /// The G/A/S/M/T** suffix — what `requirementscadmodels` §5.1.6 calls
+    /// ELEMENT, but named `variant` here per explicit instruction after a
+    /// v0.6.0 rename to `element` turned out to conflate two things the
+    /// user treats as separate (see the module doc comment's "Elementcode"
+    /// section).
+    pub variant: Option<String>,
     /// NLCS's own SCHAAL code (§5.1.7): a purely-numeric segment that may
-    /// only be present when `element` also is. `None` for the large
+    /// only be present when `variant` also is. `None` for the large
     /// majority of layers that don't need one.
     pub schaal: Option<String>,
 }
@@ -164,7 +191,7 @@ impl LayerName {
         discipline: &str,
         hoofdgroep: &str,
         object: &str,
-        element: Option<&str>,
+        variant: Option<&str>,
         schaal: Option<&str>,
     ) -> Self {
         Self {
@@ -173,7 +200,7 @@ impl LayerName {
             discipline: discipline.to_string(),
             hoofdgroep: hoofdgroep.to_string(),
             object: object.to_string(),
-            element: element.map(str::to_string),
+            variant: variant.map(str::to_string),
             schaal: schaal.map(str::to_string),
         }
     }
@@ -183,13 +210,13 @@ impl LayerName {
             Some(n) => format!("{}{n:02}", self.status),
             None => self.status.clone(),
         };
-        match (&self.element, &self.schaal) {
-            (Some(e), Some(s)) => format!(
-                "{status}-{}-{}-{}-{e}-{s}",
+        match (&self.variant, &self.schaal) {
+            (Some(v), Some(s)) => format!(
+                "{status}-{}-{}-{}-{v}-{s}",
                 self.discipline, self.hoofdgroep, self.object
             ),
-            (Some(e), None) => format!(
-                "{status}-{}-{}-{}-{e}",
+            (Some(v), None) => format!(
+                "{status}-{}-{}-{}-{v}",
                 self.discipline, self.hoofdgroep, self.object
             ),
             (None, _) => format!(
@@ -250,22 +277,22 @@ impl LayerName {
             discipline: discipline.to_string(),
             hoofdgroep: hoofdgroep.to_string(),
             object: String::new(),
-            element: None,
+            variant: None,
             schaal: None,
         };
 
-        // "T70" is checked separately from ELEMENT_SUFFIXES because it was
-        // found in the real data (see object.rs) after ELEMENT_SUFFIXES was
+        // "T70" is checked separately from VARIANT_SUFFIXES because it was
+        // found in the real data (see object.rs) after VARIANT_SUFFIXES was
         // first written.
-        let all_elements: Vec<&str> = ELEMENT_SUFFIXES.iter().copied().chain(["T70"]).collect();
+        let all_variants: Vec<&str> = VARIANT_SUFFIXES.iter().copied().chain(["T70"]).collect();
 
-        // Try the more specific two-segment "-{element}-{digits}" shape
+        // Try the more specific two-segment "-{variant}-{digits}" shape
         // first (§5.1.7 SCHAAL) — e.g. the real
         // `N-WE-VW-VERKEERSTEKEN_BORD_A-S-200` — before falling back to a
-        // bare element with no schaal, so a trailing scale number is never
+        // bare variant with no schaal, so a trailing scale number is never
         // left stuck inside `object`.
-        for element in &all_elements {
-            let marker = format!("-{element}-");
+        for variant in &all_variants {
+            let marker = format!("-{variant}-");
             if let Some(idx) = rest.rfind(&marker) {
                 let object_part = &rest[..idx];
                 let schaal_part = &rest[idx + marker.len()..];
@@ -275,7 +302,7 @@ impl LayerName {
                 {
                     return Ok(Self {
                         object: object_part.to_string(),
-                        element: Some(element.to_string()),
+                        variant: Some(variant.to_string()),
                         schaal: Some(schaal_part.to_string()),
                         ..base
                     });
@@ -283,13 +310,13 @@ impl LayerName {
             }
         }
 
-        // Then a bare trailing element, no schaal.
-        for element in &all_elements {
-            if let Some(object) = rest.strip_suffix(&format!("-{element}")) {
+        // Then a bare trailing variant, no schaal.
+        for variant in &all_variants {
+            if let Some(object) = rest.strip_suffix(&format!("-{variant}")) {
                 if !object.is_empty() {
                     return Ok(Self {
                         object: object.to_string(),
-                        element: Some(element.to_string()),
+                        variant: Some(variant.to_string()),
                         ..base
                     });
                 }
@@ -381,19 +408,19 @@ mod tests {
         assert_eq!(parsed.discipline, "WE");
         assert_eq!(parsed.hoofdgroep, "VH");
         assert_eq!(parsed.object, "KANTOPSLUITING_TROTTOIRBAND_130X150_250");
-        assert_eq!(parsed.element.as_deref(), Some("G"));
+        assert_eq!(parsed.variant.as_deref(), Some("G"));
     }
 
     #[test]
     fn round_trips_simple_names() {
-        for (status, discipline, hoofdgroep, object, element) in [
+        for (status, discipline, hoofdgroep, object, variant) in [
             ("N", "WE", "RI", "RIOOLBUIS", Some("G")),
             ("V", "WA", "KW", "BRUG", None),
             ("X", "XX", "AL", "TEKENBLAD_A0", Some("S")),
             ("R", "WE", "VH", "ASFALT", Some("T25")),
         ] {
             let built =
-                LayerName::build(status, None, discipline, hoofdgroep, object, element, None);
+                LayerName::build(status, None, discipline, hoofdgroep, object, variant, None);
             let s = built.to_layer_string();
             let parsed = LayerName::parse(&s).unwrap();
             assert_eq!(parsed, built, "round-trip failed for {s}");
@@ -438,7 +465,7 @@ mod tests {
     /// segment that may only follow an ELEMENT - e.g. the spec's own
     /// example shape, mirrored here with real NLCS codes.
     #[test]
-    fn schaal_round_trips_after_an_element() {
+    fn schaal_round_trips_after_a_variant() {
         let built = LayerName::build(
             "N",
             None,
@@ -453,14 +480,14 @@ mod tests {
         let parsed = LayerName::parse(&s).unwrap();
         assert_eq!(parsed, built);
         assert_eq!(parsed.object, "VERKEERSTEKEN_BORD_A");
-        assert_eq!(parsed.element.as_deref(), Some("S"));
+        assert_eq!(parsed.variant.as_deref(), Some("S"));
         assert_eq!(parsed.schaal.as_deref(), Some("200"));
     }
 
     #[test]
-    fn arcering_and_maatvoering_round_trip_as_distinct_elements() {
+    fn arcering_and_maatvoering_round_trip_as_distinct_variants() {
         // -A (arcering/hatching) and -M (maatvoering/dimensioning) must each
-        // round-trip to their own element, never to each other.
+        // round-trip to their own variant, never to each other.
         let arcering = LayerName::build(
             "B",
             None,
@@ -473,17 +500,57 @@ mod tests {
         let s = arcering.to_layer_string();
         assert_eq!(s, "B-WE-VH-GESLOTENVERHARDING_BENTONIET-A");
         let parsed = LayerName::parse(&s).unwrap();
-        assert_eq!(parsed.element.as_deref(), Some("A"));
+        assert_eq!(parsed.variant.as_deref(), Some("A"));
         assert_eq!(parsed, arcering);
 
         let maatvoering = LayerName::build("N", None, "WE", "ZZ", "(M)", Some("M"), None);
         let s = maatvoering.to_layer_string();
         assert_eq!(s, "N-WE-ZZ-(M)-M");
         let parsed = LayerName::parse(&s).unwrap();
-        assert_eq!(parsed.element.as_deref(), Some("M"));
+        assert_eq!(parsed.variant.as_deref(), Some("M"));
         assert_eq!(parsed, maatvoering);
 
-        assert_ne!(arcering.element, maatvoering.element);
+        assert_ne!(arcering.variant, maatvoering.variant);
+    }
+
+    /// The plugin-side "Elementcode" (Doorsnede/Niet-zichtbaar) combines
+    /// with a base variant into one of §5.1.6's own combined codes (`GD`,
+    /// `AD`, `SD`, `GN`, `SN`) before reaching `LayerName` at all — this
+    /// module just needs to parse the result back correctly, the same way
+    /// it parses a plain `G`/`A`/`S`.
+    #[test]
+    fn combined_doorsnede_and_niet_zichtbaar_variants_round_trip() {
+        for combined in ["GD", "AD", "SD", "GN", "SN"] {
+            let built = LayerName::build(
+                "N",
+                None,
+                "WE",
+                "VH",
+                "KANTOPSLUITING_OPSLUITBAND",
+                Some(combined),
+                None,
+            );
+            let s = built.to_layer_string();
+            assert_eq!(s, format!("N-WE-VH-KANTOPSLUITING_OPSLUITBAND-{combined}"));
+            let parsed = LayerName::parse(&s).unwrap();
+            assert_eq!(parsed, built, "round-trip failed for {s}");
+            assert_eq!(parsed.variant.as_deref(), Some(combined));
+        }
+    }
+
+    /// `V` (Vlakvulling) and `O` (Oppervlak) are real, independent
+    /// `requirementscadmodels` §5.1.6 "bovenaanzicht" codes, not aliases of
+    /// `A` (Arcering) — confirmed against the spec's own table before
+    /// adding them, not assumed.
+    #[test]
+    fn vlakvulling_and_oppervlak_round_trip_as_their_own_variants() {
+        for v in ["V", "O"] {
+            let built = LayerName::build("N", None, "WE", "VH", "ASFALT", Some(v), None);
+            let s = built.to_layer_string();
+            let parsed = LayerName::parse(&s).unwrap();
+            assert_eq!(parsed.variant.as_deref(), Some(v));
+            assert_eq!(parsed, built);
+        }
     }
 
     #[test]
@@ -500,7 +567,7 @@ mod tests {
         assert_eq!(parsed.discipline, "WE");
         assert_eq!(parsed.hoofdgroep, "VH");
         assert_eq!(parsed.object, "KANTOPSLUITING_OPSLUITBAND-OPNIEUW STELLEN");
-        assert_eq!(parsed.element.as_deref(), Some("G"));
+        assert_eq!(parsed.variant.as_deref(), Some("G"));
     }
 
     #[test]
@@ -539,8 +606,8 @@ mod tests {
         // Corrected finding (v0.5.0): this is a fully conformant 4-segment
         // layer name, not a misdecomposed 3-segment one — see the module
         // doc comment for how that was resolved. Object is
-        // "VERKEERSTEKEN_BORD_S" with no separate element: the trailing "_S"
-        // is joined with an underscore, not a hyphen, so the element-suffix
+        // "VERKEERSTEKEN_BORD_S" with no separate variant: the trailing "_S"
+        // is joined with an underscore, not a hyphen, so the variant-suffix
         // stripping (which only matches "-G"/"-S"/.../"-T70") does not
         // apply — contrast the hyphenated case below.
         let parsed = LayerName::parse("N-WE-IE-VERKEERSTEKEN_BORD_S").unwrap();
@@ -548,7 +615,7 @@ mod tests {
         assert_eq!(parsed.discipline, "WE");
         assert_eq!(parsed.hoofdgroep, "IE");
         assert_eq!(parsed.object, "VERKEERSTEKEN_BORD_S");
-        assert_eq!(parsed.element, None);
+        assert_eq!(parsed.variant, None);
     }
 
     #[test]
@@ -561,10 +628,10 @@ mod tests {
         //
         // The two "-S-200"/"-S-500" cases are themselves a second
         // correction (v0.6.0): before SCHAAL (§5.1.7) was modeled, these
-        // were misparsed as a bare object with no element at all, the whole
+        // were misparsed as a bare object with no variant at all, the whole
         // "-S-200"/"-S-500" tail swallowed into `object` — see the module
         // doc comment.
-        for (s, discipline, hoofdgroep, object, element, schaal) in [
+        for (s, discipline, hoofdgroep, object, variant, schaal) in [
             (
                 "N-WE-IE-VERKEERSTEKEN_BORD_S",
                 "WE",
@@ -604,9 +671,9 @@ mod tests {
             assert_eq!(parsed.hoofdgroep, hoofdgroep, "hoofdgroep mismatch for {s}");
             assert_eq!(parsed.object, object, "object mismatch for {s}");
             assert_eq!(
-                parsed.element.as_deref(),
-                element,
-                "element mismatch for {s}"
+                parsed.variant.as_deref(),
+                variant,
+                "variant mismatch for {s}"
             );
             assert_eq!(parsed.schaal.as_deref(), schaal, "schaal mismatch for {s}");
         }

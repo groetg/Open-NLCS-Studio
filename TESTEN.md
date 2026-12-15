@@ -33,15 +33,18 @@ commandoregel-hulpje (`nlcs-zoek`) waarmee je die data kunt controleren.
   `--discipline <code>` vlag (standaard `WE`) voor `<zoekterm>` en
   `--export-lagenlijst`; `--laag <laagnaam>` leest de discipline nu
   rechtstreeks uit de opgegeven laagnaam zelf.
-- **v0.6.0: substatus, elementcode en schaal.** `{STATUS}` kan een optionele
+- **v0.6.0/v0.7.0: substatus en schaal.** `{STATUS}` kan een optionele
   `{SUBSTATUS}` (01-99) direct achter de statusletter krijgen (bijv. `N03`),
-  en wat eerst "variant" heette is omgedoopt tot `{ELEMENT}` (de echte NLCS-
-  term, §5.1.6), met een optionele `{SCHAAL}` erachter (bijv. `-S-200` voor
-  1:200) — volledige grammatica:
-  `{STATUS}[{SUBSTATUS}]-{DISCIPLINE}-{HOOFDGROEP}-{OBJECT}[-{ELEMENT}[-{SCHAAL}]]`.
-  `--laag` toont beide nieuwe velden; `lagenlijst.csv`'s `variant`-kolom heet
-  nu `elementcode`. Zie `DEVELOPMENT_CONTEXT.md` voor de twee echte
-  RVV-lagen die hierdoor voor het eerst goed werden ontleed.
+  en `{VARIANT}` (G/A/S/M/T18-T50 — dit veld heet nog steeds gewoon
+  "variant", zie het commentaar hieronder) kan een optionele `{SCHAAL}`
+  erachter krijgen (bijv. `-S-200` voor 1:200) — volledige grammatica:
+  `{STATUS}[{SUBSTATUS}]-{DISCIPLINE}-{HOOFDGROEP}-{OBJECT}[-{VARIANT}[-{SCHAAL}]]`.
+  `--laag` toont beide nieuwe velden. Zie `DEVELOPMENT_CONTEXT.md` voor de
+  twee echte RVV-lagen die hierdoor voor het eerst goed werden ontleed.
+  (v0.6.0 hernoemde dit veld kort naar "elementcode" — dat bleek een
+  andere, échte NLCS-term te verwarren met iets anders en is in v0.7.0
+  teruggedraaid; zie de Fase 2-sectie hieronder voor wat "Elementcode"
+  daar wél betekent.)
 - Nog geen Open CAD Studio-plugin, nog geen tekenscherm. Dat is Fase 2.
 
 ## 2. Installeren
@@ -74,7 +77,7 @@ nix develop -c cargo run -q -p nlcs_zoek -- opsluit
 
 **Verwacht resultaat:** een lijst van meer dan 100 objecten waarvan de naam
 "opsluit" bevat, elk met de volledige laagnaam per status (N/B/V/T/X/R) en
-eventuele elementcode (-G/-S/...), plus kleur, lijndikte en lijntype. Bovenaan
+eventuele variant (-G/-S/...), plus kleur, lijndikte en lijntype. Bovenaan
 moet `KANTOPSLUITING` staan met laagnamen als `B-WE-VH-KANTOPSLUITING` (kleur
 7, lijndikte 0.18, lijntype CONTINUOUS) — de discipline is hier `WE`, de
 standaardwaarde (zet `--discipline <code>` ervoor om een andere te gebruiken,
@@ -94,7 +97,7 @@ nix develop -c cargo run -q -p nlcs_zoek -- --laag N-WE-VH-KANTOPSLUITING_OPSLUI
   discipline: WE (wegen)
   hoofdgroep: VH (VerHardingen)
   object:     KANTOPSLUITING_OPSLUITBAND
-  elementcode: G
+  variant:    G
   schaal:     (geen)
   NLCS-conform: ja (verwacht kleur=150, lijndikte=0.35, lijntype=VH-OPSLUITBAND-SO)
 ```
@@ -184,8 +187,8 @@ cat test/output/lagenlijst.csv | head
 
 **Verwacht resultaat:** een puntkomma-gescheiden CSV met 27307 regels
 (1 header + 27306 lagen), kolommen
-`laagnaam;discipline;hoofdgroep;object;status;elementcode;kleur;lijndikte;lijntype`
-(de `elementcode`-kolom heette tot v0.6.0 "variant"; de `discipline`-kolom is
+`laagnaam;discipline;hoofdgroep;object;status;variant;kleur;lijndikte;lijntype`
+(de `discipline`-kolom is
 sinds v0.5.0 "WE" voor elke regel, tenzij je `--export-lagenlijst` met
 `--discipline <code>` draait).
 Open dit bestand in Excel/LibreOffice (kolomscheidingsteken `;`) om te
@@ -269,8 +272,8 @@ Vink aan wat klopt, en noteer bij een ❌ wat je precies zag.
   **NLCS-tab** toe aan het lint (de ribbon) met de knoppen **NLCS laag
   kiezen**, **Zoek object**, **Laag aanmaken** en **NLCS diagnose**.
 - **NLCS laag kiezen** opent een vast paneel (geen pop-up-dialoog) waarin je
-  status, vakdiscipline, een zoekterm, het gevonden object en de
-  elementcode kiest.
+  status, vakdiscipline, een zoekterm, het gevonden object en de variant
+  kiest.
 - **NLCS diagnose** (`NLCS_DIAG`) zet plugin-versie, NLCS-dataversie, het
   pluginbestand en de laatste meldingen op de commandoregel — kopieer die
   tekst als je iets aan mij terugstuurt, in plaats van een screenshot.
@@ -343,16 +346,34 @@ Vink aan wat klopt, en noteer bij een ❌ wat je precies zag.
   `test-install.sh`'s eigen back-upmap die per ongeluk als een tweede
   installatie van dezelfde plugin kon worden gezien. Zie
   `DEVELOPMENT_CONTEXT.md`. Geen zichtbare wijziging in het paneel zelf.
-- **v0.6.0: Substatus, Elementcode en Schaal.** De paneeltitel toont voortaan
-  het versienummer ("NLCS laag kiezen — v0.6.0"), zodat je nooit meer hoeft
-  te gokken welke versie er draait. Drie nieuwe velden, gelezen uit
-  `requirementscadmodels` §5.1.1/§5.1.6/§5.1.7: **Substatus** (optioneel,
-  01-99, naast Status), **Elementcode** (het veld dat "Variant" heette — de
-  echte NLCS-term) en **Schaal** (optioneel, alleen samen met een
-  elementcode, bijv. `200` voor 1:200). Zie Stap 3 en Stap 3h hieronder.
-- **Nog niet actief**: tekenen van lijnen/symbolen/tekst/arceringen
-  (NLCS_LIJN/NLCS_SYMBOOL/NLCS_TEKST/NLCS_ARCERING) en de
-  check/overnemen/status-wijzigen-commando's. Die komen in Fase 3/4.
+- **v0.6.0: Substatus en Schaal toegevoegd** — De paneeltitel toont
+  voortaan het versienummer ("NLCS laag kiezen — v0.6.0"), zodat je nooit
+  meer hoeft te gokken welke versie er draait. Twee nieuwe velden, gelezen
+  uit `requirementscadmodels` §5.1.1/§5.1.7: **Substatus** (optioneel,
+  01-99, naast Status) en **Schaal** (optioneel, alleen samen met een
+  variant). v0.6.0 hernoemde het bestaande "Variant"-veld ook naar
+  "Elementcode" — dat bleek fout (zie de v0.7.0-regel hieronder).
+- **v0.7.0: "Variant" teruggedraaid, een écht nieuw "Elementcode"-veld,
+  Schaal als keuzelijst, paneel-indeling, en de eerste teken-knoppen.**
+  Vijf dingen, na een eerste echte test met v0.6.0:
+  - **"Variant" heet weer gewoon "Variant"** (G/A/S/M/T18-T50) — de
+    v0.6.0-hernoeming naar "Elementcode" bleek twee verschillende NLCS-
+    begrippen door elkaar te halen. Zie `DEVELOPMENT_CONTEXT.md`.
+  - **Een écht nieuw, apart "Elementcode"-veld**: Bovenaanzicht/
+    Doorsnede/Niet zichtbaar — combineert met Variant tot een bestaande
+    NLCS-code (`G` + Doorsnede → `GD`), niet een los toegevoegd teken.
+    Zie Stap 3h hieronder, inclusief de twee kleine verschillen met de
+    oorspronkelijke beschrijving die daarbij aan het licht kwamen.
+  - **Schaal is nu een keuzelijst** (Annotatief, 1:1 t/m 1:100.000) in
+    plaats van los in te typen tekst.
+  - **Paneel-indeling**: Substatus staat naast Status, en de
+    boomstructuur staat vóór Zoeken — beide zodat het paneel in één keer
+    op het scherm past.
+  - **Nieuw: zes teken-knoppen** (Geometrie/Symbolen/Arcering/
+    Vlakvulling/Tekst/Maatvoering) — zie Stap 3i hieronder. Dit is het
+    begin van Fase 3.
+- **Nog niet actief**: de check/overnemen/status-wijzigen-commando's. Die
+  komen in Fase 4.
 
 ## 2. Installeren
 
@@ -404,23 +425,26 @@ leeg). Kopieer deze tekst als je mij iets terugstuurt.
 
 ### Stap 3 — een laag kiezen en aanmaken
 
-1. Klik **NLCS laag kiezen** — het paneel "NLCS laag kiezen — v0.6.0"
+1. Klik **NLCS laag kiezen** — het paneel "NLCS laag kiezen — v0.7.0"
    (titel bevat sinds v0.5.2 het versienummer, zodat je altijd kunt zien
    welke versie er echt draait, ook zonder NLCS diagnose) verschijnt.
-2. Status: kies **Bestaand**. Laat "Substatus" leeg (zie Stap 3h voor een
+2. Status: kies **Bestaand** (Substatus staat sinds v0.7.0 ernaast, op
+   dezelfde regel). Laat "Substatus" leeg (zie Stap 3h voor een
    voorbeeld met substatus).
 3. Vakdiscipline: laat op **WE — wegen** staan (de standaardwaarde; zie
    Stap 3g voor zelf een andere kiezen). Er is geen Hoofdgroep-veld meer om
    apart te zetten — dat komt sinds v0.5.0 automatisch mee met het object
    dat je zo meteen kiest.
-4. Zoek object: typ `opsluit`.
+4. Zoek object: typ `opsluit` (de "Zoeken"-sectie staat sinds v0.7.0 ONDER
+   "NLCS-objecten", zodat het paneel in één keer op het scherm past).
 5. Klik **Zoek object** (in het paneel, of de knop in het lint).
    **Verwacht resultaat:** het veld "Object" vult zich met gevonden objecten,
    waaronder `KANTOPSLUITING_OPSLUITBAND`; op de commandoregel verschijnt
    "... object(en) gevonden voor 'opsluit'."
 6. Kies in "Object" de regel met `KANTOPSLUITING_OPSLUITBAND`.
-7. Kies in "Elementcode" (heette tot v0.6.0 "Variant") **-G**. Laat "Schaal"
-   leeg (zie Stap 3h voor een voorbeeld met schaal).
+7. Kies in "Variant" **-G**. Laat "Elementcode" op **Bovenaanzicht** en
+   "Schaal" op **Annotatief** staan (beide de standaardwaarde; zie Stap 3h
+   voor voorbeelden met allebei).
 8. Klik **Laag aanmaken** (in het paneel, of de knop in het lint).
    **Verwacht resultaat:** je zou nu laag
    `B-WE-VH-KANTOPSLUITING_OPSLUITBAND-G` moeten zien met kleur 150, lijntype
@@ -499,9 +523,9 @@ blijkt te gaan dan in je bericht:
    open/dicht te klappen — kiezen alleen verandert hier niets zichtbaars).
    **Verwacht resultaat:** het veld "Object" (in de "Zoeken"-sectie)
    springt naar `DRAINAGE_PUT_DOORSPUITPUT_PE` (dáár, buiten de boom, zie
-   je nog steeds de volledige, echte naam), de Elementcode-lijst wordt
+   je nog steeds de volledige, echte naam), de Variant-lijst wordt
    bijgewerkt, en er verschijnt een melding "... gekozen via de
-   boomstructuur." Status Nieuw + elementcode -G + **Laag aanmaken** geeft
+   boomstructuur." Status Nieuw + variant -G + **Laag aanmaken** geeft
    laag `N-WE-RI-DRAINAGE_PUT_DOORSPUITPUT_PE-G` (Vakdiscipline staat nog
    op de standaardwaarde WE).
 7. Kies nu nogmaals **RI** (helemaal bovenaan).
@@ -521,8 +545,8 @@ nieuw" hierboven.)
 ### Stap 3c — de twee foutjes uit het vorige rapport, opnieuw geprobeerd
 
 1. Status: **Nieuw**. Vakdiscipline: **WE**. Zoek object: `gazonband`, klik
-   **Zoek**, kies `KANTOPSLUITING_GAZONBAND_150X400`, elementcode **-G** (of
-   geen elementcode). Klik **Laag aanmaken**.
+   **Zoek**, kies `KANTOPSLUITING_GAZONBAND_150X400`, variant **-G** (of
+   geen variant). Klik **Laag aanmaken**.
    **Verwacht resultaat (dit was de fout uit het vorige rapport):** als het
    lijntype `VH-GAZONBAND-SO` nog niet in de tekening geladen is, krijg je
    nu een duidelijke melding ("linetype '...' is niet geladen in deze
@@ -549,30 +573,27 @@ nieuw" hierboven.)
 ### Stap 3e — een leeg lijntype is geen fout meer
 
 1. Status: **Nieuw**. Zoek object: `trottoirband_130x150`, klik **Zoek**,
-   kies `KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP`, elementcode **-G**.
+   kies `KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP`, variant **-G**.
    Klik **Laag aanmaken**.
    **Verwacht resultaat (dit was de fout uit het vorige rapport):** de
    laag wordt gewoon aangemaakt (dit object heeft voor status Nieuw geen
    eigen lijntype in de NLCS-tabel — dat betekent "gebruik de standaard",
    niet een fout). Vroeger gaf dit "linetype '' is niet geladen".
 
-### Stap 3f — "Vernieuw elementcode" na het wisselen van object
-
-(Deze knop/dit veld heette tot v0.6.0 "Vernieuw variant"/"Variant" — zie
-"Wat is er nieuw" hierboven.)
+### Stap 3f — "Vernieuw variant" na het wisselen van object
 
 1. Zoek object: `gesloten`, klik **Zoek**.
    **Verwacht resultaat:** meerdere objecten, waaronder
-   `GESLOTENVERHARDING_BENTONIET` (heeft de elementcodes -G, -S én -A).
+   `GESLOTENVERHARDING_BENTONIET` (heeft de varianten -G, -S én -A).
 2. Kies in "Object" een ANDER resultaat dan `GESLOTENVERHARDING_BENTONIET`
    zelf (bijvoorbeeld het eerste resultaat in de lijst), en kijk naar de
-   Elementcode-lijst.
+   Variant-lijst.
 3. Kies nu alsnog `GESLOTENVERHARDING_BENTONIET` in "Object".
-   **Verwacht resultaat (dit was het probleem):** de Elementcode-lijst toont
-   nog steeds de elementcodes van het VORIGE object, niet -A.
-4. Klik **Vernieuw elementcode** (knop naast het Elementcode-veld).
-   **Verwacht resultaat:** de Elementcode-lijst toont nu -G, -S én -A — de
-   echte elementcodes van `GESLOTENVERHARDING_BENTONIET`.
+   **Verwacht resultaat (dit was het probleem):** de Variant-lijst toont
+   nog steeds de varianten van het VORIGE object, niet -A.
+4. Klik **Vernieuw variant** (knop naast het Variant-veld).
+   **Verwacht resultaat:** de Variant-lijst toont nu -G, -S én -A — de
+   echte varianten van `GESLOTENVERHARDING_BENTONIET`.
 
 ### Stap 3g — Vakdiscipline: standaardwaarde, eigen voorbeelden, en de XX/AL-regel
 
@@ -582,7 +603,7 @@ Nieuw sinds v0.5.0 — vervangt het oude Hoofdgroep-veld.
    **Verwacht resultaat:** Vakdiscipline staat standaard op **WE — wegen**
    (jouw eigen gebruikelijke keuze, zoals je zelf aangaf).
 2. Zet Vakdiscipline op **WA — waterbouw**. Zoek object: `riool`, klik
-   **Zoek**, kies een object (bijv. `RIOOLBUIS`), elementcode naar wens. Klik
+   **Zoek**, kies een object (bijv. `RIOOLBUIS`), variant naar wens. Klik
    **Laag aanmaken**.
    **Verwacht resultaat:** de laag krijgt discipline `WA` in de naam (bijv.
    `N-WA-RI-RIOOLBUIS-G`) — hoofdgroep `RI` komt automatisch van het
@@ -600,17 +621,18 @@ Nieuw sinds v0.5.0 — vervangt het oude Hoofdgroep-veld.
    (Status nog steeds "Onafhankelijk van status/fase", Vakdiscipline nog
    steeds `XX`).
    **Verwacht resultaat:** dit lukt wel — laag `X-XX-AL-TEKENBLAD-S`
-   (`TEKENBLAD` heeft alleen de `-S`-elementcode, zie `nlcs-zoek TEKENBLAD`).
+   (`TEKENBLAD` heeft alleen de `-S`-variant, zie `nlcs-zoek TEKENBLAD`).
 
-### Stap 3h — Substatus, Elementcode en Schaal (v0.6.0)
+### Stap 3h — Substatus en Schaal (v0.6.0/v0.7.0)
 
 Nieuw sinds v0.6.0, gelezen uit `requirementscadmodels` §5.1.1/§5.1.6/§5.1.7
 (zie `DEVELOPMENT_CONTEXT.md` voor de exacte citaten).
 
-1. Open (of heropen) het paneel "NLCS laag kiezen — v0.6.0".
-2. Status: **Nieuw**. Substatus: typ `03`. Zoek object: `opsluit`, klik
-   **Zoek**, kies `KANTOPSLUITING_OPSLUITBAND`. Elementcode: **-G**. Laat
-   Schaal leeg. Klik **Laag aanmaken**.
+1. Open (of heropen) het paneel "NLCS laag kiezen — v0.7.0".
+2. Status: **Nieuw**. Substatus (nu náást Status): typ `03`. Zoek object:
+   `opsluit`, klik **Zoek**, kies `KANTOPSLUITING_OPSLUITBAND`. Variant:
+   **-G**. Laat Elementcode op **Bovenaanzicht** en Schaal op **Annotatief**
+   staan. Klik **Laag aanmaken**.
    **Verwacht resultaat:** laag `N03-WE-VH-KANTOPSLUITING_OPSLUITBAND-G` —
    de substatus `03` staat direct achter de statusletter, zonder
    koppelteken ertussen, precies zoals de spec het voorschrijft.
@@ -619,16 +641,64 @@ Nieuw sinds v0.6.0, gelezen uit `requirementscadmodels` §5.1.1/§5.1.6/§5.1.7
    getal van 01-99 moet zijn — er wordt geen laag aangemaakt. (De spec
    geeft het bereik expliciet als 01-99; 00 telt niet mee.)
 4. Maak Substatus weer leeg. Zoek `bentoniet`, kies
-   `GESLOTENVERHARDING_BENTONIET` (heeft elementen -G, -S én -A). Elementcode:
-   **-A**. Schaal: typ `100`. Klik **Laag aanmaken**.
+   `GESLOTENVERHARDING_BENTONIET` (heeft varianten -G, -S én -A). Variant:
+   **-A**. Schaal: kies **1:100** (in plaats van los typen — Schaal is
+   sinds v0.7.0 een vaste keuzelijst). Klik **Laag aanmaken**.
    **Verwacht resultaat:** laag
    `N-WE-VH-GESLOTENVERHARDING_BENTONIET-A-100` — de schaal staat achter de
-   elementcode met een koppelteken ertussen.
-5. Laat Elementcode leeg (kies de lege regel bovenaan de Elementcode-lijst),
-   laat Schaal op `100` staan, en klik **Laag aanmaken**.
+   variant met een koppelteken ertussen.
+5. Laat Variant leeg (kies de lege regel bovenaan de Variant-lijst), laat
+   Schaal op **1:100** staan, en klik **Laag aanmaken**.
    **Verwacht resultaat:** een duidelijke foutmelding dat schaal alleen
-   samen met een elementcode mag — er wordt geen laag aangemaakt. (De spec
+   samen met een variant mag — er wordt geen laag aangemaakt. (De spec
    laat SCHAAL alleen ná een ELEMENT zien, nooit alleen.)
+
+### Stap 3i — Elementcode (Bovenaanzicht/Doorsnede/Niet zichtbaar), v0.7.0
+
+Dit is het veld dat écht "Elementcode" heet — niet te verwarren met
+Variant hierboven. Zie `DEVELOPMENT_CONTEXT.md` voor de twee kleine
+verschillen met de oorspronkelijke beschrijving die bij het narekenen van
+de echte spec-tekst aan het licht kwamen (de spec noemt het "Doorsnede",
+niet "Dwarsaanzicht", en de "D"/"N" komt aan de variantletter zelf vast
+te zitten — `GD`, niet een los toegevoegd teken achter de hele laagnaam).
+
+1. Zoek object: `opsluit`, kies `KANTOPSLUITING_OPSLUITBAND`. Variant:
+   **-G**. Elementcode: **Doorsnede**. Klik **Laag aanmaken**.
+   **Verwacht resultaat:** laag `N-WE-VH-KANTOPSLUITING_OPSLUITBAND-GD` —
+   de "D" zit vast aan de "G", niet er los achteraan.
+2. Zoek `(M)` (het maatvoeringsobject in hoofdgroep ZZ), kies het. Variant:
+   **-M**. Elementcode: **Doorsnede**. Klik **Laag aanmaken**.
+   **Verwacht resultaat:** een duidelijke foutmelding die naar §5.1.6
+   verwijst — er bestaat geen `MD`-code, Doorsnede is alleen gedefinieerd
+   voor G/A/S.
+3. Zoek `bentoniet`, kies `GESLOTENVERHARDING_BENTONIET`. Variant: **-A**.
+   Elementcode: **Niet zichtbaar**. Klik **Laag aanmaken**.
+   **Verwacht resultaat:** dezelfde soort foutmelding — er bestaat geen
+   `AN`-code, Niet zichtbaar is alleen gedefinieerd voor G/S.
+
+### Stap 3j — de zes teken-knoppen (v0.7.0, begin van Fase 3)
+
+Matcht InfraDesign's eigen linker iconenbalk. Kies eerst een object (via
+zoeken of de boomstructuur) zoals bij een gewone laag, maar klik dan een
+van de knoppen onderaan het paneel (of in het lint, groep "Tekenen") in
+plaats van "Laag aanmaken".
+
+1. Zoek `opsluit`, kies `KANTOPSLUITING_OPSLUITBAND`. Klik **Geometrie**.
+   **Verwacht resultaat:** laag `B-WE-VH-KANTOPSLUITING_OPSLUITBAND-G`
+   (standaardstatus Bestaand) wordt aangemaakt én meteen actief (CLAYER) —
+   ongeacht wat er op dat moment in het Variant-veld stond. Teken nu zelf
+   een lijn met Open CAD Studio's eigen `PLINE`-commando: die komt
+   vanzelf op deze laag terecht.
+2. Zoek `bentoniet`, kies `GESLOTENVERHARDING_BENTONIET`. Klik
+   **Arcering**.
+   **Verwacht resultaat:** laag `B-WE-VH-GESLOTENVERHARDING_BENTONIET-A`
+   wordt aangemaakt en actief, ook al stond Variant nog op **-G** van de
+   vorige stap.
+3. Zoek `opsluit`, kies `KANTOPSLUITING_OPSLUITBAND` (heeft geen
+   Arcering-variant). Klik **Arcering**.
+   **Verwacht resultaat:** een duidelijke foutmelding dat dit object geen
+   Arcering-variant heeft — er wordt geen laag aangemaakt, niets wordt
+   actief gemaakt.
 
 ### Stap 4 — opslaan en opnieuw openen
 
@@ -667,19 +737,32 @@ het DWG-bestand, niet alleen in de huidige sessie.
       Hoofdgroep-veld meer dat dit zou kunnen beperken)
 - [ ] ✅/❌ Stap 3e: `KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP` (leeg
       lijntype) wordt gewoon aangemaakt, geen "linetype '' is niet geladen"
-- [ ] ✅/❌ Stap 3f: "Vernieuw elementcode" laat -A zien voor
+- [ ] ✅/❌ Stap 3f: "Vernieuw variant" laat -A zien voor
       `GESLOTENVERHARDING_BENTONIET` na het wisselen van object
 - [ ] ✅/❌ Stap 3g: Vakdiscipline staat standaard op WE, blijft `WA` tonen
       na een handmatige wijziging, en discipline `XX` wordt geweigerd
       tenzij hoofdgroep AL + status X (en geaccepteerd wél in die combinatie)
-- [ ] ✅/❌ Stap 3h.2: substatus `03` geeft laagnaam
-      `N03-WE-VH-KANTOPSLUITING_OPSLUITBAND-G` (glued, geen koppelteken)
+- [ ] ✅/❌ Stap 3h.2: Status en Substatus staan naast elkaar; substatus `03`
+      geeft laagnaam `N03-WE-VH-KANTOPSLUITING_OPSLUITBAND-G` (glued, geen
+      koppelteken)
 - [ ] ✅/❌ Stap 3h.3: substatus `00` wordt geweigerd met een duidelijke
       01-99-foutmelding, geen laag aangemaakt
-- [ ] ✅/❌ Stap 3h.4: elementcode -A + schaal `100` geeft laagnaam
+- [ ] ✅/❌ Stap 3h.4: Schaal is een keuzelijst (geen los tekstveld);
+      variant -A + schaal 1:100 geeft laagnaam
       `N-WE-VH-GESLOTENVERHARDING_BENTONIET-A-100`
-- [ ] ✅/❌ Stap 3h.5: schaal zonder elementcode wordt geweigerd, geen laag
+- [ ] ✅/❌ Stap 3h.5: schaal zonder variant wordt geweigerd, geen laag
       aangemaakt
+- [ ] ✅/❌ Stap 3i.1: variant -G + Elementcode Doorsnede geeft laagnaam
+      eindigend op `-GD` (vast aan elkaar, geen los teken)
+- [ ] ✅/❌ Stap 3i.2-3: Doorsnede op variant -M, en Niet zichtbaar op
+      variant -A, worden allebei geweigerd met een duidelijke §5.1.6-fout
+- [ ] ✅/❌ Stap 3j: de "Zoeken"-sectie staat onder "NLCS-objecten" in het
+      paneel (niet erboven)
+- [ ] ✅/❌ Stap 3j.1-2: **Geometrie**/**Arcering**-knoppen maken en
+      activeren de juiste laag, ook als Variant nog op een ander element
+      stond
+- [ ] ✅/❌ Stap 3j.3: **Arcering** op een object zonder Arcering-variant
+      geeft een duidelijke foutmelding, geen laag
 - [ ] ✅/❌ Stap 4: de laag overleeft opslaan + opnieuw openen
 - [ ] Opmerkingen: ______________________________________________
 

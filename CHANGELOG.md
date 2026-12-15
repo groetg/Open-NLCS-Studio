@@ -2,6 +2,28 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## v0.7.0 — Variant/Elementcode rechtgezet, paneel past op één scherm, Schaal als lijst, en de eerste teken-knoppen
+
+- **"Elementcode G is niet goed" — rechtgezet.** "Variant" (G/A/S/M/T18-T50)
+  is weer gewoon "Variant", zoals vóór v0.6.0. De écht bedoelde
+  "Elementcode" is iets anders: een weergavetype (Bovenaanzicht/Doorsnede/
+  Niet zichtbaar) dat met Variant combineert tot een van de bestaande
+  NLCS-codes (`G`+Doorsnede wordt `GD`, enzovoort) — nét zoals de echte
+  spec-tekst het beschrijft, niet als los toegevoegd teken achter de hele
+  laagnaam. Zie `DEVELOPMENT_CONTEXT.md` voor de twee kleine verschillen
+  met de eigen beschrijving die daarbij aan het licht kwamen.
+- **Paneel-indeling**: Substatus staat nu naast Status, en de boomstructuur
+  ("NLCS-objecten") staat nu vóór "Zoeken" — beide zodat het paneel in één
+  keer op het scherm past, zonder scrollen.
+- **Schaal is nu een keuzelijst**, niet meer een los in te typen getal — met
+  precies de echte lijst (Annotatief, 1:1 t/m 1:100.000) in de juiste
+  volgorde.
+- **Nieuw: zes teken-knoppen** (Geometrie, Symbolen, Arcering, Vlakvulling,
+  Tekst, Maatvoering) — kies een object, klik een knop, en de bijpassende
+  laag wordt meteen aangemaakt én actief. Daarna teken je gewoon met Open
+  CAD Studio's eigen commando's (PLINE, CIRCLE, ...), die vanzelf op de
+  juiste laag terechtkomen. Dit is het begin van Fase 3.
+
 ## v0.6.0 — Substatus, Elementcode en Schaal
 
 - De paneeltitel toont nu het versienummer ("NLCS laag kiezen — v0.6.0"),

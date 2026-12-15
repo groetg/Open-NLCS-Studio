@@ -2097,3 +2097,138 @@ grammar extension and a renamed public field, not just a patch-level
 fix). **Not verified**: how the two new text fields and the renamed
 "Elementcode" label actually render and behave in a live panel — the
 user's own next test covers that, same as every UI change before it.
+
+## v0.7.0 — real-world feedback from the first live v0.6.0 test: Variant/Elementcode un-conflated, panel layout, Schaal dropdown, and Fase 3 drawing buttons
+
+Four distinct items from one round of live testing, done in priority order.
+
+### Priority 1 — "Elementcode G is niet goed": Variant and Elementcode are two different things
+
+The v0.6.0 rename (`LayerName::variant` → `element`, panel label "Variant"
+→ "Elementcode") was wrong — not in its reading of the spec text, but in
+assuming the G/A/S/M/T** concept and what the user calls "Elementcode"
+were the same thing. They aren't. **Reverted**: `LayerName` has a
+`variant` field again (`VARIANT_SUFFIXES` again, not `ELEMENT_SUFFIXES`),
+the panel's field is "Variant" again, and `nlcs-zoek`/`lagenlijst.csv` print
+`variant`/`variant` again — see `layer_name.rs`'s module doc comment for
+the full account of why this reverts the direction of a rename the spec
+text itself still technically supports (ELEMENT *is* the real term for
+G/A/S/M/T** — just not the term that matches how this is actually used).
+
+The REAL, separate "Elementcode" the user meant is a *view type*:
+Bovenaanzicht (plan view, the ordinary case) / Doorsnede (cross-section) /
+Niet zichtbaar (hidden). Before writing a line of code, the user's own
+verification question was answered directly against the raw spec HTML
+(fetched fresh, not the AI-summarized version, which can paraphrase a
+load-bearing detail wrong) — **"als het goed is zie je dat ook in de
+formele beschrijving?"**:
+
+> Aan elke laagnaam met een OBJECT of SUBOBJECT MOET een ELEMENT worden
+> toegevoegd. [...] **Elementen voor bovenaanzichten** — G: Geometrie
+> (zichtbaar = default), A: Arcering, S: Symbool, O: Oppervlak, V:
+> Vlakvulling. **Elementen voor doorsnedes** — GD: Geometrie in Doorsnede,
+> AD: Arcering in doorsnede, SD: Symbool in doorsnede. **Aanvullende
+> elementen voor constructief tekenwerk** — GN: Geometrie Niet zichtbaar,
+> SN: Symbool Niet zichtbaar.
+> — `requirementscadmodels` §5.1.6, raw HTML, not paraphrased
+
+**Two real discrepancies, flagged rather than silently resolved, per
+explicit instruction:**
+
+1. The spec's own term is **"Doorsnede"**, not "Dwarsaanzicht" — that
+   word does not appear anywhere in the document. Used "Doorsnede" in the
+   UI instead of the user's wording.
+2. The spec never shows "D" as an independent segment appended after the
+   *whole layer name regardless of variant* — it is three specific,
+   named *combined* codes (`GD`/`AD`/`SD`), each formed by appending the
+   letter directly onto the *base element letter itself*, and only for
+   G/A/S. "Niet zichtbaar" is narrower still — only `GN`/`SN` exist, there
+   is no `AN`, `MN` or `T**N`. So a drawn "Doorsnede" or "Niet zichtbaar"
+   choice doesn't just glue a character onto whatever the layer name
+   happens to end with; it only makes sense for specific base variants,
+   and is a real error for the rest (e.g. Doorsnede + Maatvoering has no
+   defined code at all).
+
+Implementation reflects this exactly, not the simpler (but spec-inaccurate)
+version: a new "Elementcode" `Choice` (`WEERGAVE_UI`:
+Bovenaanzicht/Doorsnede/Niet zichtbaar) combines with the existing
+"Variant" `Choice` inside `create_layer` — `G` + Doorsnede → `"GD"` — and
+is refused with a clear, cited error for any combination the real tables
+don't define. `LayerName` itself gained no new field for this: the
+combined string is computed before `LayerName::build` is ever called, so
+the module continues to see one flat variant string, matching the real
+layer-name grammar, which has no separate segment for this either
+(`VARIANT_SUFFIXES` grew the `GD`/`AD`/`SD`/`GN`/`SN` codes, plus `V`
+Vlakvulling and `O` Oppervlak — the two remaining plain bovenaanzicht
+codes, confirmed in the same table fetch, not yet exposed via a button but
+real NLCS codes parsing should recognize).
+
+### Priority 2 — panel layout: fits on one screen now
+
+Two explicit moves, done with `DialogControl::Row` (a pure layout
+wrapper — the host still addresses each child by its own id in every
+notification, exactly like `Fields`' children already did):
+
+- Status and Substatus now share one row (Substatus to the right of
+  Status), instead of two stacked controls.
+- The "NLCS-objecten" tree section now comes *before* "Zoeken" (search),
+  swapped from the original order — no behavior change, purely which
+  section a user sees first.
+
+The new "Tekenen direct vanuit een object" button group (Priority 4) is
+laid out two rows of three (`Row` again) rather than six stacked rows, for
+the same one-screen-fit reason.
+
+### Priority 3 — Schaal is a fixed dropdown now, not free text
+
+Replaced the v0.6.0 free-text Schaal field with a `Choice` carrying the
+user's own real list verbatim, exact order, Dutch thousand-separator dots
+kept as given (`SCHAAL_UI`): Annotatief, 1:1, 1:2, 1:5, 1:10, 1:20, 1:50,
+1:100, 1:200, 1:250, 1:500, 1:1.000, 1:2.000, 1:2.500, 1:5.000, 1:10.000,
+1:20.000, 1:50.000, 1:100.000. Free text had let through values the real
+NLCS scale list never has. Each option maps to the bare numeric string
+embedded in the layer name (dots stripped: "1:2.000" → `"2000"`), matching
+the real `-S-200`/`-S-500` RVV layers and the spec's own `-T25-1000`
+example. "Annotatief" maps to `None` (no SCHAAL segment at all) — this
+specific mapping is this project's own inference from §5.1.7's
+"schaalonafhankelijke weergave" wording, not a literal spec table row for
+"Annotatief" itself, and is flagged as such rather than asserted as fact.
+
+### Priority 4 — "Direct tekenen" buttons: Fase 3 starts
+
+Six new buttons (ribbon + panel), matching InfraDesign's own left-side
+icon set the user referenced: Geometrie, Symbolen, Arcering, Vlakvulling,
+Tekst, Maatvoering. Mechanism, exactly as the user described and exactly
+`docs/opencad/FASE0.md` §5's already-researched flow (`LayerSetCurrent`,
+then the user's own native command — never a plugin-driven
+`execute_command("PLINE")`, which the user's own description didn't ask
+for): pick an object (tree or search), click one of these, and the
+matching variant's layer gets created/activated as CLAYER — `Self::draw_trigger`
+forces "Variant" onto the right code first (G/S/A/V/M exactly, Tekst any
+`T**`) if it isn't already there, erroring clearly if the object has no
+such variant at all, then runs the exact same `create_layer` path "Laag
+aanmaken" uses.
+
+**Vlakvulling, checked rather than assumed**: it is its own real,
+independent §5.1.6 code (`V`, "Vlakvulling (achtergrond van een arcering,
+bedoeld als presentatielaag)"), not an alias or special case of Arcering
+(`A`) — confirmed in the same table fetch as Priority 1's citation above.
+
+95 tests total (60 `nlcs_core` + 35 plugin). Also fixed, found while
+growing the plugin's test count past 27: `panel_def_never_touches_the_embedded_snapshot`
+started failing — not from a real regression, but because it asserted the
+`SNAPSHOT`/`OBJECT_TREE`/`HOOFDGROEP_CODES` `OnceLock`s were *globally*
+uninitialized, which stopped being safe once enough *other* tests in the
+same `cargo test` binary (no ordering guarantee between them) touched
+`object_tree()`/`snapshot()` first. Fixed by comparing a before/after
+snapshot of each lock instead of asserting `is_none()` outright — still
+catches the real regression (`panel_def()` itself causing a
+none→some transition), no longer order-dependent against sibling tests.
+
+`cargo build/test/fmt/clippy --workspace -- -D warnings` clean. Bumped
+0.6.0 → 0.7.0 (minor — a real UI/behavior correction plus new drawing
+functionality, not a patch). **Not verified**: the actual panel layout,
+the Elementcode/Schaal dropdowns, and — most importantly, since it's new,
+real drawing functionality — whether the six "Tekenen" buttons correctly
+leave PLINE/CIRCLE/etc. landing on the right layer in a live drawing. All
+of this needs the user's own next test.
