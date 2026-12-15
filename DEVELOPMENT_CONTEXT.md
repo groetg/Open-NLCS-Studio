@@ -1490,3 +1490,152 @@ copied into place. What was **not** verified: an actual live
 OpenCADStudio restart cycle confirming the approval dialog is really
 skipped — same standing limitation as everywhere else in this document,
 this agent doesn't drive the user's live GUI session.
+
+## v0.4.0 — `on_notification_with_host`, "Boom verversen" removed
+
+The host-aware notification capability this plugin needed since Fase 2
+(every tree click needing a separate "Boom verversen" press to see the
+result, see the v0.2.6 section above) turned out to already exist —
+`HakanSeven12/OpenCADStudio#4906` (the issue this project filed, with
+precise file/line citations, after confirming at v46 that no such
+callback existed yet) got a maintainer reply: it was added at API v65,
+the host here had already been upgraded to v2026.51, and the user had
+already rebuilt `openaec.open-infra-civiel` against it successfully.
+
+### Reconciling conflicting version numbers, the same way the original v46 pin was verified
+
+The maintainer's reply itself contained two different numbers: "This is
+available since plugin API v65 (current host: v67)" in one line, "2026.50
+or later" in another — and neither of those was trusted at face value,
+per the same discipline that caught the original Fase 0 "the host is on
+v46, not whatever `main` resolves to today" mismatch. Verified instead by
+shallow-cloning `HakanSeven12/OpenCADStudio` directly:
+
+- `git ls-remote --tags` found no `v2026.50` tag at all (49 jumps straight
+  to 51) — `tag v2026.51` resolves to commit `ea0f51e65c54...`.
+- Checked out that exact commit:
+  `crates/ocs_plugin_api/src/manifest.rs:412` reads
+  `pub const API_VERSION: u32 = 66;` — not 65, not 67.
+- Checked out the repo's unpinned `main` HEAD (`dcd4100d...`, dated
+  2026-12-15 — the same day this was checked) for comparison: `API_VERSION
+  = 68` there. So "v67" in the maintainer's reply was already stale by the
+  time this was read, and `main` keeps moving; the only number that
+  matters is whatever the actual installed host's matching tag declares.
+- Cross-checked against live, already-working evidence on this machine:
+  `~/.config/OpenCADStudio/plugins/openaec.open-infra-civiel/plugin.toml`
+  (the user's own already-rebuilt-and-activated plugin, version
+  `2026.51.0`) declares `api_version = 66` — matching the tagged source
+  exactly, not 65 or 67.
+- `crates/ocs_plugin_api/src/host.rs` at that same commit confirms the
+  mechanism the maintainer described, read directly rather than taken on
+  faith: `on_notification_with_host`'s doc comment says "The runner calls
+  this for plugins that report API v65 or newer, and then does not call
+  [`on_notification`]" — confirmed again in `runner.rs`'s
+  `deliver_notification`: `if api_version >= 65 { ...on_notification_with_host... } else { ...on_notification... }`,
+  an exclusive either/or, never both. `dispatch` is still `&self` (the
+  other v46-era constraint this plugin works around with a `Mutex`) —
+  unchanged at v66, re-checked rather than assumed to still hold.
+
+### `acadrust_source` had to move too, for the same reason
+
+`plugin.toml`'s `acadrust_source` pins the `opencaddocument` crate commit
+the plugin was built against — separate from the `ocs_plugin_api` git rev
+in `Cargo.toml`, and easy to forget since it's not where the compile
+error would show up. Found the correct commit the same way: the host
+repo's own `Cargo.toml` at the `v2026.51` tag depends on
+`opencaddocument` at rev `def3ebf3ee8da55578233f18ef2c4e818d7124f6`
+(cross-checked against its `Cargo.lock`, which resolves to the identical
+commit) — so that's what `acadrust_source` was updated to, replacing the
+v46-era `2b9c8db1...` pin. Incidental but reassuring cross-check: building
+locally against this pin pulled in `acadrust` (an `opencaddocument`
+transitive dependency) at commit `5dc5c6c0...` — the exact same commit
+`openaec.open-infra-civiel` independently pins as its own direct
+`acadrust_source`. Two unrelated plugins, rebuilt independently against
+the same host version, landed on the identical dependency commit — strong
+confirmation this pin is right, not a coincidence worth distrusting.
+
+### What changed in `crates/nlcs_ocs_plugin/src/lib.rs`
+
+- `on_notification` is deleted, not kept empty alongside the new method:
+  since this plugin now reports API v66 (`ApiVersion::CURRENT`, derived
+  from the pinned `ocs_plugin_api` crate), the runner's exclusive
+  either/or dispatch means `on_notification` would never be called again
+  — keeping it around as a no-op would just be dead code.
+- `on_notification_with_host` does what `on_notification` did
+  (`handle_panel_change`, unchanged pure-state logic) and then, only for
+  `("boom", "change")`, calls `render_tree` with the newly-available
+  `host` — redrawing the tree in the same handler that just decided the
+  toggle. Still only on `"change"`, never `"double_click"`: the existing
+  toggle-once invariant (a real double-click delivers both notifications;
+  toggling/redrawing on both would net zero or flicker twice) carries over
+  unchanged, now also covering the redraw, not just the toggle.
+- `CMD_BOOM_OPEN`/`do_tree_open`/the "Boom verversen" button are deleted
+  outright, including the leaf-row "gebruik Kies dit object"
+  info-message that button used to show — there is no other button this
+  logic can hang off now, and the breadcrumb/marker redraw that happens
+  automatically on every "boom" selection already communicates "nothing
+  to expand here" implicitly (no ▸/▾ marker, breadcrumb still updates).
+  Not reintroduced as a reactive push, since it wasn't asked for and the
+  old button was the only place it lived.
+- `CMD_BOOM_HOOFDGROEP_TONEN` ("Toon hoofdgroep in boom") and
+  `CMD_VARIANT_VERVERSEN` ("Vernieuw variant") are **unchanged** —
+  technically their underlying "on_notification has no host access"
+  justification is gone too (the same `on_notification_with_host` could
+  auto-wire them), but doing so wasn't part of what this round was asked
+  to fix, so only their doc comments were corrected (no longer claiming a
+  hard API limitation that no longer exists) without touching their
+  actual behavior. Flagged here as a candidate for a future round, not
+  done speculatively.
+
+### Tests
+
+Two tests tied specifically to the now-deleted "Boom verversen" button
+were replaced rather than patched:
+
+- `boom_verversen_does_not_toggle_again_itself` → removed (its entire
+  premise — pressing a button twice without reselecting — no longer
+  applies).
+- `selecting_a_branch_row_redraws_the_tree_immediately_via_on_notification_with_host`
+  (new) asserts directly on what `RecordingHost` received via
+  `update_panel`, not just on internal state: that selecting RI already
+  shows the ▾ marker and RI's children, from the one notification
+  `select_tree_row` sends — no second dispatch call anywhere nearby.
+- `a_double_click_still_redraws_exactly_once_not_twice` (new) sends both
+  of a real double-click's notifications through the actual
+  `on_notification_with_host` method (not just `handle_panel_change` in
+  isolation, which the pre-existing `a_double_click_toggles_exactly_once_not_zero_times`
+  already covered) and asserts `host.panel_updates` grew by exactly one
+  entry, not two — the specific regression risk this upgrade introduced
+  that didn't exist before (there was nothing to redraw twice when
+  nothing could redraw at all).
+- `select_tree_row` (test helper) now goes through the real
+  `on_notification_with_host` method with a real `RecordingHost`, instead
+  of calling `handle_panel_change` directly — it has to, now: `render_tree`
+  refreshes `tree_node_ids` (what the next `select_tree_row` call needs to
+  find a row's current position), and that refresh used to only happen
+  via an explicit `CMD_BOOM_OPEN` dispatch the tests issued manually
+  between selections. Removing the button meant the tests needed to
+  exercise the same production path a real click does, not a shortcut
+  that happened to work only because the button's render was a separate,
+  explicit step.
+
+75 tests now pass (74 before this round + 2 new, - 1 removed). `cargo
+fmt`/`clippy --workspace --all-targets -- -D warnings` clean. Verified via
+a scratch-path dry-run of the full `test-install.sh` (not the real
+`~/.config/OpenCADStudio`): release build succeeds, all 75 tests pass,
+the installed `plugin.toml` correctly shows `api_version = 66`/`version =
+"0.4.0"`, and `plugin.lock.json`'s hash matches the real `sha256sum` of
+the built binary byte-for-byte.
+
+**What was not verified**: an actual live OpenCADStudio session —
+confirmed no session was running on this machine (`ocs_sessions` returned
+none), and testing the real redraw behavior live would require installing
+this build into the user's actual
+`~/.config/OpenCADStudio/plugins/nl.groet.open_nlcs_studio/`, which this
+agent does not do (same boundary as every previous round: the
+user/coordinator runs `test-install.sh` themselves). This is the first
+round where MCP tools for driving a live OpenCADStudio session
+(`ocs_sessions`/`ocs_panels`/`ocs_panel_action`) were available at all;
+noted here as a capability a future round could use for real live
+verification, if the user/coordinator installs the build first and asks
+for it.

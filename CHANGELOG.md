@@ -2,6 +2,48 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## v0.4.0 — boomstructuur reageert nu direct, "Boom verversen" vervalt
+
+Wat je bij het begin van dit project al wilde: een regel in de
+boomstructuur kiezen en meteen het resultaat zien, zonder een aparte knop.
+Mogelijk geworden doordat Open CAD Studio zelf is bijgewerkt (v2026.51,
+API v66) — niet door iets slims aan onze kant, zie hieronder.
+
+- **Vereist Open CAD Studio v2026.51 of later (API v66).** De plugin
+  pint nu `ocs_plugin_api` op de echte `v2026.51`-tag (was v2026.49/API
+  46) — nagetrokken in de officiële broncode zelf, niet aangenomen op
+  basis van een GitHub-issue-reactie (zie hieronder waarom dat ertoe
+  deed).
+- **De knop "Boom verversen" is verwijderd.** API v65 voegde
+  `on_notification_with_host` toe aan `ocs_plugin_api` — een
+  meldingen-callback die (in tegenstelling tot de oude
+  `on_notification`) wél toegang tot de host heeft. Een regel kiezen in
+  de boomstructuur klapt hem nu niet alleen open/dicht, maar tekent de
+  boom ook meteen opnieuw, in dezelfde klik — precies de modeless,
+  Infradesign-achtige ervaring die aan het begin van dit project werd
+  gevraagd.
+- **Dubbelklikken blijft correct**: nagetrokken dat de twee meldingen die
+  een echte dubbelklik oplevert ("change" dan "double_click") nog steeds
+  maar één keer toggelen én hertekenen, niet twee keer — anders zou een
+  dubbelklik zichzelf teniet doen of twee keer flikkeren.
+- Twee andere knoppen ("Toon hoofdgroep in boom", "Vernieuw variant")
+  hadden dezelfde onderliggende beperking en zouden nu ook automatisch
+  kunnen — bewust **niet** meegenomen in deze ronde, dat was niet wat er
+  gevraagd werd.
+- Hoe de juiste API-versie (66, niet de "v67" uit de GitHub-issue-reactie
+  of de v68 die `main` inmiddels had) is vastgesteld: rechtstreeks uit de
+  getagde hostbroncode gelezen, en gekruiscontroleerd tegen de al
+  bijgewerkte `openaec.open-infra-civiel`-plugin op dit systeem (dezelfde
+  `api_version = 66`). Zie `DEVELOPMENT_CONTEXT.md` voor de volledige
+  onderbouwing, inclusief de bijbehorende `acadrust_source`-pin.
+- 75 tests (was 74 vóór deze ronde — twee tests vervangen door twee
+  nieuwe die de automatische herteken-stap zelf controleren) slagen.
+  Gecontroleerd met een dry-run-installatie naar een tijdelijke map (niet
+  de echte installatie): de bijgewerkte plugin bouwt, de hash in
+  `plugin.lock.json` klopt, `api_version = 66` staat in de geïnstalleerde
+  `plugin.toml`. Niet getest: een echte herstart-cyclus in een live Open
+  CAD Studio-sessie (zelfde beperking als altijd).
+
 ## Ontwikkelhulpmiddel — `test-install.*` schrijft de plugin-hash nu zelf weg
 
 Geen pluginwijziging, dus geen nieuwe versie — dit verandert alleen hoe

@@ -1,6 +1,6 @@
 [package]
 name = "nlcs_ocs_plugin"
-version = "0.3.0"
+version = "0.4.0"
 edition.workspace = true
 description = "Open NLCS Studio plugin for Open CAD Studio (ocs_plugin_api integration). GPL-3.0-only because it links ocs_plugin_api; see DEVELOPMENT_CONTEXT.md."
 license = "GPL-3.0-only"
@@ -11,12 +11,18 @@ crate-type = ["cdylib"]
 
 [dependencies]
 nlcs_core = { path = "../nlcs_core" }
-# Pinned to the exact commit the installed host binary (v2026.49,
-# host_commit b261dd3cec12...) was built against - confirmed via a
-# known-good installed plugin's own plugin.toml (opencad.landsurvey),
-# since a floating `main` pull resolved to a newer API_VERSION the
-# live host silently refuses to load (see DEVELOPMENT_CONTEXT.md).
-ocs_plugin_api = { git = "https://github.com/HakanSeven12/OpenCADStudio", rev = "b261dd3cec12fae011c9560deeac9fa09ecbc1a7", features = [
+# Pinned to the exact commit the installed host binary (v2026.51,
+# tag v2026.51 == commit ea0f51e...) was built against - confirmed by
+# shallow-cloning HakanSeven12/OpenCADStudio and reading
+# crates/ocs_plugin_api/src/manifest.rs:API_VERSION directly at that
+# tag (66), cross-checked against the already-rebuilt
+# openaec.open-infra-civiel plugin's own plugin.toml on this machine
+# (also api_version = 66). Do not trust a GitHub issue thread's version
+# numbers at face value (one maintainer reply mentioned "v67"; main's
+# HEAD was already at 68 by the time this was checked) - always confirm
+# against the real tagged source, same as the original v46 pin (see
+# DEVELOPMENT_CONTEXT.md).
+ocs_plugin_api = { git = "https://github.com/HakanSeven12/OpenCADStudio", rev = "ea0f51e65c546198bba333c95afff016d5f1866f", features = [
     "host",
 ] }
 

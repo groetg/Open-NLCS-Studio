@@ -1,22 +1,26 @@
 [plugin]
 id = "nl.groet.open_nlcs_studio"
 name = "Open NLCS Studio"
-version = "0.3.0"
+version = "0.4.0"
 description = "Teken volgens de Nederlandse CAD Standaard (NLCS) zonder laagnamen te hoeven kennen."
 author = "Guido Groet"
 license = "GPL-3.0-only"
 repository = "groetg/Open-NLCS-Studio"
 
 [opencad]
-# Fase 0 assumed API v14+ drops rustc_version/acadrust_source - WRONG for
-# the actual installed host (v2026.49, API_VERSION 46 at the pinned commit
-# below): a floating `ocs_plugin_api` pull resolved to a newer API_VERSION
-# the live host silently refused to load. Pinned to match the host exactly,
-# confirmed against the already-working opencad.landsurvey plugin's own
-# plugin.toml on this machine. See DEVELOPMENT_CONTEXT.md.
-api_version = 46
+# Rebuilt against host v2026.51 (API_VERSION 66, crates/ocs_plugin_api/
+# src/manifest.rs:412 at tag v2026.51 == commit ea0f51e...). The GitHub
+# issue that reported on_notification_with_host existing (HakanSeven12/
+# OpenCADStudio#4906) mentioned "v67" in passing, and main's HEAD was
+# already at v68 by the time this was checked - neither number matches
+# the actual tagged release. 66 is confirmed two ways: directly from the
+# tagged source, and from the already-rebuilt openaec.open-infra-civiel
+# plugin's own plugin.toml on this machine (same api_version = 66). See
+# DEVELOPMENT_CONTEXT.md. acadrust_source bumped to match: the host's own
+# Cargo.lock at this tag resolves opencaddocument to this exact commit.
+api_version = 66
 rustc_version = "__RUSTC_VERSION__"
-acadrust_source = "git+https://github.com/HakanSeven12/opencaddocument.git?rev=2b9c8db176d2c5145f3eebc1358a75ab90df0cd1#2b9c8db176d2c5145f3eebc1358a75ab90df0cd1"
+acadrust_source = "git+https://github.com/HakanSeven12/opencaddocument.git?rev=def3ebf3ee8da55578233f18ef2c4e818d7124f6#def3ebf3ee8da55578233f18ef2c4e818d7124f6"
 ribbon_order = 70
 command_prefixes = ["NLCS_"]
 xdata_apps = ["OPEN_NLCS_STUDIO"]

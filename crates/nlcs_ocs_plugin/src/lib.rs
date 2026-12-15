@@ -9,24 +9,37 @@
 //! its code (`docs/opencad/FASE0.md`, question 6).
 //!
 //! **API-version correction (found while bringing this plugin up live,
-//! after Fase 0's research):** the installed host (v2026.49) understands
-//! API v46, not the v65+ surface a floating `ocs_plugin_api` pull resolves
-//! to today. At v46, `dispatch` takes `&self` (not `&mut self`) and
-//! `on_notification` carries no `HostApi` reference at all — there is no
-//! `on_notification_with_host` yet. Consequence: a panel control's "change"
-//! event can only update in-memory state (via `on_notification`, `&mut
-//! self`, no host), and anything that writes to the host (searching the
-//! object tree and showing results, creating a layer) can only happen from
-//! `dispatch`, which needs interior mutability because it only gets `&self`
-//! — a plain `RefCell` won't do since `BuiltinPlugin: Send + Sync`, so this
-//! uses a `Mutex` instead (single-threaded in practice, never contends).
-//! The panel's "Zoek"/"Laag aanmaken" buttons declare their
-//! `action` as the matching command name so a click also reaches `dispatch`
-//! the same way a ribbon tool does; the same two actions are additionally
-//! exposed as ribbon buttons as a guaranteed-to-work path, since this
+//! after Fase 0's research):** the installed host (v2026.49) understood API
+//! v46, not the v65+ surface a floating `ocs_plugin_api` pull resolves to
+//! today. At v46, `dispatch` takes `&self` (not `&mut self`), which still
+//! holds: anything that writes to the host (searching the object tree and
+//! showing results, creating a layer) only happens from `dispatch`, which
+//! needs interior mutability because it only gets `&self` — a plain
+//! `RefCell` won't do since `BuiltinPlugin: Send + Sync`, so this uses a
+//! `Mutex` instead (single-threaded in practice, never contends). The
+//! panel's "Zoek"/"Laag aanmaken" buttons declare their `action` as the
+//! matching command name so a click also reaches `dispatch` the same way a
+//! ribbon tool does; the same two actions are additionally exposed as
+//! ribbon buttons as a guaranteed-to-work path, since this
 //! action-triggers-dispatch behavior for an in-panel button was not
 //! documented and is only confirmed by this plugin's own live test (see
 //! `DEVELOPMENT_CONTEXT.md`).
+//!
+//! **v0.4.0 — rebuilt against host v2026.51 (API v66), `on_notification`
+//! replaced by `on_notification_with_host`:** at v46 `on_notification`
+//! carried no `HostApi` reference at all, so a panel control's "change"
+//! event could only update in-memory state; redrawing the tree after a row
+//! click needed a separate "Boom verversen" button click to flush that
+//! state to screen. API v65 added `on_notification_with_host`, which DOES
+//! get a `HostApi` (scoped to whichever drawing tab the notification names,
+//! or the front tab if none) — the runner calls this instead of
+//! `on_notification` for any plugin reporting API v65 or newer, never both.
+//! That button is gone now: toggling a branch's expand state and redrawing
+//! the tree both happen in this one handler, so a row click shows its
+//! result immediately. See `DEVELOPMENT_CONTEXT.md` for how the exact pin
+//! (API v66, not the v67/v68 numbers that came up while confirming this)
+//! was verified against the real tagged host release, not just the GitHub
+//! issue thread that reported the capability.
 
 use nlcs_core::layer_name::LayerName;
 use nlcs_core::object::ObjectTree;
@@ -59,18 +72,6 @@ const CMD_LAAG: &str = "NLCS_LAAG";
 const CMD_DIAG: &str = "NLCS_DIAG";
 const CMD_ZOEKEN: &str = "NLCS_ZOEKEN";
 const CMD_AANMAKEN: &str = "NLCS_AANMAKEN";
-/// "Boom verversen": apply whatever branch expand/collapse toggles have
-/// already happened in `WizardState::tree_expanded` (set the instant a
-/// row is selected, in `handle_panel_change`) to the visible "boom"
-/// ListBox. A real double-click-to-expand, or a clickable ▸/▾ glyph, was
-/// investigated and ruled out — `on_notification` has no `HostApi`
-/// reference at this API version, so nothing a row click alone does can
-/// ever call `host.update_panel`; see `do_tree_open`'s doc comment and
-/// DEVELOPMENT_CONTEXT.md. On a leaf (no children), reports there is
-/// nothing to toggle instead of silently doing nothing.
-/// Panel-button-only, no ribbon item: meaningless without the panel
-/// already open and a row already selected in the tree.
-const CMD_BOOM_OPEN: &str = "NLCS_BOOM_OPEN";
 /// Pick the selected row as the object outright, even when it also has
 /// children — real NLCS rows like "KANTOPSLUITING_OPSLUITBAND" are both a
 /// complete, drawable object AND the parent of more specific size variants
@@ -79,16 +80,23 @@ const CMD_BOOM_OPEN: &str = "NLCS_BOOM_OPEN";
 /// object).
 const CMD_BOOM_KIES: &str = "NLCS_BOOM_KIES";
 /// Expand the hoofdgroep currently selected in the "hoofdgroep" dropdown
-/// inside the tree browser, so the two controls actually connect —
-/// `on_notification` has no host access, so changing "hoofdgroep" alone
-/// can never push this to the tree by itself; this button is the honest
-/// way to ask for it instead of silently failing to wire the connection.
+/// inside the tree browser, so the two controls actually connect. Kept as
+/// an explicit button rather than auto-wired to "hoofdgroep"'s own
+/// "change" event: `on_notification_with_host` (v0.4.0+) could technically
+/// push this reactively now, but "hoofdgroep" is a NAMING choice for the
+/// layer being built, not a tree-navigation control, so auto-expanding the
+/// tree every time it changes would be a surprising side effect of an
+/// unrelated field — this stays a deliberate action, not an API
+/// limitation.
 const CMD_BOOM_HOOFDGROEP_TONEN: &str = "NLCS_BOOM_HOOFDGROEP_TONEN";
 /// Re-fetch the "variant" Choice's options for whatever "object" is
 /// currently selected — needed because selecting a *different* entry from
-/// "object" (e.g. after a search with several hits) cannot itself refresh
-/// "variant" at this API version (see `DialogControl::Button` for
-/// "variant_ververs" in `panel_def`).
+/// "object" (e.g. after a search with several hits) does not itself
+/// refresh "variant" for the newly-picked object (see `DialogControl::Button`
+/// for "variant_ververs" in `panel_def`). Could also be auto-wired via
+/// `on_notification_with_host` now, same as the tree's redraw-on-select —
+/// left as a button for this round since it wasn't part of what this
+/// upgrade was asked to fix; see DEVELOPMENT_CONTEXT.md.
 const CMD_VARIANT_VERVERSEN: &str = "NLCS_VARIANT_VERVERSEN";
 
 /// The six status labels shown in the UI, in the order the opdracht asks
@@ -346,22 +354,15 @@ impl NlcsOpentoolPlugin {
                         align_h: None,
                     },
                     // No native tree/outline widget exists in this dialog
-                    // API (checked against the exact pinned host API
-                    // version, v46 — see DEVELOPMENT_CONTEXT.md). `ListBox`
-                    // is the closest list primitive. Its "change"/
-                    // "double_click" events DO exist as distinct actions
-                    // (re-checked explicitly after a user asked for
-                    // double-click-to-expand) — but neither one carries a
-                    // `HostApi` reference at this API version, so clicking
-                    // a row, however many times or however fast, can never
-                    // re-render anything by itself; only a `Button`'s
-                    // declared `action` reaches `dispatch`, which has host
-                    // access. To get as close as possible anyway: selecting
-                    // a row DOES immediately toggle its expand state (in
-                    // `handle_panel_change`, pure in-memory state, legal
-                    // from `on_notification`) — what still needs "Boom
-                    // verversen" below is only making that already-decided
-                    // state visible, not deciding it. A real multi-level
+                    // API (checked against the pinned host API version —
+                    // see DEVELOPMENT_CONTEXT.md). `ListBox` is the closest
+                    // list primitive. Its "change"/"double_click" events
+                    // exist as distinct actions (checked explicitly after a
+                    // user asked for double-click-to-expand); since v0.4.0
+                    // (API v66, `on_notification_with_host`) selecting a
+                    // row both toggles its expand state AND redraws the
+                    // tree in the same handler — see `handle_panel_change`
+                    // and `on_notification_with_host`. A real multi-level
                     // expand/collapse tree is still built on top of this
                     // single `ListBox`, though: it is re-rendered as one
                     // FLATTENED, indented list (`Self::flatten_tree`)
@@ -380,18 +381,14 @@ impl NlcsOpentoolPlugin {
                         multi_select: false,
                         height: Some(260.0),
                     },
-                    DialogControl::Button {
-                        id: "boom_open".to_string(),
-                        label: "Boom verversen".to_string(),
-                        action: Some(CMD_BOOM_OPEN.to_string()),
-                        align_h: None,
-                        width: None,
-                    },
-                    // A separate button from "Open": real NLCS rows like
-                    // "KANTOPSLUITING_OPSLUITBAND" are both a complete,
-                    // drawable object and the parent of more specific size
-                    // variants, so "has children" must not block picking it
-                    // directly — see the CMD_BOOM_KIES doc comment.
+                    // Real NLCS rows like "KANTOPSLUITING_OPSLUITBAND" are
+                    // both a complete, drawable object and the parent of
+                    // more specific size variants, so "has children" must
+                    // not block picking it directly — see the
+                    // CMD_BOOM_KIES doc comment. (The old "Boom verversen"
+                    // refresh button that used to sit here was removed in
+                    // v0.4.0 — redraw is now automatic, see
+                    // `on_notification_with_host`.)
                     DialogControl::Button {
                         id: "boom_kies".to_string(),
                         label: "Kies dit object".to_string(),
@@ -401,8 +398,7 @@ impl NlcsOpentoolPlugin {
                     },
                     // Connects the "hoofdgroep" dropdown above to this
                     // tree explicitly — see the CMD_BOOM_HOOFDGROEP_TONEN
-                    // doc comment for why this can't just happen
-                    // automatically when "hoofdgroep" changes.
+                    // doc comment for why this stays a deliberate button.
                     DialogControl::Button {
                         id: "boom_toon_hoofdgroep".to_string(),
                         label: "Toon hoofdgroep in boom".to_string(),
@@ -425,15 +421,15 @@ impl NlcsOpentoolPlugin {
                 default_index: 0,
             })
             // Selecting a DIFFERENT entry from "object" (e.g. a search
-            // returned several hits and the first isn't the right one) is a
-            // pure Choice "change" event — `on_notification` has no host
-            // access at this API version, so it cannot itself refresh
-            // "variant" for the newly-picked object (that refresh normally
-            // only happens right after a fresh search/tree pick). Without
-            // this button, "variant" would keep showing whichever object
-            // was selected *first*, which is exactly the kind of mismatch
-            // that makes a real G/S/A/M variant look unreachable even
-            // though `nlcs_core` offers it. See DEVELOPMENT_CONTEXT.md.
+            // returned several hits and the first isn't the right one)
+            // does not itself refresh "variant" for the newly-picked
+            // object (that refresh normally only happens right after a
+            // fresh search/tree pick). Without this button, "variant"
+            // would keep showing whichever object was selected *first*,
+            // which is exactly the kind of mismatch that makes a real
+            // G/S/A/M variant look unreachable even though `nlcs_core`
+            // offers it. See DEVELOPMENT_CONTEXT.md and the
+            // CMD_VARIANT_VERVERSEN doc comment.
             .with_control(DialogControl::Button {
                 id: "variant_ververs".to_string(),
                 label: "Vernieuw variant".to_string(),
@@ -455,9 +451,13 @@ impl NlcsOpentoolPlugin {
             })
     }
 
-    /// `on_notification` (no host access at this API version): record a
-    /// control's new value only. Button clicks are handled in `dispatch`
-    /// instead (see the module doc comment).
+    /// Called from `on_notification_with_host`: record a control's new
+    /// value in pure in-memory state only, no `host` parameter — kept this
+    /// way (rather than folded directly into `on_notification_with_host`)
+    /// so the unit tests below can drive it against a bare `PluginState`
+    /// without needing a `HostApi` or a full `NlcsOpentoolPlugin`. Button
+    /// clicks are handled in `dispatch` instead (see the module doc
+    /// comment).
     fn handle_panel_change(
         state: &mut PluginState,
         control_id: &str,
@@ -480,22 +480,21 @@ impl NlcsOpentoolPlugin {
             ("variant", "change", Some(DialogValue::Choice { index, .. })) => {
                 state.wizard.variant_index = index;
             }
-            // Toggles a branch's expand state the instant it's selected —
-            // this is what removes the need to press "Boom verversen" to
-            // DECIDE anything; it still needs pressing to SHOW anything,
-            // since `on_notification` has no `HostApi` reference at this
-            // API version (see `CMD_BOOM_OPEN`'s doc comment). Only on
-            // "change", never on "double_click": a real double-click
-            // delivers BOTH a "change" (the first of its two clicks) and a
-            // separate "double_click" (the second) to `on_notification`
-            // (confirmed against the pinned host's own `ListSelect`
-            // handler — `list_double_click` is called once per physical
-            // click, not once per gesture). Toggling on both would flip
-            // the same row twice for one double-click and cancel itself
-            // out net; toggling only on "change" means a double-click
-            // still toggles exactly once (via its first constituent
-            // click), matching a single click's own effect, instead of
-            // silently doing nothing.
+            // Toggles a branch's expand state the instant it's selected.
+            // `on_notification_with_host` (v0.4.0+) also redraws the tree
+            // right after calling this, for the same "change" notification
+            // — but ONLY for "change", never for "double_click": a real
+            // double-click delivers BOTH a "change" (the first of its two
+            // clicks) and a separate "double_click" (the second) to the
+            // notification handler (confirmed against the pinned host's
+            // own `ListSelect` handler — `list_double_click` is called
+            // once per physical click, not once per gesture). Toggling on
+            // both would flip the same row twice for one double-click and
+            // cancel itself out net; toggling (and redrawing) only on
+            // "change" means a double-click still toggles, and redraws,
+            // exactly once (via its first constituent click), matching a
+            // single click's own effect, instead of silently doing nothing
+            // or flickering twice.
             ("boom", "change", Some(DialogValue::Choice { index, .. })) => {
                 state.wizard.tree_index = index;
                 if let Some(id) = state.wizard.tree_node_ids.get(index).cloned() {
@@ -784,58 +783,6 @@ impl NlcsOpentoolPlugin {
                 obj.omschrijving
             ),
         );
-    }
-
-    /// "Boom verversen" ("refresh tree") in the tree browser — renamed
-    /// from "Open/dichtklappen" because it no longer DECIDES anything: a
-    /// branch's expand state is now toggled immediately the moment it's
-    /// selected (`handle_panel_change`, `on_notification`, pure state, no
-    /// host access needed for that part). What a user still cannot get
-    /// without a button press is seeing that toggle on screen —
-    /// `on_notification` has no `HostApi` reference at this API version
-    /// (confirmed again this round: its own signature has no host
-    /// parameter at all, so this is a hard wall, not a missed trick), so
-    /// nothing can call `host.update_panel` from there. This button is
-    /// now a plain "apply/show whatever is already decided" flush — press
-    /// it once after clicking through however many rows you want to
-    /// open/close, not once per row. See DEVELOPMENT_CONTEXT.md for why a
-    /// true double-click-to-expand (or a clickable ▸/▾ glyph) was
-    /// investigated and ruled out, not just skipped.
-    ///
-    /// Still reports a clear message for a selected LEAF row instead of
-    /// silently doing nothing (there's nothing to toggle there, and
-    /// nothing changed since the last refresh either) — the one case this
-    /// function still decides anything about. Never picks anything
-    /// itself — a branch row that is *also* a complete, drawable NLCS
-    /// object (e.g. "KANTOPSLUITING_OPSLUITBAND") is only picked via the
-    /// separate "Kies dit object" button (`do_tree_pick`), unchanged.
-    fn do_tree_open(state: &mut PluginState, host: &mut dyn HostApi) {
-        let Some(id) = state
-            .wizard
-            .tree_node_ids
-            .get(state.wizard.tree_index)
-            .cloned()
-        else {
-            Self::error(
-                state,
-                host,
-                "NLCS laag kiezen: geen rij geselecteerd in de boomstructuur.",
-            );
-            return;
-        };
-
-        if Self::tree_children_ids(&id).is_empty() {
-            Self::info(
-                state,
-                host,
-                "NLCS laag kiezen: dit object heeft geen subniveaus; gebruik 'Kies dit object'.",
-            );
-            return;
-        }
-
-        // The toggle itself already happened in `handle_panel_change` when
-        // this row was selected — just show the result.
-        Self::render_tree(state, host, Some(&id));
     }
 
     /// "Kies dit object" in the tree browser: pick the selected row as the
@@ -1216,10 +1163,6 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 Self::create_layer(&mut self.state.lock().unwrap(), host);
                 true
             }
-            CMD_BOOM_OPEN => {
-                Self::do_tree_open(&mut self.state.lock().unwrap(), host);
-                true
-            }
             CMD_BOOM_KIES => {
                 Self::do_tree_pick(&mut self.state.lock().unwrap(), host);
                 true
@@ -1236,7 +1179,28 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
         }
     }
 
-    fn on_notification(&mut self, _command_id: Option<u64>, notification: HostNotification) {
+    /// Replaces `on_notification` as of v0.4.0 (API v66; added at API v65
+    /// — see the module doc comment). The runner calls this instead of
+    /// `on_notification`, never both, for any plugin reporting API v65 or
+    /// newer, so the old `on_notification` override is deleted rather than
+    /// kept as unreachable code. `host` is scoped to whichever drawing tab
+    /// the notification names (the front tab if none) and carries no
+    /// document-write authority — exactly like `dispatch`'s `host`, a
+    /// `PanelAction` is UI-only, so calling `update_panel` here is no
+    /// different from calling it anywhere else in this file.
+    ///
+    /// For a "boom" row selection, this both toggles the expand state
+    /// (`handle_panel_change`, unchanged pure-state logic) AND redraws the
+    /// tree in the same call — the "Boom verversen" button this used to
+    /// need is gone. Only on "change", never on "double_click": see
+    /// `handle_panel_change`'s own doc comment for why that's what keeps a
+    /// double-click toggling (and now redrawing) exactly once, not twice.
+    fn on_notification_with_host(
+        &mut self,
+        host: &mut dyn HostApi,
+        _command_id: Option<u64>,
+        notification: HostNotification,
+    ) {
         if let HostNotification::PanelAction {
             panel_id,
             control_id,
@@ -1245,12 +1209,16 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
         } = notification
         {
             if panel_id == PANEL_ID {
-                Self::handle_panel_change(
-                    self.state.get_mut().unwrap(),
-                    &control_id,
-                    &action,
-                    value,
-                );
+                let state = self.state.get_mut().unwrap();
+                Self::handle_panel_change(state, &control_id, &action, value);
+                if control_id == "boom" && action == "change" {
+                    let focus_id = state
+                        .wizard
+                        .tree_node_ids
+                        .get(state.wizard.tree_index)
+                        .cloned();
+                    Self::render_tree(state, host, focus_id.as_deref());
+                }
             }
         }
     }
@@ -1264,14 +1232,15 @@ mod tests {
     };
 
     /// A real, minimal `HostApi` that records every `update_panel` call
-    /// instead of discarding it — the gap the previous round's tests had:
-    /// calling `tree_level_entries`/`do_tree_open` etc. directly proves the
-    /// data traversal is correct, but says nothing about whether `dispatch`
-    /// and `on_notification` are wired to the *same* fields/strings a real
-    /// `PanelAction` notification and button click actually carry. This
-    /// mock exercises the full `dispatch`/`on_notification` surface instead
-    /// (still not a substitute for the real host's IPC timing/ordering,
-    /// which only a live retest can confirm — see DEVELOPMENT_CONTEXT.md).
+    /// instead of discarding it — the gap an earlier round's tests had:
+    /// calling `flatten_tree`/`render_tree` etc. directly proves the data
+    /// traversal is correct, but says nothing about whether `dispatch` and
+    /// `on_notification_with_host` are wired to the *same* fields/strings
+    /// a real `PanelAction` notification and button click actually carry.
+    /// This mock exercises the full `dispatch`/`on_notification_with_host`
+    /// surface instead (still not a substitute for the real host's IPC
+    /// timing/ordering, which only a live retest can confirm — see
+    /// DEVELOPMENT_CONTEXT.md).
     struct NoopReader;
     impl DocumentReader for NoopReader {
         fn entity_count(&self) -> usize {
@@ -1412,11 +1381,11 @@ mod tests {
 
     /// Simulates the host delivering a `PanelAction` "change" notification
     /// for a Choice-shaped control (Choice or single-select ListBox) — the
-    /// same shape `on_notification` receives for a real ListBox row click
-    /// or dropdown selection. Goes through `handle_panel_change` (what
-    /// `on_notification` itself calls) directly, since `on_notification`
-    /// needs an exclusive `&mut self` the tests below can't offer while a
-    /// `state.lock()` guard is already held.
+    /// same shape `on_notification_with_host` receives for a real ListBox
+    /// row click or dropdown selection. Goes through `handle_panel_change`
+    /// directly (pure state, no host), for tests that only need to assert
+    /// on a bare `PluginState` without a full `NlcsOpentoolPlugin`/`HostApi`
+    /// pair — see `select_tree_row` for the full host-aware path.
     fn notify_choice_change(state: &mut PluginState, control_id: &str, index: usize) {
         NlcsOpentoolPlugin::handle_panel_change(
             state,
@@ -1429,12 +1398,16 @@ mod tests {
         );
     }
 
-    /// Selects `id`'s row in the "boom" ListBox by simulating the matching
-    /// `on_notification` the same way a real row click would — looks up
-    /// its CURRENT index in `tree_node_ids` first and releases the lock
-    /// before calling `notify_choice_change`, so this never tries to lock
-    /// the plugin's single, non-reentrant `Mutex` twice in one expression.
-    fn select_tree_row(plugin: &NlcsOpentoolPlugin, id: &str) {
+    /// Selects `id`'s row in the "boom" ListBox through the real
+    /// `on_notification_with_host` path (not just `handle_panel_change`),
+    /// the same way a real row click arrives — looks up its CURRENT index
+    /// in `tree_node_ids` first, then delivers the notification, which
+    /// both toggles the expand state AND redraws the tree (refreshing
+    /// `tree_node_ids` for whatever the next `select_tree_row` call needs
+    /// to find), exactly like production. Needs `&mut` on both `plugin`
+    /// and `host` since `on_notification_with_host` takes `&mut self` and
+    /// its own `host: &mut dyn HostApi`.
+    fn select_tree_row(plugin: &mut NlcsOpentoolPlugin, host: &mut dyn HostApi, id: &str) {
         let index = {
             let state = plugin.state.lock().unwrap();
             state
@@ -1444,7 +1417,19 @@ mod tests {
                 .position(|x| x == id)
                 .unwrap_or_else(|| panic!("{id} must currently be visible in the tree"))
         };
-        notify_choice_change(&mut plugin.state.lock().unwrap(), "boom", index);
+        plugin.on_notification_with_host(
+            host,
+            None,
+            HostNotification::PanelAction {
+                panel_id: PANEL_ID.to_string(),
+                control_id: "boom".to_string(),
+                action: "change".to_string(),
+                value: Some(DialogValue::Choice {
+                    index,
+                    text: String::new(),
+                }),
+            },
+        );
     }
 
     /// Regression test for the real reported bug: searching "kantopsluiting"
@@ -1495,20 +1480,21 @@ mod tests {
     /// how deep the real `kind_van` chain goes — the old single-level
     /// drill-down was implicitly anchored to "hoofdgroep, then one level",
     /// not "whatever node is currently selected". Goes through the real
-    /// `dispatch`/`on_notification` path. Also pins that expanding
-    /// DRAINAGE's child never collapses DRAINAGE or RI — the key behavior
-    /// the rebuilt persistent tree has and the old drill-down fundamentally
-    /// could not (every expanded branch must stay expanded independently;
-    /// see DEVELOPMENT_CONTEXT.md for the InfraDesign reference this was
-    /// rebuilt against).
+    /// `dispatch`/`on_notification_with_host` path (via `select_tree_row`,
+    /// which no longer needs a separate "Boom verversen" dispatch after it
+    /// — the redraw now happens inside `on_notification_with_host`
+    /// itself). Also pins that expanding DRAINAGE's child never collapses
+    /// DRAINAGE or RI — the key behavior the rebuilt persistent tree has
+    /// and the old drill-down fundamentally could not (every expanded
+    /// branch must stay expanded independently; see DEVELOPMENT_CONTEXT.md
+    /// for the InfraDesign reference this was rebuilt against).
     #[test]
     fn tree_expands_at_least_three_levels_deep_without_collapsing_ancestors() {
-        let plugin = NlcsOpentoolPlugin::default();
+        let mut plugin = NlcsOpentoolPlugin::default();
         let mut host = RecordingHost::default();
         plugin.dispatch(&mut host, CMD_LAAG);
 
-        select_tree_row(&plugin, "RI");
-        plugin.dispatch(&mut host, CMD_BOOM_OPEN);
+        select_tree_row(&mut plugin, &mut host, "RI");
         assert!(
             plugin
                 .state
@@ -1530,8 +1516,7 @@ mod tests {
                 .expect("RI must have a DRAINAGE child");
             state.wizard.tree_node_ids[pos].clone()
         };
-        select_tree_row(&plugin, &drainage_id);
-        plugin.dispatch(&mut host, CMD_BOOM_OPEN);
+        select_tree_row(&mut plugin, &mut host, &drainage_id);
         {
             let state = plugin.state.lock().unwrap();
             assert!(
@@ -1550,8 +1535,7 @@ mod tests {
             .into_iter()
             .find(|id| !NlcsOpentoolPlugin::tree_children_ids(id).is_empty())
             .expect("DRAINAGE must have at least one child that itself has children");
-        select_tree_row(&plugin, &grandchild_id);
-        plugin.dispatch(&mut host, CMD_BOOM_OPEN);
+        select_tree_row(&mut plugin, &mut host, &grandchild_id);
 
         let state = plugin.state.lock().unwrap();
         assert!(
@@ -1583,12 +1567,11 @@ mod tests {
     /// single-level drill-down.
     #[test]
     fn tree_descends_via_the_real_dispatch_path_and_converges_with_search() {
-        let plugin = NlcsOpentoolPlugin::default();
+        let mut plugin = NlcsOpentoolPlugin::default();
         let mut host = RecordingHost::default();
         plugin.dispatch(&mut host, CMD_LAAG);
 
-        select_tree_row(&plugin, "VH");
-        plugin.dispatch(&mut host, CMD_BOOM_OPEN);
+        select_tree_row(&mut plugin, &mut host, "VH");
 
         assert!(
             plugin
@@ -1598,14 +1581,14 @@ mod tests {
                 .wizard
                 .tree_expanded
                 .contains("VH"),
-            "\"Open\" on a hoofdgroep row must expand it"
+            "selecting a hoofdgroep row must expand it"
         );
 
         let first_child = NlcsOpentoolPlugin::tree_children_ids("VH")
             .into_iter()
             .next()
             .expect("VH must have at least one root object");
-        select_tree_row(&plugin, &first_child);
+        select_tree_row(&mut plugin, &mut host, &first_child);
         plugin.dispatch(&mut host, CMD_BOOM_KIES);
 
         let state = plugin.state.lock().unwrap();
@@ -1644,9 +1627,11 @@ mod tests {
     /// Selecting a branch row (a plain `ListBox` "change" notification, no
     /// button, no dispatch at all) must toggle its expand state
     /// immediately — the fix requested after the user asked for
-    /// double-click-to-expand: a separate button press is still needed to
-    /// SEE the result (`on_notification` cannot call `host.update_panel`),
-    /// but no longer to DECIDE it.
+    /// double-click-to-expand. Pure-state check via `handle_panel_change`
+    /// directly; see
+    /// `selecting_a_branch_row_redraws_the_tree_immediately_via_on_notification_with_host`
+    /// for the full host-aware path that also redraws it, with no
+    /// separate step needed since v0.4.0.
     #[test]
     fn selecting_a_branch_row_toggles_expand_state_without_any_dispatch() {
         let mut state = PluginState::default();
@@ -1733,16 +1718,88 @@ mod tests {
         );
     }
 
-    /// "Boom verversen" (`CMD_BOOM_OPEN`) must only ever SHOW the expand
-    /// state that selecting a row already decided — it must not toggle
-    /// again itself, or pressing it twice in a row (without reselecting)
-    /// would flip the row back and forth.
+    /// The core guarantee this upgrade (v0.4.0, `on_notification_with_host`)
+    /// was built for: selecting a branch row shows the result immediately,
+    /// with no separate "Boom verversen" dispatch in between (that button
+    /// is gone — see the module doc comment). Asserts directly on what the
+    /// host received via `update_panel`, not just on internal state: the
+    /// "boom" options must already show RI expanded (with its children
+    /// visible) right after the one notification `select_tree_row` sends.
     #[test]
-    fn boom_verversen_does_not_toggle_again_itself() {
-        let plugin = NlcsOpentoolPlugin::default();
+    fn selecting_a_branch_row_redraws_the_tree_immediately_via_on_notification_with_host() {
+        let mut plugin = NlcsOpentoolPlugin::default();
         let mut host = RecordingHost::default();
         plugin.dispatch(&mut host, CMD_LAAG);
-        select_tree_row(&plugin, "RI");
+
+        select_tree_row(&mut plugin, &mut host, "RI");
+
+        let Some(DialogValue::ChoiceOptions { options, .. }) = host.last_value("boom") else {
+            panic!("selecting RI must have sent updated ChoiceOptions for \"boom\"");
+        };
+        assert!(
+            options.iter().any(|o| o.contains('\u{25BE}') && o.contains("RI")),
+            "RI's row must already show the expanded (\u{25BE}) marker, no extra step needed: {options:?}"
+        );
+        assert!(
+            options.iter().any(|o| o.contains("DRAINAGE")),
+            "RI's children must already be visible in the same redraw: {options:?}"
+        );
+    }
+
+    /// Re-verifies the double-click invariant end-to-end through the real
+    /// `on_notification_with_host` handler (not just `handle_panel_change`
+    /// in isolation, which `a_double_click_toggles_exactly_once_not_zero_times`
+    /// already covers): a real double-click's two notifications ("change"
+    /// then "double_click") must produce exactly ONE `update_panel` call
+    /// for "boom", not two and not zero — the second notification must
+    /// neither toggle nor redraw again.
+    #[test]
+    fn a_double_click_still_redraws_exactly_once_not_twice() {
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+        // CMD_LAAG already auto-expands the default (alphabetically first)
+        // hoofdgroep, so RI's real position in `tree_node_ids` is not
+        // necessarily its raw index in `hoofdgroep_codes()` — look it up
+        // the same way `select_tree_row` does.
+        let ri_index = {
+            let state = plugin.state.lock().unwrap();
+            state
+                .wizard
+                .tree_node_ids
+                .iter()
+                .position(|id| id == "RI")
+                .expect("RI must currently be visible in the tree")
+        };
+        let updates_before = host.panel_updates.len();
+
+        plugin.on_notification_with_host(
+            &mut host,
+            None,
+            HostNotification::PanelAction {
+                panel_id: PANEL_ID.to_string(),
+                control_id: "boom".to_string(),
+                action: "change".to_string(),
+                value: Some(DialogValue::Choice {
+                    index: ri_index,
+                    text: String::new(),
+                }),
+            },
+        );
+        plugin.on_notification_with_host(
+            &mut host,
+            None,
+            HostNotification::PanelAction {
+                panel_id: PANEL_ID.to_string(),
+                control_id: "boom".to_string(),
+                action: "double_click".to_string(),
+                value: Some(DialogValue::Choice {
+                    index: ri_index,
+                    text: String::new(),
+                }),
+            },
+        );
+
         assert!(
             plugin
                 .state
@@ -1751,31 +1808,18 @@ mod tests {
                 .wizard
                 .tree_expanded
                 .contains("RI"),
-            "selecting RI must have already expanded it"
+            "a double-click must still net exactly one toggle"
         );
-
-        plugin.dispatch(&mut host, CMD_BOOM_OPEN);
-        assert!(
-            plugin
-                .state
-                .lock()
-                .unwrap()
-                .wizard
-                .tree_expanded
-                .contains("RI"),
-            "pressing \"Boom verversen\" once must not undo the toggle that already happened"
-        );
-
-        plugin.dispatch(&mut host, CMD_BOOM_OPEN);
-        assert!(
-            plugin.state.lock().unwrap().wizard.tree_expanded.contains("RI"),
-            "pressing \"Boom verversen\" again (without reselecting) must not toggle it back closed"
+        assert_eq!(
+            host.panel_updates.len() - updates_before,
+            1,
+            "a double-click's two notifications must trigger exactly one redraw, not two"
         );
     }
 
     /// "Toon hoofdgroep in boom" connects the "hoofdgroep" dropdown to the
-    /// tree explicitly (there is no reactive way to do this at this API
-    /// version — see the `CMD_BOOM_HOOFDGROEP_TONEN` doc comment).
+    /// tree explicitly — kept as a deliberate button rather than auto-wired
+    /// (see the `CMD_BOOM_HOOFDGROEP_TONEN` doc comment).
     #[test]
     fn toon_hoofdgroep_in_boom_expands_the_selected_hoofdgroep() {
         let plugin = NlcsOpentoolPlugin::default();
@@ -1795,7 +1839,7 @@ mod tests {
                 .tree_expanded
                 .contains("RI"),
             "sanity check: changing the dropdown alone must not expand the tree \
-             (on_notification has no host access to push that update)"
+             (deliberately not auto-wired — see CMD_BOOM_HOOFDGROEP_TONEN)"
         );
 
         plugin.dispatch(&mut host, CMD_BOOM_HOOFDGROEP_TONEN);
@@ -2017,11 +2061,10 @@ mod tests {
     /// Regression test for the real gap behind "ik ben er niet zeker van
     /// dat ik G/A/M allemaal kan bereiken": selecting a DIFFERENT entry
     /// from the "object" dropdown (e.g. after a search with several hits)
-    /// is a pure Choice "change" event with no host access, so it could
-    /// never refresh "variant" for the newly-picked object — the dropdown
-    /// kept showing whichever object was selected *first*. "Vernieuw
-    /// variant" (`CMD_VARIANT_VERVERSEN`) fixes this: dispatching it after
-    /// an object-dropdown change (simulated the same way a real
+    /// does not itself refresh "variant" for the newly-picked object — the
+    /// dropdown kept showing whichever object was selected *first*.
+    /// "Vernieuw variant" (`CMD_VARIANT_VERVERSEN`) fixes this: dispatching
+    /// it after an object-dropdown change (simulated the same way a real
     /// `PanelAction` "change" notification would arrive) must update
     /// "variant" to the newly-selected object's own elements.
     #[test]
@@ -2053,8 +2096,8 @@ mod tests {
         );
 
         // User picks the second row from "object" directly — a pure
-        // on_notification state change, no host access, same shape a real
-        // ListBox/Choice "change" notification carries.
+        // state change, same shape a real ListBox/Choice "change"
+        // notification carries.
         notify_choice_change(&mut plugin.state.lock().unwrap(), "object", 1);
         assert_eq!(
             plugin.state.lock().unwrap().wizard.variant_codes,
