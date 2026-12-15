@@ -1982,3 +1982,118 @@ install flow on the user's real machine with the new backup location and
 guard in place — only the guard's detection logic itself was exercised,
 in a scratch fixture, not a full `test-install.sh` run against a real
 OpenCADStudio installation.
+
+## The panel title now shows the running version
+
+Directly requested as a follow-on to the v0.5.2 incident above: the user
+had no way to tell which version was actually running without typing
+`NLCS_DIAG`, which is exactly the blind spot that made the stale-plugin
+symptom confusing in the first place. `panel_def()`
+(`crates/nlcs_ocs_plugin/src/lib.rs`) now builds its title as
+`format!("NLCS laag kiezen — v{}", MANIFEST.version)` instead of the
+static string — `MANIFEST.version` is the same `env!("CARGO_PKG_VERSION")`
+`NLCS_DIAG` already reads, so the two can never disagree. A new test,
+`panel_title_shows_the_running_version`, pins the exact format and that it
+tracks `MANIFEST.version` rather than a hardcoded string that could drift.
+
+## v0.6.0 — Substatus, Elementcode and Schaal, read from the spec properly
+
+Asked for by name: "investigate and implement Substatus (next to Status)
+and Elementcode/Schaal, reading `requirementscadmodels` §5.1.5-§5.1.7
+properly first." Doing that reading turned up more than the two named
+features — a real naming correction and a real, previously-silent parsing
+bug, in the same spirit as the v0.5.0 discipline correction.
+
+**What §5.1.1/§5.1.5-§5.1.7 actually say** (quoted from
+`requirementscadmodels`, fetched fresh rather than assumed):
+
+- §5.1.1 STATUS: *"De STATUS kan, indien nodig, worden voorzien van een
+  SUBSTATUS in de vorm van een getal van 01-99"* (example: `N03`) — glued
+  directly onto the status letter, no separator.
+- §5.1.4 OBJECT en SUBOBJECT: joined by `_`, up to five levels
+  ("harmonicamodel").
+- §5.1.5 BEWERKING: *"Aan ieder OBJECT of SUBOBJECT kan optioneel een
+  BEWERKING worden toegevoegd"* — the spec's own full example is
+  `N-WE-VH-KANTOPSLUITING_OPSLUITBAND-OPNIEUW STELLEN-G`.
+- §5.1.6 ELEMENT: *"Aan elke laagnaam met een OBJECT of SUBOBJECT MOET een
+  ELEMENT worden toegevoegd"* — codes `G`/`A`/`S`/`O`/`V`
+  (bovenaanzicht), `GD`/`AD`/`SD` (doorsnede), `GN`/`SN` (constructief,
+  niet zichtbaar), `GV`/`SV`/`T**V` (GIS-CAD), and a running `M**`/`T**`/
+  `L**` family for annotation elements.
+- §5.1.7 SCHAAL: *"Aan het ELEMENT kan bij arcering (A), symbool (S),
+  tekst (T), maatvoering (M) en bepaalde lijntypen optioneel een SCHAAL
+  worden toegevoegd"* — a second, purely-numeric segment after ELEMENT
+  (spec's own example: `N-WE-AM-AS-T25-1000`).
+
+**The BEWERKING finding: it's already handled, nothing to build.** The
+spec's own worked example for BEWERKING —
+`KANTOPSLUITING_OPSLUITBAND-OPNIEUW STELLEN` — is not hypothetical: it is
+a *real row* in `5.02-Objectentabel-VH-verhardingen.csv`, already selectable
+as its own object in the NLCS object catalog. `layer_name.rs` already
+absorbed this correctly (confirmed by its existing
+`parses_object_name_that_itself_contains_a_hyphen` test, now re-documented
+rather than rewritten) because the plugin's object picker always treats
+whatever the catalog calls the object as the whole `object` field verbatim
+— BEWERKING was never missing functionality, just an un-named mechanism.
+No `bewerking` field or UI control was added; the module doc comment in
+`layer_name.rs` now says so explicitly, so a future reader doesn't go
+looking for one.
+
+**The naming correction: `variant` was always `ELEMENT`.**
+`object.rs::NlcsObject::elementen` already used the correct NLCS term for
+this concept (`["G", "S", "A"]`, ...). `layer_name.rs`'s `variant` field,
+`VARIANT_SUFFIXES` const, and the plugin's "Variant"
+dropdown/"Vernieuw variant" button were a pre-correction name for the exact
+same thing, predating the point where this project read §5.1.6 carefully.
+Renamed throughout: `LayerName::variant` → `element`, `VARIANT_SUFFIXES` →
+`ELEMENT_SUFFIXES`, the panel's "Variant" choice → "Elementcode", "Vernieuw
+variant" → "Vernieuw elementcode", `nlcs-zoek`'s printed `variant:` line and
+`lagenlijst.csv`'s `variant` column → `elementcode`. No deprecated alias
+kept — this is pre-1.0 internal tooling (`publish = false`, no external
+consumers), so a clean rename beats a compatibility shim nobody needs.
+
+**The real bug SCHAAL surfaced: two real RVV layers were already being
+misparsed, silently.** Before this correction, `LayerName::parse` had no
+concept of SCHAAL at all — it only ever tried stripping a single trailing
+`-{element}` suffix. Two real layer strings in
+`data/eigen/rvv_borden/catalog.csv` —
+`N-WE-VW-VERKEERSTEKEN_BORD_A-S-200` and
+`B-WE-VW-VERKEERSTEKEN_BORD_ONDERBORD-S-500` — have a trailing `-S-200`/
+`-S-500`. Checked against the *whole* catalog, not assumed: `cut`-ing the
+unique `layer` column of all 602 rows turns up exactly these two distinct
+strings with a trailing `-[0-9]+`. Before this fix, both were accepted as
+"conformant" by `parse_validated`, but with the entire `-S-200`/`-S-500`
+tail swallowed into `object` and `variant` left `None` — wrong, but
+silently so, because nothing checked the *decomposition*, only whether it
+parsed at all. The existing test
+(`parse_validated_accepts_the_real_rvv_layers_as_conformant`) encoded this
+wrong decomposition as the expected one; it's corrected now; see the
+updated assertions and the module doc comment in `layer_name.rs`.
+
+Parsing tries the more specific two-segment shape
+(`-{element}-{digits}`) before falling back to the single-segment shape,
+so a real trailing SCHAAL is never left stuck inside `object`.
+
+**Plugin UI**: two new optional text fields — "Substatus (01-99,
+optioneel)" next to Status, and "Schaal (optioneel, bijv. 200 voor
+1:200)" after the renamed "Elementcode" field. `create_layer` validates
+both at creation time rather than relying on `LayerName::build` to reject
+anything (it doesn't — `build` stays as permissive as it always was):
+substatus must parse as 1-99 if non-empty, and schaal is refused outright
+if typed without an elementcode also chosen (matching the spec: SCHAAL is
+never shown standing alone). Four new plugin tests exercise all four
+outcomes (substatus applied, substatus rejected out-of-range, schaal
+applied, schaal-without-elementcode rejected) through the real
+`CMD_AANMAKEN` dispatch path, not just the core `LayerName` logic.
+
+85 tests total (58 in `nlcs_core` + 27 in the plugin), including 5 new
+`layer_name.rs` tests (substatus round-trip, substatus range rejection,
+schaal round-trip, plus the two corrected RVV-decomposition assertions)
+and 5 new plugin tests (`panel_title_shows_the_running_version` from the
+version-label change above, plus the four `create_layer` substatus/schaal
+outcomes), landing in the same commit. `cargo build/test/fmt/clippy
+--workspace -- -D warnings` clean. Bumped 0.5.2 → 0.6.0 (minor — a real
+grammar extension and a renamed public field, not just a patch-level
+fix). **Not verified**: how the two new text fields and the renamed
+"Elementcode" label actually render and behave in a live panel — the
+user's own next test covers that, same as every UI change before it.

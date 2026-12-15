@@ -20,14 +20,18 @@
 //! confirmed against `requirementscadmodels`'s explicit segment order and
 //! two independent real examples from the user's own drawings, see
 //! `layer_name.rs`'s module doc comment — is
-//! `{STATUS}-{DISCIPLINE}-{HOOFDGROEP}-{OBJECT}[-{VARIANT}]`. Under that
-//! grammar, RVV block layers like `"N-WE-IE-VERKEERSTEKEN_BORD_S"` are
-//! **fully conformant**: `N`=status, `WE`=discipline ("wegen", a real code
-//! in `5.02_disciplines.csv`), `IE`=hoofdgroep, `VERKEERSTEKEN_BORD`=object,
-//! `S`=variant. `EigenSymbool::layer_name` uses
-//! [`LayerName::parse_validated`], so it is `Some` for every real RVV entry
-//! (confirmed: all 602 entries use discipline `WE`, with hoofdgroep `IE` or
-//! `VW` — both real hoofdgroepen).
+//! `{STATUS}[{SUBSTATUS}]-{DISCIPLINE}-{HOOFDGROEP}-{OBJECT}[-{ELEMENT}[-{SCHAAL}]]`.
+//! Under that grammar, RVV block layers like `"N-WE-IE-VERKEERSTEKEN_BORD_S"`
+//! are **fully conformant**: `N`=status, `WE`=discipline ("wegen", a real
+//! code in `5.02_disciplines.csv`), `IE`=hoofdgroep,
+//! `VERKEERSTEKEN_BORD_S`=object (the `_S` is underscore-joined, not a
+//! separate element — see `layer_name.rs`). Two other real entries,
+//! `"N-WE-VW-VERKEERSTEKEN_BORD_A-S-200"` and
+//! `"B-WE-VW-VERKEERSTEKEN_BORD_ONDERBORD-S-500"`, exercise the ELEMENT
+//! ("S") and SCHAAL ("200"/"500") segments for real. `EigenSymbool::layer_name`
+//! uses [`LayerName::parse_validated`], so it is `Some` for every real RVV
+//! entry (confirmed: all 602 entries use discipline `WE`, with hoofdgroep
+//! `IE` or `VW` — both real hoofdgroepen).
 
 use crate::discipline::{DisciplineTable, HoofdgroepTable};
 use crate::layer_name::LayerName;
@@ -39,9 +43,9 @@ pub struct EigenSymbool {
     /// The layer exactly as it sits on the block's entities in the source DWG.
     pub layer_raw: String,
     /// Only populated when `layer_raw` parses as the full
-    /// `{STATUS}-{DISCIPLINE}-{HOOFDGROEP}-{OBJECT}[-{VARIANT}]` grammar AND
-    /// both the discipline and the hoofdgroep are real ones — see the module
-    /// doc comment.
+    /// `{STATUS}[{SUBSTATUS}]-{DISCIPLINE}-{HOOFDGROEP}-{OBJECT}[-{ELEMENT}[-{SCHAAL}]]`
+    /// grammar AND both the discipline and the hoofdgroep are real ones —
+    /// see the module doc comment.
     pub layer_name: Option<LayerName>,
     /// Path to the DWG this block is defined in.
     pub dwg_path: PathBuf,

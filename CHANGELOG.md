@@ -2,6 +2,26 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## v0.6.0 — Substatus, Elementcode en Schaal
+
+- De paneeltitel toont nu het versienummer ("NLCS laag kiezen — v0.6.0"),
+  zodat je nooit meer hoeft te gokken welke versie er draait.
+- Nieuw veld **Substatus** (optioneel, 01-99, naast Status) — wordt direct
+  achter de statusletter geplakt (bijv. `N03`), zoals de echte NLCS-spec
+  voorschrijft.
+- Het veld **"Variant"** heet nu **"Elementcode"** — de echte NLCS-term
+  voor dit begrip (G/A/S/M/...). Hetzelfde geldt voor de knop "Vernieuw
+  variant" (nu "Vernieuw elementcode") en de `variant`-kolom in
+  `lagenlijst.csv` (nu `elementcode`).
+- Nieuw veld **Schaal** (optioneel, alleen samen met een elementcode, bijv.
+  `200` voor 1:200).
+- **Bijvangst, een echte correctie:** twee lagen uit je eigen
+  RVV-verkeersbordenbibliotheek (`N-WE-VW-VERKEERSTEKEN_BORD_A-S-200` en
+  `B-WE-VW-VERKEERSTEKEN_BORD_ONDERBORD-S-500`) werden hierdoor voor het
+  eerst goed ontleed — een `-S-200`/`-S-500`-staart werd er eerst
+  onterecht in zijn geheel bij het objectdeel getrokken. Zie
+  `DEVELOPMENT_CONTEXT.md`.
+
 ## v0.5.2 — echte oorzaak van "goedgekeurd, maar draait toch de oude versie" opgelost
 
 Na het installeren van v0.5.0 en een bevestigde volledig verse herstart

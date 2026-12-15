@@ -10,7 +10,7 @@ use crate::status::StatusTable;
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub enum ConformanceIssue {
     /// The layer name itself does not follow
-    /// `{STATUS}-{DISCIPLINE}-{HOOFDGROEP}-{OBJECT}[-{VARIANT}]`.
+    /// `{STATUS}[{SUBSTATUS}]-{DISCIPLINE}-{HOOFDGROEP}-{OBJECT}[-{ELEMENT}[-{SCHAAL}]]`.
     NietNlcsLaagnaam(String),
     /// The drawn color differs from what the status's expected properties say.
     AfwijkendeKleur { verwacht: u16, gevonden: u16 },

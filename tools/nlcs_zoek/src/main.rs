@@ -17,7 +17,7 @@ fn usage() -> ! {
     eprintln!(
         "Gebruik:\n\
          \u{20}  nlcs-zoek <zoekterm>                     Zoek objecten waarvan de naam <zoekterm> bevat\n\
-         \u{20}  nlcs-zoek --laag <laagnaam>               Leg een laagnaam uit (status/discipline/hoofdgroep/object/variant)\n\
+         \u{20}  nlcs-zoek --laag <laagnaam>               Leg een laagnaam uit (status/substatus/discipline/hoofdgroep/object/elementcode/schaal)\n\
          \u{20}  nlcs-zoek --symbolen <zoekterm>           Toon gekoppelde symbool-DWG's (NLCS + eigen bibliotheken) voor <zoekterm>\n\
          \u{20}  nlcs-zoek --export-lagenlijst <pad.csv>   Exporteer alle lagen met eigenschappen naar een CSV-bestand\n\
          \n\
@@ -236,10 +236,12 @@ fn cmd_zoek(db: &NlcsDatabase, zoekterm: &str, discipline: &str) {
             for variant in &variants {
                 let layer = LayerName::build(
                     status,
+                    None,
                     discipline,
                     &obj.hoofdgroep,
                     &obj.omschrijving,
                     *variant,
+                    None,
                 );
                 println!(
                     "    {:<45} kleur={:<4} lijndikte={:<5} lijntype={}",
@@ -264,6 +266,10 @@ fn cmd_laag(db: &NlcsDatabase, naam: &str) {
                 .map(|s| s.omschrijving.as_str())
                 .unwrap_or("(onbekende status)");
             println!("  status:     {} ({status_omschrijving})", layer.status);
+            match layer.substatus {
+                Some(n) => println!("  substatus:  {n:02}"),
+                None => println!("  substatus:  (geen)"),
+            }
             let discipline_naam = db
                 .disciplines
                 .get(&layer.discipline)
@@ -277,9 +283,13 @@ fn cmd_laag(db: &NlcsDatabase, naam: &str) {
                 .unwrap_or("(onbekende hoofdgroep)");
             println!("  hoofdgroep: {} ({hoofdgroep_naam})", layer.hoofdgroep);
             println!("  object:     {}", layer.object);
-            match &layer.variant {
-                Some(v) => println!("  variant:    {v}"),
-                None => println!("  variant:    (geen)"),
+            match &layer.element {
+                Some(e) => println!("  elementcode: {e}"),
+                None => println!("  elementcode: (geen)"),
+            }
+            match &layer.schaal {
+                Some(s) => println!("  schaal:     1:{s}"),
+                None => println!("  schaal:     (geen)"),
             }
 
             let object = db
@@ -503,7 +513,7 @@ fn cmd_override_list() {
 
 fn cmd_export_lagenlijst(db: &NlcsDatabase, pad: &Path, discipline: &str) {
     let mut out = String::from(
-        "laagnaam;discipline;hoofdgroep;object;status;variant;kleur;lijndikte;lijntype\n",
+        "laagnaam;discipline;hoofdgroep;object;status;elementcode;kleur;lijndikte;lijntype\n",
     );
     for obj in db.objecten.iter() {
         let variants: Vec<Option<&str>> = if obj.elementen.is_empty() {
@@ -521,10 +531,12 @@ fn cmd_export_lagenlijst(db: &NlcsDatabase, pad: &Path, discipline: &str) {
             for variant in &variants {
                 let layer = LayerName::build(
                     status,
+                    None,
                     discipline,
                     &obj.hoofdgroep,
                     &obj.omschrijving,
                     *variant,
+                    None,
                 );
                 out.push_str(&format!(
                     "{};{};{};{};{};{};{};{};{}\n",

@@ -1,6 +1,7 @@
 //! Build and parse NLCS layer names:
-//! `{STATUS}-{DISCIPLINE}-{HOOFDGROEP}-{OBJECT}[-{VARIANT}]`, e.g.
-//! `N-WE-VH-KANTOPSLUITING_TROTTOIRBAND_130X150_250-G`.
+//! `{STATUS}[{SUBSTATUS}]-{DISCIPLINE}-{HOOFDGROEP}-{OBJECT}[-{ELEMENT}[-{SCHAAL}]]`,
+//! e.g. `N-WE-VH-KANTOPSLUITING_TROTTOIRBAND_130X150_250-G` or, with a
+//! substatus and a scale, `N03-WE-VW-VERKEERSTEKEN_BORD_A-S-200`.
 //!
 //! **Corrected grammar (v0.5.0) — this project previously got this wrong.**
 //! An earlier round concluded DISCIPLINE was not a real layer-name segment,
@@ -24,9 +25,9 @@
 //! like `N-WE-IE-VERKEERSTEKEN_BORD_S` are **fully conformant** — `N`=status,
 //! `WE`=discipline ("wegen", a real code in `5.02_disciplines.csv`),
 //! `IE`=hoofdgroep, `VERKEERSTEKEN_BORD_S`=object (the `_S` is joined with an
-//! underscore, not a hyphen, so it is not a separate variant segment here —
+//! underscore, not a hyphen, so it is not a separate element segment here —
 //! contrast `N-WE-IE-VERKEERSTEKEN_BORD_KLEUR_WIT-S`, a different real
-//! catalog entry, where a hyphenated `-S` *is* stripped as the variant). The
+//! catalog entry, where a hyphenated `-S` *is* stripped as the element). The
 //! earlier framing (treating the 4-segment shape as
 //! non-conformant because `VERKEERSTEKEN_BORD`'s hoofdgroep in the object
 //! table is `VW`, not `IE`) mis-attributed a real, valid discipline segment
@@ -44,6 +45,43 @@
 //! (Algemeen) object table's own `status_scope`/`discipline_scope` columns
 //! (`object.rs`) — see `conformance::check_al_scope_rule`.
 //!
+//! **SUBSTATUS, ELEMENT and SCHAAL (v0.6.0), read from
+//! `requirementscadmodels` §5.1.1/§5.1.5–§5.1.7, not assumed:**
+//!
+//! - §5.1.1 STATUS: *"De STATUS kan, indien nodig, worden voorzien van een
+//!   SUBSTATUS in de vorm van een getal van 01-99"* (example: `N03`) — glued
+//!   directly onto the status letter, no separator, so `substatus` is parsed
+//!   from the *same* leading token as `status`, not a separate hyphen
+//!   segment.
+//! - §5.1.5 BEWERKING ("Aan ieder OBJECT of SUBOBJECT kan optioneel een
+//!   BEWERKING worden toegevoegd") is, in the real NLCS object catalog,
+//!   already baked into the *object's own name* where it applies (e.g.
+//!   `KANTOPSLUITING_OPSLUITBAND-OPNIEUW STELLEN` is itself a child row in
+//!   `5.02-Objectentabel-VH-verhardingen.csv`, not something this plugin
+//!   assembles) — so there is no separate `bewerking` field here; it lives
+//!   inside `object`, as it already did before this section was read
+//!   properly.
+//! - §5.1.6 ELEMENT: *"Aan elke laagnaam met een OBJECT of SUBOBJECT MOET
+//!   een ELEMENT worden toegevoegd."* This is the field this module used to
+//!   call `variant` — renamed to `element` to match the name `object.rs`'s
+//!   `NlcsObject::elementen` already used for the exact same concept (`G`
+//!   geometrie, `A` arcering, `S` symbool, `M` maatvoering, `T**` teksten,
+//!   ...). `variant`/`VARIANT_SUFFIXES` were a pre-correction name for the
+//!   same thing; kept lenient (not validated against a closed code list),
+//!   matching the project's existing hoofdgroep/discipline-lenience
+//!   precedent.
+//! - §5.1.7 SCHAAL: *"Aan het ELEMENT kan bij arcering (A), symbool (S),
+//!   tekst (T), maatvoering (M) en bepaalde lijntypen optioneel een SCHAAL
+//!   worden toegevoegd"* — a second, purely-numeric segment chained after
+//!   ELEMENT (e.g. `N-WE-AM-AS-T25-1000` in the spec's own example). This
+//!   is not hypothetical for this project's own data: two real RVV layers in
+//!   `data/eigen/rvv_borden/catalog.csv` — `N-WE-VW-VERKEERSTEKEN_BORD_A-S-200`
+//!   and `B-WE-VW-VERKEERSTEKEN_BORD_ONDERBORD-S-500` — have exactly this
+//!   shape. Before this correction, `parse` had no concept of SCHAAL and
+//!   swallowed the whole `-S-200`/`-S-500` tail into `object`, silently
+//!   misparsing both (see `parse_validated_accepts_the_real_rvv_layers_as_conformant`,
+//!   corrected alongside this).
+//!
 //! Parsing a normal layer name is not a naive hyphen-split: some real object
 //! names contain a hyphen themselves (e.g.
 //! `KANTOPSLUITING_OPSLUITBAND-OPNIEUW STELLEN`, a real child object in
@@ -51,40 +89,61 @@
 //! are stripped from the front positionally (lenient: any two-letter-or-more
 //! uppercase token is accepted as *a* discipline or hoofdgroep, matching the
 //! pre-correction behavior for hoofdgroep so it never silently changes
-//! meaning for already-passing callers), and the variant is stripped from
-//! the back against a known suffix list; whatever remains in the middle is
-//! the object name verbatim. [`parse_validated`] is the additive, strict
-//! sibling that also rejects a discipline or hoofdgroep that isn't a real
-//! NLCS one.
+//! meaning for already-passing callers), and element/schaal are stripped
+//! from the back by first trying the two-segment `-{element}-{digits}` shape
+//! (more specific) and only then the one-segment `-{element}` shape; whatever
+//! remains in the middle is the object name verbatim. [`parse_validated`] is
+//! the additive, strict sibling that also rejects a discipline or hoofdgroep
+//! that isn't a real NLCS one.
 
 /// The six NLCS status codes (see `status.rs` — the opdracht's summary only
 /// listed five, missing `X`).
 pub const STATUS_CODES: [&str; 6] = ["N", "B", "V", "T", "X", "R"];
 
 /// Object-type ("element") suffixes and text-height suffixes seen in the
-/// real `element` column (`object.rs`), used to strip a variant off the end
-/// of a layer name. `G` = geometrie, `S` = symbool, `A` = arcering
+/// real `element` column (`object.rs`), used to strip an element code off
+/// the end of a layer name. `G` = geometrie, `S` = symbool, `A` = arcering
 /// (hatching), `M` = maatvoering (dimensioning) — four distinct, independent
-/// variants (confirmed with the user), each kept as its own entry here; `A`
+/// elements (confirmed with the user), each kept as its own entry here; `A`
 /// is not a replacement for `M` or vice versa, they are just unevenly
-/// represented in the real `element` column (see `object.rs`).
-pub const VARIANT_SUFFIXES: [&str; 9] = [
+/// represented in the real `element` column (see `object.rs`). Named
+/// `VARIANT_SUFFIXES` before v0.6.0, when this module didn't yet know these
+/// were NLCS's own ELEMENT codes (`requirementscadmodels` §5.1.6).
+pub const ELEMENT_SUFFIXES: [&str; 9] = [
     "G", "S", "A", "M", "T18", "T25", "T30", "T35", "T50", /* T70 below */
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct LayerName {
     pub status: String,
+    /// `requirementscadmodels` §5.1.1: *"De STATUS kan, indien nodig, worden
+    /// voorzien van een SUBSTATUS in de vorm van een getal van 01-99"*
+    /// (e.g. `N03`) — glued directly onto `status` with no separator when
+    /// present, so it is parsed from the same leading token, not a separate
+    /// hyphen segment. `None` means no substatus was given, matching the
+    /// vast majority of real layer names.
+    pub substatus: Option<u8>,
     pub discipline: String,
     pub hoofdgroep: String,
     pub object: String,
-    pub variant: Option<String>,
+    /// NLCS's own ELEMENT code (§5.1.6), e.g. `G`/`A`/`S`/`M`/`T25`. Called
+    /// `variant` before v0.6.0 — see the module doc comment for why that was
+    /// a pre-correction name for the same NLCS concept.
+    pub element: Option<String>,
+    /// NLCS's own SCHAAL code (§5.1.7): a purely-numeric segment that may
+    /// only be present when `element` also is. `None` for the large
+    /// majority of layers that don't need one.
+    pub schaal: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum LayerNameError {
     #[error("layer name '{0}' does not start with a known NLCS status code")]
     UnknownStatus(String),
+    #[error(
+        "layer name '{name}' has a substatus '{raw}' that is not a two-digit number from 01-99"
+    )]
+    InvalidSubstatus { name: String, raw: String },
     #[error("layer name '{0}' does not have a discipline after the status")]
     MissingDiscipline(String),
     #[error("layer name '{0}' does not have a hoofdgroep after the discipline")]
@@ -98,42 +157,74 @@ pub enum LayerNameError {
 }
 
 impl LayerName {
+    #[allow(clippy::too_many_arguments)]
     pub fn build(
         status: &str,
+        substatus: Option<u8>,
         discipline: &str,
         hoofdgroep: &str,
         object: &str,
-        variant: Option<&str>,
+        element: Option<&str>,
+        schaal: Option<&str>,
     ) -> Self {
         Self {
             status: status.to_string(),
+            substatus,
             discipline: discipline.to_string(),
             hoofdgroep: hoofdgroep.to_string(),
             object: object.to_string(),
-            variant: variant.map(str::to_string),
+            element: element.map(str::to_string),
+            schaal: schaal.map(str::to_string),
         }
     }
 
     pub fn to_layer_string(&self) -> String {
-        match &self.variant {
-            Some(v) => format!(
-                "{}-{}-{}-{}-{}",
-                self.status, self.discipline, self.hoofdgroep, self.object, v
+        let status = match self.substatus {
+            Some(n) => format!("{}{n:02}", self.status),
+            None => self.status.clone(),
+        };
+        match (&self.element, &self.schaal) {
+            (Some(e), Some(s)) => format!(
+                "{status}-{}-{}-{}-{e}-{s}",
+                self.discipline, self.hoofdgroep, self.object
             ),
-            None => format!(
-                "{}-{}-{}-{}",
-                self.status, self.discipline, self.hoofdgroep, self.object
+            (Some(e), None) => format!(
+                "{status}-{}-{}-{}-{e}",
+                self.discipline, self.hoofdgroep, self.object
+            ),
+            (None, _) => format!(
+                "{status}-{}-{}-{}",
+                self.discipline, self.hoofdgroep, self.object
             ),
         }
     }
 
     pub fn parse(name: &str) -> Result<Self, LayerNameError> {
-        let (status, rest) = name
+        let (status_token, rest) = name
             .split_once('-')
             .ok_or_else(|| LayerNameError::UnknownStatus(name.to_string()))?;
-        if !STATUS_CODES.contains(&status) {
+        // The substatus (§5.1.1) is glued onto the status letter itself
+        // ("N03"), not hyphen-separated, so it has to be split off the same
+        // token rather than read as its own segment.
+        let (status, substatus) = if STATUS_CODES.contains(&status_token) {
+            (status_token, None)
+        } else if status_token.len() == 3 {
+            let (letter, digits) = status_token.split_at(1);
+            if STATUS_CODES.contains(&letter) && digits.chars().all(|c| c.is_ascii_digit()) {
+                let n: u8 = digits.parse().unwrap_or(0);
+                if n == 0 {
+                    return Err(LayerNameError::InvalidSubstatus {
+                        name: name.to_string(),
+                        raw: status_token.to_string(),
+                    });
+                }
+                (letter, Some(n))
+            } else {
+                return Err(LayerNameError::UnknownStatus(name.to_string()));
+            }
+        } else {
             return Err(LayerNameError::UnknownStatus(name.to_string()));
-        }
+        };
 
         let (discipline, rest) = rest
             .split_once('-')
@@ -153,30 +244,61 @@ impl LayerName {
             return Err(LayerNameError::EmptyObject(name.to_string()));
         }
 
-        // Try to strip a known variant suffix off the end. "T70" is checked
-        // separately from VARIANT_SUFFIXES because it was found in the real
-        // data (see object.rs) after VARIANT_SUFFIXES was first written.
-        let all_variants: Vec<&str> = VARIANT_SUFFIXES.iter().copied().chain(["T70"]).collect();
-        for variant in &all_variants {
-            if let Some(object) = rest.strip_suffix(&format!("-{variant}")) {
+        let base = Self {
+            status: status.to_string(),
+            substatus,
+            discipline: discipline.to_string(),
+            hoofdgroep: hoofdgroep.to_string(),
+            object: String::new(),
+            element: None,
+            schaal: None,
+        };
+
+        // "T70" is checked separately from ELEMENT_SUFFIXES because it was
+        // found in the real data (see object.rs) after ELEMENT_SUFFIXES was
+        // first written.
+        let all_elements: Vec<&str> = ELEMENT_SUFFIXES.iter().copied().chain(["T70"]).collect();
+
+        // Try the more specific two-segment "-{element}-{digits}" shape
+        // first (§5.1.7 SCHAAL) — e.g. the real
+        // `N-WE-VW-VERKEERSTEKEN_BORD_A-S-200` — before falling back to a
+        // bare element with no schaal, so a trailing scale number is never
+        // left stuck inside `object`.
+        for element in &all_elements {
+            let marker = format!("-{element}-");
+            if let Some(idx) = rest.rfind(&marker) {
+                let object_part = &rest[..idx];
+                let schaal_part = &rest[idx + marker.len()..];
+                if !object_part.is_empty()
+                    && !schaal_part.is_empty()
+                    && schaal_part.chars().all(|c| c.is_ascii_digit())
+                {
+                    return Ok(Self {
+                        object: object_part.to_string(),
+                        element: Some(element.to_string()),
+                        schaal: Some(schaal_part.to_string()),
+                        ..base
+                    });
+                }
+            }
+        }
+
+        // Then a bare trailing element, no schaal.
+        for element in &all_elements {
+            if let Some(object) = rest.strip_suffix(&format!("-{element}")) {
                 if !object.is_empty() {
                     return Ok(Self {
-                        status: status.to_string(),
-                        discipline: discipline.to_string(),
-                        hoofdgroep: hoofdgroep.to_string(),
                         object: object.to_string(),
-                        variant: Some(variant.to_string()),
+                        element: Some(element.to_string()),
+                        ..base
                     });
                 }
             }
         }
 
         Ok(Self {
-            status: status.to_string(),
-            discipline: discipline.to_string(),
-            hoofdgroep: hoofdgroep.to_string(),
             object: rest.to_string(),
-            variant: None,
+            ..base
         })
     }
 
@@ -219,7 +341,15 @@ mod tests {
 
     #[test]
     fn builds_the_documented_example() {
-        let layer = LayerName::build("B", "WE", "VH", "KANTOPSLUITING_OPSLUITBAND", Some("G"));
+        let layer = LayerName::build(
+            "B",
+            None,
+            "WE",
+            "VH",
+            "KANTOPSLUITING_OPSLUITBAND",
+            Some("G"),
+            None,
+        );
         assert_eq!(
             layer.to_layer_string(),
             "B-WE-VH-KANTOPSLUITING_OPSLUITBAND-G"
@@ -235,69 +365,142 @@ mod tests {
     fn builds_and_parses_the_users_own_real_example() {
         let built = LayerName::build(
             "N",
+            None,
             "WE",
             "VH",
             "KANTOPSLUITING_TROTTOIRBAND_130X150_250",
             Some("G"),
+            None,
         );
         let s = built.to_layer_string();
         assert_eq!(s, "N-WE-VH-KANTOPSLUITING_TROTTOIRBAND_130X150_250-G");
         let parsed = LayerName::parse(&s).unwrap();
         assert_eq!(parsed, built);
         assert_eq!(parsed.status, "N");
+        assert_eq!(parsed.substatus, None);
         assert_eq!(parsed.discipline, "WE");
         assert_eq!(parsed.hoofdgroep, "VH");
         assert_eq!(parsed.object, "KANTOPSLUITING_TROTTOIRBAND_130X150_250");
-        assert_eq!(parsed.variant.as_deref(), Some("G"));
+        assert_eq!(parsed.element.as_deref(), Some("G"));
     }
 
     #[test]
     fn round_trips_simple_names() {
-        for (status, discipline, hoofdgroep, object, variant) in [
+        for (status, discipline, hoofdgroep, object, element) in [
             ("N", "WE", "RI", "RIOOLBUIS", Some("G")),
             ("V", "WA", "KW", "BRUG", None),
             ("X", "XX", "AL", "TEKENBLAD_A0", Some("S")),
             ("R", "WE", "VH", "ASFALT", Some("T25")),
         ] {
-            let built = LayerName::build(status, discipline, hoofdgroep, object, variant);
+            let built =
+                LayerName::build(status, None, discipline, hoofdgroep, object, element, None);
             let s = built.to_layer_string();
             let parsed = LayerName::parse(&s).unwrap();
             assert_eq!(parsed, built, "round-trip failed for {s}");
         }
     }
 
+    /// Per `requirementscadmodels` §5.1.1, a substatus is glued directly
+    /// onto the status letter ("N03"), not hyphen-separated — must still
+    /// round-trip through both `build`/`to_layer_string` and `parse`.
     #[test]
-    fn arcering_and_maatvoering_round_trip_as_distinct_variants() {
+    fn substatus_round_trips_glued_onto_the_status_letter() {
+        let built = LayerName::build(
+            "N",
+            Some(3),
+            "WE",
+            "VH",
+            "KANTOPSLUITING_OPSLUITBAND",
+            Some("G"),
+            None,
+        );
+        let s = built.to_layer_string();
+        assert_eq!(s, "N03-WE-VH-KANTOPSLUITING_OPSLUITBAND-G");
+        let parsed = LayerName::parse(&s).unwrap();
+        assert_eq!(parsed, built);
+        assert_eq!(parsed.status, "N");
+        assert_eq!(parsed.substatus, Some(3));
+    }
+
+    #[test]
+    fn substatus_00_is_rejected_substatus_99_is_accepted() {
+        // The spec gives the range as 01-99 explicitly - 00 is not a valid
+        // substatus even though it parses as two digits.
+        assert!(matches!(
+            LayerName::parse("N00-WE-VH-ASFALT-G"),
+            Err(LayerNameError::InvalidSubstatus { .. })
+        ));
+        let parsed = LayerName::parse("N99-WE-VH-ASFALT-G").unwrap();
+        assert_eq!(parsed.substatus, Some(99));
+    }
+
+    /// `requirementscadmodels` §5.1.7: SCHAAL is a second, purely-numeric
+    /// segment that may only follow an ELEMENT - e.g. the spec's own
+    /// example shape, mirrored here with real NLCS codes.
+    #[test]
+    fn schaal_round_trips_after_an_element() {
+        let built = LayerName::build(
+            "N",
+            None,
+            "WE",
+            "VW",
+            "VERKEERSTEKEN_BORD_A",
+            Some("S"),
+            Some("200"),
+        );
+        let s = built.to_layer_string();
+        assert_eq!(s, "N-WE-VW-VERKEERSTEKEN_BORD_A-S-200");
+        let parsed = LayerName::parse(&s).unwrap();
+        assert_eq!(parsed, built);
+        assert_eq!(parsed.object, "VERKEERSTEKEN_BORD_A");
+        assert_eq!(parsed.element.as_deref(), Some("S"));
+        assert_eq!(parsed.schaal.as_deref(), Some("200"));
+    }
+
+    #[test]
+    fn arcering_and_maatvoering_round_trip_as_distinct_elements() {
         // -A (arcering/hatching) and -M (maatvoering/dimensioning) must each
-        // round-trip to their own variant, never to each other.
-        let arcering = LayerName::build("B", "WE", "VH", "GESLOTENVERHARDING_BENTONIET", Some("A"));
+        // round-trip to their own element, never to each other.
+        let arcering = LayerName::build(
+            "B",
+            None,
+            "WE",
+            "VH",
+            "GESLOTENVERHARDING_BENTONIET",
+            Some("A"),
+            None,
+        );
         let s = arcering.to_layer_string();
         assert_eq!(s, "B-WE-VH-GESLOTENVERHARDING_BENTONIET-A");
         let parsed = LayerName::parse(&s).unwrap();
-        assert_eq!(parsed.variant.as_deref(), Some("A"));
+        assert_eq!(parsed.element.as_deref(), Some("A"));
         assert_eq!(parsed, arcering);
 
-        let maatvoering = LayerName::build("N", "WE", "ZZ", "(M)", Some("M"));
+        let maatvoering = LayerName::build("N", None, "WE", "ZZ", "(M)", Some("M"), None);
         let s = maatvoering.to_layer_string();
         assert_eq!(s, "N-WE-ZZ-(M)-M");
         let parsed = LayerName::parse(&s).unwrap();
-        assert_eq!(parsed.variant.as_deref(), Some("M"));
+        assert_eq!(parsed.element.as_deref(), Some("M"));
         assert_eq!(parsed, maatvoering);
 
-        assert_ne!(arcering.variant, maatvoering.variant);
+        assert_ne!(arcering.element, maatvoering.element);
     }
 
     #[test]
     fn parses_object_name_that_itself_contains_a_hyphen() {
         // Real child object: id 2408 in 5.02-Objectentabel-VH-verhardingen.csv,
-        // kind_van 2397 (KANTOPSLUITING_OPSLUITBAND).
+        // kind_van 2397 (KANTOPSLUITING_OPSLUITBAND). The hyphenated
+        // "-OPNIEUW STELLEN" suffix is `requirementscadmodels` §5.1.5's
+        // BEWERKING, already baked into this real child object's own name
+        // in the NLCS object catalog - not a separate field this module
+        // parses out (see the module doc comment).
         let s = "B-WE-VH-KANTOPSLUITING_OPSLUITBAND-OPNIEUW STELLEN-G";
         let parsed = LayerName::parse(s).unwrap();
         assert_eq!(parsed.status, "B");
         assert_eq!(parsed.discipline, "WE");
         assert_eq!(parsed.hoofdgroep, "VH");
         assert_eq!(parsed.object, "KANTOPSLUITING_OPSLUITBAND-OPNIEUW STELLEN");
-        assert_eq!(parsed.variant.as_deref(), Some("G"));
+        assert_eq!(parsed.element.as_deref(), Some("G"));
     }
 
     #[test]
@@ -336,8 +539,8 @@ mod tests {
         // Corrected finding (v0.5.0): this is a fully conformant 4-segment
         // layer name, not a misdecomposed 3-segment one — see the module
         // doc comment for how that was resolved. Object is
-        // "VERKEERSTEKEN_BORD_S" with no separate variant: the trailing "_S"
-        // is joined with an underscore, not a hyphen, so the variant-suffix
+        // "VERKEERSTEKEN_BORD_S" with no separate element: the trailing "_S"
+        // is joined with an underscore, not a hyphen, so the element-suffix
         // stripping (which only matches "-G"/"-S"/.../"-T70") does not
         // apply — contrast the hyphenated case below.
         let parsed = LayerName::parse("N-WE-IE-VERKEERSTEKEN_BORD_S").unwrap();
@@ -345,7 +548,7 @@ mod tests {
         assert_eq!(parsed.discipline, "WE");
         assert_eq!(parsed.hoofdgroep, "IE");
         assert_eq!(parsed.object, "VERKEERSTEKEN_BORD_S");
-        assert_eq!(parsed.variant, None);
+        assert_eq!(parsed.element, None);
     }
 
     #[test]
@@ -355,20 +558,28 @@ mod tests {
         // itself: every one of its 602 entries uses discipline "WE", with
         // hoofdgroep "IE" or "VW" — see eigen.rs). Corrected from the
         // earlier (wrong) conclusion that these were non-conformant.
-        for (s, discipline, hoofdgroep, object, variant) in [
+        //
+        // The two "-S-200"/"-S-500" cases are themselves a second
+        // correction (v0.6.0): before SCHAAL (§5.1.7) was modeled, these
+        // were misparsed as a bare object with no element at all, the whole
+        // "-S-200"/"-S-500" tail swallowed into `object` — see the module
+        // doc comment.
+        for (s, discipline, hoofdgroep, object, element, schaal) in [
             (
                 "N-WE-IE-VERKEERSTEKEN_BORD_S",
                 "WE",
                 "IE",
                 "VERKEERSTEKEN_BORD_S",
                 None,
+                None,
             ),
             (
                 "N-WE-VW-VERKEERSTEKEN_BORD_A-S-200",
                 "WE",
                 "VW",
-                "VERKEERSTEKEN_BORD_A-S-200",
-                None,
+                "VERKEERSTEKEN_BORD_A",
+                Some("S"),
+                Some("200"),
             ),
             (
                 "N-WE-IE-VERKEERSTEKEN_BORD_KLEUR_WIT-S",
@@ -376,13 +587,15 @@ mod tests {
                 "IE",
                 "VERKEERSTEKEN_BORD_KLEUR_WIT",
                 Some("S"),
+                None,
             ),
             (
                 "B-WE-VW-VERKEERSTEKEN_BORD_ONDERBORD-S-500",
                 "WE",
                 "VW",
-                "VERKEERSTEKEN_BORD_ONDERBORD-S-500",
-                None,
+                "VERKEERSTEKEN_BORD_ONDERBORD",
+                Some("S"),
+                Some("500"),
             ),
         ] {
             let parsed = LayerName::parse_validated(s, &disciplines(), &hoofdgroepen())
@@ -391,10 +604,11 @@ mod tests {
             assert_eq!(parsed.hoofdgroep, hoofdgroep, "hoofdgroep mismatch for {s}");
             assert_eq!(parsed.object, object, "object mismatch for {s}");
             assert_eq!(
-                parsed.variant.as_deref(),
-                variant,
-                "variant mismatch for {s}"
+                parsed.element.as_deref(),
+                element,
+                "element mismatch for {s}"
             );
+            assert_eq!(parsed.schaal.as_deref(), schaal, "schaal mismatch for {s}");
         }
     }
 
