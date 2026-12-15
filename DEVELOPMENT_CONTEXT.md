@@ -1639,3 +1639,208 @@ round where MCP tools for driving a live OpenCADStudio session
 noted here as a capability a future round could use for real live
 verification, if the user/coordinator installs the build first and asks
 for it.
+
+### Postscript — the "double-click still does nothing" report was a stale-process false alarm
+
+A later live-session investigation (`ocs_execute`/`ocs_capture` against
+the user's real running OpenCADStudio, with explicit authorization) found
+that the double-click report above was tested against the **old v0.3.0
+binary**, not v0.4.0: a screenshot of the live panel still showed the
+"Boom verversen" button, which v0.4.0's `panel_def()` no longer declares
+at all. The v0.4.0 binary was correctly installed on disk (`sha256sum`
+matched the build exactly) — OpenCADStudio itself had simply never been
+restarted since. Using `op: plugin_reload` (hot-reload, no app restart)
+loaded the real v0.4.0 binary into the live session; the panel immediately
+lost "Boom verversen", and a single row click (via `panel_action`
+"change") toggled and redrew the tree in one step, confirming v0.4.0's
+code is correct. A genuine double-click (two clicks under 400ms) could
+not be synthesized through any available tool — `ocs_panels`/
+`ocs_panel_action` report "no surface" for this plugin's old-style
+dialog-based panel (they target a newer, unrelated "api v29 surface"
+system), `ocs_execute`'s generic `panel_action` only exposes `click`/
+`change` and cannot be batched, and `op_pointer`/`op_click` address the 3D
+viewport, not dock-panel widgets — so this remains unconfirmed by direct
+reproduction, only by reading the host's own dispatch logic
+(`list_double_click` in the host's `src/app/update/plugins.rs`: exactly
+one `change`-then-`double_click` pair per real double-click, matching
+what this plugin's code already assumes). No code change resulted from
+this investigation.
+
+## v0.5.0 — discipline is a real layer-name segment: a correction, not just a feature
+
+**This reverses two earlier wrong conclusions in this very document and in
+`layer_name.rs`/`eigen.rs`.** The project previously concluded (Fase 1/Fase
+0 era) that NLCS layer names have no discipline segment, and consequently
+that `RVV_borden.dwg`'s layers (e.g. `N-WE-IE-VERKEERSTEKEN_BORD_S`) were
+non-conformant legacy strings. Both were wrong.
+
+### How this was actually resolved — exact citations, not just "the user said so"
+
+The user gave a real example from an actual drawing while discussing why
+the "Hoofdgroep" panel field felt redundant with the tree: *"Omdat ik veel
+wegenbouw projecten doe, staat bij mij de discipline eigenlijk altijd in
+WE - Wegenbouw, als ik een riooltekening maak pas ik de discipline aan.
+Een concreet voorbeeld van een laagnaam uit een willekeurige tekening:
+`N-WE-VH-KANTOPSLUITING_TROTTOIRBAND_130X150_250-G`. Het is dus Status -
+Discipline - Hoofdgroep."* That prompted fetching the actual two source
+documents side by side rather than trusting either in isolation:
+
+- **`functionalspecification`**
+  (`https://nl-digigo.github.io/NLCS/functionalspecification/reviewversies/CR-NLCS_functionalspecification-20241017.html`),
+  §3 "Werking NLCS" → §3.2 "Technische Uitgangspunten" → **§3.2.1
+  "Objectgerichte laagnamen"** — the section the original (wrong)
+  conclusion was based on. It only states the general BIM principle ("voor
+  in principe ieder te onderscheiden object een afzonderlijke laag...")
+  and **never mentions discipline at all**, anywhere in the document, in
+  relation to layer names. The earlier conclusion treated this silence as
+  "no discipline segment exists" — silence is not the same as an explicit
+  negative, and that was the actual error, not a data problem.
+- **`requirementscadmodels`**
+  (`https://nl-digigo.github.io/NLCS/requirementscadmodels/reviewversies/CR-NLCS_requirementscadmodels-20241017.html`),
+  a different, more technical document this project had not consulted for
+  this question before. §5 "Coderingssystematiek / lagenstructuur" → **§5.1
+  "Structuur"** states explicitly: *"Laagnamen worden opgebouwd uit
+  deelcodes, afkomstig uit verschillende, gestandaardiseerde tabellen in
+  een vaste volgorde. Er zijn tabellen voor (in de voorgestelde volgorde):
+  STATUS- DISCIPLINE– HOOFDGROEP– (objecten) OBJECT..."* — discipline is a
+  literal, non-optional segment, positioned right after status. **§5.1.2
+  "DISCIPLINE"** gives the `XX`+`AL` pairing rule's first half (*"De
+  DISCIPLINE 'XX' mag alleen worden toegepast in combinatie met de
+  hoofdgroep 'AL'"*); **§5.1.3 "HOOFDGROEP"** reinforces it (*"De
+  HOOFDGROEP 'AL' mag alleen worden toegepast in combinatie met de STATUS
+  'X' en DISCIPLINE 'XX'"*) — the exact text `conformance.rs`'s
+  `check_al_scope_rule` now cites directly, replacing a reference to
+  `docs/requirementssoftware/5-2/h/1.md`, a path that doesn't even exist on
+  the pinned submodule commit.
+
+Under this grammar, `N-WE-IE-VERKEERSTEKEN_BORD_S` decomposes as
+`N`=status, `WE`=discipline ("wegen", a real code in
+`5.02_disciplines.csv`), `IE`=hoofdgroep, `VERKEERSTEKEN_BORD_S`=object
+(the trailing `_S` is joined with an underscore, not a hyphen, so it is
+not a separate variant here) — fully conformant, not a mis-decomposed
+3-segment string. Confirmed against the real catalog data, not assumed:
+all 602 `data/eigen/rvv_borden/catalog.csv` entries use discipline `WE`,
+with hoofdgroep `IE` (585) or `VW` (17).
+
+### What changed, file by file
+
+- **`crates/nlcs_core/src/layer_name.rs`**: `LayerName` gained a required
+  `discipline: String` field between `status` and `hoofdgroep`.
+  `build()`'s signature grew a `discipline: &str` parameter;
+  `to_layer_string()`/`parse()` now cover the full
+  `{STATUS}-{DISCIPLINE}-{HOOFDGROEP}-{OBJECT}[-{VARIANT}]` grammar.
+  `parse()` stays lenient about discipline the same way it already was
+  about hoofdgroep (any uppercase token accepted positionally, not
+  validated against the real list) — no `DISCIPLINE_CODES` const was
+  added, deliberately mirroring the existing hoofdgroep precedent instead
+  of inventing a new validation style. `parse_validated()` gained a
+  `disciplines: &DisciplineTable` parameter and now rejects an unknown
+  discipline the same way it already rejected an unknown hoofdgroep — but
+  deliberately does **not** enforce the `X-XX-AL` pairing rule itself
+  (that stays `check_al_scope_rule`'s job for object-table rows, and the
+  OCS plugin's `create_layer`'s job at layer-creation time — different
+  kinds of checks, kept separate on purpose).
+- **`crates/nlcs_core/src/eigen.rs`**: `EigenSymbolTable::parse` gained a
+  `disciplines: &DisciplineTable` parameter. The module doc comment and
+  the renamed test (`rvv_layers_do_not_validate_...` →
+  `rvv_layers_validate_as_nlcs_layer_names`) now assert `Some`, not `None`,
+  for every real catalog entry.
+- **`crates/nlcs_core/src/database.rs`**: `EigenSymbolTable::parse`'s call
+  site updated to pass `&disciplines` through (the field already existed
+  on `NlcsDatabase`, already loaded — just not threaded through to this
+  one call site before).
+- **`crates/nlcs_core/src/snapshot.rs`**: `NlcsSnapshot` gained a
+  `disciplines: Vec<Discipline>` field (the embedded plugin snapshot
+  previously carried statuses/hoofdgroepen/objects only) — needed so the
+  OCS plugin can build the "Vakdiscipline" dropdown without a runtime CSV
+  dependency, same reasoning as the existing hoofdgroepen field.
+  `Discipline` needed `#[derive(serde::Deserialize)]` added (it only had
+  `Serialize` before — nothing needed to deserialize it until now).
+- **`crates/nlcs_core/src/conformance.rs`**: `check_al_scope_rule`'s doc
+  comment now cites `requirementscadmodels` §5.1.2/§5.1.3 directly (see
+  above) instead of a non-existent `docs/requirementssoftware/5-2/h/1.md`
+  path — the rule's actual logic (checking `object.rs`'s
+  `status_scope`/`discipline_scope` columns against `hoofdgroep`, nothing
+  about layer-name string shape) was already correct and is unchanged.
+- **`tools/nlcs_zoek/src/main.rs`**: new optional `--discipline <code>` CLI
+  flag (default `WE`) for `<zoekterm>` and `--export-lagenlijst`, since
+  there is no official per-object discipline to derive it from (see
+  below) — purely a display/export choice, not a claim about correctness.
+  `--laag <naam>` needs no such flag; it reads discipline straight out of
+  whatever layer-name string is given. `cmd_laag` prints a new
+  `discipline:` line, using `Discipline::verklaring` (the short name, e.g.
+  "wegen") for the human label — not `omschrijving` (the long descriptive
+  sentence), a mistake caught by actually running the command and reading
+  the real output rather than assuming which field was which.
+  `--export-lagenlijst`'s CSV gained a `discipline` column.
+- **`crates/nlcs_ocs_plugin/src/lib.rs`**: the "Hoofdgroep" panel dropdown
+  is replaced by "Vakdiscipline" (`discipline_codes`/`discipline_label_for`/
+  `discipline_labels`, mirroring the existing hoofdgroep helpers, reading
+  `snapshot().disciplines` — same `verklaring`-not-`omschrijving` field
+  choice as `nlcs_zoek`). `WizardState::hoofdgroep_index` is replaced by
+  `discipline_index`, with a new `discipline_initialized: bool` sentinel:
+  `CMD_LAAG`'s dispatch seeds `discipline_index` to `"WE"`'s position only
+  once, ever (not on every reopen) — a plain `index == 0`/emptiness check
+  wouldn't distinguish "never touched" from "user deliberately picked the
+  first discipline alphabetically", unlike `tree_expanded.is_empty()`,
+  which gets away with that ambiguity harmlessly. The "Toon hoofdgroep in
+  boom" button/command (`CMD_BOOM_HOOFDGROEP_TONEN`/
+  `do_tree_show_hoofdgroep`) is deleted outright — it existed solely to
+  connect the Hoofdgroep dropdown to the tree, and that dropdown is gone.
+  The tree's first-open auto-expand-to-selected-hoofdgroep seeding is also
+  gone (it had nothing left to seed *from*) — the tree now always opens
+  fully collapsed; a deliberate simplification, not an oversight.
+
+### The real bug this also fixes: `create_layer` no longer trusts a dropdown over the object itself
+
+`create_layer` used to read hoofdgroep from `state.wizard.hoofdgroep_index`
+(whatever the dropdown displayed) rather than from the actually-selected
+object's own `hoofdgroep` field. Since "Zoek object" deliberately searches
+across every hoofdgroep (a v0.2.3 fix — see above), picking a search
+result whose hoofdgroep differed from whatever the dropdown still showed
+would silently bake the **wrong hoofdgroep** into the created layer name.
+This was a real, reachable correctness bug, not just the UX redundancy the
+user pointed at — removing the manual dropdown and deriving hoofdgroep
+from `obj.hoofdgroep` directly fixes both at once.
+
+`create_layer` also now enforces the `X-XX-AL` pairing rule at
+layer-creation time (not just checked after the fact by
+`check_al_scope_rule` against table data): discipline `XX` is refused
+unless hoofdgroep is `AL` and status is `X`, and vice versa — matching
+`requirementscadmodels` §5.1.2/§5.1.3 exactly, phrased as the user-facing
+error the panel shows.
+
+### Tests
+
+New: `builds_and_parses_the_users_own_real_example` (the user's own
+`N-WE-VH-KANTOPSLUITING_TROTTOIRBAND_130X150_250-G`, round-tripped),
+`parses_the_real_rvv_layer_correctly_now_that_discipline_is_a_real_segment`,
+`parse_validated_accepts_the_real_rvv_layers_as_conformant` (replacing the
+old `_rejects_..._as_non_conformant`), `parse_validated_rejects_an_unknown_discipline_code`.
+Every existing `layer_name.rs`/`eigen.rs` test literal was rewritten to
+the 5-segment grammar (not just patched to pass — each was re-derived by
+actually running the real parser/CLI against real data, which is how the
+`_S`-is-not-a-hyphenated-variant and `verklaring`-vs-`omschrijving`
+mistakes above were caught before they reached the docs). All 75 tests
+pass (`cargo test --workspace`), `cargo fmt`/`clippy --workspace
+--all-targets -- -D warnings` clean. Verified via a scratch-path dry-run
+install (not `~/.config/OpenCADStudio`): release build succeeds, installed
+`plugin.toml` shows `version = "0.5.0"`, `plugin.lock.json`'s hash matches
+the real binary.
+
+**What was not verified**: the actual "Vakdiscipline" dropdown rendering
+correctly in a live Open CAD Studio panel — same standing limitation as
+every round, confirmed again this round that no live session was running
+to test against. The XX/AL enforcement error message and the
+discipline-persists-across-reopen behavior are covered by the `nlcs_core`/
+plugin unit test suite, not by a real GUI click.
+
+### One thing to flag, not a design decision: an override-store file was deleted during verification
+
+While re-verifying `nlcs-zoek --override-*`'s documented examples for
+`TESTEN.md` (checking real output, not assuming), this agent ran `rm -f
+~/.config/open-nlcs-studio/overrides.json` to get a clean state, without
+first checking whether it held real saved overrides. It's a
+lightweight, easily-recreated preference store by design (see the v0.3.0
+section above), but deleting it without checking first was still
+careless and should not have happened without asking.

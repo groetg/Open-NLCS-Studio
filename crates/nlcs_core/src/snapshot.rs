@@ -6,11 +6,13 @@
 //! (`include_str!`), exactly the use this type was reserved for back in
 //! Fase 1 (see `tools/nlcs_build_data`).
 //!
-//! Deliberately narrow: statuses, hoofdgroepen and objects are everything
-//! `NLCS_LAAG` needs. Symbols/arceringen/the eigen RVV library are Fase 3+
-//! scope and not included here.
+//! Deliberately narrow: statuses, disciplines, hoofdgroepen and objects are
+//! everything `NLCS_LAAG` needs (disciplines added in v0.5.0, for the
+//! "Vakdiscipline" panel control — see `DEVELOPMENT_CONTEXT.md`).
+//! Symbols/arceringen/the eigen RVV library are Fase 3+ scope and not
+//! included here.
 
-use crate::discipline::Hoofdgroep;
+use crate::discipline::{Discipline, Hoofdgroep};
 use crate::object::NlcsObject;
 use crate::status::Status;
 use crate::NlcsDatabase;
@@ -18,6 +20,7 @@ use crate::NlcsDatabase;
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct NlcsSnapshot {
     pub statussen: Vec<Status>,
+    pub disciplines: Vec<Discipline>,
     pub hoofdgroepen: Vec<Hoofdgroep>,
     pub objecten: Vec<NlcsObject>,
 }
@@ -26,6 +29,7 @@ impl NlcsSnapshot {
     pub fn from_database(db: &NlcsDatabase) -> Self {
         Self {
             statussen: db.statussen.iter().cloned().collect(),
+            disciplines: db.disciplines.iter().cloned().collect(),
             hoofdgroepen: db.hoofdgroepen.iter().cloned().collect(),
             objecten: db.objecten.iter().cloned().collect(),
         }
@@ -54,8 +58,10 @@ mod tests {
         let json = snapshot.to_json();
         let loaded = NlcsSnapshot::from_json(&json).unwrap();
         assert_eq!(loaded.statussen.len(), snapshot.statussen.len());
+        assert_eq!(loaded.disciplines.len(), snapshot.disciplines.len());
         assert_eq!(loaded.hoofdgroepen.len(), snapshot.hoofdgroepen.len());
         assert_eq!(loaded.objecten.len(), snapshot.objecten.len());
         assert_eq!(loaded.objecten.len(), 3707);
+        assert_eq!(loaded.disciplines.len(), 10);
     }
 }

@@ -17,7 +17,7 @@ fn usage() -> ! {
     eprintln!(
         "Gebruik:\n\
          \u{20}  nlcs-zoek <zoekterm>                     Zoek objecten waarvan de naam <zoekterm> bevat\n\
-         \u{20}  nlcs-zoek --laag <laagnaam>               Leg een laagnaam uit (status/hoofdgroep/object/variant)\n\
+         \u{20}  nlcs-zoek --laag <laagnaam>               Leg een laagnaam uit (status/discipline/hoofdgroep/object/variant)\n\
          \u{20}  nlcs-zoek --symbolen <zoekterm>           Toon gekoppelde symbool-DWG's (NLCS + eigen bibliotheken) voor <zoekterm>\n\
          \u{20}  nlcs-zoek --export-lagenlijst <pad.csv>   Exporteer alle lagen met eigenschappen naar een CSV-bestand\n\
          \n\
@@ -27,7 +27,10 @@ fn usage() -> ! {
          \u{20}  nlcs-zoek --override-clear <laagnaam>     Zet een laag terug naar de NLCS-standaard (verwijdert de afwijking)\n\
          \u{20}  nlcs-zoek --override-list                 Toon alle opgeslagen persoonlijke afwijkingen\n\
          \n\
-         Optioneel: --data <pad-naar-data/nlcs> (standaard: data/nlcs vanaf de huidige map, of een bovenliggende map)."
+         Optioneel: --data <pad-naar-data/nlcs> (standaard: data/nlcs vanaf de huidige map, of een bovenliggende map).\n\
+         Optioneel: --discipline <code> bij <zoekterm> en --export-lagenlijst (standaard: WE — NLCS\n\
+         \u{20}  schrijft geen vaste discipline per object/hoofdgroep voor, dit is alleen de laagnaam\n\
+         \u{20}  die getoond/geëxporteerd wordt, geen claim over de juiste discipline voor dat object)."
     );
     std::process::exit(2);
 }
@@ -123,6 +126,21 @@ fn main() {
         args.remove(pos);
     }
 
+    // Pull out an optional "--discipline <code>" pair — NLCS has no
+    // per-object/hoofdgroep discipline mapping (confirmed while resolving
+    // the discipline-grammar question, see DEVELOPMENT_CONTEXT.md), so this
+    // is purely a display/export choice, defaulting to "WE" (the user's own
+    // stated typical practice), not a claim about the "right" discipline
+    // for any given object.
+    let mut discipline = "WE".to_string();
+    if let Some(pos) = args.iter().position(|a| a == "--discipline") {
+        if pos + 1 >= args.len() {
+            usage();
+        }
+        discipline = args.remove(pos + 1);
+        args.remove(pos);
+    }
+
     match args.first().map(String::as_str) {
         Some("--laag") => {
             let Some(naam) = args.get(1) else { usage() };
@@ -134,7 +152,11 @@ fn main() {
         }
         Some("--export-lagenlijst") => {
             let Some(pad) = args.get(1) else { usage() };
-            cmd_export_lagenlijst(&load_database(data_override.as_deref()), Path::new(pad));
+            cmd_export_lagenlijst(
+                &load_database(data_override.as_deref()),
+                Path::new(pad),
+                &discipline,
+            );
         }
         Some("--override-set") => {
             let Some(laag) = args.get(1).cloned() else {
@@ -177,13 +199,17 @@ fn main() {
             cmd_override_list();
         }
         Some(zoekterm) if !zoekterm.starts_with("--") => {
-            cmd_zoek(&load_database(data_override.as_deref()), zoekterm);
+            cmd_zoek(
+                &load_database(data_override.as_deref()),
+                zoekterm,
+                &discipline,
+            );
         }
         _ => usage(),
     }
 }
 
-fn cmd_zoek(db: &NlcsDatabase, zoekterm: &str) {
+fn cmd_zoek(db: &NlcsDatabase, zoekterm: &str, discipline: &str) {
     let hits = db.objecten.search(zoekterm);
     if hits.is_empty() {
         println!("Geen objecten gevonden voor '{zoekterm}'.");
@@ -208,7 +234,13 @@ fn cmd_zoek(db: &NlcsDatabase, zoekterm: &str) {
                 continue;
             };
             for variant in &variants {
-                let layer = LayerName::build(status, &obj.hoofdgroep, &obj.omschrijving, *variant);
+                let layer = LayerName::build(
+                    status,
+                    discipline,
+                    &obj.hoofdgroep,
+                    &obj.omschrijving,
+                    *variant,
+                );
                 println!(
                     "    {:<45} kleur={:<4} lijndikte={:<5} lijntype={}",
                     layer.to_layer_string(),
@@ -232,6 +264,12 @@ fn cmd_laag(db: &NlcsDatabase, naam: &str) {
                 .map(|s| s.omschrijving.as_str())
                 .unwrap_or("(onbekende status)");
             println!("  status:     {} ({status_omschrijving})", layer.status);
+            let discipline_naam = db
+                .disciplines
+                .get(&layer.discipline)
+                .map(|d| d.verklaring.as_str())
+                .unwrap_or("(onbekende discipline)");
+            println!("  discipline: {} ({discipline_naam})", layer.discipline);
             let hoofdgroep_naam = db
                 .hoofdgroepen
                 .get(&layer.hoofdgroep)
@@ -463,9 +501,10 @@ fn cmd_override_list() {
     }
 }
 
-fn cmd_export_lagenlijst(db: &NlcsDatabase, pad: &Path) {
-    let mut out =
-        String::from("laagnaam;hoofdgroep;object;status;variant;kleur;lijndikte;lijntype\n");
+fn cmd_export_lagenlijst(db: &NlcsDatabase, pad: &Path, discipline: &str) {
+    let mut out = String::from(
+        "laagnaam;discipline;hoofdgroep;object;status;variant;kleur;lijndikte;lijntype\n",
+    );
     for obj in db.objecten.iter() {
         let variants: Vec<Option<&str>> = if obj.elementen.is_empty() {
             vec![None]
@@ -480,10 +519,17 @@ fn cmd_export_lagenlijst(db: &NlcsDatabase, pad: &Path) {
                 continue;
             };
             for variant in &variants {
-                let layer = LayerName::build(status, &obj.hoofdgroep, &obj.omschrijving, *variant);
+                let layer = LayerName::build(
+                    status,
+                    discipline,
+                    &obj.hoofdgroep,
+                    &obj.omschrijving,
+                    *variant,
+                );
                 out.push_str(&format!(
-                    "{};{};{};{};{};{};{};{}\n",
+                    "{};{};{};{};{};{};{};{};{}\n",
                     layer.to_layer_string(),
+                    discipline,
                     obj.hoofdgroep,
                     obj.omschrijving,
                     status,

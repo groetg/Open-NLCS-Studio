@@ -2,6 +2,49 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## v0.5.0 — discipline is een echt laagnaamsegment: een correctie, geen gewone feature
+
+Dit is geen nieuwe functie maar het rechtzetten van een eerdere, foute
+conclusie uit dit project zelf (zie `DEVELOPMENT_CONTEXT.md`).
+
+- **Laagnamen hebben nu écht `STATUS-DISCIPLINE-HOOFDGROEP-OBJECT[-VARIANT]`**
+  als opbouw (bijv. `N-WE-VH-KANTOPSLUITING_TROTTOIRBAND_130X150_250-G`) —
+  eerder dacht dit project dat discipline geen eigen segment in de laagnaam
+  was. Dat bleek gebaseerd op het verkeerde deel van de NLCS-spec: het
+  document waar dat op gebaseerd was (`functionalspecification`) noemt
+  discipline nergens, maar zégt ook nergens dat het geen segment is — een
+  ander, gedetailleerder document (`requirementscadmodels`) legt de
+  volgorde expliciet vast, met discipline erin. Vastgesteld met de echte
+  spec-tekst én twee van je eigen echte laagnamen.
+- **De RVV-verkeersbordenlagen zijn altijd al gewoon geldig geweest.**
+  Een eerdere conclusie dat `N-WE-IE-VERKEERSTEKEN_BORD_S` en vergelijkbare
+  lagen "niet-NLCS-conform" waren, was dus ook fout — dat was precies
+  gebaseerd op de verkeerde aanname hierboven. Dat is nu gecorrigeerd in
+  `nlcs_core` zelf: alle 602 laagnamen in je eigen RVV-bibliotheek
+  valideren nu als geldige NLCS-laagnamen.
+- **Het Hoofdgroep-veld in "NLCS laag kiezen" is vervangen door
+  "Vakdiscipline".** Hoofdgroep komt voortaan altijd automatisch van het
+  object dat je kiest (via zoeken of de boomstructuur) — dit repareert ook
+  een echte bug waarbij een laag met de verkeerde hoofdgroep kon worden
+  aangemaakt als je over hoofdgroepen heen zocht zonder het oude
+  Hoofdgroep-veld bij te werken. Vakdiscipline staat standaard op **WE
+  (Wegenbouw)** (jouw eigen gebruikelijke keuze), onthouden tussen
+  heropeningen van het paneel, en je kunt hem altijd zelf aanpassen (bijv.
+  bij een rioleringstekening). De knop "Toon hoofdgroep in boom" is
+  vervallen, samen met het veld dat hij verbond.
+- **De `X-XX-AL`-regel wordt nu ook echt afgedwongen bij het aanmaken van
+  een laag**, niet alleen achteraf gecontroleerd: discipline `XX` wordt
+  geweigerd tenzij hoofdgroep `AL` en status `X` allebei kloppen, en
+  andersom.
+- `nlcs-zoek` heeft een nieuwe `--discipline <code>`-vlag (standaard `WE`)
+  voor `<zoekterm>` en `--export-lagenlijst`; `--laag` en de
+  afwijkingen-opdrachten (`--override-*`) verwachten nu laagnamen mét
+  discipline-segment.
+- 75 tests (allemaal herzien voor de nieuwe laagnaamopbouw, niet alleen
+  aangepast om te slagen) slagen, inclusief een nieuwe test met je eigen
+  echte voorbeeld-laagnaam. Niet getest: hoe het "Vakdiscipline"-veld er
+  echt uitziet in een live Open CAD Studio-paneel.
+
 ## v0.4.0 — boomstructuur reageert nu direct, "Boom verversen" vervalt
 
 Wat je bij het begin van dit project al wilde: een regel in de

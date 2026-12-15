@@ -79,16 +79,6 @@ const CMD_AANMAKEN: &str = "NLCS_AANMAKEN";
 /// mean "not pickable". Refused for a hoofdgroep row (never itself an
 /// object).
 const CMD_BOOM_KIES: &str = "NLCS_BOOM_KIES";
-/// Expand the hoofdgroep currently selected in the "hoofdgroep" dropdown
-/// inside the tree browser, so the two controls actually connect. Kept as
-/// an explicit button rather than auto-wired to "hoofdgroep"'s own
-/// "change" event: `on_notification_with_host` (v0.4.0+) could technically
-/// push this reactively now, but "hoofdgroep" is a NAMING choice for the
-/// layer being built, not a tree-navigation control, so auto-expanding the
-/// tree every time it changes would be a surprising side effect of an
-/// unrelated field — this stays a deliberate action, not an API
-/// limitation.
-const CMD_BOOM_HOOFDGROEP_TONEN: &str = "NLCS_BOOM_HOOFDGROEP_TONEN";
 /// Re-fetch the "variant" Choice's options for whatever "object" is
 /// currently selected — needed because selecting a *different* entry from
 /// "object" (e.g. after a search with several hits) does not itself
@@ -115,6 +105,7 @@ const STATUS_UI: [(&str, &str); 6] = [
 static SNAPSHOT: OnceLock<NlcsSnapshot> = OnceLock::new();
 static OBJECT_TREE: OnceLock<ObjectTree> = OnceLock::new();
 static HOOFDGROEP_CODES: OnceLock<Vec<String>> = OnceLock::new();
+static DISCIPLINE_CODES: OnceLock<Vec<String>> = OnceLock::new();
 
 fn snapshot() -> &'static NlcsSnapshot {
     SNAPSHOT.get_or_init(|| {
@@ -164,10 +155,53 @@ fn hoofdgroep_label_for(code: &str) -> String {
     )
 }
 
-fn hoofdgroep_labels() -> Vec<String> {
-    hoofdgroep_codes()
+/// The real NLCS discipline codes (`5.02_disciplines.csv`: WE/WA/SB/GV/MI/
+/// PV/OI/CO/ME/XX) — backs the "Vakdiscipline" panel control. NLCS does not
+/// prescribe which objects/hoofdgroepen belong to which discipline (spec
+/// text: "NLCS schrijft niet voor welke objecten of hoofdgroepen binnen een
+/// discipline vallen" — see DEVELOPMENT_CONTEXT.md), so this is a genuinely
+/// independent, user-chosen classification, not derived from the selected
+/// object the way hoofdgroep now is (see `create_layer`).
+fn discipline_codes() -> &'static [String] {
+    DISCIPLINE_CODES.get_or_init(|| {
+        let mut codes: Vec<String> = snapshot()
+            .disciplines
+            .iter()
+            .map(|d| d.code.clone())
+            .collect();
+        codes.sort();
+        codes
+    })
+}
+
+fn discipline_name_map() -> &'static HashMap<String, String> {
+    static MAP: OnceLock<HashMap<String, String>> = OnceLock::new();
+    MAP.get_or_init(|| {
+        snapshot()
+            .disciplines
+            .iter()
+            // `verklaring` is the short name (e.g. "wegen"); `omschrijving`
+            // is the long descriptive sentence — short is what belongs in a
+            // dropdown label, matching hoofdgroep_name_map's own `naam` use.
+            .map(|d| (d.code.clone(), d.verklaring.clone()))
+            .collect()
+    })
+}
+
+fn discipline_label_for(code: &str) -> String {
+    format!(
+        "{code} — {}",
+        discipline_name_map()
+            .get(code)
+            .map(String::as_str)
+            .unwrap_or("?")
+    )
+}
+
+fn discipline_labels() -> Vec<String> {
+    discipline_codes()
         .iter()
-        .map(|code| hoofdgroep_label_for(code))
+        .map(|code| discipline_label_for(code))
         .collect()
 }
 
@@ -200,7 +234,22 @@ fn override_store_path() -> PathBuf {
 #[derive(Default)]
 struct WizardState {
     status_index: usize,
-    hoofdgroep_index: usize,
+    /// Index into `discipline_codes()`/`discipline_labels()` — replaces the
+    /// old "Hoofdgroep" dropdown (v0.5.0): hoofdgroep is no longer a
+    /// separate user control, it's read straight off the selected object
+    /// (`create_layer` uses `obj.hoofdgroep`), fixing a real bug where a
+    /// cross-hoofdgroep search result could silently build a layer name
+    /// with whatever hoofdgroep the (unrelated) dropdown still showed.
+    /// "Vakdiscipline" is a genuinely independent, user-chosen
+    /// classification instead (NLCS has no official object→discipline
+    /// mapping — see `discipline_codes`'s doc comment).
+    discipline_index: usize,
+    /// Set once, the first time `discipline_index` is seeded to "WE"'s
+    /// position (the user's own stated typical practice) — distinguishes
+    /// "never touched yet" from "user deliberately picked index 0", which
+    /// `tree_expanded.is_empty()`-style sentinels can't (index 0 is also a
+    /// real, valid discipline).
+    discipline_initialized: bool,
     search_text: String,
     /// Object ids parallel to the "object" Choice's current options.
     object_ids: Vec<String>,
@@ -306,8 +355,8 @@ impl NlcsOpentoolPlugin {
                 default_index: 1, // "Bestaand" — the most common choice
             })
             .with_control(DialogControl::Choice {
-                id: "hoofdgroep".to_string(),
-                label: "Hoofdgroep".to_string(),
+                id: "discipline".to_string(),
+                label: "Vakdiscipline".to_string(),
                 // Placeholder only - see CMD_LAAG in dispatch(). The real
                 // list needs the embedded NLCS snapshot parsed, which must
                 // NOT happen here: `on_load` is a host-waited call (the host
@@ -396,16 +445,6 @@ impl NlcsOpentoolPlugin {
                         align_h: None,
                         width: None,
                     },
-                    // Connects the "hoofdgroep" dropdown above to this
-                    // tree explicitly — see the CMD_BOOM_HOOFDGROEP_TONEN
-                    // doc comment for why this stays a deliberate button.
-                    DialogControl::Button {
-                        id: "boom_toon_hoofdgroep".to_string(),
-                        label: "Toon hoofdgroep in boom".to_string(),
-                        action: Some(CMD_BOOM_HOOFDGROEP_TONEN.to_string()),
-                        align_h: None,
-                        width: None,
-                    },
                 ],
             })
             .with_control(DialogControl::Choice {
@@ -468,8 +507,8 @@ impl NlcsOpentoolPlugin {
             ("status", "change", Some(DialogValue::Choice { index, .. })) => {
                 state.wizard.status_index = index;
             }
-            ("hoofdgroep", "change", Some(DialogValue::Choice { index, .. })) => {
-                state.wizard.hoofdgroep_index = index;
+            ("discipline", "change", Some(DialogValue::Choice { index, .. })) => {
+                state.wizard.discipline_index = index;
             }
             ("zoek", "change", Some(DialogValue::Text(text))) => {
                 state.wizard.search_text = text;
@@ -814,22 +853,6 @@ impl NlcsOpentoolPlugin {
         Self::pick_object_from_tree(state, host, &id);
     }
 
-    /// "Toon hoofdgroep in boom": expand the hoofdgroep currently selected
-    /// in the "hoofdgroep" dropdown, connecting that control to the tree
-    /// explicitly (see the `CMD_BOOM_HOOFDGROEP_TONEN` doc comment for why
-    /// this needs to be a button rather than happening automatically).
-    fn do_tree_show_hoofdgroep(state: &mut PluginState, host: &mut dyn HostApi) {
-        let Some(code) = hoofdgroep_codes()
-            .get(state.wizard.hoofdgroep_index)
-            .cloned()
-        else {
-            Self::error(state, host, "NLCS laag kiezen: geen hoofdgroep gekozen.");
-            return;
-        };
-        state.wizard.tree_expanded.insert(code.clone());
-        Self::render_tree(state, host, Some(&code));
-    }
-
     fn create_layer(state: &mut PluginState, host: &mut dyn HostApi) {
         let Some((status_label, status_code)) = STATUS_UI.get(state.wizard.status_index) else {
             Self::error(state, host, "NLCS laag kiezen: geen status gekozen.");
@@ -837,13 +860,6 @@ impl NlcsOpentoolPlugin {
         };
         let status_code = *status_code;
         let status_label = *status_label;
-        let Some(hoofdgroep) = hoofdgroep_codes()
-            .get(state.wizard.hoofdgroep_index)
-            .cloned()
-        else {
-            Self::error(state, host, "NLCS laag kiezen: geen hoofdgroep gekozen.");
-            return;
-        };
         let Some(obj) = Self::selected_object(state) else {
             Self::error(
                 state,
@@ -852,6 +868,39 @@ impl NlcsOpentoolPlugin {
             );
             return;
         };
+        // Hoofdgroep comes from the selected object itself, never from a
+        // manually-set dropdown (fixed in v0.5.0): "Zoek object" deliberately
+        // searches across every hoofdgroep, so a dropdown value could
+        // silently disagree with whatever object the user actually picked —
+        // a real bug, not just a UX redundancy (see DEVELOPMENT_CONTEXT.md).
+        let hoofdgroep = obj.hoofdgroep.clone();
+        let Some(discipline) = discipline_codes()
+            .get(state.wizard.discipline_index)
+            .cloned()
+        else {
+            Self::error(state, host, "NLCS laag kiezen: geen vakdiscipline gekozen.");
+            return;
+        };
+        // The X-XX-AL pairing rule (requirementscadmodels: "De DISCIPLINE
+        // 'XX' mag alleen worden toegepast in combinatie met de hoofdgroep
+        // 'AL'" / "De HOOFDGROEP 'AL' mag alleen worden toegepast in
+        // combinatie met de STATUS 'X' en DISCIPLINE 'XX'") — see
+        // `nlcs_core::conformance::check_al_scope_rule` for the matching
+        // object-table-row check; this is the layer-creation-time version,
+        // checked against what the user actually chose.
+        let is_xx = discipline == "XX";
+        let is_al = hoofdgroep == "AL";
+        let is_x = status_code == "X";
+        if is_xx != is_al || (is_al && !is_x) {
+            Self::error(
+                state,
+                host,
+                "NLCS laag kiezen: discipline 'XX' (onafhankelijk van discipline) en hoofdgroep \
+                 'AL' (Algemeen) mogen alleen samen voorkomen, en dan alleen met status \
+                 'Onafhankelijk van status/fase' (X).",
+            );
+            return;
+        }
         let variant = state
             .wizard
             .variant_codes
@@ -864,7 +913,13 @@ impl NlcsOpentoolPlugin {
             Some(variant.as_str())
         };
 
-        let layer = LayerName::build(status_code, &hoofdgroep, &obj.omschrijving, variant);
+        let layer = LayerName::build(
+            status_code,
+            &discipline,
+            &hoofdgroep,
+            &obj.omschrijving,
+            variant,
+        );
         let layer_name = layer.to_layer_string();
 
         let Some(status_entry) = status_by_code(status_code) else {
@@ -1107,45 +1162,47 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
     fn dispatch(&self, host: &mut dyn HostApi, cmd: &str) -> bool {
         match cmd {
             CMD_LAAG => {
-                // Fill in the real hoofdgroep list here, not in on_load -
+                // Fill in the real discipline list here, not in on_load -
                 // this is the first point where parsing the embedded NLCS
                 // snapshot cannot block the host's init handshake. Reusing
-                // `state.wizard.hoofdgroep_index` as `selected_index` (not a
+                // `state.wizard.discipline_index` as `selected_index` (not a
                 // hardcoded 0) matters: CMD_LAAG runs again every time the
                 // user reopens the panel, and re-sending the list with a
-                // hardcoded index used to silently snap the *displayed*
-                // choice back to the alphabetically-first hoofdgroep while
-                // the plugin's own internal state (and therefore the layer
-                // name `create_layer` would build) stayed whatever the user
-                // had actually picked earlier — a real, reproducible
-                // display/state desync, not a cosmetic one-off. This is the
-                // "stale Hoofdgroep dropdown" bug. See DEVELOPMENT_CONTEXT.md.
+                // hardcoded index would silently snap the *displayed* choice
+                // back while the plugin's own internal state (and therefore
+                // the layer name `create_layer` would build) stayed whatever
+                // the user had actually picked earlier — the same "stale
+                // dropdown" bug this control inherited from the old
+                // Hoofdgroep one it replaced. See DEVELOPMENT_CONTEXT.md.
                 let mut state = self.state.lock().unwrap();
-                let labels = hoofdgroep_labels();
+                let labels = discipline_labels();
+                // Default to "WE" (Wegenbouw) the first time ever, per the
+                // user's own stated typical practice — only once, via the
+                // explicit `discipline_initialized` flag (not an
+                // empty/zero-based sentinel: index 0 is also a real,
+                // deliberately-chosen discipline, so it can't double as
+                // "never touched").
+                if !state.wizard.discipline_initialized {
+                    state.wizard.discipline_index = discipline_codes()
+                        .iter()
+                        .position(|c| c == "WE")
+                        .unwrap_or(0);
+                    state.wizard.discipline_initialized = true;
+                }
                 let selected_index = state
                     .wizard
-                    .hoofdgroep_index
+                    .discipline_index
                     .min(labels.len().saturating_sub(1));
-                state.wizard.hoofdgroep_index = selected_index;
+                state.wizard.discipline_index = selected_index;
                 let mut values = HashMap::new();
                 values.insert(
-                    "hoofdgroep".to_string(),
+                    "discipline".to_string(),
                     DialogValue::ChoiceOptions {
                         options: labels,
                         selected_index,
                     },
                 );
                 host.update_panel(PANEL_ID, values);
-                // Sane default expand state the FIRST time the panel opens
-                // this session (InfraDesign's own tree starts with just the
-                // relevant hoofdgroep expanded) — only seeded once, never
-                // forced again on a later reopen, so it doesn't undo a
-                // collapse the user made deliberately in the meantime.
-                if state.wizard.tree_expanded.is_empty() {
-                    if let Some(code) = hoofdgroep_codes().get(selected_index).cloned() {
-                        state.wizard.tree_expanded.insert(code);
-                    }
-                }
                 Self::render_tree(&mut state, host, None);
                 host.toggle_panel(PANEL_ID, Some(true));
                 true
@@ -1165,10 +1222,6 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
             }
             CMD_BOOM_KIES => {
                 Self::do_tree_pick(&mut self.state.lock().unwrap(), host);
-                true
-            }
-            CMD_BOOM_HOOFDGROEP_TONEN => {
-                Self::do_tree_show_hoofdgroep(&mut self.state.lock().unwrap(), host);
                 true
             }
             CMD_VARIANT_VERVERSEN => {
@@ -1433,36 +1486,30 @@ mod tests {
     }
 
     /// Regression test for the real reported bug: searching "kantopsluiting"
-    /// while the "Hoofdgroep" dropdown still held its default ("AL", the
-    /// alphabetically-first hoofdgroep) returned "(geen objecten gevonden)",
-    /// because `do_search` filtered hits by the currently-selected
-    /// hoofdgroep — confirmed live against the real host via `ocs_execute`
-    /// (`op: panel_action`/`panel_button`) before this fix: the exact same
-    /// search succeeded only after the Hoofdgroep dropdown was changed to
-    /// VH. The dropdown is a NAMING choice for the layer being built, not a
-    /// search filter — `tools/nlcs_zoek`'s own search has never been scoped
-    /// this way. Goes through the real `dispatch` path (not a direct call
-    /// to a traversal helper), so a reintroduced hoofdgroep filter inside
-    /// `do_search` would fail this test the same way it failed live.
+    /// used to return "(geen objecten gevonden)" because `do_search` filtered
+    /// hits by whatever the (now-removed) "Hoofdgroep" dropdown held —
+    /// confirmed live against the real host via `ocs_execute` (`op:
+    /// panel_action`/`panel_button`) before this fix: the exact same search
+    /// succeeded only after that dropdown was changed to VH. Search has
+    /// never been meant to be hoofdgroep-scoped (`tools/nlcs_zoek`'s own
+    /// search isn't either) — and since v0.5.0 there is no Hoofdgroep
+    /// dropdown left to desync from at all (hoofdgroep now always comes from
+    /// the picked object, see `create_layer`). Goes through the real
+    /// `dispatch` path (not a direct call to a traversal helper), so a
+    /// reintroduced hoofdgroep filter inside `do_search` would fail this
+    /// test the same way it failed live.
     #[test]
-    fn search_finds_objects_outside_the_currently_selected_hoofdgroep() {
+    fn search_finds_objects_regardless_of_their_hoofdgroep() {
         let plugin = NlcsOpentoolPlugin::default();
         let mut host = RecordingHost::default();
         plugin.dispatch(&mut host, CMD_LAAG);
-        // Leave "hoofdgroep" at its default (index 0, alphabetically "AL")
-        // — deliberately NOT selecting VH, matching the real report.
         plugin.state.lock().unwrap().wizard.search_text = "kantopsluiting".to_string();
         plugin.dispatch(&mut host, CMD_ZOEKEN);
 
         let state = plugin.state.lock().unwrap();
-        assert_eq!(
-            state.wizard.hoofdgroep_index, 0,
-            "this test is only meaningful while the Hoofdgroep dropdown is NOT VH"
-        );
         assert!(
             !state.wizard.object_ids.is_empty(),
-            "'kantopsluiting' must be found regardless of the selected hoofdgroep \
-             (found objects are all hoofdgroep VH, not AL)"
+            "'kantopsluiting' must be found (all real hits are hoofdgroep VH)"
         );
         let Some(DialogValue::ChoiceOptions { options, .. }) = host.last_value("object") else {
             panic!("do_search must send ChoiceOptions for \"object\"");
@@ -1817,45 +1864,6 @@ mod tests {
         );
     }
 
-    /// "Toon hoofdgroep in boom" connects the "hoofdgroep" dropdown to the
-    /// tree explicitly — kept as a deliberate button rather than auto-wired
-    /// (see the `CMD_BOOM_HOOFDGROEP_TONEN` doc comment).
-    #[test]
-    fn toon_hoofdgroep_in_boom_expands_the_selected_hoofdgroep() {
-        let plugin = NlcsOpentoolPlugin::default();
-        let mut host = RecordingHost::default();
-        plugin.dispatch(&mut host, CMD_LAAG);
-        let ri_index = hoofdgroep_codes()
-            .iter()
-            .position(|c| c == "RI")
-            .expect("RI must be a real hoofdgroep code");
-        notify_choice_change(&mut plugin.state.lock().unwrap(), "hoofdgroep", ri_index);
-        assert!(
-            !plugin
-                .state
-                .lock()
-                .unwrap()
-                .wizard
-                .tree_expanded
-                .contains("RI"),
-            "sanity check: changing the dropdown alone must not expand the tree \
-             (deliberately not auto-wired — see CMD_BOOM_HOOFDGROEP_TONEN)"
-        );
-
-        plugin.dispatch(&mut host, CMD_BOOM_HOOFDGROEP_TONEN);
-
-        assert!(
-            plugin
-                .state
-                .lock()
-                .unwrap()
-                .wizard
-                .tree_expanded
-                .contains("RI"),
-            "the button must expand the hoofdgroep currently selected in the dropdown"
-        );
-    }
-
     /// Regression test for the Fase 2 startup hang: `on_load` (via
     /// `panel_def`, the only thing it calls) is a host-waited call during
     /// the plugin's init handshake and must NEVER touch the embedded NLCS
@@ -1996,11 +2004,9 @@ mod tests {
         {
             let mut state = plugin.state.lock().unwrap();
             state.wizard.status_index = 0; // "Nieuw"
-            let vh_index = hoofdgroep_codes()
-                .iter()
-                .position(|c| c == "VH")
-                .expect("VH must be a real hoofdgroep code");
-            state.wizard.hoofdgroep_index = vh_index;
+                                           // No hoofdgroep to set manually since v0.5.0 — create_layer
+                                           // derives it from the object itself (this fixture is a real VH
+                                           // object). discipline_index is already seeded to "WE" by CMD_LAAG.
             state.wizard.object_ids = vec![obj_id];
             state.wizard.object_index = 0;
             state.wizard.variant_codes = vec!["G".to_string()];
@@ -2020,7 +2026,7 @@ mod tests {
         assert!(
             host.info_messages
                 .iter()
-                .any(|m| m.contains("N-VH-KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP-G")),
+                .any(|m| m.contains("N-WE-VH-KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP-G")),
             "the layer must actually be created; info messages so far: {:?}",
             host.info_messages
         );
@@ -2127,8 +2133,8 @@ mod tests {
     /// need one): a stale or out-of-range stored index must clamp into the
     /// real list rather than silently resetting to 0.
     #[test]
-    fn hoofdgroep_index_clamps_into_bounds_instead_of_resetting_to_zero() {
-        let labels = hoofdgroep_labels();
+    fn discipline_index_clamps_into_bounds_instead_of_resetting_to_zero() {
+        let labels = discipline_labels();
         let last = labels.len() - 1;
         assert_eq!(last.min(labels.len().saturating_sub(1)), last);
         let way_out_of_range = labels.len() + 1000;

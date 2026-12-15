@@ -97,7 +97,13 @@ impl NlcsDatabase {
                 return None;
             }
             let contents = std::fs::read_to_string(&catalog_path).ok()?;
-            EigenSymbolTable::parse(&contents, &rvv_dir.join("RVV_borden.dwg"), &hoofdgroepen).ok()
+            EigenSymbolTable::parse(
+                &contents,
+                &rvv_dir.join("RVV_borden.dwg"),
+                &disciplines,
+                &hoofdgroepen,
+            )
+            .ok()
         });
 
         Ok(Self {

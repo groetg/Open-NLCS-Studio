@@ -11,21 +11,25 @@
 //! blocks were excluded (see `data/eigen/rvv_borden/README.md` for exactly
 //! which and why).
 //!
-//! **Corrected finding** (an earlier version of this comment speculated that
-//! these layers used an undocumented second, 4-segment NLCS grammar — that
-//! was wrong, see `layer_name.rs`'s module doc comment for the verified
-//! story): most RVV block layers (e.g. `"N-WE-IE-VERKEERSTEKEN_BORD_S"`) are
-//! simply **non-conformant, legacy layer names** from the user's own
-//! pre-existing office DWG, not a second valid NLCS grammar. Proof: the real
-//! object `VERKEERSTEKEN_BORD` lives under hoofdgroep `VW`
-//! (`5.02-Objectentabel-VW-VerkeersmaatregelenWeg.csv`, id 2638) — not `IE`
-//! as these layers claim — and NLCS has no hoofdgroep `WE` at all (`WE` is a
-//! *discipline* code, "wegen"). `EigenSymbool::layer_name` uses
-//! [`LayerName::parse_validated`], so it is `None` for every real RVV entry
-//! today (their claimed hoofdgroep never validates) — an honest signal that
-//! these layers would be flagged by `NLCS_CHECK`, not a parser limitation.
+//! **Corrected finding (v0.5.0), reversing an earlier wrong conclusion.**
+//! Two earlier rounds got this wrong in two different directions: first
+//! speculating these layers used an undocumented second, 4-segment NLCS
+//! grammar, then (after finding `VERKEERSTEKEN_BORD`'s object-table
+//! hoofdgroep is `VW`, not `IE`) concluding they were **non-conformant
+//! legacy layer names** instead. Both were wrong. The real NLCS grammar —
+//! confirmed against `requirementscadmodels`'s explicit segment order and
+//! two independent real examples from the user's own drawings, see
+//! `layer_name.rs`'s module doc comment — is
+//! `{STATUS}-{DISCIPLINE}-{HOOFDGROEP}-{OBJECT}[-{VARIANT}]`. Under that
+//! grammar, RVV block layers like `"N-WE-IE-VERKEERSTEKEN_BORD_S"` are
+//! **fully conformant**: `N`=status, `WE`=discipline ("wegen", a real code
+//! in `5.02_disciplines.csv`), `IE`=hoofdgroep, `VERKEERSTEKEN_BORD`=object,
+//! `S`=variant. `EigenSymbool::layer_name` uses
+//! [`LayerName::parse_validated`], so it is `Some` for every real RVV entry
+//! (confirmed: all 602 entries use discipline `WE`, with hoofdgroep `IE` or
+//! `VW` — both real hoofdgroepen).
 
-use crate::discipline::HoofdgroepTable;
+use crate::discipline::{DisciplineTable, HoofdgroepTable};
 use crate::layer_name::LayerName;
 use std::path::{Path, PathBuf};
 
@@ -34,9 +38,10 @@ pub struct EigenSymbool {
     pub block_name: String,
     /// The layer exactly as it sits on the block's entities in the source DWG.
     pub layer_raw: String,
-    /// Only populated when `layer_raw` both parses as `{STATUS}-{HOOFDGROEP}-{OBJECT}`
-    /// AND the hoofdgroep is a real one — see the module doc comment on why
-    /// this is `None` for the real RVV data today.
+    /// Only populated when `layer_raw` parses as the full
+    /// `{STATUS}-{DISCIPLINE}-{HOOFDGROEP}-{OBJECT}[-{VARIANT}]` grammar AND
+    /// both the discipline and the hoofdgroep are real ones — see the module
+    /// doc comment.
     pub layer_name: Option<LayerName>,
     /// Path to the DWG this block is defined in.
     pub dwg_path: PathBuf,
@@ -68,6 +73,7 @@ impl EigenSymbolTable {
     pub fn parse(
         contents: &str,
         dwg_path: &Path,
+        disciplines: &DisciplineTable,
         hoofdgroepen: &HoofdgroepTable,
     ) -> Result<Self, crate::NlcsError> {
         let (header, rows) = crate::csv::parse_document(contents)
@@ -88,7 +94,7 @@ impl EigenSymbolTable {
                 continue;
             }
             let layer_raw = row.get(i_layer).cloned().unwrap_or_default();
-            let layer_name = LayerName::parse_validated(&layer_raw, hoofdgroepen).ok();
+            let layer_name = LayerName::parse_validated(&layer_raw, disciplines, hoofdgroepen).ok();
             symbols.push(EigenSymbool {
                 block_name,
                 layer_raw,
@@ -133,6 +139,14 @@ mod tests {
         ))
     }
 
+    fn disciplines() -> DisciplineTable {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../data/nlcs/tabellen/publicatie/5.02_disciplines.csv"
+        );
+        DisciplineTable::parse(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
     fn hoofdgroepen() -> HoofdgroepTable {
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -143,7 +157,13 @@ mod tests {
 
     fn load() -> EigenSymbolTable {
         let csv = std::fs::read_to_string(rvv_root().join("catalog.csv")).unwrap();
-        EigenSymbolTable::parse(&csv, &rvv_root().join("RVV_borden.dwg"), &hoofdgroepen()).unwrap()
+        EigenSymbolTable::parse(
+            &csv,
+            &rvv_root().join("RVV_borden.dwg"),
+            &disciplines(),
+            &hoofdgroepen(),
+        )
+        .unwrap()
     }
 
     #[test]
@@ -186,18 +206,30 @@ mod tests {
     }
 
     #[test]
-    fn rvv_layers_do_not_validate_as_nlcs_layer_names() {
-        // Documents the real-data surprise in the module doc comment: every
-        // real RVV layer currently resolves to layer_name: None, because
-        // "WE" (a discipline) gets read as the hoofdgroep by the plain
-        // 3-part parser and fails hoofdgroep validation.
+    fn rvv_layers_validate_as_nlcs_layer_names() {
+        // Corrected (v0.5.0): every real RVV layer now resolves to
+        // layer_name: Some(...), since discipline is a real grammar segment
+        // and "WE" is a real discipline code — see the module doc comment.
         let table = load();
         let none_count = table.iter().filter(|s| s.layer_name.is_none()).count();
         assert_eq!(
-            none_count,
-            table.len(),
-            "expected every RVV entry's layer to fail hoofdgroep validation today"
+            none_count, 0,
+            "expected every RVV entry's layer to validate now that discipline is a real segment"
         );
+        // Spot-check the two real discipline/hoofdgroep combinations found
+        // in the catalog (confirmed via the raw catalog data: 585 "IE"
+        // entries, 17 "VW" entries, all discipline "WE").
+        for layer in table.iter().filter_map(|s| s.layer_name.as_ref()) {
+            assert_eq!(
+                layer.discipline, "WE",
+                "every real RVV entry uses discipline WE"
+            );
+            assert!(
+                layer.hoofdgroep == "IE" || layer.hoofdgroep == "VW",
+                "unexpected hoofdgroep {} in RVV catalog",
+                layer.hoofdgroep
+            );
+        }
     }
 
     #[test]

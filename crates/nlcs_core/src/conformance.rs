@@ -9,7 +9,8 @@ use crate::status::StatusTable;
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub enum ConformanceIssue {
-    /// The layer name itself does not follow `{STATUS}-{HOOFDGROEP}-{OBJECT}[-{VARIANT}]`.
+    /// The layer name itself does not follow
+    /// `{STATUS}-{DISCIPLINE}-{HOOFDGROEP}-{OBJECT}[-{VARIANT}]`.
     NietNlcsLaagnaam(String),
     /// The drawn color differs from what the status's expected properties say.
     AfwijkendeKleur { verwacht: u16, gevonden: u16 },
@@ -89,16 +90,20 @@ pub enum AlScopeIssue {
     },
 }
 
-/// The `X-XX-AL` rule from the requirementssoftware checklist
-/// (`docs/requirementssoftware/5-2/h/1.md`, row "Toepassing lagen X-XX-AL"):
-/// status "X" (onafhankelijk van status/fase) may only combine with
-/// discipline "XX" (onafhankelijk van discipline); discipline "XX" may only
-/// combine with hoofdgroep "AL" (Algemeen); hoofdgroep "AL" may only combine
-/// with status "X" and discipline "XX".
+/// The `X-XX-AL` rule, now citable from the actual normative text —
+/// `requirementscadmodels`
+/// (`https://nl-digigo.github.io/NLCS/requirementscadmodels/reviewversies/CR-NLCS_requirementscadmodels-20241017.html`):
+/// *"De DISCIPLINE 'XX' mag alleen worden toegepast in combinatie met de
+/// hoofdgroep 'AL'"* and *"De HOOFDGROEP 'AL' mag alleen worden toegepast in
+/// combinatie met de STATUS 'X' en DISCIPLINE 'XX'"* — status "X"
+/// (onafhankelijk van status/fase) may only combine with discipline "XX"
+/// (onafhankelijk van discipline); discipline "XX" may only combine with
+/// hoofdgroep "AL" (Algemeen); hoofdgroep "AL" may only combine with status
+/// "X" and discipline "XX".
 ///
-/// This is **not** about layer-name string shape (contrast with the
-/// `N-WE-IE-...` non-conformant RVV layers documented in `layer_name.rs` and
-/// `eigen.rs`, which are a different, unrelated issue). It validates the
+/// This is **not** about layer-name string shape (contrast with
+/// `layer_name.rs`'s `{STATUS}-{DISCIPLINE}-{HOOFDGROEP}-{OBJECT}` grammar,
+/// a different, unrelated check). It validates the
 /// `status_scope`/`discipline_scope` columns an object-table row carries
 /// (`object.rs`, objectentabel columns 4/5) against the row's own
 /// `hoofdgroep`. Confirmed against the real `AL` (Algemeen) object table:

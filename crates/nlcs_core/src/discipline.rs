@@ -3,7 +3,7 @@
 use crate::csv;
 use std::collections::BTreeMap;
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Discipline {
     pub code: String,
     pub verklaring: String,

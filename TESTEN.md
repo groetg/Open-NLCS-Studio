@@ -25,6 +25,14 @@ commandoregel-hulpje (`nlcs-zoek`) waarmee je die data kunt controleren.
   bekijken en terugzetten** (`--override-set`/`--override-get`/
   `--override-clear`/`--override-list`), met een duidelijk "AANGEPAST"-label
   zodra iets van de NLCS-standaard afwijkt — precies zoals NLCS dat toestaat.
+- **v0.5.0: laagnamen hebben nu een echte discipline-segment**
+  (`{STATUS}-{DISCIPLINE}-{HOOFDGROEP}-{OBJECT}[-{VARIANT}]`, bijv.
+  `N-WE-VH-KANTOPSLUITING_TROTTOIRBAND_130X150_250-G`) — een correctie op
+  een eerdere, verkeerde conclusie dat discipline geen echt laagnaamsegment
+  was, zie `DEVELOPMENT_CONTEXT.md`. `nlcs-zoek` heeft een nieuwe optionele
+  `--discipline <code>` vlag (standaard `WE`) voor `<zoekterm>` en
+  `--export-lagenlijst`; `--laag <laagnaam>` leest de discipline nu
+  rechtstreeks uit de opgegeven laagnaam zelf.
 - Nog geen Open CAD Studio-plugin, nog geen tekenscherm. Dat is Fase 2.
 
 ## 2. Installeren
@@ -58,29 +66,32 @@ nix develop -c cargo run -q -p nlcs_zoek -- opsluit
 **Verwacht resultaat:** een lijst van meer dan 100 objecten waarvan de naam
 "opsluit" bevat, elk met de volledige laagnaam per status (N/B/V/T/X/R) en
 eventuele variant (-G/-S/...), plus kleur, lijndikte en lijntype. Bovenaan
-moet `KANTOPSLUITING` staan met laagnamen als `B-VH-KANTOPSLUITING` (kleur 7,
-lijndikte 0.18, lijntype CONTINUOUS).
+moet `KANTOPSLUITING` staan met laagnamen als `B-WE-VH-KANTOPSLUITING` (kleur
+7, lijndikte 0.18, lijntype CONTINUOUS) — de discipline is hier `WE`, de
+standaardwaarde (zet `--discipline <code>` ervoor om een andere te gebruiken,
+bijv. `nlcs-zoek --discipline WA opsluit`).
 
 ### Stap 2 — laat een laagnaam uitleggen
 
 ```bash
-nix develop -c cargo run -q -p nlcs_zoek -- --laag B-VH-KANTOPSLUITING_OPSLUITBAND-G
+nix develop -c cargo run -q -p nlcs_zoek -- --laag N-WE-VH-KANTOPSLUITING_OPSLUITBAND-G
 ```
 
 **Verwacht resultaat:**
 ```
-'B-VH-KANTOPSLUITING_OPSLUITBAND-G' is een geldige NLCS-laagnaam:
-  status:     B (bestaand werk)
+'N-WE-VH-KANTOPSLUITING_OPSLUITBAND-G' is een geldige NLCS-laagnaam:
+  status:     N (nieuw werk)
+  discipline: WE (wegen)
   hoofdgroep: VH (VerHardingen)
   object:     KANTOPSLUITING_OPSLUITBAND
   variant:    G
-  NLCS-conform: ja (verwacht kleur=150, lijndikte=0.18, lijntype=VH-OPSLUITBAND-SO)
+  NLCS-conform: ja (verwacht kleur=150, lijndikte=0.35, lijntype=VH-OPSLUITBAND-SO)
 ```
 
 ### Stap 3 — een ongeldige laagnaam
 
 ```bash
-nix develop -c cargo run -q -p nlcs_zoek -- --laag Q-VH-ASFALT-G
+nix develop -c cargo run -q -p nlcs_zoek -- --laag Q-WE-VH-ASFALT-G
 ```
 
 **Verwacht resultaat:** een duidelijke foutmelding dat "Q" geen bekende
@@ -121,15 +132,15 @@ NLCS staat toe dat je van de standaardkleur afwijkt, zolang dat zichtbaar,
 terug te zetten en onthouden is. Probeer dat hier uit:
 
 ```bash
-nix develop -c cargo run -q -p nlcs_zoek -- --override-get B-VH-KANTOPSLUITING_OPSLUITBAND-G
+nix develop -c cargo run -q -p nlcs_zoek -- --override-get N-WE-VH-KANTOPSLUITING_OPSLUITBAND-G
 ```
 
-**Verwacht resultaat:** de NLCS-standaard (kleur 150, lijndikte 0.18,
+**Verwacht resultaat:** de NLCS-standaard (kleur 150, lijndikte 0.35,
 lijntype VH-OPSLUITBAND-SO), "Eigen (globale) afwijking: (geen)", en een
 resultaat dat gelijk is aan de standaard.
 
 ```bash
-nix develop -c cargo run -q -p nlcs_zoek -- --override-set B-VH-KANTOPSLUITING_OPSLUITBAND-G --kleur 3
+nix develop -c cargo run -q -p nlcs_zoek -- --override-set N-WE-VH-KANTOPSLUITING_OPSLUITBAND-G --kleur 3
 ```
 
 **Verwacht resultaat:** bevestiging dat de afwijking is opgeslagen, gevolgd
@@ -138,7 +149,7 @@ de regel "Let op: deze laag wijkt af van de NLCS-standaard (AANGEPAST)."
 
 ```bash
 nix develop -c cargo run -q -p nlcs_zoek -- --override-list
-nix develop -c cargo run -q -p nlcs_zoek -- --override-clear B-VH-KANTOPSLUITING_OPSLUITBAND-G
+nix develop -c cargo run -q -p nlcs_zoek -- --override-clear N-WE-VH-KANTOPSLUITING_OPSLUITBAND-G
 ```
 
 **Verwacht resultaat:** `--override-list` toont de zojuist gezette
@@ -161,7 +172,10 @@ cat test/output/lagenlijst.csv | head
 ```
 
 **Verwacht resultaat:** een puntkomma-gescheiden CSV met 27307 regels
-(1 header + 27306 lagen), kolommen `laagnaam;hoofdgroep;object;status;variant;kleur;lijndikte;lijntype`.
+(1 header + 27306 lagen), kolommen
+`laagnaam;discipline;hoofdgroep;object;status;variant;kleur;lijndikte;lijntype`
+(de `discipline`-kolom is sinds v0.5.0 "WE" voor elke regel, tenzij je
+`--export-lagenlijst` met `--discipline <code>` draait).
 Open dit bestand in Excel/LibreOffice (kolomscheidingsteken `;`) om te
 vergelijken met een lagenlijst die je uit InfraCAD/BricsCAD kent.
 
@@ -201,15 +215,16 @@ Vink aan wat klopt, en noteer bij een ❌ wat je precies zag.
   vinden automatisch een symbool. Dit moet in Fase 3 anders opgelost worden
   (bijvoorbeeld: zelf bladeren door de symbolenbibliotheek van een
   hoofdgroep, in plaats van automatisch filteren op het gekozen object).
-- **Opgelost**: de laagnamen in je eigen RVV-verkeersbordenbibliotheek
-  (bijv. `N-WE-IE-VERKEERSTEKEN_BORD_S`) bleken géén geldige, alleen nog
-  niet ondersteunde NLCS-laagopbouw te zijn — het zijn gewoon **niet-NLCS-
-  conforme, oudere laagnamen** uit je eigen bronbestand. Het echte,
-  NLCS-conforme bord `VERKEERSTEKEN_BORD` hoort bij hoofdgroep `VW`, niet
-  `IE` zoals die oude laag zegt, en `WE` is geen hoofdgroep maar een
-  discipline. `--symbolen` toont voor deze borden daarom terecht alleen de
-  ruwe laagnaam, niet een status/hoofdgroep/object-uitleg — dat is nu een
-  bewuste, gecontroleerde keuze (zie `DEVELOPMENT_CONTEXT.md`), geen gat.
+- **Opgelost, en eerder verkeerd begrepen (v0.5.0)**: de laagnamen in je
+  eigen RVV-verkeersbordenbibliotheek (bijv. `N-WE-IE-VERKEERSTEKEN_BORD_S`)
+  zijn gewoon **volledig NLCS-conform** — een eerdere conclusie dat dit
+  niet-conforme, oudere laagnamen waren was fout. `N`=status, `WE`=discipline
+  ("wegen", een echte code), `IE`=hoofdgroep, `VERKEERSTEKEN_BORD_S`=object.
+  Dat was alleen te zien nadat vaststond dat discipline echt een eigen
+  segment in de laagnaam is (`STATUS-DISCIPLINE-HOOFDGROEP-OBJECT`), niet
+  iets wat NLCS alleen als los tabel-concept kent — zie
+  `DEVELOPMENT_CONTEXT.md` voor hoe dat is vastgesteld (de echte
+  spec-tekst én twee van je eigen echte laagnamen).
 - **De regel over laag `X-XX-AL`** is óók opgelost, en bleek iets heel
   anders te zijn dan gedacht: geen regel over hoe een laagnaam eruitziet,
   maar een regel over welke combinaties van status/discipline een *object*
@@ -242,7 +257,8 @@ Vink aan wat klopt, en noteer bij een ❌ wat je precies zag.
   **NLCS-tab** toe aan het lint (de ribbon) met de knoppen **NLCS laag
   kiezen**, **Zoek object**, **Laag aanmaken** en **NLCS diagnose**.
 - **NLCS laag kiezen** opent een vast paneel (geen pop-up-dialoog) waarin je
-  status, hoofdgroep, een zoekterm, het gevonden object en de variant kiest.
+  status, vakdiscipline, een zoekterm, het gevonden object en de variant
+  kiest.
 - **NLCS diagnose** (`NLCS_DIAG`) zet plugin-versie, NLCS-dataversie, het
   pluginbestand en de laatste meldingen op de commandoregel — kopieer die
   tekst als je iets aan mij terugstuurt, in plaats van een screenshot.
@@ -286,6 +302,23 @@ Vink aan wat klopt, en noteer bij een ❌ wat je precies zag.
   open-/dichtklappen, precies zoals bij de start van dit project gevraagd
   werd. Vereist de bijgewerkte host (Open CAD Studio v2026.51 of later,
   API v66) — zie Stap 3b hieronder voor het bijgewerkte voorbeeld.
+- **v0.5.0: het Hoofdgroep-veld is vervangen door "Vakdiscipline".**
+  Laagnamen bleken altijd al een echt discipline-segment te hebben
+  (`STATUS-DISCIPLINE-HOOFDGROEP-OBJECT`, bijv.
+  `N-WE-VH-KANTOPSLUITING_TROTTOIRBAND_130X150_250-G`) — een eerdere, foute
+  conclusie dat dit geen echt laagnaamsegment was is hiermee gecorrigeerd,
+  zie `DEVELOPMENT_CONTEXT.md`. Hoofdgroep is geen apart veld meer: die komt
+  nu altijd van het object dat je kiest (via zoeken of de boomstructuur) —
+  dit repareert ook een echte bug waarbij een laag met de verkeerde
+  hoofdgroep kon worden aangemaakt als je over hoofdgroepen heen zocht
+  zonder het (oude) Hoofdgroep-veld bij te werken. "Vakdiscipline" staat
+  standaard op **WE (Wegenbouw)**, onthouden tussen heropeningen net als
+  Status, en zelf aan te passen (bijvoorbeeld bij een rioleringstekening) —
+  zie Stap 3 en Stap 3g hieronder. De knop "Toon hoofdgroep in boom" is
+  vervallen (die verbond het oude Hoofdgroep-veld met de boom; dat veld
+  bestaat niet meer), en de boom opent voortaan altijd volledig
+  dichtgeklapt (geen automatische eerste-keer-openklap meer, omdat er geen
+  "huidige hoofdgroep" meer is om op te seeden).
 - **Nog niet actief**: tekenen van lijnen/symbolen/tekst/arceringen
   (NLCS_LIJN/NLCS_SYMBOOL/NLCS_TEKST/NLCS_ARCERING) en de
   check/overnemen/status-wijzigen-commando's. Die komen in Fase 3/4.
@@ -342,7 +375,10 @@ leeg). Kopieer deze tekst als je mij iets terugstuurt.
 
 1. Klik **NLCS laag kiezen** — het paneel "NLCS laag kiezen" verschijnt.
 2. Status: kies **Bestaand**.
-3. Hoofdgroep: kies **VH — VerHardingen**.
+3. Vakdiscipline: laat op **WE — wegen** staan (de standaardwaarde; zie
+   Stap 3g voor zelf een andere kiezen). Er is geen Hoofdgroep-veld meer om
+   apart te zetten — dat komt sinds v0.5.0 automatisch mee met het object
+   dat je zo meteen kiest.
 4. Zoek object: typ `opsluit`.
 5. Klik **Zoek object** (in het paneel, of de knop in het lint).
    **Verwacht resultaat:** het veld "Object" vult zich met gevonden objecten,
@@ -351,10 +387,12 @@ leeg). Kopieer deze tekst als je mij iets terugstuurt.
 6. Kies in "Object" de regel met `KANTOPSLUITING_OPSLUITBAND`.
 7. Kies in "Variant" **-G**.
 8. Klik **Laag aanmaken** (in het paneel, of de knop in het lint).
-   **Verwacht resultaat:** je zou nu laag `B-VH-KANTOPSLUITING_OPSLUITBAND-G`
-   moeten zien met kleur 150, lijntype `VH-OPSLUITBAND-SO`, dikte 0.18 mm —
-   en die laag is meteen actief (CLAYER). Op de commandoregel en in het
-   paneel verschijnt een bevestiging.
+   **Verwacht resultaat:** je zou nu laag
+   `B-WE-VH-KANTOPSLUITING_OPSLUITBAND-G` moeten zien met kleur 150, lijntype
+   `VH-OPSLUITBAND-SO`, dikte 0.18 mm — en die laag is meteen actief
+   (CLAYER). `VH` komt hier automatisch van `KANTOPSLUITING_OPSLUITBAND`'s
+   eigen hoofdgroep, niet van een handmatig veld. Op de commandoregel en in
+   het paneel verschijnt een bevestiging.
 
 ### Stap 3b — de boomstructuur ("NLCS-objecten"), nu een echte uitklapbare boom
 
@@ -414,7 +452,8 @@ blijkt te gaan dan in je bericht:
    springt naar `DRAINAGE_PUT_DOORSPUITPUT_PE`, de Variant-lijst wordt
    bijgewerkt, en er verschijnt een melding "... gekozen via de
    boomstructuur." Status Nieuw + variant -G + **Laag aanmaken** geeft
-   laag `N-RI-DRAINAGE_PUT_DOORSPUITPUT_PE-G`.
+   laag `N-WE-RI-DRAINAGE_PUT_DOORSPUITPUT_PE-G` (Vakdiscipline staat nog
+   op de standaardwaarde WE).
 7. Kies nu nogmaals **RI** (helemaal bovenaan).
    **Verwacht resultaat:** RI en alles eronder (inclusief DRAINAGE,
    DRAINAGE_PUT, enzovoort) klapt meteen in één keer dicht.
@@ -425,20 +464,13 @@ blijkt te gaan dan in je bericht:
    voor waarom een dubbelklik wordt afgehandeld als twee losse klik-
    notificaties, waarvan alleen de eerste toggelt/hertekent.
 
-Extra controle voor de verbinding tussen het Hoofdgroep-veld en de boom:
-
-9. Kies **VH — VerHardingen** in het Hoofdgroep-veld bovenin het paneel
-    (niet in de boom). Klap de boomstructuur-sectie open als die nog niet
-    open stond.
-    **Verwacht resultaat:** VH staat NIET automatisch opengeklapt in de
-    boom — het Hoofdgroep-veld en de boom zijn twee aparte bedieningen.
-10. Klik **"Toon hoofdgroep in boom"**.
-    **Verwacht resultaat:** VH klapt nu open in de boom, en de lijst
-    scrollt/springt ernaartoe.
+(De knop "Toon hoofdgroep in boom" die hier eerder stond is vervallen in
+v0.5.0, samen met het Hoofdgroep-veld die hij verbond — zie "Wat is er
+nieuw" hierboven.)
 
 ### Stap 3c — de twee foutjes uit het vorige rapport, opnieuw geprobeerd
 
-1. Status: **Nieuw**. Hoofdgroep: **VH**. Zoek object: `gazonband`, klik
+1. Status: **Nieuw**. Vakdiscipline: **WE**. Zoek object: `gazonband`, klik
    **Zoek**, kies `KANTOPSLUITING_GAZONBAND_150X400`, variant **-G** (of
    geen variant). Klik **Laag aanmaken**.
    **Verwacht resultaat (dit was de fout uit het vorige rapport):** als het
@@ -448,35 +480,27 @@ Extra controle voor de verbinding tussen het Hoofdgroep-veld en de boom:
    "...does not exist"-fout. Is het lijntype al wel aanwezig (bijvoorbeeld
    omdat je het zelf al eens geladen hebt), dan wordt de laag gewoon
    aangemaakt.
-2. Herhaal Stap 3 hierboven (VH kiezen, zoeken, een laag aanmaken), sluit
-   het paneel daarna (of klik nogmaals op **NLCS laag kiezen** in het lint
-   om het opnieuw te openen).
-   **Verwacht resultaat (dit was het tweede, kleinere foutje):** het
-   Hoofdgroep-veld toont bij het opnieuw openen nog steeds **VH**, niet
-   "AL — ALgemeen".
+2. Zet Vakdiscipline op **WA — waterbouw**, sluit het paneel daarna (of
+   klik nogmaals op **NLCS laag kiezen** in het lint om het opnieuw te
+   openen).
+   **Verwacht resultaat:** het Vakdiscipline-veld toont bij het opnieuw
+   openen nog steeds **WA**, niet terug naar de standaardwaarde WE (dit is
+   dezelfde "onthoud de laatste keuze"-aanpak die eerder voor het
+   (inmiddels vervallen) Hoofdgroep-veld is gebouwd, nu voor dit veld).
 
-### Stap 3d — zoeken niet meer beperkt tot één hoofdgroep, boomstructuur duidelijker
+### Stap 3d — zoeken is niet beperkt tot één hoofdgroep
 
-1. Open (of heropen) het paneel "NLCS laag kiezen". Laat Hoofdgroep op de
-   standaardwaarde staan (de eerste letter van het alfabet, niet VH).
+1. Open (of heropen) het paneel "NLCS laag kiezen".
 2. Zoek object: typ `kantopsluiting`, klik **Zoek**.
-   **Verwacht resultaat (dit was de fout uit het vorige rapport):** het
-   veld "Object" vult zich gewoon met `KANTOPSLUITING_*`-objecten, ook al
-   staat Hoofdgroep niet op VH. Vroeger gaf dit "(geen objecten gevonden)".
-3. Klap de sectie "NLCS-objecten (boomstructuur)" open, zonder een
-   hoofdgroep te kiezen.
-   **Verwacht resultaat:** de knoppen **Kies dit object** en **Terug**
-   zijn grijs/niet aanklikbaar — alleen **Open** doet op dit niveau iets.
-4. Kies een hoofdgroep (bijv. VH) en klik **Open**.
-   **Verwacht resultaat:** zodra je binnen een hoofdgroep zit, worden
-   **Kies dit object** en **Terug** weer aanklikbaar.
+   **Verwacht resultaat:** het veld "Object" vult zich met
+   `KANTOPSLUITING_*`-objecten (allemaal hoofdgroep VH) — er is geen
+   Hoofdgroep-veld meer dat dit zou kunnen beperken.
 
 ### Stap 3e — een leeg lijntype is geen fout meer
 
-1. Status: **Nieuw**. Hoofdgroep: **VH**. Zoek object:
-   `trottoirband_130x150`, klik **Zoek**, kies
-   `KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP`, variant **-G**. Klik
-   **Laag aanmaken**.
+1. Status: **Nieuw**. Zoek object: `trottoirband_130x150`, klik **Zoek**,
+   kies `KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP`, variant **-G**.
+   Klik **Laag aanmaken**.
    **Verwacht resultaat (dit was de fout uit het vorige rapport):** de
    laag wordt gewoon aangemaakt (dit object heeft voor status Nieuw geen
    eigen lijntype in de NLCS-tabel — dat betekent "gebruik de standaard",
@@ -484,7 +508,7 @@ Extra controle voor de verbinding tussen het Hoofdgroep-veld en de boom:
 
 ### Stap 3f — "Vernieuw variant" na het wisselen van object
 
-1. Hoofdgroep: **VH**. Zoek object: `gesloten`, klik **Zoek**.
+1. Zoek object: `gesloten`, klik **Zoek**.
    **Verwacht resultaat:** meerdere objecten, waaronder
    `GESLOTENVERHARDING_BENTONIET` (heeft de varianten -G, -S én -A).
 2. Kies in "Object" een ANDER resultaat dan `GESLOTENVERHARDING_BENTONIET`
@@ -497,13 +521,41 @@ Extra controle voor de verbinding tussen het Hoofdgroep-veld en de boom:
    **Verwacht resultaat:** de Variant-lijst toont nu -G, -S én -A — de
    echte varianten van `GESLOTENVERHARDING_BENTONIET`.
 
+### Stap 3g — Vakdiscipline: standaardwaarde, eigen voorbeelden, en de XX/AL-regel
+
+Nieuw sinds v0.5.0 — vervangt het oude Hoofdgroep-veld.
+
+1. Open (of heropen) het paneel "NLCS laag kiezen" in een verse sessie.
+   **Verwacht resultaat:** Vakdiscipline staat standaard op **WE — wegen**
+   (jouw eigen gebruikelijke keuze, zoals je zelf aangaf).
+2. Zet Vakdiscipline op **WA — waterbouw**. Zoek object: `riool`, klik
+   **Zoek**, kies een object (bijv. `RIOOLBUIS`), variant naar wens. Klik
+   **Laag aanmaken**.
+   **Verwacht resultaat:** de laag krijgt discipline `WA` in de naam (bijv.
+   `N-WA-RI-RIOOLBUIS-G`) — hoofdgroep `RI` komt automatisch van het
+   object, niet van een apart veld.
+3. Zet Status op **Onafhankelijk van status/fase**, Vakdiscipline op
+   **XX — Onafhankelijk van discipline**. Zoek een gewoon object dat NIET
+   bij hoofdgroep AL hoort (bijv. opnieuw `KANTOPSLUITING_OPSLUITBAND`,
+   hoofdgroep VH) en klik **Laag aanmaken**.
+   **Verwacht resultaat:** een duidelijke foutmelding dat discipline `XX`
+   en hoofdgroep `AL` alleen samen mogen voorkomen (met status `X`) — de
+   laag wordt NIET aangemaakt. Dit is de `X-XX-AL`-regel uit de echte
+   NLCS-spec (`requirementscadmodels`, §5.1.2/5.1.3), nu afgedwongen bij
+   het aanmaken, niet alleen gecontroleerd achteraf.
+4. Zoek nu een `AL`-object (bijv. `TEKENBLAD`) en klik **Laag aanmaken**
+   (Status nog steeds "Onafhankelijk van status/fase", Vakdiscipline nog
+   steeds `XX`).
+   **Verwacht resultaat:** dit lukt wel — laag `X-XX-AL-TEKENBLAD-S`
+   (`TEKENBLAD` heeft alleen de `-S`-variant, zie `nlcs-zoek TEKENBLAD`).
+
 ### Stap 4 — opslaan en opnieuw openen
 
 Sla de tekening op, sluit hem, open hem opnieuw.
 
-**Verwacht resultaat:** de laag `B-VH-KANTOPSLUITING_OPSLUITBAND-G` bestaat
-nog steeds, met dezelfde kleur/lijntype/dikte — dit zit nu echt in het
-DWG-bestand, niet alleen in de huidige sessie.
+**Verwacht resultaat:** de laag `B-WE-VH-KANTOPSLUITING_OPSLUITBAND-G`
+bestaat nog steeds, met dezelfde kleur/lijntype/dikte — dit zit nu echt in
+het DWG-bestand, niet alleen in de huidige sessie.
 
 ## 4. Checklist
 
@@ -519,25 +571,26 @@ DWG-bestand, niet alleen in de huidige sessie.
       ...) zichtbaar en opengeklapt — niets klapt dicht door iets anders
       open te klappen
 - [ ] ✅/❌ Stap 3b.6: `DRAINAGE_PUT_DOORSPUITPUT_PE` kiezen en een laag
-      aanmaken geeft `N-RI-DRAINAGE_PUT_DOORSPUITPUT_PE-G`
+      aanmaken geeft `N-WE-RI-DRAINAGE_PUT_DOORSPUITPUT_PE-G`
 - [ ] ✅/❌ Stap 3b.7: RI opnieuw kiezen klapt RI èn alles eronder in één
       keer dicht, meteen zichtbaar
 - [ ] ✅/❌ Stap 3b.8: dubbelklikken op een regel doet hetzelfde als een
       gewone klik (geen apart dubbelklik-gedrag, geen "niets gebeurt"-fout,
       geen dubbele/flikkerende herteken-beurt)
-- [ ] ✅/❌ Stap 3b.9-10: "Toon hoofdgroep in boom" klapt de in het
-      Hoofdgroep-veld gekozen hoofdgroep open in de boom
 - [ ] ✅/❌ Stap 3c.1: `KANTOPSLUITING_GAZONBAND_150X400` geeft een
       duidelijke melding bij een ontbrekend lijntype, geen "...does not
       exist"
-- [ ] ✅/❌ Stap 3c.2: Hoofdgroep blijft **VH** tonen na het opnieuw openen
-      van het paneel
-- [ ] ✅/❌ Stap 3d.2: zoeken op "kantopsluiting" vindt objecten ongeacht
-      het Hoofdgroep-veld
+- [ ] ✅/❌ Stap 3c.2: Vakdiscipline blijft **WA** tonen na het opnieuw
+      openen van het paneel
+- [ ] ✅/❌ Stap 3d.2: zoeken op "kantopsluiting" vindt objecten (er is geen
+      Hoofdgroep-veld meer dat dit zou kunnen beperken)
 - [ ] ✅/❌ Stap 3e: `KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP` (leeg
       lijntype) wordt gewoon aangemaakt, geen "linetype '' is niet geladen"
 - [ ] ✅/❌ Stap 3f: "Vernieuw variant" laat -A zien voor
       `GESLOTENVERHARDING_BENTONIET` na het wisselen van object
+- [ ] ✅/❌ Stap 3g: Vakdiscipline staat standaard op WE, blijft `WA` tonen
+      na een handmatige wijziging, en discipline `XX` wordt geweigerd
+      tenzij hoofdgroep AL + status X (en geaccepteerd wél in die combinatie)
 - [ ] ✅/❌ Stap 4: de laag overleeft opslaan + opnieuw openen
 - [ ] Opmerkingen: ______________________________________________
 
