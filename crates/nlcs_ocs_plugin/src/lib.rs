@@ -40,6 +40,32 @@
 //! (API v66, not the v67/v68 numbers that came up while confirming this)
 //! was verified against the real tagged host release, not just the GitHub
 //! issue thread that reported the capability.
+//!
+//! **Variant/Elementcode (v0.7.1) — "Variant" is no longer a visible
+//! control.** A real user, after the v0.7.0 "direct tekenen" buttons
+//! shipped, reported not recognizing what "Variant" even was and that it
+//! "seemed to do nothing." Investigated rather than assumed either way:
+//! checked across the whole embedded NLCS object catalog, and ~76% of all
+//! 3707 real objects (`NlcsObject::elementen`) have exactly ONE variant,
+//! almost always `G` — so for most real usage, the dropdown genuinely had
+//! nothing to pick between, and the report was accurate, not confusion.
+//! It was not a bug either: `refresh_variants`/the "change" wiring were
+//! (and are) correct — confirmed by re-reading the v0.7.0 code and its
+//! tests before concluding anything. Fix: removed the "Variant" `Choice`
+//! and its "Vernieuw variant" button from `panel_def` entirely, but kept
+//! the underlying `WizardState::variant_codes`/`variant_index` field and
+//! `LayerName::variant` (real NLCS grammar, unrelated to the UI
+//! question) — "Laag aanmaken" and the six "direct tekenen" buttons both
+//! still read it, now always defaulting to the selected object's own
+//! first-listed variant when nothing has forced a different one (which is
+//! exactly what happened silently before too, for anyone who never
+//! touched the dropdown — the overwhelming common case). One real
+//! consequence: the removed "Vernieuw variant" button was ALSO the only
+//! fix for a known, accepted staleness gap (picking a different "object"
+//! entry didn't itself refresh `variant_codes`) — removing it without
+//! closing that gap would have made the gap unrecoverable, so `("object",
+//! "change", ...)` now recomputes `variant_codes` itself; see
+//! `handle_panel_change`.
 
 use nlcs_core::layer_name::LayerName;
 use nlcs_core::object::ObjectTree;
@@ -79,15 +105,6 @@ const CMD_AANMAKEN: &str = "NLCS_AANMAKEN";
 /// mean "not pickable". Refused for a hoofdgroep row (never itself an
 /// object).
 const CMD_BOOM_KIES: &str = "NLCS_BOOM_KIES";
-/// Re-fetch the "variant" Choice's options for whatever "object" is
-/// currently selected — needed because selecting a *different* entry from
-/// "object" (e.g. after a search with several hits) does not itself
-/// refresh "variant" for the newly-picked object (see `DialogControl::Button`
-/// for "variant_ververs" in `panel_def`). Could also be auto-wired via
-/// `on_notification_with_host` now, same as the tree's redraw-on-select —
-/// left as a button for this round since it wasn't part of what this
-/// upgrade was asked to fix; see DEVELOPMENT_CONTEXT.md.
-const CMD_VARIANT_VERVERSEN: &str = "NLCS_VARIANT_VERVERSEN";
 /// "Direct tekenen" buttons (Fase 3, v0.7.0): the user selects an object
 /// (tree or search) and picks one of these instead of a separate NLCS_LAAG
 /// trip, exactly the `docs/opencad/FASE0.md` §5 flow
@@ -310,13 +327,14 @@ fn override_store_path() -> PathBuf {
 #[derive(Default)]
 struct WizardState {
     status_index: usize,
-    /// Free-form, optional "01"-"99" substatus text (`requirementscadmodels`
-    /// §5.1.1), glued onto the status letter at layer-creation time ("N03").
-    /// A plain `String` rather than parsed eagerly: an in-progress, partial
-    /// value (e.g. "0" while typing "03") must not error out before the
-    /// user has finished typing — `create_layer` is where it's actually
-    /// validated.
-    substatus_text: String,
+    /// Optional 01-99 substatus (`requirementscadmodels` §5.1.1), glued
+    /// onto the status letter at layer-creation time ("N03"). A
+    /// `DialogControl::Number` (v0.7.1, was `Text` — moved closer to
+    /// Status and narrower, see `panel_def`), so this arrives as a plain
+    /// `f64`; `0.0` (its default) means "no substatus" — `create_layer`
+    /// already rejected the equivalent "00" as out of range, so reusing 0
+    /// as the "unset" sentinel costs nothing new.
+    substatus_value: f64,
     /// Index into `discipline_codes()`/`discipline_labels()` — replaces the
     /// old "Hoofdgroep" dropdown (v0.5.0): hoofdgroep is no longer a
     /// separate user control, it's read straight off the selected object
@@ -337,8 +355,15 @@ struct WizardState {
     /// Object ids parallel to the "object" Choice's current options.
     object_ids: Vec<String>,
     object_index: usize,
-    /// Variant codes (e.g. "G", "S", "A", "T25") parallel to the "variant"
-    /// Choice's current options; a lone empty string means "no variant".
+    /// Variant codes (e.g. "G", "S", "A", "T25") for whichever object is
+    /// currently selected, always index-0-is-the-default; a lone empty
+    /// string means "no variant". No longer surfaced as a visible "Variant"
+    /// dropdown (v0.7.1 — see the module doc comment's "Variant/Elementcode"
+    /// note): the real user confusion wasn't the field, it was exposing a
+    /// manual pick that, for ~76% of real NLCS objects (only one variant
+    /// exists at all), could never do anything differently anyway, and for
+    /// the rest is now covered by the six "direct tekenen" buttons.
+    /// `create_layer`/`draw_trigger` still read these two fields directly.
     variant_codes: Vec<String>,
     variant_index: usize,
     /// Index into `WEERGAVE_UI` — the plugin-side "Elementcode"
@@ -463,29 +488,70 @@ impl NlcsOpentoolPlugin {
                         .collect(),
                     default_index: 1, // "Bestaand" — the most common choice
                 },
-                // §5.1.1: optional "01"-"99" glued onto the status letter
-                // at creation time ("N03") - free text, empty means no
-                // substatus.
-                DialogControl::Text {
+                // §5.1.1: optional 01-99 glued onto the status letter at
+                // creation time ("N03"). A `Number` control, not `Text`
+                // (v0.7.1 — moved closer to Status and narrower, per the
+                // user's own request: this API has no explicit per-control
+                // width, so `Number` is the closest available approximation
+                // — a numeric spinner naturally renders narrower than an
+                // open-ended text field. 0 (the default) means "no
+                // substatus"; `create_layer` already treated "00" as
+                // invalid, so 0-as-"none" costs nothing new there.
+                DialogControl::Number {
                     id: "substatus".to_string(),
-                    label: "Substatus (01-99)".to_string(),
-                    default: String::new(),
+                    label: "Sub".to_string(),
+                    default: 0.0,
+                    min: Some(0.0),
+                    max: Some(99.0),
+                    step: Some(1.0),
+                },
+                // §5.1.6's view-type modifier (v0.7.1: moved up next to
+                // Status/Substatus, per the user's own request) — see
+                // `WEERGAVE_UI`'s doc comment for the exact spec citation
+                // and the discrepancy flagged against the user's own
+                // description of this field.
+                DialogControl::Choice {
+                    id: "weergave".to_string(),
+                    label: "Elementcode".to_string(),
+                    options: WEERGAVE_UI
+                        .iter()
+                        .map(|(label, _)| label.to_string())
+                        .collect(),
+                    default_index: 0,
                 },
             ],
             align_h: None,
             align_v: None,
         })
-        .with_control(DialogControl::Choice {
-            id: "discipline".to_string(),
-            label: "Vakdiscipline".to_string(),
-            // Placeholder only - see CMD_LAAG in dispatch(). The real
-            // list needs the embedded NLCS snapshot parsed, which must
-            // NOT happen here: `on_load` is a host-waited call (the host
-            // blocks on it during the plugin's init handshake), and
-            // this kind of work belongs in a later, ordinary dispatch
-            // instead. See DEVELOPMENT_CONTEXT.md on the Fase 2 hang.
-            options: vec!["(laden...)".to_string()],
-            default_index: 0,
+        .with_control(DialogControl::Row {
+            controls: vec![
+                DialogControl::Choice {
+                    id: "discipline".to_string(),
+                    label: "Vakdiscipline".to_string(),
+                    // Placeholder only - see CMD_LAAG in dispatch(). The
+                    // real list needs the embedded NLCS snapshot parsed,
+                    // which must NOT happen here: `on_load` is a
+                    // host-waited call (the host blocks on it during the
+                    // plugin's init handshake), and this kind of work
+                    // belongs in a later, ordinary dispatch instead. See
+                    // DEVELOPMENT_CONTEXT.md on the Fase 2 hang.
+                    options: vec!["(laden...)".to_string()],
+                    default_index: 0,
+                },
+                // §5.1.7 (v0.7.1: moved up next to Vakdiscipline, per the
+                // user's own request) — see `SCHAAL_UI`'s doc comment.
+                DialogControl::Choice {
+                    id: "schaal".to_string(),
+                    label: "Schaal".to_string(),
+                    options: SCHAAL_UI
+                        .iter()
+                        .map(|(label, _)| label.to_string())
+                        .collect(),
+                    default_index: 0,
+                },
+            ],
+            align_h: None,
+            align_v: None,
         })
         // Two ways to pick an object, coexisting as two `Fields`
         // sections rather than true tabs — this dialog API has no tab
@@ -497,10 +563,10 @@ impl NlcsOpentoolPlugin {
         .with_control(DialogControl::Fields {
             id: "groep_boom".to_string(),
             title: Some("NLCS-objecten (boomstructuur)".to_string()),
-            // Collapsed by default so the panel doesn't open dominated
-            // by the tree; the host's own Fields disclosure triangle is
-            // the user's toggle, nothing the plugin needs to wire up.
-            collapsed: true,
+            // Open by default (v0.7.1, was collapsed) — per the user's
+            // own request: the tree should always be visible, not an
+            // extra click away.
+            collapsed: false,
             controls: vec![
                 DialogControl::Label {
                     id: "boom_pad".to_string(),
@@ -571,56 +637,17 @@ impl NlcsOpentoolPlugin {
                 },
             ],
         })
+        // "Variant" (G/A/S/M/T**) is no longer a visible control here
+        // (v0.7.1 — see the module doc comment's "Variant/Elementcode"
+        // note): the underlying `nlcs_core`/`WizardState` concept is real
+        // and unchanged, `create_layer` still reads it, it just isn't
+        // something a user needs to manually pick any more — "Laag
+        // aanmaken" below uses the selected object's own first-listed
+        // variant, and the six "direct tekenen" buttons force their own.
         .with_control(DialogControl::Choice {
             id: "object".to_string(),
             label: "Object".to_string(),
             options: vec!["(zoek eerst een object)".to_string()],
-            default_index: 0,
-        })
-        .with_control(DialogControl::Choice {
-            id: "variant".to_string(),
-            label: "Variant".to_string(),
-            options: vec!["(kies eerst een object)".to_string()],
-            default_index: 0,
-        })
-        // Selecting a DIFFERENT entry from "object" (e.g. a search
-        // returned several hits and the first isn't the right one)
-        // does not itself refresh "variant" for the newly-picked
-        // object (that refresh normally only happens right after a
-        // fresh search/tree pick). Without this button, "variant"
-        // would keep showing whichever object was selected *first*,
-        // which is exactly the kind of mismatch that makes a real
-        // G/S/A/M variant look unreachable even though `nlcs_core`
-        // offers it. See DEVELOPMENT_CONTEXT.md and the
-        // CMD_VARIANT_VERVERSEN doc comment.
-        .with_control(DialogControl::Button {
-            id: "variant_ververs".to_string(),
-            label: "Vernieuw variant".to_string(),
-            action: Some(CMD_VARIANT_VERVERSEN.to_string()),
-            align_h: None,
-            width: None,
-        })
-        // §5.1.6's view-type modifier — see `WEERGAVE_UI`'s doc comment
-        // for the exact spec citation and the discrepancy flagged against
-        // the user's own description of this field.
-        .with_control(DialogControl::Choice {
-            id: "weergave".to_string(),
-            label: "Elementcode".to_string(),
-            options: WEERGAVE_UI
-                .iter()
-                .map(|(label, _)| label.to_string())
-                .collect(),
-            default_index: 0,
-        })
-        // §5.1.7: a fixed dropdown (v0.7.0, was free text) — see
-        // `SCHAAL_UI`'s doc comment.
-        .with_control(DialogControl::Choice {
-            id: "schaal".to_string(),
-            label: "Schaal".to_string(),
-            options: SCHAAL_UI
-                .iter()
-                .map(|(label, _)| label.to_string())
-                .collect(),
             default_index: 0,
         })
         .with_control(DialogControl::Button {
@@ -721,8 +748,8 @@ impl NlcsOpentoolPlugin {
             ("status", "change", Some(DialogValue::Choice { index, .. })) => {
                 state.wizard.status_index = index;
             }
-            ("substatus", "change", Some(DialogValue::Text(text))) => {
-                state.wizard.substatus_text = text;
+            ("substatus", "change", Some(DialogValue::Number(n))) => {
+                state.wizard.substatus_value = n;
             }
             ("discipline", "change", Some(DialogValue::Choice { index, .. })) => {
                 state.wizard.discipline_index = index;
@@ -730,11 +757,20 @@ impl NlcsOpentoolPlugin {
             ("zoek", "change", Some(DialogValue::Text(text))) => {
                 state.wizard.search_text = text;
             }
+            // Picking a DIFFERENT entry from "object" (e.g. a search
+            // returned several hits and the first isn't the right one)
+            // used to leave `variant_codes` stale, still the PREVIOUSLY
+            // selected object's — fixed by an explicit "Vernieuw variant"
+            // button before v0.7.1. That button (and the "Variant"
+            // dropdown it refreshed) is gone now that "Laag aanmaken" and
+            // the "direct tekenen" buttons no longer expose a user-facing
+            // variant choice (see the module doc comment), so this has to
+            // self-correct right here instead — otherwise a different
+            // object picked this way would silently carry over the wrong
+            // object's variant into whatever gets created next.
             ("object", "change", Some(DialogValue::Choice { index, .. })) => {
                 state.wizard.object_index = index;
-            }
-            ("variant", "change", Some(DialogValue::Choice { index, .. })) => {
-                state.wizard.variant_index = index;
+                Self::recompute_variant_codes(state);
             }
             ("weergave", "change", Some(DialogValue::Choice { index, .. })) => {
                 state.wizard.weergave_index = index;
@@ -823,7 +859,7 @@ impl NlcsOpentoolPlugin {
             },
         );
         host.update_panel(PANEL_ID, values);
-        Self::refresh_variants(state, host);
+        Self::recompute_variant_codes(state);
         Self::info(
             state,
             host,
@@ -839,29 +875,24 @@ impl NlcsOpentoolPlugin {
         object_tree().get(id)
     }
 
-    fn refresh_variants(state: &mut PluginState, host: &mut dyn HostApi) {
+    /// Recomputes `variant_codes`/`variant_index` from whichever object is
+    /// currently selected — pure state, no `host` (v0.7.1: the "Variant"
+    /// dropdown this used to redraw no longer exists as a visible panel
+    /// control, see the module doc comment's "Variant/Elementcode" note,
+    /// so there is nothing left to push to `update_panel`). `variant_index`
+    /// always resets to 0 (the object's own first-listed variant), which is
+    /// exactly what "Laag aanmaken" and the "direct tekenen" buttons use
+    /// when nothing has forced a different one.
+    fn recompute_variant_codes(state: &mut PluginState) {
         let Some(obj) = Self::selected_object(state) else {
             return;
         };
-        let (codes, labels): (Vec<String>, Vec<String>) = if obj.elementen.is_empty() {
-            (vec![String::new()], vec!["(geen variant)".to_string()])
+        state.wizard.variant_codes = if obj.elementen.is_empty() {
+            vec![String::new()]
         } else {
-            (
-                obj.elementen.clone(),
-                obj.elementen.iter().map(|e| format!("-{e}")).collect(),
-            )
+            obj.elementen.clone()
         };
-        state.wizard.variant_codes = codes;
         state.wizard.variant_index = 0;
-        let mut values = HashMap::new();
-        values.insert(
-            "variant".to_string(),
-            DialogValue::ChoiceOptions {
-                options: labels,
-                selected_index: 0,
-            },
-        );
-        host.update_panel(PANEL_ID, values);
     }
 
     /// Whether `id` names a hoofdgroep (vs. an `NlcsObject::id`) — the two
@@ -1068,7 +1099,7 @@ impl NlcsOpentoolPlugin {
             },
         );
         host.update_panel(PANEL_ID, values);
-        Self::refresh_variants(state, host);
+        Self::recompute_variant_codes(state);
         Self::info(
             state,
             host,
@@ -1168,25 +1199,24 @@ impl NlcsOpentoolPlugin {
             Some(variant)
         };
 
-        // Substatus (requirementscadmodels §5.1.1): a free-form, optional
-        // 01-99 number glued onto the status letter ("N03") — independent
-        // of which object is selected, so it's its own text field rather
-        // than tied to STATUS_UI.
-        let substatus_text = state.wizard.substatus_text.trim();
-        let substatus = if substatus_text.is_empty() {
+        // Substatus (requirementscadmodels §5.1.1): an optional 01-99
+        // number glued onto the status letter ("N03") — independent of
+        // which object is selected, so it's its own `Number` control
+        // rather than tied to STATUS_UI. 0 (the control's default) means
+        // "no substatus" (see `WizardState::substatus_value`'s doc
+        // comment); anything else must be a whole number in 1-99.
+        let substatus_value = state.wizard.substatus_value;
+        let substatus = if substatus_value == 0.0 {
             None
+        } else if substatus_value.fract() == 0.0 && (1.0..=99.0).contains(&substatus_value) {
+            Some(substatus_value as u8)
         } else {
-            match substatus_text.parse::<u8>() {
-                Ok(n) if (1..=99).contains(&n) => Some(n),
-                _ => {
-                    Self::error(
-                        state,
-                        host,
-                        "NLCS laag kiezen: substatus moet een getal van 01-99 zijn.",
-                    );
-                    return;
-                }
-            }
+            Self::error(
+                state,
+                host,
+                "NLCS laag kiezen: substatus moet een geheel getal van 01-99 zijn (of 0 voor geen substatus).",
+            );
+            return;
         };
 
         // Elementcode (§5.1.6's own Doorsnede/Niet-zichtbaar tables — see
@@ -1663,10 +1693,6 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 Self::do_tree_pick(&mut self.state.lock().unwrap(), host);
                 true
             }
-            CMD_VARIANT_VERVERSEN => {
-                Self::refresh_variants(&mut self.state.lock().unwrap(), host);
-                true
-            }
             CMD_TEKEN_GEOMETRIE => {
                 Self::draw_trigger(&mut self.state.lock().unwrap(), host, "Geometrie", |c| {
                     c == "G"
@@ -1723,6 +1749,17 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
     /// need is gone. Only on "change", never on "double_click": see
     /// `handle_panel_change`'s own doc comment for why that's what keeps a
     /// double-click toggling (and now redrawing) exactly once, not twice.
+    ///
+    /// A double-click on a LEAF row (no children — nothing to
+    /// expand/collapse, so "change" already did nothing extra for it) is
+    /// different (v0.7.1): it picks that object AND immediately runs
+    /// "Laag aanmaken" for it, in one gesture — "als ik op een laag
+    /// dubbelklik moet de laag aangemaakt worden." A branch row's
+    /// double-click still only toggles (via "change"); `tree_children_ids`
+    /// being empty is exactly what tells the two apart, the same check
+    /// `handle_panel_change`'s "change" arm already uses to decide whether
+    /// there's anything to toggle at all. A hoofdgroep row always has
+    /// children, so it can never reach this path either.
     fn on_notification_with_host(
         &mut self,
         host: &mut dyn HostApi,
@@ -1746,6 +1783,17 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                         .get(state.wizard.tree_index)
                         .cloned();
                     Self::render_tree(state, host, focus_id.as_deref());
+                } else if control_id == "boom" && action == "double_click" {
+                    let leaf_id = state
+                        .wizard
+                        .tree_node_ids
+                        .get(state.wizard.tree_index)
+                        .cloned()
+                        .filter(|id| Self::tree_children_ids(id).is_empty());
+                    if let Some(id) = leaf_id {
+                        Self::pick_object_from_tree(state, host, &id);
+                        Self::create_layer(state, host);
+                    }
                 }
             }
         }
@@ -2337,6 +2385,64 @@ mod tests {
             1,
             "a double-click's two notifications must trigger exactly one redraw, not two"
         );
+        assert!(
+            host.info_messages.is_empty(),
+            "a branch row's double-click (RI has children) must never create a layer: {:?}",
+            host.info_messages
+        );
+    }
+
+    /// "als ik op een laag dubbelklik moet de laag aangemaakt worden"
+    /// (v0.7.1): double-clicking a LEAF tree row (an actual object, no
+    /// children — nothing to expand/collapse, so a branch's "change"
+    /// toggle has no equivalent here) must pick that object AND run "Laag
+    /// aanmaken" for it in the same gesture, using the object's own
+    /// default (first-listed) variant.
+    #[test]
+    fn double_click_on_a_leaf_tree_row_creates_the_layer_directly() {
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+
+        let leaf_id = object_tree()
+            .iter()
+            .find(|o| o.omschrijving == "KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP")
+            .expect("fixture object must exist")
+            .id
+            .clone();
+        assert!(
+            NlcsOpentoolPlugin::tree_children_ids(&leaf_id).is_empty(),
+            "fixture must actually be a leaf for this test to mean anything"
+        );
+        {
+            let mut state = plugin.state.lock().unwrap();
+            state.wizard.status_index = 0; // "Nieuw"
+            state.wizard.tree_node_ids = vec![leaf_id];
+            state.wizard.tree_index = 0;
+        }
+
+        plugin.on_notification_with_host(
+            &mut host,
+            None,
+            HostNotification::PanelAction {
+                panel_id: PANEL_ID.to_string(),
+                control_id: "boom".to_string(),
+                action: "double_click".to_string(),
+                value: Some(DialogValue::Choice {
+                    index: 0,
+                    text: String::new(),
+                }),
+            },
+        );
+
+        assert!(
+            host.info_messages
+                .iter()
+                .any(|m| m.contains("N-WE-VH-KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP-G")),
+            "double-clicking the leaf must both pick it and create its layer in one step; \
+             info messages so far: {:?}",
+            host.info_messages
+        );
     }
 
     /// Regression test for the Fase 2 startup hang: `on_load` (via
@@ -2398,32 +2504,48 @@ mod tests {
         );
     }
 
-    /// v0.7.0 layout request: Substatus sits to the RIGHT of Status (one
-    /// `DialogControl::Row`, not two stacked controls), and the tree
-    /// ("NLCS-objecten") comes BEFORE the search box ("Zoeken") — both
-    /// specifically so the panel fits on one screen without scrolling.
-    #[test]
-    fn status_and_substatus_share_a_row_and_the_tree_comes_before_search() {
-        let panel = NlcsOpentoolPlugin::panel_def();
-
-        let status_row = panel.controls.iter().find_map(|c| match c {
-            DialogControl::Row { controls, .. } => Some(controls),
-            _ => None,
-        });
-        let Some(row_controls) = status_row else {
-            panic!("expected a DialogControl::Row somewhere in the panel");
-        };
-        let ids: Vec<&str> = row_controls
+    /// Control ids at the top level of a `DialogControl::Row`/`Column`,
+    /// in order — the only nesting `panel_def` ever uses for a plain
+    /// `Choice`/`Number`/`Text`, so one level deep is enough for these
+    /// layout assertions.
+    fn row_ids(controls: &[DialogControl]) -> Vec<&str> {
+        controls
             .iter()
             .map(|c| match c {
-                DialogControl::Choice { id, .. } | DialogControl::Text { id, .. } => id.as_str(),
+                DialogControl::Choice { id, .. }
+                | DialogControl::Text { id, .. }
+                | DialogControl::Number { id, .. } => id.as_str(),
                 _ => "",
             })
+            .collect()
+    }
+
+    /// v0.7.1 layout request: Status/Substatus/Elementcode share one row,
+    /// Vakdiscipline/Schaal share a second, and the tree ("NLCS-objecten")
+    /// still comes before the search box ("Zoeken") — all so the panel
+    /// fits on one screen without scrolling.
+    #[test]
+    fn status_substatus_elementcode_share_a_row_vakdiscipline_schaal_share_another() {
+        let panel = NlcsOpentoolPlugin::panel_def();
+
+        let rows: Vec<&Vec<DialogControl>> = panel
+            .controls
+            .iter()
+            .filter_map(|c| match c {
+                DialogControl::Row { controls, .. } => Some(controls),
+                _ => None,
+            })
             .collect();
+        assert_eq!(rows.len(), 2, "expected exactly two top-level rows");
         assert_eq!(
-            ids,
-            vec!["status", "substatus"],
-            "expected Status and Substatus in the same row, in that order"
+            row_ids(rows[0]),
+            vec!["status", "substatus", "weergave"],
+            "expected Status, Substatus and Elementcode in the first row, in that order"
+        );
+        assert_eq!(
+            row_ids(rows[1]),
+            vec!["discipline", "schaal"],
+            "expected Vakdiscipline and Schaal in the second row, in that order"
         );
 
         let tree_pos = panel
@@ -2440,15 +2562,66 @@ mod tests {
         );
     }
 
+    /// The tree ("NLCS-objecten") now opens expanded by default (v0.7.1,
+    /// was collapsed) — "de boomstructuur moet altijd open staan."
+    #[test]
+    fn tree_section_opens_expanded_by_default() {
+        let panel = NlcsOpentoolPlugin::panel_def();
+        let Some(DialogControl::Fields { collapsed, .. }) = panel
+            .controls
+            .iter()
+            .find(|c| matches!(c, DialogControl::Fields { id, .. } if id == "groep_boom"))
+        else {
+            panic!("expected \"groep_boom\" to be a DialogControl::Fields");
+        };
+        assert!(!collapsed, "the tree section must default to expanded");
+    }
+
+    /// Substatus is a `Number` control (v0.7.1, was `Text`) — narrower by
+    /// nature than an open-ended text field, and a more precise model of
+    /// "a whole number from 01-99" to begin with. `0` is its default,
+    /// reused as the "no substatus" sentinel (see
+    /// `WizardState::substatus_value`'s doc comment).
+    #[test]
+    fn substatus_control_is_a_number_defaulting_to_zero() {
+        let panel = NlcsOpentoolPlugin::panel_def();
+        let rows: Vec<&Vec<DialogControl>> = panel
+            .controls
+            .iter()
+            .filter_map(|c| match c {
+                DialogControl::Row { controls, .. } => Some(controls),
+                _ => None,
+            })
+            .collect();
+        let Some(DialogControl::Number {
+            default, min, max, ..
+        }) = rows[0]
+            .iter()
+            .find(|c| matches!(c, DialogControl::Number { id, .. } if id == "substatus"))
+        else {
+            panic!("expected \"substatus\" to be a DialogControl::Number");
+        };
+        assert_eq!(*default, 0.0);
+        assert_eq!(*min, Some(0.0));
+        assert_eq!(*max, Some(99.0));
+    }
+
     /// Schaal is a fixed `Choice` dropdown (v0.7.0), not free text — a
     /// free-text field let through scale values the real NLCS list never
-    /// has (see `SCHAAL_UI`'s doc comment).
+    /// has (see `SCHAAL_UI`'s doc comment). It moved into a row with
+    /// Vakdiscipline in v0.7.1 — this test now has to look one level into
+    /// `Row`s, not just the panel's own top-level controls.
     #[test]
     fn schaal_control_is_a_choice_with_the_exact_real_dropdown_list() {
         let panel = NlcsOpentoolPlugin::panel_def();
         let Some(DialogControl::Choice { options, .. }) = panel
             .controls
             .iter()
+            .filter_map(|c| match c {
+                DialogControl::Row { controls, .. } => Some(controls.as_slice()),
+                _ => None,
+            })
+            .flatten()
             .find(|c| matches!(c, DialogControl::Choice { id, .. } if id == "schaal"))
         else {
             panic!("expected \"schaal\" to be a DialogControl::Choice");
@@ -2620,7 +2793,7 @@ mod tests {
         {
             let mut state = plugin.state.lock().unwrap();
             state.wizard.status_index = 0; // "Nieuw"
-            state.wizard.substatus_text = "03".to_string();
+            state.wizard.substatus_value = 3.0;
             state.wizard.object_ids = vec![obj_id];
             state.wizard.object_index = 0;
             state.wizard.variant_codes = vec!["G".to_string()];
@@ -2638,8 +2811,11 @@ mod tests {
         );
     }
 
-    /// An out-of-range substatus ("00" — the spec's range is 01-99) must be
-    /// refused with a clear error, not silently dropped or glued in anyway.
+    /// An out-of-range substatus (the spec's range is 01-99; `100` is one
+    /// past the top of it) must be refused with a clear error, not
+    /// silently dropped or glued in anyway. `0` itself is deliberately NOT
+    /// this case any more (v0.7.1): it's the `Number` control's own
+    /// default, meaning "no substatus" — see `WizardState::substatus_value`.
     #[test]
     fn create_layer_rejects_an_out_of_range_substatus() {
         let plugin = NlcsOpentoolPlugin::default();
@@ -2655,7 +2831,7 @@ mod tests {
         {
             let mut state = plugin.state.lock().unwrap();
             state.wizard.status_index = 0;
-            state.wizard.substatus_text = "00".to_string();
+            state.wizard.substatus_value = 100.0;
             state.wizard.object_ids = vec![obj_id];
             state.wizard.object_index = 0;
             state.wizard.variant_codes = vec!["G".to_string()];
@@ -2986,18 +3162,17 @@ mod tests {
         assert!(host.info_messages.is_empty());
     }
 
-    /// Confirms the "Variant" dropdown's source data is complete — this is
-    /// a `nlcs_core` data-shape fact, not a plugin narrowing: a real VH
+    /// Confirms `variant_codes`'s source data is complete — this is a
+    /// `nlcs_core` data-shape fact, not a plugin narrowing: a real VH
     /// object with THREE variants including Arcering ("A"),
-    /// `GESLOTENVERHARDING_BENTONIET` (G/S/A), must offer all three through
-    /// `refresh_variants`, the exact function the dropdown is populated
-    /// from. (The user's doubt about reachability turned out to be a
-    /// different, real bug — see the test below — not a narrower source
-    /// list than `nlcs_core` computes.)
+    /// `GESLOTENVERHARDING_BENTONIET` (G/S/A), must offer all three
+    /// through `recompute_variant_codes`, the function `create_layer`/
+    /// `draw_trigger` both rely on. (No longer surfaced as a "Variant"
+    /// dropdown — v0.7.1, see the module doc comment — but the underlying
+    /// data must still be complete and correct.)
     #[test]
-    fn refresh_variants_offers_every_element_nlcs_core_allows() {
+    fn recompute_variant_codes_offers_every_element_nlcs_core_allows() {
         let mut state = PluginState::default();
-        let mut host = RecordingHost::default();
         let obj = object_tree()
             .iter()
             .find(|o| o.omschrijving == "GESLOTENVERHARDING_BENTONIET")
@@ -3006,34 +3181,29 @@ mod tests {
         state.wizard.object_ids = vec![obj.id.clone()];
         state.wizard.object_index = 0;
 
-        NlcsOpentoolPlugin::refresh_variants(&mut state, &mut host);
+        NlcsOpentoolPlugin::recompute_variant_codes(&mut state);
 
         assert_eq!(state.wizard.variant_codes, vec!["G", "S", "A"]);
-        let Some(DialogValue::ChoiceOptions { options, .. }) = host.last_value("variant") else {
-            panic!("refresh_variants must send ChoiceOptions for \"variant\"");
-        };
-        assert_eq!(
-            options,
-            &vec!["-G".to_string(), "-S".to_string(), "-A".to_string()]
-        );
+        assert_eq!(state.wizard.variant_index, 0);
     }
 
     /// Regression test for the real gap behind "ik ben er niet zeker van
-    /// dat ik G/A/M allemaal kan bereiken": selecting a DIFFERENT entry
-    /// from the "object" dropdown (e.g. after a search with several hits)
-    /// does not itself refresh "variant" for the newly-picked object — the
-    /// dropdown kept showing whichever object was selected *first*.
-    /// "Vernieuw variant" (`CMD_VARIANT_VERVERSEN`) fixes this: dispatching
-    /// it after an object-dropdown change (simulated the same way a real
-    /// `PanelAction` "change" notification would arrive) must update
-    /// "variant" to the newly-selected object's own elements.
+    /// dat ik G/A/M allemaal kan bereiken", still real after the "Variant"
+    /// dropdown and its "Vernieuw variant" button were removed (v0.7.1):
+    /// selecting a DIFFERENT entry from the "object" dropdown (e.g. after
+    /// a search with several hits) must itself refresh `variant_codes` for
+    /// the newly-picked object — there is no longer a manual "Vernieuw
+    /// variant" button to fall back on if it doesn't, so a stale
+    /// `variant_codes` here would silently carry over into whatever
+    /// `create_layer`/a "direct tekenen" button creates next, with no way
+    /// for the user to notice or fix it.
     #[test]
-    fn variant_ververs_fixes_a_stale_variant_list_after_changing_the_object_dropdown() {
-        let plugin = NlcsOpentoolPlugin::default();
-        let mut host = RecordingHost::default();
+    fn picking_a_different_object_refreshes_variant_codes_automatically() {
+        let mut state = PluginState::default();
 
-        // First object has only "G" — picked via a search, as do_search
-        // would do (sets object_ids/object_index and calls refresh_variants).
+        // First object has only "G"/"S" — picked via a search, as
+        // do_search would do (sets object_ids/object_index and recomputes
+        // variant_codes for the first hit).
         let first = object_tree()
             .iter()
             .find(|o| o.omschrijving == "KANTOPSLUITING_PLAKBAND")
@@ -3043,14 +3213,11 @@ mod tests {
             .iter()
             .find(|o| o.omschrijving == "GESLOTENVERHARDING_BENTONIET")
             .expect("fixture object must exist");
-        {
-            let mut state = plugin.state.lock().unwrap();
-            state.wizard.object_ids = vec![first.id.clone(), second.id.clone()];
-            state.wizard.object_index = 0;
-            NlcsOpentoolPlugin::refresh_variants(&mut state, &mut host);
-        }
+        state.wizard.object_ids = vec![first.id.clone(), second.id.clone()];
+        state.wizard.object_index = 0;
+        NlcsOpentoolPlugin::recompute_variant_codes(&mut state);
         assert_eq!(
-            plugin.state.lock().unwrap().wizard.variant_codes,
+            state.wizard.variant_codes,
             vec!["G", "S"],
             "sanity check: starts on the first object's variants"
         );
@@ -3058,24 +3225,13 @@ mod tests {
         // User picks the second row from "object" directly — a pure
         // state change, same shape a real ListBox/Choice "change"
         // notification carries.
-        notify_choice_change(&mut plugin.state.lock().unwrap(), "object", 1);
+        notify_choice_change(&mut state, "object", 1);
         assert_eq!(
-            plugin.state.lock().unwrap().wizard.variant_codes,
-            vec!["G", "S"],
-            "this is the bug being fixed: variant_codes is now stale, still the first object's"
-        );
-
-        // "Vernieuw variant" must correct it.
-        plugin.dispatch(&mut host, CMD_VARIANT_VERVERSEN);
-        assert_eq!(
-            plugin.state.lock().unwrap().wizard.variant_codes,
+            state.wizard.variant_codes,
             vec!["G", "S", "A"],
-            "must now reflect GESLOTENVERHARDING_BENTONIET's real elements, including A"
+            "must already reflect GESLOTENVERHARDING_BENTONIET's real elements, including A \
+             — no separate refresh step exists any more"
         );
-        let Some(DialogValue::ChoiceOptions { options, .. }) = host.last_value("variant") else {
-            panic!("CMD_VARIANT_VERVERSEN must send ChoiceOptions for \"variant\"");
-        };
-        assert!(options.contains(&"-A".to_string()));
     }
 
     /// The hoofdgroep-dropdown-reset bug: CMD_LAAG used to always send

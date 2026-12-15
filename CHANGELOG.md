@@ -2,6 +2,24 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## v0.7.1 — Variant-veld weg, paneel compacter, boom altijd open, dubbelklik maakt laag
+
+- **Het "Variant"-veld is weg.** Onderzocht (niet zomaar verwijderd, niet
+  zomaar afgedaan als verwarring): bij 3 op de 4 echte NLCS-objecten was
+  er toch maar één variant om uit te kiezen (bijna altijd "G") — het veld
+  deed dus vaak écht niets. "Laag aanmaken" gebruikt nu automatisch de
+  eigen standaardvariant van het gekozen object (niet zomaar "-G" — dat
+  zou fout zijn voor bijvoorbeeld het maatvoeringsobject "(M)"). De zes
+  teken-knoppen werken ongewijzigd door.
+- **Substatus staat dichter tegen Status aan en is een smaller getalveld**
+  (01-99) in plaats van een los tekstveld. **Elementcode en Schaal staan
+  nu bovenaan**, naast Status/Substatus en Vakdiscipline.
+- **De boomstructuur staat voortaan altijd open** bij het openen van het
+  paneel, geen extra klik meer nodig.
+- **Dubbelklikken op een laag (een echt object, geen hoofdgroep of
+  tussenniveau) in de boomstructuur maakt die laag nu meteen aan** — geen
+  aparte "Kies dit object" + "Laag aanmaken" meer nodig.
+
 ## v0.7.0 — Variant/Elementcode rechtgezet, paneel past op één scherm, Schaal als lijst, en de eerste teken-knoppen
 
 - **"Elementcode G is niet goed" — rechtgezet.** "Variant" (G/A/S/M/T18-T50)

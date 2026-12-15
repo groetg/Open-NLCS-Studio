@@ -2232,3 +2232,131 @@ the Elementcode/Schaal dropdowns, and — most importantly, since it's new,
 real drawing functionality — whether the six "Tekenen" buttons correctly
 leave PLINE/CIRCLE/etc. landing on the right layer in a live drawing. All
 of this needs the user's own next test.
+
+## v0.7.1 — real-world feedback from the first live v0.7.0 test
+
+Four items, addressed in the order given.
+
+### 1 — "Variant... doet niets": investigated, not assumed
+
+User, directly: *"Ik weet niet wat Variant is, maar die kan weg wat mij
+betreft, staat nu alleen -G. Doet niets volgens mij."* Told explicitly not
+to just delete it, and not to dismiss it as confusion either — figure out
+which is actually true: (a) Variant became genuinely redundant once the
+v0.7.0 "direct tekenen" buttons existed, or (b) something is actually
+broken (the known "Vernieuw variant" staleness class regressing, or the
+v0.7.0 layout move breaking the wiring).
+
+**(b) ruled out first, by re-reading the real code, not assuming it's
+fine:** `do_search`/`pick_object_from_tree` still call the refresh
+function after every object pick, `handle_panel_change`'s dispatch is a
+flat id-keyed match unaffected by `DialogControl::Row` nesting (confirmed
+last round too, for `Fields`). Nothing in the v0.7.0 layout move touches
+this wiring. Not a regression.
+
+**(a) confirmed, empirically, before touching any code.** A throwaway
+`cargo run --example` (written, run, then deleted — never committed)
+walked `NlcsObject::elementen` across the whole embedded snapshot:
+
+```
+counts by number of elementen: {0: 103, 1: 2814, 2: 736, 3: 54}
+objects with exactly elementen=["G"]: 2801
+total objects: 3707
+```
+
+**75.6% of all 3707 real objects have exactly one variant, and 2801 of
+those 2814 are literally just `["G"]`.** For three out of four real
+objects, the "Variant" dropdown had nothing to pick between — selecting
+it and changing it was never going to do anything differently, because
+there was never a second option. The user's report was accurate, not
+confusion. And now that the v0.7.0 drawing buttons handle `G`/`S`/`A`/`M`
+(and any `T**`) directly and unambiguously, the dropdown's only remaining
+real job — letting someone override the default for the ~24% of objects
+that actually have a choice — duplicates what those buttons already do
+better (they match request to code directly, instead of routing through
+an extra manual pick).
+
+**Fix, following the user's own suggested shape exactly, with one
+correction:** removed the "Variant" `Choice` and "Vernieuw variant"
+`Button` from `panel_def` — the underlying `nlcs_core`/`WizardState`
+concept stays, since it's real NLCS grammar, just no longer a visible
+control. "Laag aanmaken" was NOT made to disappear (the user offered that
+as an option but didn't mandate it): it's still the only path for the
+~24% multi-variant case and for status/substatus/Elementcode/Schaal
+combinations outside the six buttons' own fixed variant mapping. The
+correction: **the user suggested defaulting to a literal `-G`; that would
+have been wrong.** `(M)` (hoofdgroep ZZ)'s only variant is `M`, not `G` —
+hardcoding `G` would have silently changed what gets created for every
+object whose one-and-only variant isn't `G`. The actual default is "the
+selected object's own first-listed variant", which `variant_index`
+already defaulted to for anyone who never touched the dropdown anyway —
+removing the control changes nothing about what gets created for that
+(overwhelmingly common) case.
+
+**A second, necessary fix the removal forced, not optional scope-creep:**
+`refresh_variants` (renamed `recompute_variant_codes`, now pure state, no
+`host` — nothing to push to a control that no longer exists) was only
+ever kept in sync with the selected object via an explicit "Vernieuw
+variant" click, a known, previously-accepted gap (picking a *different*
+"object" dropdown entry after a search didn't itself refresh it).
+Removing the user's only manual fix for that gap without closing it would
+have made a real correctness bug unrecoverable instead of just
+occasionally annoying — so `("object", "change", ...)` in
+`handle_panel_change` now recomputes `variant_codes` itself.
+
+### 2 — layout: Substatus narrower+closer, Elementcode/Schaal moved up
+
+No explicit per-control width exists anywhere in the dialog API (checked
+`DialogControl`'s definition — `Text`/`Choice`/`Number` all lack a width
+field; `PanelDef::column_widths` is table-only). "Narrower" is
+approximated by switching Substatus from `Text` to `Number` (`min: 0.0,
+max: 99.0, step: 1.0`) — a numeric spinner is both a more precise model
+of "a whole number 01-99" and plausibly narrower by nature, though
+whether it visually renders narrower in the real host is **not
+verified**, same honesty standard as every other live-rendering claim.
+`0` (the control's own default) is reused as the "no substatus" sentinel
+— `create_layer` already rejected the equivalent "00" as out of range, so
+this costs nothing new.
+
+New top-of-panel layout (`DialogControl::Row`, twice):
+- Row 1: Status, Substatus, Elementcode.
+- Row 2: Vakdiscipline, Schaal.
+
+This is one reasonable reading of "Elementcode en Schaal mogen dan ook
+naar boven rechts van Status en Vakdiscipline" among a couple of possible
+literal layouts (e.g. all four on one row) — flagged here rather than
+silently picked as the only correct interpretation, since the dialog
+API's layout primitives (`Row`/`Column`/`Fields` nesting, no true grid)
+don't make every reading equally natural to build.
+
+### 3 — tree defaults to expanded
+
+`groep_boom`'s `Fields { collapsed: ... }` flipped from `true` to `false`.
+One-line change; *"de boomstructuur moet altijd open staan"* taken
+literally.
+
+### 4 — double-click on a leaf creates the layer directly
+
+*"als ik op een laag dubbelklik moet de laag aangemaakt worden."* A
+branch row's double-click still only toggles expand/collapse (via its
+"change" half — unchanged, see the v0.4.0/v0.4.0-era doc comments on
+`handle_panel_change`/`on_notification_with_host`). A LEAF row (no
+children — `tree_children_ids` empty, so there was never a toggle for it
+to begin with) now does something new on `double_click`: picks the object
+(`pick_object_from_tree`) and immediately runs `create_layer` for it, in
+one call, using whatever variant the removed-dropdown default logic above
+now resolves to. A hoofdgroep row always has children, so it can never
+reach this path — consistent with it never being treated as a drawable
+object anywhere else in this file.
+
+98 tests total (60 `nlcs_core` + 38 plugin): 4 new/rewritten for the
+Variant removal and the object-change auto-refresh, 3 for the layout
+(two-row structure, `Number` control, tree-expanded-by-default), 2 for
+the leaf-double-click behavior (creates the layer; a branch's
+double-click still creates nothing). `cargo build/test/fmt/clippy
+--workspace -- -D warnings` clean. Bumped 0.7.0 → 0.7.1 (patch — UI/UX
+correction and refinement, not new NLCS grammar or a new feature
+surface). **Not verified**: the actual panel rendering (row layout,
+whether `Number` really looks narrower, whether the tree genuinely opens
+expanded) and the leaf-double-click gesture in a live session — all need
+the user's own next test, as always.
