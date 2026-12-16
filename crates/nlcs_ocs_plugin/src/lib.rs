@@ -3944,6 +3944,11 @@ mod tests {
         {
             let mut state = plugin.state.lock().unwrap();
             state.wizard.status_index = 0;
+            // "WE" (Wegenbouw), exactly like CMD_LAAG sets it the first time.
+            state.wizard.discipline_index = discipline_codes()
+                .iter()
+                .position(|c| c == "WE")
+                .unwrap();
             state.wizard.object_ids = vec![obj_id];
             state.wizard.object_index = 0;
             state.wizard.variant_codes = vec!["G".to_string()];
