@@ -4230,11 +4230,13 @@ mod tests {
         );
         assert_eq!(*selected_index, options.len() - 1);
         assert!(
-            options
-                .last()
-                .unwrap()
-                .contains("KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP"),
+            options.last().unwrap().contains("OP DE KOP"),
             "selected row must be the chosen object, got {options:?}"
+        );
+        assert!(
+            matches!(host.last_value("boom_pad"), Some(DialogValue::Text(t)) if t.contains("KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP")),
+            "breadcrumb must name the chosen object, got {:?}",
+            host.last_value("boom_pad")
         );
         assert_eq!(
             plugin.state.lock().unwrap().wizard.tree_node_ids.last(),
