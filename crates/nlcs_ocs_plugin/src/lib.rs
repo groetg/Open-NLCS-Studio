@@ -93,7 +93,9 @@ use nlcs_core::snapshot::NlcsSnapshot;
 use nlcs_core::status::Status;
 use ocs_plugin_api::dialog::{DialogControl, DialogValue, PanelDef, PanelStyle};
 use ocs_plugin_api::host::document::types::{Color, LineWeight};
-use ocs_plugin_api::host::{BuiltinPlugin, HostApi, HostNotification, LayerConfig, TableOperation};
+use ocs_plugin_api::host::{
+    BuiltinPlugin, HostApi, HostNotification, HostSettingValue, LayerConfig, TableOperation,
+};
 use ocs_plugin_api::manifest::{ApiVersion, PluginManifest};
 use ocs_plugin_api::ribbon::{CadModule, IconKind, ModuleEvent, RibbonGroup, RibbonItem, ToolDef};
 use std::collections::{HashMap, HashSet};
@@ -127,6 +129,18 @@ const CMD_TEKEN_ARCERING: &str = "NLCS_TEKEN_ARCERING";
 const CMD_TEKEN_VLAKVULLING: &str = "NLCS_TEKEN_VLAKVULLING";
 const CMD_TEKEN_TEKST: &str = "NLCS_TEKEN_TEKST";
 const CMD_TEKEN_MAATVOERING: &str = "NLCS_TEKEN_MAATVOERING";
+/// The native command each "direct tekenen" button starts right after the
+/// layer is ready (v0.9.0, review point 1): one click = laag klaarzetten +
+/// tekenen. Chosen per family, since this plugin has no "last used command"
+/// history like InfraCAD. Vlakvulling shares HATCH with Arcering: a
+/// solid-fill hatch is still the HATCH command (same reasoning as
+/// `variant_family_for_native_command`'s doc comment).
+const DRAW_CMD_GEOMETRIE: &str = "PLINE";
+const DRAW_CMD_SYMBOLEN: &str = "INSERT";
+const DRAW_CMD_ARCERING: &str = "HATCH";
+const DRAW_CMD_VLAKVULLING: &str = "HATCH";
+const DRAW_CMD_TEKST: &str = "TEXT";
+const DRAW_CMD_MAATVOERING: &str = "DIMLINEAR";
 
 /// The six status labels shown in the UI, in the order the opdracht asks
 /// for (Nieuw/Bestaand/Vervallen/Tijdelijk/Revisie/Onafhankelijk), each
@@ -335,8 +349,19 @@ fn override_store_path() -> PathBuf {
 /// `PanelAction` and the next — the host hands the plugin only the control
 /// that just changed, never the whole panel's state (`docs/plugin-panel-api.md`:
 /// "plugins TRACK control state there").
-#[derive(Default)]
 struct WizardState {
+    /// "Laag automatisch meesturen" (v0.9.0, review point 3): when on
+    /// (the default), starting a native drawing command with an object
+    /// chosen sets that object's NLCS layer active, overwriting a layer the
+    /// user may have picked themselves. Turning it off leaves the current
+    /// layer alone.
+    auto_layer: bool,
+    /// The native command this plugin itself started via
+    /// `HostApi::execute_command` (v0.9.0): the host's
+    /// `CommandStateChanged` for it must not trigger the automatic layer
+    /// step a second time. Cleared on the next command notification either
+    /// way, so a notification that never arrives cannot block later ones.
+    self_started_command: Option<String>,
     status_index: usize,
     /// Optional 01-99 substatus (`requirementscadmodels` §5.1.1), glued
     /// onto the status letter at layer-creation time ("N03"). A
@@ -404,6 +429,29 @@ struct WizardState {
     tree_index: usize,
 }
 
+impl Default for WizardState {
+    fn default() -> Self {
+        Self {
+            auto_layer: true,
+            self_started_command: None,
+            status_index: 0,
+            substatus_value: 0.0,
+            discipline_index: 0,
+            discipline_initialized: false,
+            search_text: String::new(),
+            object_ids: Vec::new(),
+            object_index: 0,
+            variant_codes: Vec::new(),
+            variant_index: 0,
+            weergave_index: 0,
+            schaal_index: 0,
+            tree_expanded: HashSet::new(),
+            tree_node_ids: Vec::new(),
+            tree_index: 0,
+        }
+    }
+}
+
 #[derive(Default)]
 struct PluginState {
     wizard: WizardState,
@@ -446,6 +494,15 @@ pub struct NlcsOpentoolPlugin {
 /// own parameters, and `variant_family_for_native_command`'s return type.
 type VariantFamily = (&'static str, fn(&str) -> bool);
 
+/// Everything `compose_layer` works out: the status, the chosen object and
+/// the NLCS layer name it produces.
+struct LayerSpec {
+    status_label: &'static str,
+    status_code: &'static str,
+    obj: &'static nlcs_core::object::NlcsObject,
+    layer_name: String,
+}
+
 impl NlcsOpentoolPlugin {
     fn remember(state: &mut PluginState, msg: String) {
         state.recent_messages.push(msg);
@@ -472,6 +529,38 @@ impl NlcsOpentoolPlugin {
         } else {
             LayerPlan::Create
         }
+    }
+
+    /// Reads the active layer name from the host (`CLAYER`, host.rs:2435-2451).
+    fn current_layer_name(host: &dyn HostApi) -> Option<String> {
+        match host.system_variable("CLAYER") {
+            Some(HostSettingValue::Text(name)) if !name.trim().is_empty() => Some(name),
+            _ => None,
+        }
+    }
+
+    /// Shows in the panel which layer the current choices will produce, and
+    /// enables the six teken-knoppen only while an object is chosen (v0.9.0,
+    /// review points 2 and 5).
+    fn update_panel_preview(state: &mut PluginState, host: &mut dyn HostApi) {
+        let has_object = Self::selected_object(state).is_some();
+        let text = match Self::compose_layer(state) {
+            Ok(spec) => format!("Laag: {}", spec.layer_name),
+            Err(msg) => msg,
+        };
+        let mut values = HashMap::new();
+        values.insert("resultaat".to_string(), DialogValue::Text(text));
+        for id in [
+            "teken_geometrie",
+            "teken_symbolen",
+            "teken_arcering",
+            "teken_vlakvulling",
+            "teken_tekst",
+            "teken_maatvoering",
+        ] {
+            values.insert(id.to_string(), DialogValue::Enabled(has_object));
+        }
+        host.update_panel(PANEL_ID, values);
     }
 
     fn panel_def() -> PanelDef {
@@ -568,14 +657,24 @@ impl NlcsOpentoolPlugin {
             align_h: None,
             align_v: None,
         })
-        // Two ways to pick an object, coexisting as two `Fields`
-        // sections rather than true tabs — this dialog API has no tab
-        // widget (see DEVELOPMENT_CONTEXT.md). Both converge on the same
-        // "object" Choice below. Tree FIRST, search SECOND (v0.7.0,
-        // swapped from the original order) — requested so the panel fits
-        // on one screen; this ordering has no effect on behavior, only on
-        // which section a user sees first.
-        .with_control(DialogControl::Fields {
+        // "Laag automatisch meesturen" (v0.9.0, review point 3): a plain
+        // Checkbox, default on — see `WizardState::auto_layer`.
+        .with_control(DialogControl::Checkbox {
+            id: "auto_layer".to_string(),
+            label: "Laag automatisch meesturen".to_string(),
+            default: true,
+        })
+        // Two ways to pick an object, now as two real tabs (v0.9.0, review
+        // point 5): the dialog API has had `DialogControl::Tabs` since API
+        // 57 (dialog.rs:516-525), so the old "this dialog API has no tab
+        // widget" comment was stale. Both tabs converge on the same
+        // "object" Choice below. Tree FIRST, search SECOND (v0.7.0).
+        .with_control(DialogControl::Tabs {
+            id: "tabs".to_string(),
+            labels: vec!["NLCS-objecten".to_string(), "Zoeken".to_string()],
+            pages: vec![
+                DialogControl::Column {
+                    controls: vec![DialogControl::Fields {
             id: "groep_boom".to_string(),
             title: Some("NLCS-objecten (boomstructuur)".to_string()),
             // Open by default (v0.7.1, was collapsed) — per the user's
@@ -628,25 +727,35 @@ impl NlcsOpentoolPlugin {
                 // row from being picked, same as the removed button never
                 // let it.
             ],
-        })
-        .with_control(DialogControl::Fields {
-            id: "groep_zoeken".to_string(),
-            title: Some("Zoeken".to_string()),
-            collapsed: false,
-            controls: vec![
-                DialogControl::Text {
-                    id: "zoek".to_string(),
-                    label: "Zoek object".to_string(),
-                    default: String::new(),
-                },
-                DialogControl::Button {
-                    id: "zoeken".to_string(),
-                    label: "Zoek".to_string(),
-                    action: Some(CMD_ZOEKEN.to_string()),
+                    }],
                     align_h: None,
-                    width: None,
+                    align_v: None,
+                },
+                DialogControl::Column {
+                    controls: vec![DialogControl::Fields {
+                        id: "groep_zoeken".to_string(),
+                        title: Some("Zoeken".to_string()),
+                        collapsed: false,
+                        controls: vec![
+                            DialogControl::Text {
+                                id: "zoek".to_string(),
+                                label: "Zoek object".to_string(),
+                                default: String::new(),
+                            },
+                            DialogControl::Button {
+                                id: "zoeken".to_string(),
+                                label: "Zoek".to_string(),
+                                action: Some(CMD_ZOEKEN.to_string()),
+                                align_h: None,
+                                width: None,
+                            },
+                        ],
+                    }],
+                    align_h: None,
+                    align_v: None,
                 },
             ],
+            default_index: 0,
         })
         // "Variant" (G/A/S/M/T**) is no longer a visible control here
         // (v0.7.1 — see the module doc comment's "Variant/Elementcode"
@@ -743,6 +852,46 @@ impl NlcsOpentoolPlugin {
             text: String::new(),
             align_h: None,
         })
+        // Six teken-knoppen open disabled (API 56, dialog.rs:1193-1203):
+        // they only make sense once an object is chosen;
+        // `update_panel_preview` sends `Enabled(true)` as soon as there is one.
+        .with_disabled("teken_geometrie")
+        .with_disabled("teken_symbolen")
+        .with_disabled("teken_arcering")
+        .with_disabled("teken_vlakvulling")
+        .with_disabled("teken_tekst")
+        .with_disabled("teken_maatvoering")
+        // Tooltips (API 59, dialog.rs:1209-1212) explain what a click does.
+        .with_tooltip(
+            "teken_geometrie",
+            "Maakt de NLCS-laag voor Geometrie aan en start PLINE.",
+        )
+        .with_tooltip(
+            "teken_symbolen",
+            "Maakt de NLCS-laag voor Symbolen aan en start INSERT.",
+        )
+        .with_tooltip(
+            "teken_arcering",
+            "Maakt de NLCS-laag voor Arcering aan en start HATCH.",
+        )
+        .with_tooltip(
+            "teken_vlakvulling",
+            "Maakt de NLCS-laag voor Vlakvulling aan en start HATCH.",
+        )
+        .with_tooltip(
+            "teken_tekst",
+            "Maakt de NLCS-laag voor Tekst aan en start TEXT.",
+        )
+        .with_tooltip(
+            "teken_maatvoering",
+            "Maakt de NLCS-laag voor Maatvoering aan en start DIMLINEAR.",
+        )
+        .with_tooltip(
+            "object",
+            "Gekozen NLCS-object; typ om de lijst te filteren.",
+        )
+        // Doorzoekbare keuzelijst (API 60, dialog.rs:1213-1216).
+        .with_searchable("object")
     }
 
     /// Called from `on_notification_with_host`: record a control's new
@@ -791,6 +940,9 @@ impl NlcsOpentoolPlugin {
             }
             ("schaal", "change", Some(DialogValue::Choice { index, .. })) => {
                 state.wizard.schaal_index = index;
+            }
+            ("auto_layer", "change", Some(DialogValue::Bool(on))) => {
+                state.wizard.auto_layer = on;
             }
             // Toggles a branch's expand state the instant it's selected.
             // `on_notification_with_host` (v0.4.0+) also redraws the tree
@@ -855,6 +1007,7 @@ impl NlcsOpentoolPlugin {
                 host,
                 &format!("NLCS laag kiezen: geen objecten gevonden voor '{needle}'."),
             );
+            Self::update_panel_preview(state, host);
             return;
         }
 
@@ -882,6 +1035,7 @@ impl NlcsOpentoolPlugin {
                 hits.len()
             ),
         );
+        Self::update_panel_preview(state, host);
     }
 
     fn selected_object(state: &PluginState) -> Option<&'static nlcs_core::object::NlcsObject> {
@@ -1122,22 +1276,21 @@ impl NlcsOpentoolPlugin {
                 obj.omschrijving
             ),
         );
+        Self::update_panel_preview(state, host);
     }
 
-    fn create_layer(state: &mut PluginState, host: &mut dyn HostApi) {
+    /// What a layer is going to be: the pure part of `create_layer`
+    /// (v0.9.0, review point 2). Used both by `create_layer` itself and by
+    /// the panel preview, so the layer name shown before drawing is built
+    /// by the exact same rules as the layer that actually gets created.
+    fn compose_layer(state: &PluginState) -> Result<LayerSpec, String> {
         let Some((status_label, status_code)) = STATUS_UI.get(state.wizard.status_index) else {
-            Self::error(state, host, "NLCS laag kiezen: geen status gekozen.");
-            return;
+            return Err("NLCS laag kiezen: geen status gekozen.".to_string());
         };
         let status_code = *status_code;
         let status_label = *status_label;
         let Some(obj) = Self::selected_object(state) else {
-            Self::error(
-                state,
-                host,
-                "NLCS laag kiezen: eerst een object zoeken en kiezen.",
-            );
-            return;
+            return Err("NLCS laag kiezen: eerst een object zoeken en kiezen.".to_string());
         };
         // Hoofdgroep comes from the selected object itself, never from a
         // manually-set dropdown (fixed in v0.5.0): "Zoek object" deliberately
@@ -1149,8 +1302,7 @@ impl NlcsOpentoolPlugin {
             .get(state.wizard.discipline_index)
             .cloned()
         else {
-            Self::error(state, host, "NLCS laag kiezen: geen vakdiscipline gekozen.");
-            return;
+            return Err("NLCS laag kiezen: geen vakdiscipline gekozen.".to_string());
         };
         // The X-XX-AL pairing rule (requirementscadmodels: "De DISCIPLINE
         // 'XX' mag alleen worden toegepast in combinatie met de hoofdgroep
@@ -1163,14 +1315,12 @@ impl NlcsOpentoolPlugin {
         let is_al = hoofdgroep == "AL";
         let is_x = status_code == "X";
         if is_xx != is_al || (is_al && !is_x) {
-            Self::error(
-                state,
-                host,
+            return Err(
                 "NLCS laag kiezen: discipline 'XX' (onafhankelijk van discipline) en hoofdgroep \
                  'AL' (Algemeen) mogen alleen samen voorkomen, en dan alleen met status \
-                 'Onafhankelijk van status/fase' (X).",
+                 'Onafhankelijk van status/fase' (X)."
+                    .to_string(),
             );
-            return;
         }
         let variant = state
             .wizard
@@ -1196,12 +1346,10 @@ impl NlcsOpentoolPlugin {
         } else if substatus_value.fract() == 0.0 && (1.0..=99.0).contains(&substatus_value) {
             Some(substatus_value as u8)
         } else {
-            Self::error(
-                state,
-                host,
-                "NLCS laag kiezen: substatus moet een geheel getal van 01-99 zijn (of 0 voor geen substatus).",
+            return Err(
+                "NLCS laag kiezen: substatus moet een geheel getal van 01-99 zijn (of 0 voor geen substatus)."
+                    .to_string(),
             );
-            return;
         };
 
         // Elementcode (§5.1.6's own Doorsnede/Niet-zichtbaar tables — see
@@ -1210,58 +1358,46 @@ impl NlcsOpentoolPlugin {
         // base variants the real tables actually list a combined code for
         // — `GD`/`AD`/`SD` and `GN`/`SN`, nothing else.
         let Some((_, weergave_suffix)) = WEERGAVE_UI.get(state.wizard.weergave_index) else {
-            Self::error(state, host, "NLCS laag kiezen: geen elementcode gekozen.");
-            return;
+            return Err("NLCS laag kiezen: geen elementcode gekozen.".to_string());
         };
-        let variant =
-            if weergave_suffix.is_empty() {
-                variant
-            } else {
-                match (&variant, *weergave_suffix) {
-                    (Some(v), "D") if matches!(v.as_str(), "G" | "A" | "S") => {
-                        Some(format!("{v}D"))
-                    }
-                    (Some(v), "N") if matches!(v.as_str(), "G" | "S") => Some(format!("{v}N")),
-                    (Some(v), suffix) => {
-                        Self::error(
-                            state,
-                            host,
-                            &format!(
-                            "NLCS laag kiezen: Elementcode '{}' bestaat niet voor variant '{v}' \
-                             (zie requirementscadmodels §5.1.6 — alleen G/A/S hebben een \
-                             Doorsnede-vorm, alleen G/S een Niet-zichtbaar-vorm).",
-                            if suffix == "D" { "Doorsnede" } else { "Niet zichtbaar" }
-                        ),
-                        );
-                        return;
-                    }
-                    (None, _) => {
-                        Self::error(
-                        state,
-                        host,
-                        "NLCS laag kiezen: Doorsnede/Niet zichtbaar vereist een gekozen variant \
-                         (G/A/S/M/T..).",
-                    );
-                        return;
-                    }
+        let variant = if weergave_suffix.is_empty() {
+            variant
+        } else {
+            match (&variant, *weergave_suffix) {
+                (Some(v), "D") if matches!(v.as_str(), "G" | "A" | "S") => {
+                    Some(format!("{v}D"))
                 }
-            };
+                (Some(v), "N") if matches!(v.as_str(), "G" | "S") => Some(format!("{v}N")),
+                (Some(v), suffix) => {
+                    return Err(format!(
+                        "NLCS laag kiezen: Elementcode '{}' bestaat niet voor variant '{v}' \
+                         (zie requirementscadmodels §5.1.6 — alleen G/A/S hebben een \
+                         Doorsnede-vorm, alleen G/S een Niet-zichtbaar-vorm).",
+                        if suffix == "D" { "Doorsnede" } else { "Niet zichtbaar" }
+                    ));
+                }
+                (None, _) => {
+                    return Err(
+                        "NLCS laag kiezen: Doorsnede/Niet zichtbaar vereist een gekozen variant \
+                         (G/A/S/M/T..)."
+                            .to_string(),
+                    );
+                }
+            }
+        };
         let variant = variant.as_deref();
 
         // Schaal (§5.1.7): a fixed dropdown now (v0.7.0), only meaningful
         // attached to a variant — the spec only ever shows SCHAAL
         // following an ELEMENT, never standing alone.
         let Some((_, schaal)) = SCHAAL_UI.get(state.wizard.schaal_index) else {
-            Self::error(state, host, "NLCS laag kiezen: geen schaal gekozen.");
-            return;
+            return Err("NLCS laag kiezen: geen schaal gekozen.".to_string());
         };
         if schaal.is_some() && variant.is_none() {
-            Self::error(
-                state,
-                host,
-                "NLCS laag kiezen: schaal kan alleen samen met een variant worden opgegeven.",
+            return Err(
+                "NLCS laag kiezen: schaal kan alleen samen met een variant worden opgegeven."
+                    .to_string(),
             );
-            return;
         }
 
         let layer = LayerName::build(
@@ -1273,7 +1409,28 @@ impl NlcsOpentoolPlugin {
             variant,
             *schaal,
         );
-        let layer_name = layer.to_layer_string();
+        Ok(LayerSpec {
+            status_label,
+            status_code,
+            obj,
+            layer_name: layer.to_layer_string(),
+        })
+    }
+
+    fn create_layer(state: &mut PluginState, host: &mut dyn HostApi) -> bool {
+        let spec = match Self::compose_layer(state) {
+            Ok(spec) => spec,
+            Err(msg) => {
+                Self::error(state, host, &msg);
+                return false;
+            }
+        };
+        let LayerSpec {
+            status_label,
+            status_code,
+            obj,
+            layer_name,
+        } = spec;
 
         let Some(status_entry) = status_by_code(status_code) else {
             Self::error(
@@ -1281,7 +1438,7 @@ impl NlcsOpentoolPlugin {
                 host,
                 &format!("NLCS laag kiezen: onbekende status '{status_code}'."),
             );
-            return;
+            return false;
         };
         let Some(nlcs_default) = obj.eigenschappen.for_status(&status_entry.weergave_als) else {
             Self::error(
@@ -1289,7 +1446,7 @@ impl NlcsOpentoolPlugin {
                 host,
                 &format!("NLCS laag kiezen: geen eigenschappen bekend voor status '{status_label}' op dit object."),
             );
-            return;
+            return false;
         };
 
         let override_path = override_store_path();
@@ -1346,7 +1503,7 @@ impl NlcsOpentoolPlugin {
                         effective.lijntype.value
                     ),
                 );
-                return;
+                return false;
             }
             LayerPlan::Create => {
                 let created = host.add_layer(LayerConfig {
@@ -1373,12 +1530,13 @@ impl NlcsOpentoolPlugin {
                             "NLCS laag kiezen: kon laag '{layer_name}' niet aanmaken (ongeldige naam of eigenschappen)."
                         ),
                     );
-                    return;
+                    return false;
                 }
             }
             LayerPlan::AlreadyExists => {}
         }
 
+        let previous_layer = Self::current_layer_name(host);
         if let Err(e) = host.table_operation(TableOperation::LayerSetCurrent {
             name: layer_name.clone(),
         }) {
@@ -1387,23 +1545,38 @@ impl NlcsOpentoolPlugin {
                 host,
                 &format!("NLCS laag kiezen: kon laag '{layer_name}' niet actief maken: {e}"),
             );
-            return;
+            return false;
         }
 
+        // v0.9.0 (review point 4): only report in the message window when
+        // something really changed — a newly created layer, or an active
+        // layer that actually switched. When the layer already existed AND
+        // was already active, the panel label says so but the message
+        // window and NLCS_DIAG history stay quiet.
+        let changed = previous_layer.as_deref() != Some(layer_name.as_str());
         let aangepast = effective.is_overridden();
-        let status_note = if already_existed {
-            "bestond al, nu actief gemaakt"
-        } else if aangepast {
-            "aangemaakt met eigen afwijking (AANGEPAST)"
-        } else {
-            "aangemaakt volgens NLCS-standaard"
-        };
-        let msg = format!("NLCS-laag '{layer_name}' {status_note}.");
-        Self::info(state, host, &msg);
-
         let mut values = HashMap::new();
-        values.insert("resultaat".to_string(), DialogValue::Text(msg));
+        if !already_existed {
+            let note = if aangepast {
+                "aangemaakt met eigen afwijking (AANGEPAST)"
+            } else {
+                "aangemaakt volgens NLCS-standaard"
+            };
+            let msg = format!("NLCS-laag '{layer_name}' {note}.");
+            Self::info(state, host, &msg);
+            values.insert("resultaat".to_string(), DialogValue::Text(msg));
+        } else if changed {
+            let msg = format!("NLCS-laag '{layer_name}' bestond al, nu actief gemaakt.");
+            Self::info(state, host, &msg);
+            values.insert("resultaat".to_string(), DialogValue::Text(msg));
+        } else {
+            values.insert(
+                "resultaat".to_string(),
+                DialogValue::Text(format!("NLCS-laag '{layer_name}' was al actief.")),
+            );
+        }
         host.update_panel(PANEL_ID, values);
+        true
     }
 
     /// The six "direct tekenen" buttons (Fase 3, v0.7.0) — each one forces
@@ -1429,7 +1602,7 @@ impl NlcsOpentoolPlugin {
         host: &mut dyn HostApi,
         label: &str,
         matches: fn(&str) -> bool,
-    ) {
+    ) -> bool {
         if Self::selected_object(state).is_some() {
             let already_ok = state
                 .wizard
@@ -1452,12 +1625,55 @@ impl NlcsOpentoolPlugin {
                                 "NLCS laag kiezen: dit object heeft geen {label}-variant beschikbaar."
                             ),
                         );
-                        return;
+                        return false;
                     }
                 }
             }
         }
-        Self::create_layer(state, host);
+        Self::create_layer(state, host)
+    }
+
+    /// One click on a "direct tekenen" button (v0.9.0, review point 1):
+    /// create/activate the layer, then start the matching native command
+    /// through `HostApi::execute_command` (host.rs:2525-2538). The command
+    /// the plugin itself started is remembered so the host's own
+    /// `CommandStateChanged` for it does not run the automatic layer step a
+    /// second time.
+    fn start_draw_command(
+        state: &mut PluginState,
+        host: &mut dyn HostApi,
+        label: &str,
+        matches: fn(&str) -> bool,
+        command: &str,
+    ) {
+        if !Self::draw_trigger(state, host, label, matches) {
+            return;
+        }
+        if host.execute_command(command) {
+            state.wizard.self_started_command = Some(command.to_string());
+        } else {
+            Self::error(
+                state,
+                host,
+                &format!(
+                    "NLCS laag kiezen: de laag is klaar, maar het tekencommando '{command}' kon niet worden gestart. Start het zelf (bijv. {command})."
+                ),
+            );
+        }
+    }
+
+    /// A clear warning when a native drawing command starts but the layer
+    /// could not be set (v0.9.0, review point 2): names the layer the user
+    /// is actually drawing on right now (CLAYER), because the command keeps
+    /// running on the previous layer.
+    fn warn_current_layer(state: &mut PluginState, host: &mut dyn HostApi) {
+        let msg = match Self::current_layer_name(host) {
+            Some(name) => format!(
+                "NLCS waarschuwing: de NLCS-laag kon niet actief worden gemaakt; u tekent nu op laag '{name}'."
+            ),
+            None => "NLCS waarschuwing: de NLCS-laag kon niet actief worden gemaakt; de actieve laag kon niet worden uitgelezen.".to_string(),
+        };
+        Self::error(state, host, &msg);
     }
 
     /// Maps a native OpenCADStudio command name to the same (label,
@@ -1573,13 +1789,13 @@ impl CadModule for NlcsModule {
                         RibbonItem::LargeTool(ToolDef {
                             id: CMD_LAAG,
                             label: "NLCS laag kiezen",
-                            icon: IconKind::Glyph("L"),
+                            icon: IconKind::Svg(include_bytes!("../assets/icons/laag.svg")),
                             event: ModuleEvent::Command(CMD_LAAG.to_string()),
                         }),
                         RibbonItem::LargeTool(ToolDef {
                             id: CMD_ZOEKEN,
                             label: "Zoek object",
-                            icon: IconKind::Glyph("Z"),
+                            icon: IconKind::Svg(include_bytes!("../assets/icons/zoeken.svg")),
                             event: ModuleEvent::Command(CMD_ZOEKEN.to_string()),
                         }),
                         // "Laag aanmaken" is gone (v0.8.0) — see
@@ -1591,7 +1807,7 @@ impl CadModule for NlcsModule {
                     tools: vec![RibbonItem::LargeTool(ToolDef {
                         id: CMD_DIAG,
                         label: "NLCS diagnose",
-                        icon: IconKind::Glyph("?"),
+                        icon: IconKind::Svg(include_bytes!("../assets/icons/diagnose.svg")),
                         event: ModuleEvent::Command(CMD_DIAG.to_string()),
                     })],
                 },
@@ -1608,37 +1824,37 @@ impl CadModule for NlcsModule {
                         RibbonItem::LargeTool(ToolDef {
                             id: CMD_TEKEN_GEOMETRIE,
                             label: "Geometrie",
-                            icon: IconKind::Glyph("G"),
+                            icon: IconKind::Svg(include_bytes!("../assets/icons/geometrie.svg")),
                             event: ModuleEvent::Command(CMD_TEKEN_GEOMETRIE.to_string()),
                         }),
                         RibbonItem::LargeTool(ToolDef {
                             id: CMD_TEKEN_SYMBOLEN,
                             label: "Symbolen",
-                            icon: IconKind::Glyph("S"),
+                            icon: IconKind::Svg(include_bytes!("../assets/icons/symbolen.svg")),
                             event: ModuleEvent::Command(CMD_TEKEN_SYMBOLEN.to_string()),
                         }),
                         RibbonItem::LargeTool(ToolDef {
                             id: CMD_TEKEN_ARCERING,
                             label: "Arcering",
-                            icon: IconKind::Glyph("A"),
+                            icon: IconKind::Svg(include_bytes!("../assets/icons/arcering.svg")),
                             event: ModuleEvent::Command(CMD_TEKEN_ARCERING.to_string()),
                         }),
                         RibbonItem::LargeTool(ToolDef {
                             id: CMD_TEKEN_VLAKVULLING,
                             label: "Vlakvulling",
-                            icon: IconKind::Glyph("V"),
+                            icon: IconKind::Svg(include_bytes!("../assets/icons/vlakvulling.svg")),
                             event: ModuleEvent::Command(CMD_TEKEN_VLAKVULLING.to_string()),
                         }),
                         RibbonItem::LargeTool(ToolDef {
                             id: CMD_TEKEN_TEKST,
                             label: "Tekst",
-                            icon: IconKind::Glyph("T"),
+                            icon: IconKind::Svg(include_bytes!("../assets/icons/tekst.svg")),
                             event: ModuleEvent::Command(CMD_TEKEN_TEKST.to_string()),
                         }),
                         RibbonItem::LargeTool(ToolDef {
                             id: CMD_TEKEN_MAATVOERING,
                             label: "Maatvoering",
-                            icon: IconKind::Glyph("M"),
+                            icon: IconKind::Svg(include_bytes!("../assets/icons/maatvoering.svg")),
                             event: ModuleEvent::Command(CMD_TEKEN_MAATVOERING.to_string()),
                         }),
                     ],
@@ -1729,6 +1945,7 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                     .get(state.wizard.tree_index)
                     .cloned();
                 Self::render_tree(&mut state, host, focus_id.as_deref());
+                Self::update_panel_preview(&mut state, host);
                 host.toggle_panel(PANEL_ID, Some(true));
                 true
             }
@@ -1742,39 +1959,63 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 true
             }
             CMD_TEKEN_GEOMETRIE => {
-                Self::draw_trigger(&mut self.state.lock().unwrap(), host, "Geometrie", |c| {
-                    c == "G"
-                });
+                Self::start_draw_command(
+                    &mut self.state.lock().unwrap(),
+                    host,
+                    "Geometrie",
+                    |c| c == "G",
+                    DRAW_CMD_GEOMETRIE,
+                );
                 true
             }
             CMD_TEKEN_SYMBOLEN => {
-                Self::draw_trigger(&mut self.state.lock().unwrap(), host, "Symbolen", |c| {
-                    c == "S"
-                });
+                Self::start_draw_command(
+                    &mut self.state.lock().unwrap(),
+                    host,
+                    "Symbolen",
+                    |c| c == "S",
+                    DRAW_CMD_SYMBOLEN,
+                );
                 true
             }
             CMD_TEKEN_ARCERING => {
-                Self::draw_trigger(&mut self.state.lock().unwrap(), host, "Arcering", |c| {
-                    c == "A"
-                });
+                Self::start_draw_command(
+                    &mut self.state.lock().unwrap(),
+                    host,
+                    "Arcering",
+                    |c| c == "A",
+                    DRAW_CMD_ARCERING,
+                );
                 true
             }
             CMD_TEKEN_VLAKVULLING => {
-                Self::draw_trigger(&mut self.state.lock().unwrap(), host, "Vlakvulling", |c| {
-                    c == "V"
-                });
+                Self::start_draw_command(
+                    &mut self.state.lock().unwrap(),
+                    host,
+                    "Vlakvulling",
+                    |c| c == "V",
+                    DRAW_CMD_VLAKVULLING,
+                );
                 true
             }
             CMD_TEKEN_TEKST => {
-                Self::draw_trigger(&mut self.state.lock().unwrap(), host, "Tekst", |c| {
-                    c.starts_with('T')
-                });
+                Self::start_draw_command(
+                    &mut self.state.lock().unwrap(),
+                    host,
+                    "Tekst",
+                    |c| c.starts_with('T'),
+                    DRAW_CMD_TEKST,
+                );
                 true
             }
             CMD_TEKEN_MAATVOERING => {
-                Self::draw_trigger(&mut self.state.lock().unwrap(), host, "Maatvoering", |c| {
-                    c == "M"
-                });
+                Self::start_draw_command(
+                    &mut self.state.lock().unwrap(),
+                    host,
+                    "Maatvoering",
+                    |c| c == "M",
+                    DRAW_CMD_MAATVOERING,
+                );
                 true
             }
             _ => false,
@@ -1824,6 +2065,23 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 if panel_id == PANEL_ID {
                     let state = self.state.get_mut().unwrap();
                     Self::handle_panel_change(state, &control_id, &action, value);
+                    // Refresh the "which layer will this be" label and the
+                    // enabled state of the six teken-knoppen (v0.9.0, review
+                    // points 2 and 5) for the controls that affect them.
+                    if action == "change"
+                        && matches!(
+                            control_id.as_str(),
+                            "status"
+                                | "substatus"
+                                | "weergave"
+                                | "discipline"
+                                | "schaal"
+                                | "object"
+                                | "auto_layer"
+                        )
+                    {
+                        Self::update_panel_preview(state, host);
+                    }
                     if control_id == "boom" && action == "change" {
                         let focus_id = state
                             .wizard
@@ -1877,10 +2135,25 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
             HostNotification::CommandStateChanged {
                 command: Some(cmd), ..
             } => {
-                if let Some((label, matches)) = Self::variant_family_for_native_command(&cmd) {
-                    let state = self.state.get_mut().unwrap();
-                    if Self::selected_object(state).is_some() {
-                        Self::draw_trigger(state, host, label, matches);
+                let state = self.state.get_mut().unwrap();
+                // A command this plugin started itself (a "direct tekenen"
+                // button, v0.9.0) must not run the automatic layer step a
+                // second time. Whatever command arrives next clears the
+                // flag, so a notification that never comes cannot block a
+                // later one.
+                let is_our_own = state
+                    .wizard
+                    .self_started_command
+                    .as_deref()
+                    .is_some_and(|c| c.eq_ignore_ascii_case(&cmd));
+                state.wizard.self_started_command = None;
+                if !is_our_own && state.wizard.auto_layer {
+                    if let Some((label, matches)) = Self::variant_family_for_native_command(&cmd) {
+                        if Self::selected_object(state).is_some() {
+                            if !Self::draw_trigger(state, host, label, matches) {
+                                Self::warn_current_layer(state, host);
+                            }
+                        }
                     }
                 }
             }
@@ -1927,6 +2200,10 @@ mod tests {
         panel_updates: Vec<(String, HashMap<String, DialogValue>)>,
         error_messages: Vec<String>,
         info_messages: Vec<String>,
+        /// Every `execute_command` call, in order (v0.9.0).
+        executed_commands: Vec<String>,
+        /// What `system_variable("CLAYER")` answers, if set.
+        current_layer: Option<String>,
     }
 
     impl RecordingHost {
@@ -1949,6 +2226,17 @@ mod tests {
         }
         fn document_mut(&mut self) -> &mut ocs_plugin_api::host::Document {
             &mut self.doc
+        }
+        fn system_variable(&self, name: &str) -> Option<HostSettingValue> {
+            if name.eq_ignore_ascii_case("CLAYER") {
+                self.current_layer.clone().map(HostSettingValue::Text)
+            } else {
+                None
+            }
+        }
+        fn execute_command(&mut self, cmd: &str) -> bool {
+            self.executed_commands.push(cmd.to_string());
+            true
         }
         fn add_entity(
             &mut self,
@@ -2623,6 +2911,45 @@ mod tests {
             .collect()
     }
 
+    /// Finds a control by id anywhere in the panel tree: top level, inside
+    /// a `Row`/`Column`/`Fields`, or inside one of `Tabs`' pages (v0.9.0:
+    /// the tree and search sections moved into tabs).
+    fn find_control<'a>(controls: &'a [DialogControl], id: &str) -> Option<&'a DialogControl> {
+        for c in controls {
+            match c {
+                DialogControl::Fields {
+                    id: fid,
+                    controls: inner,
+                    ..
+                } if fid == id => {
+                    let _ = inner;
+                    return Some(c);
+                }
+                DialogControl::Fields { controls: inner, .. }
+                | DialogControl::Row {
+                    controls: inner, ..
+                }
+                | DialogControl::Column {
+                    controls: inner, ..
+                } => {
+                    if let Some(found) = find_control(inner, id) {
+                        return Some(found);
+                    }
+                }
+                DialogControl::Tabs { pages, .. } => {
+                    for page in pages {
+                        if let Some(found) = find_control(std::slice::from_ref(page), id) {
+                            return Some(found);
+                        }
+                    }
+                }
+                DialogControl::ListBox { id: cid, .. } if cid == id => return Some(c),
+                _ => {}
+            }
+        }
+        None
+    }
+
     /// v0.7.1 layout request: Status/Substatus/Elementcode share one row,
     /// Vakdiscipline/Schaal share a second, and the tree ("NLCS-objecten")
     /// still comes before the search box ("Zoeken") — all so the panel
@@ -2651,17 +2978,53 @@ mod tests {
             "expected Vakdiscipline and Schaal in the second row, in that order"
         );
 
-        let tree_pos = panel
+        // v0.9.0 (review point 5): two real tabs — "NLCS-objecten" first
+        // (the tree), "Zoeken" second.
+        let Some(DialogControl::Tabs { labels, pages, .. }) = panel
             .controls
             .iter()
-            .position(|c| matches!(c, DialogControl::Fields { id, .. } if id == "groep_boom"));
-        let search_pos = panel
-            .controls
-            .iter()
-            .position(|c| matches!(c, DialogControl::Fields { id, .. } if id == "groep_zoeken"));
+            .find(|c| matches!(c, DialogControl::Tabs { id, .. } if id == "tabs"))
+        else {
+            panic!("expected a DialogControl::Tabs with id \"tabs\"");
+        };
+        assert_eq!(
+            labels,
+            &vec!["NLCS-objecten".to_string(), "Zoeken".to_string()]
+        );
         assert!(
-            tree_pos < search_pos,
-            "expected the tree (groep_boom) before the search box (groep_zoeken): tree at {tree_pos:?}, search at {search_pos:?}"
+            find_control(std::slice::from_ref(&pages[0]), "groep_boom").is_some(),
+            "the first tab must hold the tree (groep_boom)"
+        );
+        assert!(
+            find_control(std::slice::from_ref(&pages[1]), "groep_zoeken").is_some(),
+            "the second tab must hold the search box (groep_zoeken)"
+        );
+    }
+
+    /// v0.9.0 (review point 5): the six teken-knoppen open disabled
+    /// (`PanelDef.disabled`, API 56) until an object is chosen; the object
+    /// choice is searchable (API 60). The old "this API has no tabs / no
+    /// disabled state" comments were stale at API 66.
+    #[test]
+    fn teken_buttons_open_disabled_and_object_choice_is_searchable() {
+        let panel = NlcsOpentoolPlugin::panel_def();
+        for id in [
+            "teken_geometrie",
+            "teken_symbolen",
+            "teken_arcering",
+            "teken_vlakvulling",
+            "teken_tekst",
+            "teken_maatvoering",
+        ] {
+            assert!(
+                panel.disabled.iter().any(|d| d == id),
+                "{id} must open disabled, disabled = {:?}",
+                panel.disabled
+            );
+        }
+        assert!(
+            panel.searchable.iter().any(|s| s == "object"),
+            "the object choice must be searchable"
         );
     }
 
@@ -2670,13 +3033,15 @@ mod tests {
     #[test]
     fn tree_section_opens_expanded_by_default() {
         let panel = NlcsOpentoolPlugin::panel_def();
-        let Some(DialogControl::Fields { collapsed, .. }) = panel
-            .controls
-            .iter()
-            .find(|c| matches!(c, DialogControl::Fields { id, .. } if id == "groep_boom"))
+        let Some(DialogControl::Fields {
+            id,
+            collapsed,
+            ..
+        }) = find_control(&panel.controls, "groep_boom")
         else {
             panic!("expected \"groep_boom\" to be a DialogControl::Fields");
         };
+        assert_eq!(id, "groep_boom");
         assert!(!collapsed, "the tree section must default to expanded");
     }
 
@@ -3410,6 +3775,193 @@ mod tests {
             host.error_messages
         );
         assert!(host.info_messages.is_empty());
+    }
+
+    /// v0.9.0 (review point 1): one click on a teken-knop creates and
+    /// activates the layer AND starts the matching native command through
+    /// `execute_command`. The host's own `CommandStateChanged` for that
+    /// same command must not run the automatic layer step a second time.
+    #[test]
+    fn teken_button_starts_the_native_command_and_ignores_its_own_notification() {
+        let plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+
+        let obj_id = object_tree()
+            .iter()
+            .find(|o| o.omschrijving == "GESLOTENVERHARDING_BENTONIET")
+            .expect("fixture object must exist")
+            .id
+            .clone();
+        {
+            let mut state = plugin.state.lock().unwrap();
+            state.wizard.status_index = 0;
+            state.wizard.object_ids = vec![obj_id];
+            state.wizard.object_index = 0;
+            state.wizard.variant_codes = vec!["G".to_string(), "S".to_string(), "A".to_string()];
+            state.wizard.variant_index = 2;
+        }
+
+        plugin.dispatch(&mut host, CMD_TEKEN_GEOMETRIE);
+
+        assert_eq!(host.executed_commands, vec!["PLINE".to_string()]);
+        let info_before = host.info_messages.len();
+
+        plugin.on_notification_with_host(
+            &mut host,
+            None,
+            HostNotification::CommandStateChanged {
+                tab_id: 0,
+                command: Some("PLINE".to_string()),
+            },
+        );
+
+        assert_eq!(
+            host.info_messages.len(),
+            info_before,
+            "the command the button started itself must not trigger a second layer step"
+        );
+        assert_eq!(host.executed_commands.len(), 1);
+        assert!(plugin.state.lock().unwrap().wizard.self_started_command.is_none());
+    }
+
+    /// v0.9.0 (review point 3): with "Laag automatisch meesturen" off, a
+    /// native command must not touch the layer at all.
+    #[test]
+    fn auto_layer_off_does_not_create_layers_automatically() {
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+
+        let obj_id = object_tree()
+            .iter()
+            .find(|o| o.omschrijving == "KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP")
+            .expect("fixture object must exist")
+            .id
+            .clone();
+        {
+            let mut state = plugin.state.lock().unwrap();
+            state.wizard.object_ids = vec![obj_id];
+            state.wizard.object_index = 0;
+            state.wizard.variant_codes = vec!["G".to_string()];
+            state.wizard.variant_index = 0;
+            state.wizard.auto_layer = false;
+        }
+
+        plugin.on_notification_with_host(
+            &mut host,
+            None,
+            HostNotification::CommandStateChanged {
+                tab_id: 0,
+                command: Some("PLINE".to_string()),
+            },
+        );
+
+        assert!(host.info_messages.is_empty());
+        assert!(host.error_messages.is_empty());
+    }
+
+    /// v0.9.0 (review point 2): when the automatic layer step fails, the
+    /// user must be told in plain words which layer they are drawing on now.
+    #[test]
+    fn failed_automatic_layer_step_warns_which_layer_is_active() {
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        host.current_layer = Some("0".to_string());
+        plugin.dispatch(&mut host, CMD_LAAG);
+
+        let obj_id = object_tree()
+            .iter()
+            .find(|o| o.omschrijving == "KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP")
+            .expect("fixture object must exist")
+            .id
+            .clone();
+        {
+            let mut state = plugin.state.lock().unwrap();
+            state.wizard.object_ids = vec![obj_id];
+            state.wizard.object_index = 0;
+            state.wizard.variant_codes = vec!["G".to_string()];
+            state.wizard.variant_index = 0;
+        }
+
+        plugin.on_notification_with_host(
+            &mut host,
+            None,
+            HostNotification::CommandStateChanged {
+                tab_id: 0,
+                command: Some("HATCH".to_string()),
+            },
+        );
+
+        assert!(
+            host.error_messages
+                .iter()
+                .any(|m| m.contains("u tekent nu op laag '0'")),
+            "errors so far: {:?}",
+            host.error_messages
+        );
+    }
+
+    /// v0.9.0 (review point 2 and 5): the panel label previews the layer
+    /// name from the same `compose_layer` that creates it, and the six
+    /// teken-knoppen are enabled only once an object is chosen.
+    #[test]
+    fn panel_preview_shows_the_layer_name_and_enables_the_teken_buttons() {
+        const BUTTONS: [&str; 6] = [
+            "teken_geometrie",
+            "teken_symbolen",
+            "teken_arcering",
+            "teken_vlakvulling",
+            "teken_tekst",
+            "teken_maatvoering",
+        ];
+        let plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        {
+            let mut state = plugin.state.lock().unwrap();
+            NlcsOpentoolPlugin::update_panel_preview(&mut state, &mut host);
+        }
+        assert!(
+            matches!(host.last_value("resultaat"), Some(DialogValue::Text(t)) if t.contains("eerst een object")),
+            "got {:?}",
+            host.last_value("resultaat")
+        );
+        for id in BUTTONS {
+            assert!(
+                matches!(host.last_value(id), Some(DialogValue::Enabled(false))),
+                "{id} must be disabled without an object, got {:?}",
+                host.last_value(id)
+            );
+        }
+
+        let mut host = RecordingHost::default();
+        let obj_id = object_tree()
+            .iter()
+            .find(|o| o.omschrijving == "KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP")
+            .expect("fixture object must exist")
+            .id
+            .clone();
+        {
+            let mut state = plugin.state.lock().unwrap();
+            state.wizard.status_index = 0;
+            state.wizard.object_ids = vec![obj_id];
+            state.wizard.object_index = 0;
+            state.wizard.variant_codes = vec!["G".to_string()];
+            state.wizard.variant_index = 0;
+            NlcsOpentoolPlugin::update_panel_preview(&mut state, &mut host);
+        }
+        assert!(
+            matches!(host.last_value("resultaat"), Some(DialogValue::Text(t)) if t.contains("N-WE-VH-KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP-G")),
+            "got {:?}",
+            host.last_value("resultaat")
+        );
+        for id in BUTTONS {
+            assert!(
+                matches!(host.last_value(id), Some(DialogValue::Enabled(true))),
+                "{id} must be enabled with an object chosen, got {:?}",
+                host.last_value(id)
+            );
+        }
     }
 
     /// Reopening the panel (CMD_LAAG fires again, e.g. after the user

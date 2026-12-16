@@ -2502,3 +2502,91 @@ argument above is reasoned from source, not measured), and whether
 switching dock panels directly (rather than via CMD_LAAG) still loses
 the scroll position — that specific case remains outside what the plugin
 can observe or fix, and needs the user's own confirmation either way.
+
+## v0.9.0 — één klik tekent, waarschuwing bij mislukte laag, tabbladen en pictogrammen
+
+Gebouwd op verzoek ("alle drie?") naar aanleiding van de drie voorstellen in
+`docs/opencad/VOORSTEL-VOLGENDE-RONDE.md`. Bron voor alle API-feiten:
+`ocs_plugin_api` op rev `ea0f51e65c546198bba333c95afff016d5f1866f`
+(API-versie 66, host v2026.51).
+
+**1. Eén klik op een teken-knop start het tekencommando.**
+- `DRAW_CMD_GEOMETRIE` = `PLINE`, `DRAW_CMD_SYMBOLEN` = `INSERT`,
+  `DRAW_CMD_ARCERING` = `HATCH`, `DRAW_CMD_VLAKVULLING` = `HATCH`,
+  `DRAW_CMD_TEKST` = `TEXT`, `DRAW_CMD_MAATVOERING` = `DIMLINEAR`
+  (`lib.rs`, vlak na `CMD_TEKEN_MAATVOERING`). InfraCAD onthoudt het laatst
+  gebruikte commando; deze plugin kiest één vast commando per familie.
+- `start_draw_command`: eerst `draw_trigger` (laag aanmaken/activeren), en
+  pas als dat lukt `host.execute_command(cmd)` (`host.rs:2525-2538`). Als de
+  laag lukt maar `execute_command` false teruggeeft, volgt een duidelijke
+  melding dat de gebruiker het commando zelf moet starten.
+- `WizardState::self_started_command` onthoudt welk commando de plugin zelf
+  startte; de opvolgende `CommandStateChanged` voor datzelfde commando doet
+  dan geen tweede automatische laagstap. Elke `CommandStateChanged` met een
+  commando wist het veld weer, zodat een uitblijvende melding later niets
+  blokkeert. Risico: als de host het commando anders terugmeldt dan ingestuurd
+  (andere naam), valt de rem niet en loopt `draw_trigger` nog een keer —
+  onschadelijk (laag bestond al) maar niet in een echte sessie gemeten.
+
+**2. Duidelijke waarschuwing, laag vooraf tonen, rustiger meldingen, schakelaar.**
+- `compose_layer` is de pure kern van `create_layer` (status, object,
+  discipline+hoofdgroep-regel X/XX/AL, substatus, elementcode, schaal,
+  `LayerName::build`); `create_layer` gebruikt die uitkomst. De
+  check-teksten en volgorde zijn gelijk gebleven.
+- `update_panel_preview` toont in het paneelveld `resultaat` de laagnaam die
+  de huidige keuzes zouden maken (of de reden waarom het nog niet kan), en
+  zet de zes teken-knoppen aan/uit (`DialogValue::Enabled`). Aanroepen: bij
+  openen (`CMD_LAAG`), na een zoekactie, na kiezen in de boom, en na een
+  wijziging van status/substatus/weergave/discipline/schaal/object/auto_layer.
+- `current_layer_name` leest `CLAYER` met `host.system_variable`
+  (`host.rs:2435-2451`). Mislukt de automatische laagstap bij een
+  `CommandStateChanged`, dan volgt een tweede foutmelding met de actieve laag:
+  "NLCS waarschuwing: de NLCS-laag kon niet actief worden gemaakt; u tekent
+  nu op laag '…'."
+- `create_layer` meldt alleen nog in het meldingenvenster als er echt iets
+  veranderde: nieuwe laag, of een bestaande laag die daadwerkelijk actief
+  werd (oude `CLAYER` afwijkend). Bestond de laag al én was hij al actief,
+  dan zegt alleen het paneelveld het; meldingenvenster en `NLCS_DIAG` blijven
+  stil.
+- Schakelaar `auto_layer` ("Laag automatisch meesturen", `Checkbox`,
+  standaard aan) in het paneel; de automatische laagstap bij
+  `CommandStateChanged` slaat over als hij uit staat.
+
+**3. Paneel: echte tabbladen, pictogrammen, uitgrijzen, zoekbare objectlijst.**
+- `DialogControl::Tabs` (API 57, `dialog.rs:516-525`) vervangt de twee
+  `Fields`-secties: tab "NLCS-objecten" (boom) en tab "Zoeken". De oude
+  opmerking "deze dialog-API heeft geen tabwidget" klopte niet meer.
+- Zes teken-knoppen openen uitgegrijsd via `PanelDef.disabled` (API 56,
+  `dialog.rs:1193-1203`); `update_panel_preview` zet ze aan zodra een object
+  gekozen is. Tooltips (API 59) op de knoppen en op de objectlijst; de
+  objectlijst is doorzoekbaar (`with_searchable`, API 60).
+- Ribbon-pictogrammen: negen nieuwe SVG's in
+  `crates/nlcs_ocs_plugin/assets/icons/` (`laag`, `zoeken`, `diagnose`,
+  `geometrie`, `symbolen`, `arcering`, `vlakvulling`, `tekst`,
+  `maatvoering`), ingelezen met `IconKind::Svg(include_bytes!(...))` in
+  plaats van tekenglyphs.
+
+**Tests.** Bestaande paneeltests aangepast aan de tabbladen
+(`find_control` zoekt nu ook in `Tabs`). Nieuw:
+`teken_button_starts_the_native_command_and_ignores_its_own_notification`,
+`auto_layer_off_does_not_create_layers_automatically`,
+`failed_automatic_layer_step_warns_which_layer_is_active`,
+`panel_preview_shows_the_layer_name_and_enables_the_teken_buttons`,
+`teken_buttons_open_disabled_and_object_choice_is_searchable`.
+`RecordingHost` kreeg `executed_commands` en `current_layer` plus
+`execute_command`/`system_variable`.
+
+**Niet in een echte sessie getest / niet geverifieerd.**
+- Of `execute_command("PLINE")` na een knop de focus echt terug naar de
+  tekening geeft en het commando zonder extra klik start; de plugin stopt
+  ook een lopend commando niet (geen cancel in `host.rs`).
+- Of de host `CLAYER` in de verwachte vorm (`HostSettingValue::Text`) en
+  actueel genoeg teruggeeft; `system_variable` is alleen in de bron gezien.
+- Of de host het zelf gestarte commando exact onder dezelfde naam
+  terugmeldt (zie hierboven).
+- Of `DialogControl::Tabs` in de praktijk de verwachte `labels`/`pages`-tabs
+  toont en of een `Checkbox` in een `PanelDef` zonder verdere opmaak goed
+  uitlijnt.
+- De compileercontrole van de plugin-crate: zie de sessieverslag-notitie;
+  `acadrust` blokkeerde eerder een volledige bouw op deze VPS. `nlcs_core`
+  was groen (54/54) bij de vorige controle.

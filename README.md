@@ -42,10 +42,17 @@ bewuste positionering, geen claim dat ze nu al samenwerken.
 
 ## Wat het doet
 
-- **NLCS laag kiezen**: een paneel dat je door status → hoofdgroep → object
-  (zoeken of een uitklapbare boomstructuur) → variant leidt, en daarna de
-  juiste laag aanmaakt of actief maakt — met de correcte kleur, lijntype en
-  lijndikte uit de officiële NLCS-tabellen.
+- **NLCS laag kiezen**: een paneel met Status, Substatus, Elementcode,
+  Vakdiscipline en Schaal. Je kiest een NLCS-object in een uitklapbare
+  boomstructuur of via zoeken; één klik kiest het object. De bijpassende
+  NLCS-laag wordt aangemaakt of actief gemaakt — met de juiste kleur,
+  lijntype en lijndikte uit de officiële NLCS-tabellen.
+- **Tekenen vanaf het paneel**: knoppen voor Geometrie, Symbolen, Arcering,
+  Vlakvulling, Tekst en Maatvoering zetten de NLCS-laag klaar én starten het
+  bijbehorende tekencommando (`PLINE`, `INSERT`, `HATCH`, `TEXT`,
+  `DIMLINEAR`). Typ je zelf een tekencommando, dan maakt de plugin de laag
+  van het gekozen object automatisch aan en actief — met de schakelaar "Laag
+  automatisch meesturen" kun je dat uitzetten.
 - **NLCS diagnose**: kopieerbare technische info (versie, databron, laatste
   meldingen) voor als er iets misgaat.
 - **Eigen afwijkingen**: een kleur/lijndikte/lijntype bewust laten afwijken

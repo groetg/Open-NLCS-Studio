@@ -2,6 +2,27 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## v0.9.0 — één klik tekent meteen, waarschuwing als de laag niet lukt, tabbladen en pictogrammen
+
+- **Eén klik op een teken-knop start nu ook het tekencommando.** Voorheen
+  zette de knop alleen de laag klaar en moest je daarna zelf `PLINE` e.d.
+  typen. Nu start de knop direct het bijbehorende commando (`PLINE`,
+  `INSERT`, `HATCH`, `TEXT`, `DIMLINEAR`); de automatische laagwissel slaat
+  daarbij niet nog een keer aan.
+- **Als de laag niet automatisch gezet kan worden, staat er nu in gewone
+  woorden op welke laag je op dat moment tekent** (bijv. "u tekent nu op
+  laag '0'"). Het tekencommando zelf loopt namelijk gewoon door.
+- **Het paneel laat vooraf zien welke laag er komt** (bijv. "Laag:
+  N-WE-VH-…-G") en waarom het nog niet kan.
+- **Schakelaar "Laag automatisch meesturen"** (standaard aan) om de
+  automatische laagwissel bij een zelf getypt commando uit te zetten.
+- **Rustiger meldingen**: als een laag al bestond én al actief was, verschijnt
+  geen melding meer in het meldingenvenster; het paneel zegt het wel.
+- **Het paneel heeft nu echte tabbladen**: "NLCS-objecten" (de boom) en
+  "Zoeken". De zes teken-knoppen staan uitgegrijsd tot je een object kiest,
+  hebben tooltips, de objectlijst is doorzoekbaar, en de lintknoppen hebben
+  eigen pictogrammen in plaats van letters.
+
 ## v0.8.0 — laag aanmaken helemaal automatisch, "Kies dit object" en "Laag aanmaken" weg
 
 - **Laag aanmaken gebeurt nu vanzelf.** Kies een object (zoeken of de
