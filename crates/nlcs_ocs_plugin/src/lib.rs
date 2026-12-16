@@ -3783,7 +3783,7 @@ mod tests {
     /// same command must not run the automatic layer step a second time.
     #[test]
     fn teken_button_starts_the_native_command_and_ignores_its_own_notification() {
-        let plugin = NlcsOpentoolPlugin::default();
+        let mut plugin = NlcsOpentoolPlugin::default();
         let mut host = RecordingHost::default();
         plugin.dispatch(&mut host, CMD_LAAG);
 
