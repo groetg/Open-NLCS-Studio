@@ -220,6 +220,12 @@ const SCHAAL_UI: [(&str, Option<&str>); 19] = [
     ("1:100.000", Some("100000")),
 ];
 
+/// Default scale in the panel (v0.9.1): the user draws at 1:200, so that is
+/// the starting value instead of "Annotatief". Kept as a literal index and
+/// checked against `SCHAAL_UI` in a test so a reordering of the list cannot
+/// silently change the default to another scale.
+const DEFAULT_SCHAAL_INDEX: usize = 8;
+
 static SNAPSHOT: OnceLock<NlcsSnapshot> = OnceLock::new();
 static OBJECT_TREE: OnceLock<ObjectTree> = OnceLock::new();
 static HOOFDGROEP_CODES: OnceLock<Vec<String>> = OnceLock::new();
@@ -365,11 +371,12 @@ struct WizardState {
     status_index: usize,
     /// Optional 01-99 substatus (`requirementscadmodels` §5.1.1), glued
     /// onto the status letter at layer-creation time ("N03"). A
-    /// `DialogControl::Number` (v0.7.1, was `Text` — moved closer to
-    /// Status and narrower, see `panel_def`), so this arrives as a plain
-    /// `f64`; `0.0` (its default) means "no substatus" — `create_layer`
-    /// already rejected the equivalent "00" as out of range, so reusing 0
-    /// as the "unset" sentinel costs nothing new.
+    /// `DialogControl` (v0.9.1 back to `Text` with an empty starting value:
+    /// the `Number` control of v0.7.1 always showed a 0, which the user
+    /// read as "substatus is ingevuld"; see `panel_def`). `0.0` means "no
+    /// substatus" — `create_layer` already rejected the equivalent "00" as
+    /// out of range, so reusing 0 as the "unset" sentinel costs nothing new.
+    /// Non-numeric text stores `f64::NAN` so `create_layer` refuses it.
     substatus_value: f64,
     /// Index into `discipline_codes()`/`discipline_labels()` — replaces the
     /// old "Hoofdgroep" dropdown (v0.5.0): hoofdgroep is no longer a
@@ -410,8 +417,9 @@ struct WizardState {
     weergave_index: usize,
     /// Index into `SCHAAL_UI` (§5.1.7) — a fixed dropdown, not free text
     /// (v0.7.0: a free-text field let through values the real NLCS scale
-    /// list never has). Default (index 0) is "Annotatief", which embeds no
-    /// numeric segment at all.
+    /// list never has). Default (v0.9.1) is index 8, "1:200" — see
+    /// `DEFAULT_SCHAAL_INDEX`; index 0 ("Annotatief") embeds no numeric
+    /// segment at all.
     schaal_index: usize,
     /// Node ids currently *expanded* in the "NLCS-objecten" tree browser —
     /// either a hoofdgroep code or an `NlcsObject::id`. A persistent,
@@ -427,6 +435,15 @@ struct WizardState {
     /// (`Self::flatten_tree`), parallel to the "boom" ListBox's options.
     tree_node_ids: Vec<String>,
     tree_index: usize,
+    /// v0.9.1: true while the "boom" ListBox shows only the path from the
+    /// hoofdgroep down to the selected object, instead of the whole tree.
+    /// Set when switching back to the "NLCS-objecten" tab with a chosen
+    /// object: the host has no way to restore the scroll position of a
+    /// ListBox after a tab switch (no scroll API in the plugin surface),
+    /// so the list is shortened to that one path, keeping the selected
+    /// row on screen. Any click on a row clears it and redraws the full
+    /// tree (see `render_tree`).
+    tree_zoomed: bool,
 }
 
 impl Default for WizardState {
@@ -444,10 +461,11 @@ impl Default for WizardState {
             variant_codes: Vec::new(),
             variant_index: 0,
             weergave_index: 0,
-            schaal_index: 0,
+            schaal_index: DEFAULT_SCHAAL_INDEX,
             tree_expanded: HashSet::new(),
             tree_node_ids: Vec::new(),
             tree_index: 0,
+            tree_zoomed: false,
         }
     }
 }
@@ -539,26 +557,44 @@ impl NlcsOpentoolPlugin {
         }
     }
 
+    /// True when the chosen object has at least one variant matching
+    /// `matches` (v0.9.1): the six teken-knoppen are enabled per button
+    /// only for the variant family the object actually has, so clicking
+    /// "Tekst" on an object without a T-variant is impossible instead of
+    /// producing an error after the click.
+    fn variant_available(state: &PluginState, matches: fn(&str) -> bool) -> bool {
+        Self::selected_object(state).is_some()
+            && state
+                .wizard
+                .variant_codes
+                .iter()
+                .any(|c| matches(c.as_str()))
+    }
+
     /// Shows in the panel which layer the current choices will produce, and
-    /// enables the six teken-knoppen only while an object is chosen (v0.9.0,
-    /// review points 2 and 5).
+    /// enables each of the six teken-knoppen only while an object is chosen
+    /// AND it has a variant in that button's family (v0.9.0 enabled them all
+    /// for any object; v0.9.1 narrows this per button).
     fn update_panel_preview(state: &mut PluginState, host: &mut dyn HostApi) {
-        let has_object = Self::selected_object(state).is_some();
         let text = match Self::compose_layer(state) {
             Ok(spec) => format!("Laag: {}", spec.layer_name),
             Err(msg) => msg,
         };
         let mut values = HashMap::new();
         values.insert("resultaat".to_string(), DialogValue::Text(text));
-        for id in [
-            "teken_geometrie",
-            "teken_symbolen",
-            "teken_arcering",
-            "teken_vlakvulling",
-            "teken_tekst",
-            "teken_maatvoering",
-        ] {
-            values.insert(id.to_string(), DialogValue::Enabled(has_object));
+        let buttons: [(&str, fn(&str) -> bool); 6] = [
+            ("teken_geometrie", |c| c == "G"),
+            ("teken_symbolen", |c| c == "S"),
+            ("teken_arcering", |c| c == "A"),
+            ("teken_vlakvulling", |c| c == "V"),
+            ("teken_tekst", |c| c.starts_with('T')),
+            ("teken_maatvoering", |c| c == "M"),
+        ];
+        for (id, matches) in buttons {
+            values.insert(
+                id.to_string(),
+                DialogValue::Enabled(Self::variant_available(state, matches)),
+            );
         }
         host.update_panel(PANEL_ID, values);
     }
@@ -590,24 +626,18 @@ impl NlcsOpentoolPlugin {
                         .iter()
                         .map(|(label, _)| label.to_string())
                         .collect(),
-                    default_index: 1, // "Bestaand" — the most common choice
+                    default_index: 0, // "Nieuw" (v0.9.1; was "Bestaand")
                 },
                 // §5.1.1: optional 01-99 glued onto the status letter at
-                // creation time ("N03"). A `Number` control, not `Text`
-                // (v0.7.1 — moved closer to Status and narrower, per the
-                // user's own request: this API has no explicit per-control
-                // width, so `Number` is the closest available approximation
-                // — a numeric spinner naturally renders narrower than an
-                // open-ended text field. 0 (the default) means "no
-                // substatus"; `create_layer` already treated "00" as
-                // invalid, so 0-as-"none" costs nothing new there.
-                DialogControl::Number {
+                // creation time ("N03"). Back to a `Text` field with an
+                // EMPTY starting value (v0.9.1): the `Number` control of
+                // v0.7.1 always displayed a literal 0, which the user read
+                // as "substatus is ingevuld". The placeholder shows the
+                // expected form while the field is empty.
+                DialogControl::Text {
                     id: "substatus".to_string(),
                     label: "Sub".to_string(),
-                    default: 0.0,
-                    min: Some(0.0),
-                    max: Some(99.0),
-                    step: Some(1.0),
+                    default: String::new(),
                 },
                 // §5.1.6's view-type modifier (v0.7.1: moved up next to
                 // Status/Substatus, per the user's own request) — see
@@ -651,7 +681,7 @@ impl NlcsOpentoolPlugin {
                         .iter()
                         .map(|(label, _)| label.to_string())
                         .collect(),
-                    default_index: 0,
+                    default_index: DEFAULT_SCHAAL_INDEX,
                 },
             ],
             align_h: None,
@@ -675,58 +705,58 @@ impl NlcsOpentoolPlugin {
             pages: vec![
                 DialogControl::Column {
                     controls: vec![DialogControl::Fields {
-            id: "groep_boom".to_string(),
-            title: Some("NLCS-objecten (boomstructuur)".to_string()),
-            // Open by default (v0.7.1, was collapsed) — per the user's
-            // own request: the tree should always be visible, not an
-            // extra click away.
-            collapsed: false,
-            controls: vec![
-                DialogControl::Label {
-                    id: "boom_pad".to_string(),
-                    text: "(kies een hoofdgroep)".to_string(),
-                    align_h: None,
-                },
-                // No native tree/outline widget exists in this dialog
-                // API (checked against the pinned host API version —
-                // see DEVELOPMENT_CONTEXT.md). `ListBox` is the closest
-                // list primitive. Its "change"/"double_click" events
-                // exist as distinct actions (checked explicitly after a
-                // user asked for double-click-to-expand); since v0.4.0
-                // (API v66, `on_notification_with_host`) selecting a
-                // row both toggles its expand state AND redraws the
-                // tree in the same handler — see `handle_panel_change`
-                // and `on_notification_with_host`. A real multi-level
-                // expand/collapse tree is still built on top of this
-                // single `ListBox`, though: it is re-rendered as one
-                // FLATTENED, indented list (`Self::flatten_tree`)
-                // covering every expanded branch at once — not a
-                // single level at a time. Expand state
-                // (`WizardState::tree_expanded`) persists per-node
-                // independently, so expanding one branch never
-                // collapses another, matching the InfraDesign NLCS
-                // object browser a real user referenced as what they
-                // expect (see DEVELOPMENT_CONTEXT.md).
-                DialogControl::ListBox {
-                    id: "boom".to_string(),
-                    label: "Object".to_string(),
-                    options: vec!["(laden...)".to_string()],
-                    default_selected: vec![0],
-                    multi_select: false,
-                    height: Some(260.0),
-                },
-                // "Kies dit object" (CMD_BOOM_KIES) is gone (v0.8.0):
-                // selecting ANY row that names a real object now picks it
-                // immediately, on the same single click that used to only
-                // toggle expand/collapse — "als ik hem selecteer, vind ik
-                // al dat ik die kies" — see `on_notification_with_host`'s
-                // "boom"/"change" handling. Real NLCS rows like
-                // "KANTOPSLUITING_OPSLUITBAND" are both a complete,
-                // drawable object and the parent of more specific size
-                // variants, so having children still never disqualifies a
-                // row from being picked, same as the removed button never
-                // let it.
-            ],
+                        id: "groep_boom".to_string(),
+                        title: Some("NLCS-objecten (boomstructuur)".to_string()),
+                        // Open by default (v0.7.1, was collapsed) — per the user's
+                        // own request: the tree should always be visible, not an
+                        // extra click away.
+                        collapsed: false,
+                        controls: vec![
+                            DialogControl::Label {
+                                id: "boom_pad".to_string(),
+                                text: "(kies een hoofdgroep)".to_string(),
+                                align_h: None,
+                            },
+                            // No native tree/outline widget exists in this dialog
+                            // API (checked against the pinned host API version —
+                            // see DEVELOPMENT_CONTEXT.md). `ListBox` is the closest
+                            // list primitive. Its "change"/"double_click" events
+                            // exist as distinct actions (checked explicitly after a
+                            // user asked for double-click-to-expand); since v0.4.0
+                            // (API v66, `on_notification_with_host`) selecting a
+                            // row both toggles its expand state AND redraws the
+                            // tree in the same handler — see `handle_panel_change`
+                            // and `on_notification_with_host`. A real multi-level
+                            // expand/collapse tree is still built on top of this
+                            // single `ListBox`, though: it is re-rendered as one
+                            // FLATTENED, indented list (`Self::flatten_tree`)
+                            // covering every expanded branch at once — not a
+                            // single level at a time. Expand state
+                            // (`WizardState::tree_expanded`) persists per-node
+                            // independently, so expanding one branch never
+                            // collapses another, matching the InfraDesign NLCS
+                            // object browser a real user referenced as what they
+                            // expect (see DEVELOPMENT_CONTEXT.md).
+                            DialogControl::ListBox {
+                                id: "boom".to_string(),
+                                label: "Object".to_string(),
+                                options: vec!["(laden...)".to_string()],
+                                default_selected: vec![0],
+                                multi_select: false,
+                                height: Some(260.0),
+                            },
+                            // "Kies dit object" (CMD_BOOM_KIES) is gone (v0.8.0):
+                            // selecting ANY row that names a real object now picks it
+                            // immediately, on the same single click that used to only
+                            // toggle expand/collapse — "als ik hem selecteer, vind ik
+                            // al dat ik die kies" — see `on_notification_with_host`'s
+                            // "boom"/"change" handling. Real NLCS rows like
+                            // "KANTOPSLUITING_OPSLUITBAND" are both a complete,
+                            // drawable object and the parent of more specific size
+                            // variants, so having children still never disqualifies a
+                            // row from being picked, same as the removed button never
+                            // let it.
+                        ],
                     }],
                     align_h: None,
                     align_v: None,
@@ -892,6 +922,8 @@ impl NlcsOpentoolPlugin {
         )
         // Doorzoekbare keuzelijst (API 60, dialog.rs:1213-1216).
         .with_searchable("object")
+        // Hints for empty text fields (API v56, dialog.rs:1274).
+        .with_placeholder("substatus", "01-99")
     }
 
     /// Called from `on_notification_with_host`: record a control's new
@@ -910,6 +942,14 @@ impl NlcsOpentoolPlugin {
         match (control_id, action, value) {
             ("status", "change", Some(DialogValue::Choice { index, .. })) => {
                 state.wizard.status_index = index;
+            }
+            ("substatus", "change", Some(DialogValue::Text(text))) => {
+                let trimmed = text.trim();
+                state.wizard.substatus_value = if trimmed.is_empty() {
+                    0.0
+                } else {
+                    trimmed.parse::<f64>().unwrap_or(f64::NAN)
+                };
             }
             ("substatus", "change", Some(DialogValue::Number(n))) => {
                 state.wizard.substatus_value = n;
@@ -940,6 +980,13 @@ impl NlcsOpentoolPlugin {
             }
             ("schaal", "change", Some(DialogValue::Choice { index, .. })) => {
                 state.wizard.schaal_index = index;
+            }
+            // Switching back to the "NLCS-objecten" tab with an object
+            // chosen (v0.9.1): show only the path to that object so the
+            // selected row is visible again (the host starts a fresh
+            // ListBox at the top after every tab switch).
+            ("tabs", "change", Some(DialogValue::Choice { index, .. })) => {
+                state.wizard.tree_zoomed = index == 0 && Self::selected_object(state).is_some();
             }
             ("auto_layer", "change", Some(DialogValue::Bool(on))) => {
                 state.wizard.auto_layer = on;
@@ -1217,6 +1264,7 @@ impl NlcsOpentoolPlugin {
     /// instead of resetting to the top — expanding a branch should keep
     /// showing you that branch, not jump you away from it.
     fn render_tree(state: &mut PluginState, host: &mut dyn HostApi, focus_id: Option<&str>) {
+        state.wizard.tree_zoomed = false;
         let rows = Self::flatten_tree(&state.wizard.tree_expanded);
         state.wizard.tree_node_ids = rows.iter().map(|(id, _, _)| id.clone()).collect();
         let selected_index = focus_id
@@ -1234,6 +1282,69 @@ impl NlcsOpentoolPlugin {
             .get(selected_index)
             .map(|id| Self::tree_node_breadcrumb(id))
             .unwrap_or_else(|| "(kies een rij)".to_string());
+
+        let mut values = HashMap::new();
+        values.insert(
+            "boom".to_string(),
+            DialogValue::ChoiceOptions {
+                options,
+                selected_index,
+            },
+        );
+        values.insert("boom_pad".to_string(), DialogValue::Text(breadcrumb));
+        host.update_panel(PANEL_ID, values);
+    }
+
+    /// Re-renders the "boom" ListBox as just the chain from the hoofdgroep
+    /// down to the selected object (v0.9.1). The host has no API to restore
+    /// a ListBox's scroll position and starts a fresh ListBox at the top
+    /// after every tab switch, so picking only this path keeps the chosen
+    /// row on screen. Any click on a row clears the mode via `render_tree`
+    /// and shows the full tree again.
+    fn render_tree_zoomed(state: &mut PluginState, host: &mut dyn HostApi) {
+        let Some(obj) = Self::selected_object(state) else {
+            Self::render_tree(state, host, None);
+            return;
+        };
+        let mut chain = vec![obj.id.clone()];
+        let mut parent_id = obj.kind_van.clone();
+        while let Some(pid) = parent_id {
+            chain.push(pid.clone());
+            parent_id = object_tree().get(&pid).and_then(|o| o.kind_van.clone());
+        }
+        chain.reverse();
+        let mut rows: Vec<(String, usize)> = vec![(obj.hoofdgroep.clone(), 0)];
+        rows.extend(chain.iter().enumerate().map(|(i, id)| (id.clone(), i + 1)));
+
+        let mut node_ids = Vec::new();
+        let mut options = Vec::new();
+        for (i, (id, depth)) in rows.iter().enumerate() {
+            let parent = if i == 0 {
+                None
+            } else {
+                Some(rows[i - 1].0.as_str())
+            };
+            // Every ancestor on the path is expanded by definition here.
+            let marker = if Self::tree_children_ids(id).is_empty() {
+                "  "
+            } else {
+                "\u{25BE} "
+            };
+            let indent = "  ".repeat(*depth);
+            options.push(format!(
+                "{indent}{marker}{}",
+                Self::tree_node_label(id, parent)
+            ));
+            node_ids.push(id.clone());
+        }
+        let selected_index = node_ids.len().saturating_sub(1);
+        state.wizard.tree_node_ids = node_ids;
+        state.wizard.tree_index = selected_index;
+        state.wizard.tree_zoomed = true;
+        let breadcrumb = format!(
+            "{} \u{2014} klik een rij voor de hele boom",
+            Self::tree_node_breadcrumb(&obj.id)
+        );
 
         let mut values = HashMap::new();
         values.insert(
@@ -1364,16 +1475,18 @@ impl NlcsOpentoolPlugin {
             variant
         } else {
             match (&variant, *weergave_suffix) {
-                (Some(v), "D") if matches!(v.as_str(), "G" | "A" | "S") => {
-                    Some(format!("{v}D"))
-                }
+                (Some(v), "D") if matches!(v.as_str(), "G" | "A" | "S") => Some(format!("{v}D")),
                 (Some(v), "N") if matches!(v.as_str(), "G" | "S") => Some(format!("{v}N")),
                 (Some(v), suffix) => {
                     return Err(format!(
                         "NLCS laag kiezen: Elementcode '{}' bestaat niet voor variant '{v}' \
                          (zie requirementscadmodels §5.1.6 — alleen G/A/S hebben een \
                          Doorsnede-vorm, alleen G/S een Niet-zichtbaar-vorm).",
-                        if suffix == "D" { "Doorsnede" } else { "Niet zichtbaar" }
+                        if suffix == "D" {
+                            "Doorsnede"
+                        } else {
+                            "Niet zichtbaar"
+                        }
                     ));
                 }
                 (None, _) => {
@@ -2116,6 +2229,20 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                         if let Some(id) = leaf_id {
                             Self::pick_object_from_tree(state, host, &id);
                             Self::create_layer(state, host);
+                        }
+                    } else if control_id == "tabs" && action == "change" {
+                        // v0.9.1: returning to "NLCS-objecten" with an object
+                        // chosen shows only the path to it, so the chosen
+                        // row is visible without scrolling down again.
+                        if state.wizard.tree_zoomed {
+                            Self::render_tree_zoomed(state, host);
+                        } else {
+                            let focus_id = state
+                                .wizard
+                                .tree_node_ids
+                                .get(state.wizard.tree_index)
+                                .cloned();
+                            Self::render_tree(state, host, focus_id.as_deref());
                         }
                     }
                 }
@@ -2925,7 +3052,9 @@ mod tests {
                     let _ = inner;
                     return Some(c);
                 }
-                DialogControl::Fields { controls: inner, .. }
+                DialogControl::Fields {
+                    controls: inner, ..
+                }
                 | DialogControl::Row {
                     controls: inner, ..
                 }
@@ -3033,11 +3162,8 @@ mod tests {
     #[test]
     fn tree_section_opens_expanded_by_default() {
         let panel = NlcsOpentoolPlugin::panel_def();
-        let Some(DialogControl::Fields {
-            id,
-            collapsed,
-            ..
-        }) = find_control(&panel.controls, "groep_boom")
+        let Some(DialogControl::Fields { id, collapsed, .. }) =
+            find_control(&panel.controls, "groep_boom")
         else {
             panic!("expected \"groep_boom\" to be a DialogControl::Fields");
         };
@@ -3045,33 +3171,94 @@ mod tests {
         assert!(!collapsed, "the tree section must default to expanded");
     }
 
-    /// Substatus is a `Number` control (v0.7.1, was `Text`) — narrower by
-    /// nature than an open-ended text field, and a more precise model of
-    /// "a whole number from 01-99" to begin with. `0` is its default,
-    /// reused as the "no substatus" sentinel (see
-    /// `WizardState::substatus_value`'s doc comment).
+    /// v0.9.1: "Sub" is a `Text` field that starts EMPTY (the `Number`
+    /// control of v0.7.1 showed a literal 0), with the expected 01-99 form
+    /// as its placeholder while empty.
     #[test]
-    fn substatus_control_is_a_number_defaulting_to_zero() {
+    fn substatus_control_is_an_empty_text_field_with_a_placeholder() {
         let panel = NlcsOpentoolPlugin::panel_def();
-        let rows: Vec<&Vec<DialogControl>> = panel
+        let Some(DialogControl::Text { default, .. }) = panel
             .controls
             .iter()
             .filter_map(|c| match c {
-                DialogControl::Row { controls, .. } => Some(controls),
+                DialogControl::Row { controls, .. } => Some(controls.as_slice()),
                 _ => None,
             })
-            .collect();
-        let Some(DialogControl::Number {
-            default, min, max, ..
-        }) = rows[0]
-            .iter()
-            .find(|c| matches!(c, DialogControl::Number { id, .. } if id == "substatus"))
+            .flatten()
+            .find(|c| matches!(c, DialogControl::Text { id, .. } if id == "substatus"))
         else {
-            panic!("expected \"substatus\" to be a DialogControl::Number");
+            panic!("expected \"substatus\" to be a DialogControl::Text");
         };
-        assert_eq!(*default, 0.0);
-        assert_eq!(*min, Some(0.0));
-        assert_eq!(*max, Some(99.0));
+        assert_eq!(default, "");
+        assert_eq!(
+            panel.placeholders.get("substatus"),
+            Some(&"01-99".to_string())
+        );
+    }
+
+    /// v0.9.1: defaults the user asked for — Status "Nieuw" and Schaal
+    /// "1:200" (not "Bestaand"/"Annotatief"), and the scale index really
+    /// points at 1:200.
+    #[test]
+    fn panel_defaults_are_nieuw_and_schaal_1_200() {
+        assert_eq!(SCHAAL_UI[DEFAULT_SCHAAL_INDEX].0, "1:200");
+        let panel = NlcsOpentoolPlugin::panel_def();
+        let controls: Vec<&DialogControl> = panel
+            .controls
+            .iter()
+            .flat_map(|c| match c {
+                DialogControl::Row { controls, .. } => controls.iter().collect(),
+                other => vec![other],
+            })
+            .collect();
+        let status = controls
+            .iter()
+            .find(|c| matches!(c, DialogControl::Choice { id, .. } if id == "status"))
+            .unwrap();
+        assert!(matches!(
+            status,
+            DialogControl::Choice {
+                default_index: 0,
+                ..
+            }
+        ));
+        let schaal = controls
+            .iter()
+            .find(|c| matches!(c, DialogControl::Choice { id, .. } if id == "schaal"))
+            .unwrap();
+        assert!(matches!(
+            schaal,
+            DialogControl::Choice { default_index, .. } if *default_index == DEFAULT_SCHAAL_INDEX
+        ));
+    }
+
+    /// v0.9.1: the "Sub" text field maps empty -> 0 ("no substatus"),
+    /// numeric text -> that number, and non-numeric text -> NaN so
+    /// `compose_layer` refuses it visibly instead of silently dropping it.
+    #[test]
+    fn substatus_text_field_parses_and_refuses() {
+        let mut state = PluginState::default();
+        NlcsOpentoolPlugin::handle_panel_change(
+            &mut state,
+            "substatus",
+            "change",
+            Some(DialogValue::Text("".to_string())),
+        );
+        assert_eq!(state.wizard.substatus_value, 0.0);
+        NlcsOpentoolPlugin::handle_panel_change(
+            &mut state,
+            "substatus",
+            "change",
+            Some(DialogValue::Text(" 3 ".to_string())),
+        );
+        assert_eq!(state.wizard.substatus_value, 3.0);
+        NlcsOpentoolPlugin::handle_panel_change(
+            &mut state,
+            "substatus",
+            "change",
+            Some(DialogValue::Text("abc".to_string())),
+        );
+        assert!(state.wizard.substatus_value.is_nan());
     }
 
     /// Schaal is a fixed `Choice` dropdown (v0.7.0), not free text — a
@@ -3822,7 +4009,13 @@ mod tests {
             "the command the button started itself must not trigger a second layer step"
         );
         assert_eq!(host.executed_commands.len(), 1);
-        assert!(plugin.state.lock().unwrap().wizard.self_started_command.is_none());
+        assert!(plugin
+            .state
+            .lock()
+            .unwrap()
+            .wizard
+            .self_started_command
+            .is_none());
     }
 
     /// v0.9.0 (review point 3): with "Laag automatisch meesturen" off, a
@@ -3945,10 +4138,8 @@ mod tests {
             let mut state = plugin.state.lock().unwrap();
             state.wizard.status_index = 0;
             // "WE" (Wegenbouw), exactly like CMD_LAAG sets it the first time.
-            state.wizard.discipline_index = discipline_codes()
-                .iter()
-                .position(|c| c == "WE")
-                .unwrap();
+            state.wizard.discipline_index =
+                discipline_codes().iter().position(|c| c == "WE").unwrap();
             state.wizard.object_ids = vec![obj_id];
             state.wizard.object_index = 0;
             state.wizard.variant_codes = vec!["G".to_string()];
@@ -3960,13 +4151,120 @@ mod tests {
             "got {:?}",
             host.last_value("resultaat")
         );
-        for id in BUTTONS {
+        // v0.9.1: only the button for a variant this object actually has
+        // is enabled (its variant list is just "G" here).
+        assert!(matches!(
+            host.last_value("teken_geometrie"),
+            Some(DialogValue::Enabled(true))
+        ));
+        for id in [
+            "teken_symbolen",
+            "teken_arcering",
+            "teken_vlakvulling",
+            "teken_tekst",
+            "teken_maatvoering",
+        ] {
             assert!(
-                matches!(host.last_value(id), Some(DialogValue::Enabled(true))),
-                "{id} must be enabled with an object chosen, got {:?}",
+                matches!(host.last_value(id), Some(DialogValue::Enabled(false))),
+                "{id} must stay disabled for an object with only a G variant, got {:?}",
                 host.last_value(id)
             );
         }
+    }
+
+    /// v0.9.1: switching back to the "NLCS-objecten" tab with a chosen
+    /// object shows only the path to that object, so the chosen row is on
+    /// screen again; clicking any row restores the full tree.
+    #[test]
+    fn switching_back_to_the_tree_tab_zooms_to_the_selected_object() {
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+
+        let obj_id = object_tree()
+            .iter()
+            .find(|o| o.omschrijving == "KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP")
+            .expect("fixture object must exist")
+            .id
+            .clone();
+        let leaf_child = NlcsOpentoolPlugin::tree_children_ids(&obj_id).is_empty();
+        {
+            let mut state = plugin.state.lock().unwrap();
+            state.wizard.object_ids = vec![obj_id.clone()];
+            state.wizard.object_index = 0;
+            state.wizard.tree_expanded.insert("VH".to_string());
+            // If the fixture has children, expand it too so its row exists
+            // in the full tree the same way it did when the user picked it.
+            if !leaf_child {
+                state.wizard.tree_expanded.insert(obj_id.clone());
+            }
+        }
+
+        plugin.on_notification_with_host(
+            &mut host,
+            None,
+            HostNotification::PanelAction {
+                panel_id: PANEL_ID.to_string(),
+                control_id: "tabs".to_string(),
+                action: "change".to_string(),
+                value: Some(DialogValue::Choice {
+                    index: 0,
+                    text: String::new(),
+                }),
+            },
+        );
+
+        let Some(DialogValue::ChoiceOptions {
+            options,
+            selected_index,
+        }) = host.last_value("boom")
+        else {
+            panic!(
+                "expected a fresh boom ChoiceOptions, got {:?}",
+                host.last_value("boom")
+            );
+        };
+        assert!(
+            options.len() <= 5,
+            "zoomed tree should be a short path, got {options:?}"
+        );
+        assert_eq!(selected_index, options.len() - 1);
+        assert!(
+            options
+                .last()
+                .unwrap()
+                .contains("KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP"),
+            "selected row must be the chosen object, got {options:?}"
+        );
+        assert_eq!(
+            plugin.state.lock().unwrap().wizard.tree_node_ids.last(),
+            Some(&obj_id)
+        );
+
+        // Clicking a row (the selected one) leaves zoom mode and draws the
+        // full tree again.
+        let row_index = selected_index;
+        plugin.on_notification_with_host(
+            &mut host,
+            None,
+            HostNotification::PanelAction {
+                panel_id: PANEL_ID.to_string(),
+                control_id: "boom".to_string(),
+                action: "change".to_string(),
+                value: Some(DialogValue::Choice {
+                    index: row_index,
+                    text: String::new(),
+                }),
+            },
+        );
+        assert!(!plugin.state.lock().unwrap().wizard.tree_zoomed);
+        let Some(DialogValue::ChoiceOptions { options, .. }) = host.last_value("boom") else {
+            panic!("expected full tree after click");
+        };
+        assert!(
+            options.len() > 5,
+            "full tree must be back after clicking a row, got {options:?}"
+        );
     }
 
     /// Reopening the panel (CMD_LAAG fires again, e.g. after the user

@@ -2590,3 +2590,49 @@ Gebouwd op verzoek ("alle drie?") naar aanleiding van de drie voorstellen in
 - De compileercontrole van de plugin-crate: zie de sessieverslag-notitie;
   `acadrust` blokkeerde eerder een volledige bouw op deze VPS. `nlcs_core`
   was groen (54/54) bij de vorige controle.
+
+## v0.9.1 — 2026-12-16 (feedback na eerste praktijktest v0.9.0)
+
+**Wat de gebruiker vroeg** (na het testen van v0.9.0 in Open CAD Studio):
+1. Terug van tab "Zoeken" naar "NLCS-objecten" moet de boom weer bij het
+   gekozen object staan, niet bovenaan.
+2. De zes teken-knoppen moeten per stuk oplichten als het gekozen object die
+   variant heeft, en uitgegrijsd (niet klikbaar) zijn als de variant
+   ontbreekt — nu gaf een klik een foutmelding.
+3. "Sub" leeg in plaats van een 0; Status standaard "Nieuw" in plaats van
+   "Bestaand"; Schaal standaard "1:200" in plaats van "Annotatief".
+
+**Wat er is aangepast (lib.rs).**
+- `variant_available` + `update_panel_preview`: elke teken-knop krijgt
+  `DialogValue::Enabled` op basis van de variant van het gekozen object
+  (G/S/A/V/T…/M), niet meer "aan zodra er een object is".
+- `render_tree_zoomed` + `tree_zoomed`: bij een `("tabs", "change")`-melding
+  naar index 0 met een gekozen object toont de "boom" ListBox alleen het pad
+  hoofdgroep → object met het object geselecteerd. De host heeft geen
+  scroll-API (plugin surface kent alleen panel updates; de host-ListBox
+  begint na een tabwissel weer bovenaan), vandaar deze korte weergave. Elke
+  klik op een rij roept `render_tree` aan, zet `tree_zoomed` weer uit en
+  toont de hele boom.
+- `DialogControl::Text` voor "substatus" (leeg, placeholder "01-99") en
+  `handle_panel_change` leest `DialogValue::Text`: leeg → 0.0, cijfer → dat
+  getal, onzin → `f64::NAN` (wordt in `compose_layer` afgewezen).
+- `default_index` Status 0 ("Nieuw"), Schaal `DEFAULT_SCHAAL_INDEX` = 8
+  ("1:200"); `WizardState::default` gebruikt dezelfde schaalindex.
+  Gevolg: laagnamen krijgen standaard `-200` achter de variant.
+- Versie 0.9.1 in `Cargo.toml`/`plugin.toml`.
+
+**Tests.** `substatus_control_is_an_empty_text_field_with_a_placeholder`,
+`panel_defaults_are_nieuw_and_schaal_1_200`,
+`substatus_text_field_parses_and_refuses`,
+`switching_back_to_the_tree_tab_zooms_to_the_selected_object`; de
+preview-test controleert nu per knop aan/uit.
+
+**Niet in een echte sessie getest / niet geverifieerd.**
+- Hoe de zoomweergave van de boom er in de praktijk uitziet (de host
+  tekent de ListBox-opties zoals wij ze sturen; alleen de eenheidstest
+  controleert de optielijst).
+- Of de host na het tonen van `ChoiceOptions` de lijst ook echt op de
+  gekozen rij laat zien; de gekozen index wordt meegestuurd.
+- Of de host bij een `Text`-veld elke toetsaanslag of pas bij verlaten een
+  `change`-melding stuurt; bij elke aanslag kan de preview kort "substatus
+  moet een geheel getal …" tonen terwijl je typt.

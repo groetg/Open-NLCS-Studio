@@ -2,6 +2,28 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## v0.9.1 — knoppen alleen aan als het kan, boomzoom, standaardwaarden
+
+- **Teken-knoppen zijn voortaan per stuk aan of uit.** De knop licht op als
+  het gekozen object die variant heeft (Geometrie bij G, Symbolen bij S,
+  Arcering bij A, Vlakvulling bij V, Tekst bij T…, Maatvoering bij M) en is
+  uitgegrijsd en niet aanklikbaar als de variant ontbreekt. Voorheen stonden
+  ze alle zes aan zodra er een object gekozen was, met een foutmelding na de
+  klik.
+- **Terug naar het tabblad "NLCS-objecten" zoomt naar het gekozen object.**
+  De boom toont dan alleen het pad van de hoofdgroep naar dat object, met
+  het object geselecteerd. Eén klik op een rij toont weer de hele boom.
+  (De host onthoudt de scrollstand van een lijst niet na een tabwissel;
+  daarom deze korte weergave.)
+- **Standaardwaarden:** Status staat op "Nieuw" (was "Bestaand"), Schaal op
+  "1:200" (was "Annotatief"), en het veld "Sub" is leeg met de hint "01-99"
+  (was een getalveld met een 0 erin). Let op: door Schaal 1:200 krijgen
+  nieuwe laagnamen standaard `-200` erachter.
+- **"Laag automatisch meesturen"** staat standaard aan: als je zelf een
+  tekencommando typt (PLINE, HATCH, TEXT, INSERT, DIMLINEAR, …) wordt de
+  laag van het gekozen object aangemaakt en actief. Uit = alleen de knoppen
+  zetten de laag, zelf getypte commando's laten de laag staan.
+
 ## v0.9.0 — één klik tekent meteen, waarschuwing als de laag niet lukt, tabbladen en pictogrammen
 
 - **Eén klik op een teken-knop start nu ook het tekencommando.** Voorheen
