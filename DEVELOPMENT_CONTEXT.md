@@ -2636,3 +2636,52 @@ preview-test controleert nu per knop aan/uit.
 - Of de host bij een `Text`-veld elke toetsaanslag of pas bij verlaten een
   `change`-melding stuurt; bij elke aanslag kan de preview kort "substatus
   moet een geheel getal …" tonen terwijl je typt.
+
+
+## v0.9.2 — 2026-12-16 (tweede feedbackronde na v0.9.1)
+
+**Wat de gebruiker vroeg.**
+1. Uitgegrijsde knoppen mogen niet oplichten bij hover; tekst minder wit,
+   of de knoppen met WEL een variant de kleur van het geselecteerde tabblad
+   geven.
+2. Sub-veld 3x smaller; vrijgekomen ruimte gebruiken om Schaal rechtsboven
+   te zetten; Vakdiscipline helemaal onderaan; NLCS-objecten zo lang
+   mogelijk zonder in het paneel te scrollen.
+3. "Tekenen direct vanuit een object" en "NLCS-objecten" altijd zichtbaar
+   zonder inklap-pijltje.
+
+**Wat er is aangepast (lib.rs).**
+- Elke teken-knop is nu een `Column` met twee knoppen: een `StyledButton`
+  met `ButtonStyle::Primary` (`teken_*`, krijgt de accentkleur) en een
+  gewone `Button` met dezelfde label (`teken_*_uit`, disabled). De host
+  heeft geen kleur-update per control en tekent een disabled Primary-knop
+  nog steeds in de accentkleur; daarom verwisselt `update_panel_preview` ze
+  met `DialogValue::Visible` (`teken_*:visible` / `teken_*_uit:visible`)
+  naast `Enabled` op `teken_*`. `teken_button()` bouwt zo'n paar.
+- `Fields`-groepen `groep_boom`, `groep_zoeken` en `groep_tekenen` zijn weg:
+  de tabbladen bevatten hun controls direct (geen `category_bar` met
+  inklap-pijltje meer); de teken-knoppen staan onder een `StyledText`
+  heading `TextStyle::Heading`.
+- Layout: rij 1 Status/Sub/Schaal (Schaal rechts), daarna Elementcode,
+  auto_layer, Tabs, object, heading + 2 knoprijen, resultaat, en als laatste
+  `discipline`. ListBox `boom` hoogte 260 -> 340.
+- Sub kon niet smaller: `DialogControl::Text` heeft geen `width`-veld in de
+  plugin-API (alleen Button/StyledButton hebben `width`); in een `Row`
+  verdelen Fill-kinderen de ruimte gelijk.
+
+**Tests.** `layout_v092_puts_schaal_top_right_and_discipline_at_the_bottom`,
+`teken_buttons_are_primary_and_uit_pairs_and_object_choice_is_searchable`,
+`tree_is_always_visible_without_a_collapsible_section`; de
+preview-test controleert nu ook de `:visible`-waarden van knoppen en
+stand-ins. `find_control` matcht nu elk control-type op id.
+
+**Niet in een echte sessie getest / niet geverifieerd.**
+- Of de host de accentkleur van een `StyledButton` in het paneel echt als
+  de blauwe geselecteerde kleur toont en of de `_uit`-knoppen er niet
+  alsnog dubbel/verschoven uitzien (twee knoppen in een `Column`, waarvan
+  er één verborgen hoort te zijn).
+- Of het paneel met ListBox-hoogte 340 zonder eigen scrollbalk past; zo
+  niet, dan is 340 terug te zetten naar een kleinere waarde.
+- Of de `:visible`-updates in hetzelfde `update_panel`-bericht aankomen
+  vóór het paneel voor de eerste keer opent (CMD_LAAG stuurt ze vóór
+  `toggle_panel(true)`).

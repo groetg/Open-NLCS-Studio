@@ -91,7 +91,9 @@ use nlcs_core::object::ObjectTree;
 use nlcs_core::overrides::{effective_properties, GlobalOverrideStore};
 use nlcs_core::snapshot::NlcsSnapshot;
 use nlcs_core::status::Status;
-use ocs_plugin_api::dialog::{DialogControl, DialogValue, PanelDef, PanelStyle};
+use ocs_plugin_api::dialog::{
+    ButtonStyle, DialogControl, DialogValue, PanelDef, PanelStyle, TextStyle,
+};
 use ocs_plugin_api::host::document::types::{Color, LineWeight};
 use ocs_plugin_api::host::{
     BuiltinPlugin, HostApi, HostNotification, HostSettingValue, LayerConfig, TableOperation,
@@ -591,12 +593,44 @@ impl NlcsOpentoolPlugin {
             ("teken_maatvoering", |c| c == "M"),
         ];
         for (id, matches) in buttons {
-            values.insert(
-                id.to_string(),
-                DialogValue::Enabled(Self::variant_available(state, matches)),
-            );
+            let on = Self::variant_available(state, matches);
+            values.insert(id.to_string(), DialogValue::Enabled(on));
+            values.insert(format!("{id}:visible"), DialogValue::Visible(on));
+            values.insert(format!("{id}_uit:visible"), DialogValue::Visible(!on));
         }
         host.update_panel(PANEL_ID, values);
+    }
+
+    /// One teken-knop as a pair of controls (v0.9.2): a primary (accent)
+    /// `StyledButton` shown and enabled only when the chosen object has that
+    /// variant, and a plain `Button` with the same label shown otherwise.
+    /// The host offers no colour update for a control and draws a disabled
+    /// primary button in the accent colour too, so swapping two fixed
+    /// controls with `DialogValue::Visible` is the way to give available
+    /// buttons the selected-tab blue while unavailable ones stay grey and
+    /// unclickable.
+    fn teken_button(id: &str, label: &str, action: &str) -> DialogControl {
+        DialogControl::Column {
+            controls: vec![
+                DialogControl::StyledButton {
+                    id: id.to_string(),
+                    label: label.to_string(),
+                    style: ButtonStyle::Primary,
+                    action: Some(action.to_string()),
+                    align_h: None,
+                    width: None,
+                },
+                DialogControl::Button {
+                    id: format!("{id}_uit"),
+                    label: label.to_string(),
+                    action: None,
+                    align_h: None,
+                    width: None,
+                },
+            ],
+            align_h: None,
+            align_v: None,
+        }
     }
 
     fn panel_def() -> PanelDef {
@@ -611,12 +645,11 @@ impl NlcsOpentoolPlugin {
         .with_style(PanelStyle::Form)
         .with_width(360.0)
         .with_command(CMD_LAAG)
-        // Status and Substatus share a row (v0.7.0) — "to the right of
-        // Status", requested so the panel fits on one screen without
-        // scrolling. `DialogControl::Row` is a pure layout wrapper; the
-        // host still addresses "status"/"substatus" individually by id in
-        // every notification, exactly like the children of a `Fields`
-        // section already do.
+        // v0.9.2 layout: Status, Sub and Schaal share the top row, with
+        // Schaal at the far right (the user asked for Schaal top right).
+        // The dialog API has no per-control width for text fields (only
+        // buttons carry a width), so "Sub" cannot be made independently
+        // narrower than its two neighbours in the same Row.
         .with_control(DialogControl::Row {
             controls: vec![
                 DialogControl::Choice {
@@ -639,41 +672,9 @@ impl NlcsOpentoolPlugin {
                     label: "Sub".to_string(),
                     default: String::new(),
                 },
-                // §5.1.6's view-type modifier (v0.7.1: moved up next to
-                // Status/Substatus, per the user's own request) — see
-                // `WEERGAVE_UI`'s doc comment for the exact spec citation
-                // and the discrepancy flagged against the user's own
-                // description of this field.
-                DialogControl::Choice {
-                    id: "weergave".to_string(),
-                    label: "Elementcode".to_string(),
-                    options: WEERGAVE_UI
-                        .iter()
-                        .map(|(label, _)| label.to_string())
-                        .collect(),
-                    default_index: 0,
-                },
-            ],
-            align_h: None,
-            align_v: None,
-        })
-        .with_control(DialogControl::Row {
-            controls: vec![
-                DialogControl::Choice {
-                    id: "discipline".to_string(),
-                    label: "Vakdiscipline".to_string(),
-                    // Placeholder only - see CMD_LAAG in dispatch(). The
-                    // real list needs the embedded NLCS snapshot parsed,
-                    // which must NOT happen here: `on_load` is a
-                    // host-waited call (the host blocks on it during the
-                    // plugin's init handshake), and this kind of work
-                    // belongs in a later, ordinary dispatch instead. See
-                    // DEVELOPMENT_CONTEXT.md on the Fase 2 hang.
-                    options: vec!["(laden...)".to_string()],
-                    default_index: 0,
-                },
-                // §5.1.7 (v0.7.1: moved up next to Vakdiscipline, per the
-                // user's own request) — see `SCHAAL_UI`'s doc comment.
+                // §5.1.7 (v0.9.1: moved next to Vakdiscipline, v0.9.2 moved
+                // into the top row at the right) — see `SCHAAL_UI`'s doc
+                // comment.
                 DialogControl::Choice {
                     id: "schaal".to_string(),
                     label: "Schaal".to_string(),
@@ -687,6 +688,19 @@ impl NlcsOpentoolPlugin {
             align_h: None,
             align_v: None,
         })
+        // §5.1.6's view-type modifier (v0.7.1: moved up next to
+        // Status/Substatus) — see `WEERGAVE_UI`'s doc comment for the exact
+        // spec citation and the discrepancy flagged against the user's own
+        // description of this field.
+        .with_control(DialogControl::Choice {
+            id: "weergave".to_string(),
+            label: "Elementcode".to_string(),
+            options: WEERGAVE_UI
+                .iter()
+                .map(|(label, _)| label.to_string())
+                .collect(),
+            default_index: 0,
+        })
         // "Laag automatisch meesturen" (v0.9.0, review point 3): a plain
         // Checkbox, default on — see `WizardState::auto_layer`.
         .with_control(DialogControl::Checkbox {
@@ -694,93 +708,86 @@ impl NlcsOpentoolPlugin {
             label: "Laag automatisch meesturen".to_string(),
             default: true,
         })
-        // Two ways to pick an object, now as two real tabs (v0.9.0, review
+        // Two ways to pick an object, as two real tabs (v0.9.0, review
         // point 5): the dialog API has had `DialogControl::Tabs` since API
-        // 57 (dialog.rs:516-525), so the old "this dialog API has no tab
-        // widget" comment was stale. Both tabs converge on the same
-        // "object" Choice below. Tree FIRST, search SECOND (v0.7.0).
+        // 57 (dialog.rs:516-525). Both tabs converge on the same "object"
+        // Choice below. Tree FIRST, search SECOND (v0.7.0). No `Fields`
+        // group around either page any more (v0.9.2): the group's title bar
+        // carried a collapse arrow the user does not want — the tab label
+        // already names the page, and its contents are simply always
+        // visible.
         .with_control(DialogControl::Tabs {
             id: "tabs".to_string(),
             labels: vec!["NLCS-objecten".to_string(), "Zoeken".to_string()],
             pages: vec![
                 DialogControl::Column {
-                    controls: vec![DialogControl::Fields {
-                        id: "groep_boom".to_string(),
-                        title: Some("NLCS-objecten (boomstructuur)".to_string()),
-                        // Open by default (v0.7.1, was collapsed) — per the user's
-                        // own request: the tree should always be visible, not an
-                        // extra click away.
-                        collapsed: false,
-                        controls: vec![
-                            DialogControl::Label {
-                                id: "boom_pad".to_string(),
-                                text: "(kies een hoofdgroep)".to_string(),
-                                align_h: None,
-                            },
-                            // No native tree/outline widget exists in this dialog
-                            // API (checked against the pinned host API version —
-                            // see DEVELOPMENT_CONTEXT.md). `ListBox` is the closest
-                            // list primitive. Its "change"/"double_click" events
-                            // exist as distinct actions (checked explicitly after a
-                            // user asked for double-click-to-expand); since v0.4.0
-                            // (API v66, `on_notification_with_host`) selecting a
-                            // row both toggles its expand state AND redraws the
-                            // tree in the same handler — see `handle_panel_change`
-                            // and `on_notification_with_host`. A real multi-level
-                            // expand/collapse tree is still built on top of this
-                            // single `ListBox`, though: it is re-rendered as one
-                            // FLATTENED, indented list (`Self::flatten_tree`)
-                            // covering every expanded branch at once — not a
-                            // single level at a time. Expand state
-                            // (`WizardState::tree_expanded`) persists per-node
-                            // independently, so expanding one branch never
-                            // collapses another, matching the InfraDesign NLCS
-                            // object browser a real user referenced as what they
-                            // expect (see DEVELOPMENT_CONTEXT.md).
-                            DialogControl::ListBox {
-                                id: "boom".to_string(),
-                                label: "Object".to_string(),
-                                options: vec!["(laden...)".to_string()],
-                                default_selected: vec![0],
-                                multi_select: false,
-                                height: Some(260.0),
-                            },
-                            // "Kies dit object" (CMD_BOOM_KIES) is gone (v0.8.0):
-                            // selecting ANY row that names a real object now picks it
-                            // immediately, on the same single click that used to only
-                            // toggle expand/collapse — "als ik hem selecteer, vind ik
-                            // al dat ik die kies" — see `on_notification_with_host`'s
-                            // "boom"/"change" handling. Real NLCS rows like
-                            // "KANTOPSLUITING_OPSLUITBAND" are both a complete,
-                            // drawable object and the parent of more specific size
-                            // variants, so having children still never disqualifies a
-                            // row from being picked, same as the removed button never
-                            // let it.
-                        ],
-                    }],
+                    controls: vec![
+                        DialogControl::Label {
+                            id: "boom_pad".to_string(),
+                            text: "(kies een hoofdgroep)".to_string(),
+                            align_h: None,
+                        },
+                        // No native tree/outline widget exists in this dialog
+                        // API (checked against the pinned host API version —
+                        // see DEVELOPMENT_CONTEXT.md). `ListBox` is the closest
+                        // list primitive. Its "change"/"double_click" events
+                        // exist as distinct actions (checked explicitly after a
+                        // user asked for double-click-to-expand); since v0.4.0
+                        // (API v66, `on_notification_with_host`) selecting a
+                        // row both toggles its expand state AND redraws the
+                        // tree in the same handler — see `handle_panel_change`
+                        // and `on_notification_with_host`. A real multi-level
+                        // expand/collapse tree is still built on top of this
+                        // single `ListBox`, though: it is re-rendered as one
+                        // FLATTENED, indented list (`Self::flatten_tree`)
+                        // covering every expanded branch at once — not a
+                        // single level at a time. Expand state
+                        // (`WizardState::tree_expanded`) persists per-node
+                        // independently, so expanding one branch never
+                        // collapses another, matching the InfraDesign NLCS
+                        // object browser a real user referenced as what they
+                        // expect (see DEVELOPMENT_CONTEXT.md).
+                        DialogControl::ListBox {
+                            id: "boom".to_string(),
+                            label: "Object".to_string(),
+                            options: vec!["(laden...)".to_string()],
+                            default_selected: vec![0],
+                            multi_select: false,
+                            // v0.9.2: taller than the 260 of v0.9.0 so more
+                            // of the tree fits on screen without scrolling
+                            // the panel itself.
+                            height: Some(340.0),
+                        },
+                        // "Kies dit object" (CMD_BOOM_KIES) is gone (v0.8.0):
+                        // selecting ANY row that names a real object now picks it
+                        // immediately, on the same single click that used to only
+                        // toggle expand/collapse — "als ik hem selecteer, vind ik
+                        // al dat ik die kies" — see `on_notification_with_host`'s
+                        // "boom"/"change" handling. Real NLCS rows like
+                        // "KANTOPSLUITING_OPSLUITBAND" are both a complete,
+                        // drawable object and the parent of more specific size
+                        // variants, so having children still never disqualifies a
+                        // row from being picked, same as the removed button never
+                        // let it.
+                    ],
                     align_h: None,
                     align_v: None,
                 },
                 DialogControl::Column {
-                    controls: vec![DialogControl::Fields {
-                        id: "groep_zoeken".to_string(),
-                        title: Some("Zoeken".to_string()),
-                        collapsed: false,
-                        controls: vec![
-                            DialogControl::Text {
-                                id: "zoek".to_string(),
-                                label: "Zoek object".to_string(),
-                                default: String::new(),
-                            },
-                            DialogControl::Button {
-                                id: "zoeken".to_string(),
-                                label: "Zoek".to_string(),
-                                action: Some(CMD_ZOEKEN.to_string()),
-                                align_h: None,
-                                width: None,
-                            },
-                        ],
-                    }],
+                    controls: vec![
+                        DialogControl::Text {
+                            id: "zoek".to_string(),
+                            label: "Zoek object".to_string(),
+                            default: String::new(),
+                        },
+                        DialogControl::Button {
+                            id: "zoeken".to_string(),
+                            label: "Zoek".to_string(),
+                            action: Some(CMD_ZOEKEN.to_string()),
+                            align_h: None,
+                            width: None,
+                        },
+                    ],
                     align_h: None,
                     align_v: None,
                 },
@@ -815,82 +822,68 @@ impl NlcsOpentoolPlugin {
         // then the user draws normally with OCS's own native commands
         // (PLINE, CIRCLE, ...) landing on the already-current layer — see
         // `Self::draw_trigger`. Grouped two rows of three (not six
-        // separate rows) purely to fit on one screen.
-        .with_control(DialogControl::Fields {
-            id: "groep_tekenen".to_string(),
-            title: Some("Tekenen direct vanuit een object".to_string()),
-            collapsed: false,
+        // separate rows) purely to fit on one screen. Always visible
+        // (v0.9.2): no collapsible `Fields` bar, just a heading.
+        .with_control(DialogControl::StyledText {
+            text: "Tekenen direct vanuit een object".to_string(),
+            style: TextStyle::Heading,
+            align_h: None,
+        })
+        .with_control(DialogControl::Row {
             controls: vec![
-                DialogControl::Row {
-                    controls: vec![
-                        DialogControl::Button {
-                            id: "teken_geometrie".to_string(),
-                            label: "Geometrie".to_string(),
-                            action: Some(CMD_TEKEN_GEOMETRIE.to_string()),
-                            align_h: None,
-                            width: None,
-                        },
-                        DialogControl::Button {
-                            id: "teken_symbolen".to_string(),
-                            label: "Symbolen".to_string(),
-                            action: Some(CMD_TEKEN_SYMBOLEN.to_string()),
-                            align_h: None,
-                            width: None,
-                        },
-                        DialogControl::Button {
-                            id: "teken_arcering".to_string(),
-                            label: "Arcering".to_string(),
-                            action: Some(CMD_TEKEN_ARCERING.to_string()),
-                            align_h: None,
-                            width: None,
-                        },
-                    ],
-                    align_h: None,
-                    align_v: None,
-                },
-                DialogControl::Row {
-                    controls: vec![
-                        DialogControl::Button {
-                            id: "teken_vlakvulling".to_string(),
-                            label: "Vlakvulling".to_string(),
-                            action: Some(CMD_TEKEN_VLAKVULLING.to_string()),
-                            align_h: None,
-                            width: None,
-                        },
-                        DialogControl::Button {
-                            id: "teken_tekst".to_string(),
-                            label: "Tekst".to_string(),
-                            action: Some(CMD_TEKEN_TEKST.to_string()),
-                            align_h: None,
-                            width: None,
-                        },
-                        DialogControl::Button {
-                            id: "teken_maatvoering".to_string(),
-                            label: "Maatvoering".to_string(),
-                            action: Some(CMD_TEKEN_MAATVOERING.to_string()),
-                            align_h: None,
-                            width: None,
-                        },
-                    ],
-                    align_h: None,
-                    align_v: None,
-                },
+                Self::teken_button("teken_geometrie", "Geometrie", CMD_TEKEN_GEOMETRIE),
+                Self::teken_button("teken_symbolen", "Symbolen", CMD_TEKEN_SYMBOLEN),
+                Self::teken_button("teken_arcering", "Arcering", CMD_TEKEN_ARCERING),
             ],
+            align_h: None,
+            align_v: None,
+        })
+        .with_control(DialogControl::Row {
+            controls: vec![
+                Self::teken_button("teken_vlakvulling", "Vlakvulling", CMD_TEKEN_VLAKVULLING),
+                Self::teken_button("teken_tekst", "Tekst", CMD_TEKEN_TEKST),
+                Self::teken_button("teken_maatvoering", "Maatvoering", CMD_TEKEN_MAATVOERING),
+            ],
+            align_h: None,
+            align_v: None,
         })
         .with_control(DialogControl::Label {
             id: "resultaat".to_string(),
             text: String::new(),
             align_h: None,
         })
+        // §5.1.7/v0.9.2: Vakdiscipline at the very bottom of the panel,
+        // per the user's request; the discipline list itself is filled in
+        // from CMD_LAAG (see there for why not in `on_load`).
+        .with_control(DialogControl::Choice {
+            id: "discipline".to_string(),
+            label: "Vakdiscipline".to_string(),
+            // Placeholder only - see CMD_LAAG in dispatch(). The
+            // real list needs the embedded NLCS snapshot parsed,
+            // which must NOT happen here: `on_load` is a
+            // host-waited call (the host blocks on it during the
+            // plugin's init handshake), and this kind of work
+            // belongs in a later, ordinary dispatch instead. See
+            // DEVELOPMENT_CONTEXT.md on the Fase 2 hang.
+            options: vec!["(laden...)".to_string()],
+            default_index: 0,
+        })
         // Six teken-knoppen open disabled (API 56, dialog.rs:1193-1203):
-        // they only make sense once an object is chosen;
-        // `update_panel_preview` sends `Enabled(true)` as soon as there is one.
+        // they only make sense once an object is chosen; both the primary
+        // button and its grey stand-in start disabled, and
+        // `update_panel_preview` swaps their visibility per variant.
         .with_disabled("teken_geometrie")
+        .with_disabled("teken_geometrie_uit")
         .with_disabled("teken_symbolen")
+        .with_disabled("teken_symbolen_uit")
         .with_disabled("teken_arcering")
+        .with_disabled("teken_arcering_uit")
         .with_disabled("teken_vlakvulling")
+        .with_disabled("teken_vlakvulling_uit")
         .with_disabled("teken_tekst")
+        .with_disabled("teken_tekst_uit")
         .with_disabled("teken_maatvoering")
+        .with_disabled("teken_maatvoering_uit")
         // Tooltips (API 59, dialog.rs:1209-1212) explain what a click does.
         .with_tooltip(
             "teken_geometrie",
@@ -3072,19 +3065,20 @@ mod tests {
                         }
                     }
                 }
-                DialogControl::ListBox { id: cid, .. } if cid == id => return Some(c),
+                other if other.id() == Some(id) => return Some(other),
                 _ => {}
             }
         }
         None
     }
 
-    /// v0.7.1 layout request: Status/Substatus/Elementcode share one row,
-    /// Vakdiscipline/Schaal share a second, and the tree ("NLCS-objecten")
-    /// still comes before the search box ("Zoeken") — all so the panel
-    /// fits on one screen without scrolling.
+    /// v0.9.2 layout: Status, Sub and Schaal share the top row (Schaal
+    /// rightmost), Elementcode stands on its own, the tree and search tabs
+    /// hold their controls directly (no collapsible `Fields` group), the
+    /// Vakdiscipline choice is the last control of the panel, and the tree
+    /// ListBox is taller than before.
     #[test]
-    fn status_substatus_elementcode_share_a_row_vakdiscipline_schaal_share_another() {
+    fn layout_v092_puts_schaal_top_right_and_discipline_at_the_bottom() {
         let panel = NlcsOpentoolPlugin::panel_def();
 
         let rows: Vec<&Vec<DialogControl>> = panel
@@ -3095,20 +3089,30 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(rows.len(), 2, "expected exactly two top-level rows");
+        assert_eq!(rows.len(), 3, "expected the top row plus two button rows");
         assert_eq!(
             row_ids(rows[0]),
-            vec!["status", "substatus", "weergave"],
-            "expected Status, Substatus and Elementcode in the first row, in that order"
+            vec!["status", "substatus", "schaal"],
+            "expected Status, Sub and Schaal in the top row, in that order"
         );
-        assert_eq!(
-            row_ids(rows[1]),
-            vec!["discipline", "schaal"],
-            "expected Vakdiscipline and Schaal in the second row, in that order"
+        // Elementcode sits on its own, right under the top row.
+        assert!(
+            matches!(
+                panel.controls.get(1),
+                Some(DialogControl::Choice { id, .. }) if id == "weergave"
+            ),
+            "expected Elementcode as its own control after the top row"
+        );
+        // Vakdiscipline is the very last control (v0.9.2).
+        assert!(
+            matches!(
+                panel.controls.last(),
+                Some(DialogControl::Choice { id, .. }) if id == "discipline"
+            ),
+            "expected Vakdiscipline as the last control"
         );
 
-        // v0.9.0 (review point 5): two real tabs — "NLCS-objecten" first
-        // (the tree), "Zoeken" second.
+        // Two real tabs, no collapsible Fields sections anymore.
         let Some(DialogControl::Tabs { labels, pages, .. }) = panel
             .controls
             .iter()
@@ -3121,21 +3125,34 @@ mod tests {
             &vec!["NLCS-objecten".to_string(), "Zoeken".to_string()]
         );
         assert!(
-            find_control(std::slice::from_ref(&pages[0]), "groep_boom").is_some(),
-            "the first tab must hold the tree (groep_boom)"
+            find_control(std::slice::from_ref(&pages[0]), "boom").is_some(),
+            "the first tab must hold the tree ListBox directly"
         );
         assert!(
-            find_control(std::slice::from_ref(&pages[1]), "groep_zoeken").is_some(),
-            "the second tab must hold the search box (groep_zoeken)"
+            find_control(std::slice::from_ref(&pages[1]), "zoek").is_some(),
+            "the second tab must hold the search box directly"
+        );
+        assert!(
+            find_control(&panel.controls, "groep_boom").is_none()
+                && find_control(&panel.controls, "groep_zoeken").is_none()
+                && find_control(&panel.controls, "groep_tekenen").is_none(),
+            "no collapsible Fields groups may wrap the tree, search or teken buttons"
+        );
+        let Some(DialogControl::ListBox { height, .. }) = find_control(&panel.controls, "boom")
+        else {
+            panic!("expected the boom ListBox");
+        };
+        assert!(
+            height.is_some_and(|h| h > 260.0),
+            "the tree ListBox must be taller than the old 260, got {height:?}"
         );
     }
 
-    /// v0.9.0 (review point 5): the six teken-knoppen open disabled
-    /// (`PanelDef.disabled`, API 56) until an object is chosen; the object
-    /// choice is searchable (API 60). The old "this API has no tabs / no
-    /// disabled state" comments were stale at API 66.
+    /// v0.9.2: every teken-knop is a pair — a primary StyledButton with the
+    /// command action and a plain disabled Button `_uit` with the same label
+    /// — both opening disabled; the object choice is still searchable.
     #[test]
-    fn teken_buttons_open_disabled_and_object_choice_is_searchable() {
+    fn teken_buttons_are_primary_and_uit_pairs_and_object_choice_is_searchable() {
         let panel = NlcsOpentoolPlugin::panel_def();
         for id in [
             "teken_geometrie",
@@ -3150,6 +3167,28 @@ mod tests {
                 "{id} must open disabled, disabled = {:?}",
                 panel.disabled
             );
+            assert!(
+                panel.disabled.iter().any(|d| d == &format!("{id}_uit")),
+                "{id}_uit must open disabled too"
+            );
+            assert!(
+                matches!(
+                    find_control(&panel.controls, id),
+                    Some(DialogControl::StyledButton {
+                        style: ButtonStyle::Primary,
+                        action: Some(_),
+                        ..
+                    })
+                ),
+                "{id} must be a primary StyledButton with an action"
+            );
+            assert!(
+                matches!(
+                    find_control(&panel.controls, &format!("{id}_uit")),
+                    Some(DialogControl::Button { action: None, .. })
+                ),
+                "{id}_uit must be a plain disabled stand-in button"
+            );
         }
         assert!(
             panel.searchable.iter().any(|s| s == "object"),
@@ -3157,18 +3196,16 @@ mod tests {
         );
     }
 
-    /// The tree ("NLCS-objecten") now opens expanded by default (v0.7.1,
-    /// was collapsed) — "de boomstructuur moet altijd open staan."
+    /// v0.9.2: the tree is always visible inside its tab (no collapsible
+    /// section) — the tab label already names it.
     #[test]
-    fn tree_section_opens_expanded_by_default() {
+    fn tree_is_always_visible_without_a_collapsible_section() {
         let panel = NlcsOpentoolPlugin::panel_def();
-        let Some(DialogControl::Fields { id, collapsed, .. }) =
-            find_control(&panel.controls, "groep_boom")
-        else {
-            panic!("expected \"groep_boom\" to be a DialogControl::Fields");
-        };
-        assert_eq!(id, "groep_boom");
-        assert!(!collapsed, "the tree section must default to expanded");
+        assert!(find_control(&panel.controls, "boom").is_some());
+        assert!(
+            find_control(&panel.controls, "groep_boom").is_none(),
+            "the tree must not be wrapped in a collapsible Fields group"
+        );
     }
 
     /// v0.9.1: "Sub" is a `Text` field that starts EMPTY (the `Number`
@@ -4151,11 +4188,20 @@ mod tests {
             "got {:?}",
             host.last_value("resultaat")
         );
-        // v0.9.1: only the button for a variant this object actually has
-        // is enabled (its variant list is just "G" here).
+        // v0.9.1/v0.9.2: only the button for a variant this object actually
+        // has is enabled and visible (its variant list is just "G" here);
+        // the other families show their grey stand-in button.
         assert!(matches!(
             host.last_value("teken_geometrie"),
             Some(DialogValue::Enabled(true))
+        ));
+        assert!(matches!(
+            host.last_value("teken_geometrie:visible"),
+            Some(DialogValue::Visible(true))
+        ));
+        assert!(matches!(
+            host.last_value("teken_geometrie_uit:visible"),
+            Some(DialogValue::Visible(false))
         ));
         for id in [
             "teken_symbolen",
@@ -4168,6 +4214,21 @@ mod tests {
                 matches!(host.last_value(id), Some(DialogValue::Enabled(false))),
                 "{id} must stay disabled for an object with only a G variant, got {:?}",
                 host.last_value(id)
+            );
+            assert!(
+                matches!(
+                    host.last_value(&format!("{id}:visible")),
+                    Some(DialogValue::Visible(false))
+                ),
+                "{id} must be hidden in favour of its stand-in, got {:?}",
+                host.last_value(&format!("{id}:visible"))
+            );
+            assert!(
+                matches!(
+                    host.last_value(&format!("{id}_uit:visible")),
+                    Some(DialogValue::Visible(true))
+                ),
+                "{id}_uit must show when the variant is missing"
             );
         }
     }

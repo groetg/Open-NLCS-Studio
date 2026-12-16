@@ -2,6 +2,23 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## v0.9.2 — knoppen met kleur, altijd zichtbare onderdelen, indelingswijziging
+
+- **Teken-knoppen met een variant krijgen een kleur.** De knop licht op in
+  de blauwe accentkleur (net als het geselecteerde tabblad) als het gekozen
+  object die variant heeft. Heeft het object de variant niet, dan staat er
+  een uitgegrijsde, niet-klikbare knop met dezelfde naam (de host heeft geen
+  aparte kleur-instelling per knop, vandaar twee verwisselde knoppen).
+- **"NLCS-objecten" en "Tekenen direct vanuit een object" zijn altijd
+  zichtbaar**, zonder inklap-pijltje. De boom staat direct in het tabblad,
+  de teken-knoppen staan gewoon altijd onder elkaar.
+- **Indeling:** bovenin Status, Sub en Schaal (Schaal rechts), daaronder
+  Elementcode, de schakelaar en de tabbladen; Vakdiscipline staat helemaal
+  onderaan. De boomlijst is hoger geworden (340 in plaats van 260).
+- **Sub niet smaller geworden:** de plugin-API van de host kent geen breedte
+  voor tekstvelden (alleen knoppen hebben een breedte), dus Sub is even
+  breed als de andere twee velden in de bovenste rij.
+
 ## v0.9.1 — knoppen alleen aan als het kan, boomzoom, standaardwaarden
 
 - **Teken-knoppen zijn voortaan per stuk aan of uit.** De knop licht op als
