@@ -4228,7 +4228,7 @@ mod tests {
             options.len() <= 5,
             "zoomed tree should be a short path, got {options:?}"
         );
-        assert_eq!(selected_index, options.len() - 1);
+        assert_eq!(*selected_index, options.len() - 1);
         assert!(
             options
                 .last()
@@ -4243,7 +4243,7 @@ mod tests {
 
         // Clicking a row (the selected one) leaves zoom mode and draws the
         // full tree again.
-        let row_index = selected_index;
+        let row_index = *selected_index;
         plugin.on_notification_with_host(
             &mut host,
             None,
