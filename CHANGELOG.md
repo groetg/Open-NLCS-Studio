@@ -2,6 +2,30 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## v0.8.0 — laag aanmaken helemaal automatisch, "Kies dit object" en "Laag aanmaken" weg
+
+- **Laag aanmaken gebeurt nu vanzelf.** Kies een object (zoeken of de
+  boomstructuur) en geef gewoon een gewoon teken-commando (`PLINE`,
+  `HATCH`, `DIMLINEAR`, `TEXT`, `INSERT`, ...) — de bijbehorende NLCS-laag
+  wordt automatisch aangemaakt en actief, zonder ook maar één knop. Dit
+  bestaat dankzij een echte functie van Open CAD Studio zelf (gevonden
+  door de broncode na te lezen, niet aangenomen); zie
+  `DEVELOPMENT_CONTEXT.md` voor precies welke commando's dit herkent en
+  de ene echte beperking die daarbij hoort (als het gekozen object de
+  bijbehorende variant niet heeft, krijg je een duidelijke foutmelding,
+  maar het teken-commando zelf gaat dan gewoon door op de laag die al
+  actief was).
+- **"Kies dit object" is weg** — één klik op een rij in de boomstructuur
+  kiest het object al, een aparte knop was overbodig.
+- **"Laag aanmaken" is weg** — de zes teken-knoppen en de automatische
+  afhandeling hierboven dekken samen alles wat deze knop deed.
+- **Boomstructuur onthoudt waar je was** bij het opnieuw openen van het
+  paneel (bijv. na het bekijken van het lagenmenu) — geen reset naar
+  bovenaan meer. Let op: dit werkt alleen als het paneel opnieuw via het
+  lint-commando opent; rechtstreeks wisselen tussen docktabbladen kan de
+  plugin niet waarnemen (geen hiervoor geschikte melding bestaat in Open
+  CAD Studio's eigen plugin-API).
+
 ## v0.7.1 — Variant-veld weg, paneel compacter, boom altijd open, dubbelklik maakt laag
 
 - **Het "Variant"-veld is weg.** Onderzocht (niet zomaar verwijderd, niet

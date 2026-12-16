@@ -66,6 +66,25 @@
 //! closing that gap would have made the gap unrecoverable, so `("object",
 //! "change", ...)` now recomputes `variant_codes` itself; see
 //! `handle_panel_change`.
+//!
+//! **v0.8.0 — layer creation fully automatic on a native command start,
+//! "Kies dit object"/"Laag aanmaken" removed.** A real host hook exists
+//! for "a native command started" (`HostNotification::CommandStateChanged`,
+//! confirmed against the pinned source — see
+//! `Self::variant_family_for_native_command`'s own doc comment for the
+//! exact citations), so starting PLINE/HATCH/DIMLINEAR/etc. with an
+//! object already selected now creates and activates the matching
+//! layer with NO button at all — not even one of the six "direct
+//! tekenen" buttons. Those buttons stay (not every command maps to a
+//! variant, and a deliberate click still works the same way). Selecting
+//! ANY tree row that names a real object (not a hoofdgroep) now also
+//! picks it immediately, the same job the removed "Kies dit object"
+//! button did — making that button, and the now-redundant generic "Laag
+//! aanmaken" button (superseded by the six variant-specific buttons and
+//! the automatic flow), both removable. See `on_notification_with_host`
+//! and `CMD_LAAG`'s dispatch arm (which also got a real, independent bug
+//! fix this round: reopening the panel used to always reset the tree's
+//! scroll position to the top).
 
 use nlcs_core::layer_name::LayerName;
 use nlcs_core::object::ObjectTree;
@@ -97,14 +116,6 @@ const PANEL_ID: &str = "nlcs_laag";
 const CMD_LAAG: &str = "NLCS_LAAG";
 const CMD_DIAG: &str = "NLCS_DIAG";
 const CMD_ZOEKEN: &str = "NLCS_ZOEKEN";
-const CMD_AANMAKEN: &str = "NLCS_AANMAKEN";
-/// Pick the selected row as the object outright, even when it also has
-/// children — real NLCS rows like "KANTOPSLUITING_OPSLUITBAND" are both a
-/// complete, drawable object AND the parent of more specific size variants
-/// ("KANTOPSLUITING_OPSLUITBAND_150X400", ...), so "has children" cannot
-/// mean "not pickable". Refused for a hoofdgroep row (never itself an
-/// object).
-const CMD_BOOM_KIES: &str = "NLCS_BOOM_KIES";
 /// "Direct tekenen" buttons (Fase 3, v0.7.0): the user selects an object
 /// (tree or search) and picks one of these instead of a separate NLCS_LAAG
 /// trip, exactly the `docs/opencad/FASE0.md` §5 flow
@@ -431,6 +442,10 @@ pub struct NlcsOpentoolPlugin {
     state: Mutex<PluginState>,
 }
 
+/// A "direct tekenen" button's (label, matches) pair — `draw_trigger`'s
+/// own parameters, and `variant_family_for_native_command`'s return type.
+type VariantFamily = (&'static str, fn(&str) -> bool);
+
 impl NlcsOpentoolPlugin {
     fn remember(state: &mut PluginState, msg: String) {
         state.recent_messages.push(msg);
@@ -601,21 +616,17 @@ impl NlcsOpentoolPlugin {
                     multi_select: false,
                     height: Some(260.0),
                 },
-                // Real NLCS rows like "KANTOPSLUITING_OPSLUITBAND" are
-                // both a complete, drawable object and the parent of
-                // more specific size variants, so "has children" must
-                // not block picking it directly — see the
-                // CMD_BOOM_KIES doc comment. (The old "Boom verversen"
-                // refresh button that used to sit here was removed in
-                // v0.4.0 — redraw is now automatic, see
-                // `on_notification_with_host`.)
-                DialogControl::Button {
-                    id: "boom_kies".to_string(),
-                    label: "Kies dit object".to_string(),
-                    action: Some(CMD_BOOM_KIES.to_string()),
-                    align_h: None,
-                    width: None,
-                },
+                // "Kies dit object" (CMD_BOOM_KIES) is gone (v0.8.0):
+                // selecting ANY row that names a real object now picks it
+                // immediately, on the same single click that used to only
+                // toggle expand/collapse — "als ik hem selecteer, vind ik
+                // al dat ik die kies" — see `on_notification_with_host`'s
+                // "boom"/"change" handling. Real NLCS rows like
+                // "KANTOPSLUITING_OPSLUITBAND" are both a complete,
+                // drawable object and the parent of more specific size
+                // variants, so having children still never disqualifies a
+                // row from being picked, same as the removed button never
+                // let it.
             ],
         })
         .with_control(DialogControl::Fields {
@@ -641,22 +652,25 @@ impl NlcsOpentoolPlugin {
         // (v0.7.1 — see the module doc comment's "Variant/Elementcode"
         // note): the underlying `nlcs_core`/`WizardState` concept is real
         // and unchanged, `create_layer` still reads it, it just isn't
-        // something a user needs to manually pick any more — "Laag
-        // aanmaken" below uses the selected object's own first-listed
-        // variant, and the six "direct tekenen" buttons force their own.
+        // something a user needs to manually pick any more — the six
+        // "direct tekenen" buttons below force their own, and starting a
+        // matching native command (v0.8.0, see
+        // `Self::variant_family_for_native_command`) resolves it from the
+        // selected object's own first-listed variant.
         .with_control(DialogControl::Choice {
             id: "object".to_string(),
             label: "Object".to_string(),
             options: vec!["(zoek eerst een object)".to_string()],
             default_index: 0,
         })
-        .with_control(DialogControl::Button {
-            id: "aanmaken".to_string(),
-            label: "Laag aanmaken".to_string(),
-            action: Some(CMD_AANMAKEN.to_string()),
-            align_h: None,
-            width: None,
-        })
+        // "Laag aanmaken" (CMD_AANMAKEN) is gone (v0.8.0): it was a
+        // generic trigger for exactly what the six "direct tekenen"
+        // buttons below now each do more specifically (create+activate
+        // one particular variant's layer), and what starting a matching
+        // native command does automatically with no button at all. No
+        // real NLCS variant is reachable only through the removed
+        // button — `create_layer` itself is unchanged and still the
+        // single function every one of those paths calls.
         // "Direct tekenen" (Fase 3, v0.7.0): each button creates/activates
         // the matching variant's layer on the currently selected object,
         // then the user draws normally with OCS's own native commands
@@ -1110,35 +1124,6 @@ impl NlcsOpentoolPlugin {
         );
     }
 
-    /// "Kies dit object" in the tree browser: pick the selected row as the
-    /// object outright, whether or not it also has children (same
-    /// convergence as search; see `pick_object_from_tree`). Refused for a
-    /// hoofdgroep row — never itself a drawable object.
-    fn do_tree_pick(state: &mut PluginState, host: &mut dyn HostApi) {
-        let Some(id) = state
-            .wizard
-            .tree_node_ids
-            .get(state.wizard.tree_index)
-            .cloned()
-        else {
-            Self::error(
-                state,
-                host,
-                "NLCS laag kiezen: geen rij geselecteerd in de boomstructuur.",
-            );
-            return;
-        };
-        if Self::is_hoofdgroep_id(&id) {
-            Self::error(
-                state,
-                host,
-                "NLCS laag kiezen: een hoofdgroep is geen object — klap een hoofdgroep open om objecten te zien.",
-            );
-            return;
-        }
-        Self::pick_object_from_tree(state, host, &id);
-    }
-
     fn create_layer(state: &mut PluginState, host: &mut dyn HostApi) {
         let Some((status_label, status_code)) = STATUS_UI.get(state.wizard.status_index) else {
             Self::error(state, host, "NLCS laag kiezen: geen status gekozen.");
@@ -1475,6 +1460,67 @@ impl NlcsOpentoolPlugin {
         Self::create_layer(state, host);
     }
 
+    /// Maps a native OpenCADStudio command name to the same (label,
+    /// matches) pair [`Self::draw_trigger`] takes for the six "direct
+    /// tekenen" buttons — the hook that makes layer creation fully
+    /// automatic on starting a native command, with no button at all
+    /// (v0.8.0; "zodra ik een geometrie-commando geef moet de laag vanzelf
+    /// aangemaakt worden").
+    ///
+    /// Grounded in the host's own real command groupings, read from the
+    /// pinned source rather than guessed: `src/app/commands/anno_scale_prompt.rs`
+    /// groups `"DIM"`/`"DIMLINEAR"`/`"DIMALIGNED"`/`"DIMANGULAR"`/`"DIMARC"`/
+    /// `"DIMRADIUS"`/`"DIMDIAMETER"`/`"DIMJOGGED"`/`"DIMORDINATE"`/
+    /// `"DIMBASELINE"`/`"DIMCONTINUE"`/`"QDIM"` together as "the dimension
+    /// commands" and `"TEXT"`/`"MTEXT"` together as "the text commands" (the
+    /// exact same match arms this function's own lists mirror);
+    /// `src/app/control/mod.rs`'s `command_category` groups plain linework
+    /// commands as its own `"create"` category, of which the ones below are
+    /// the subset with nothing to do with text/dimensions/hatching; `"HATCH"`
+    /// (aliased `"-HATCH"`→`"HATCH"`, `"BH"`→`"HATCH"` in `src/app/alias.rs`)
+    /// and `"INSERT"` are each their own single-purpose native command.
+    ///
+    /// **Not mapped, a real gap, not an oversight**: Vlakvulling (`V`) and
+    /// Oppervlak (`O`) have no distinguishable native command of their own
+    /// (a solid-fill hatch is still just `HATCH`) — matching how zero real
+    /// NLCS objects in the embedded catalog actually use either code (see
+    /// the "direct tekenen" buttons' own v0.7.0 history), this costs
+    /// nothing in practice today.
+    fn variant_family_for_native_command(cmd: &str) -> Option<VariantFamily> {
+        const GEOMETRY_COMMANDS: &[&str] = &[
+            "LINE", "PLINE", "ARC", "CIRCLE", "ELLIPSE", "POINT", "SPLINE", "RECT", "RECTANG",
+            "POLYGON", "RAY", "XLINE", "3DPOLY", "MLINE",
+        ];
+        const DIM_COMMANDS: &[&str] = &[
+            "DIM",
+            "DIMLINEAR",
+            "DIMALIGNED",
+            "DIMANGULAR",
+            "DIMARC",
+            "DIMRADIUS",
+            "DIMDIAMETER",
+            "DIMJOGGED",
+            "DIMORDINATE",
+            "DIMBASELINE",
+            "DIMCONTINUE",
+            "QDIM",
+        ];
+        const TEXT_COMMANDS: &[&str] = &["TEXT", "MTEXT"];
+        if GEOMETRY_COMMANDS.contains(&cmd) {
+            Some(("Geometrie", |c: &str| c == "G"))
+        } else if cmd == "HATCH" {
+            Some(("Arcering", |c: &str| c == "A"))
+        } else if cmd == "INSERT" {
+            Some(("Symbolen", |c: &str| c == "S"))
+        } else if DIM_COMMANDS.contains(&cmd) {
+            Some(("Maatvoering", |c: &str| c == "M"))
+        } else if TEXT_COMMANDS.contains(&cmd) {
+            Some(("Tekst", |c: &str| c.starts_with('T')))
+        } else {
+            None
+        }
+    }
+
     fn diag_text(state: &PluginState) -> String {
         let install_path = std::env::current_exe()
             .map(|p| p.display().to_string())
@@ -1536,12 +1582,8 @@ impl CadModule for NlcsModule {
                             icon: IconKind::Glyph("Z"),
                             event: ModuleEvent::Command(CMD_ZOEKEN.to_string()),
                         }),
-                        RibbonItem::LargeTool(ToolDef {
-                            id: CMD_AANMAKEN,
-                            label: "Laag aanmaken",
-                            icon: IconKind::Glyph("+"),
-                            event: ModuleEvent::Command(CMD_AANMAKEN.to_string()),
-                        }),
+                        // "Laag aanmaken" is gone (v0.8.0) — see
+                        // `panel_def`'s comment at the removed button.
                     ],
                 },
                 RibbonGroup {
@@ -1672,7 +1714,21 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                     },
                 );
                 host.update_panel(PANEL_ID, values);
-                Self::render_tree(&mut state, host, None);
+                // v0.8.0: same "stale dropdown" principle as the
+                // discipline fix above, applied to the tree — CMD_LAAG
+                // fires again every time the panel is reopened (including
+                // every time `toggle_panel` brings it back to front after
+                // the user visited a different dock panel), and resending
+                // the tree with a hardcoded `None` focus silently snapped
+                // the scroll position back to the top, discarding whatever
+                // row was actually selected. Re-focusing the row
+                // `tree_index` already names keeps it in view instead.
+                let focus_id = state
+                    .wizard
+                    .tree_node_ids
+                    .get(state.wizard.tree_index)
+                    .cloned();
+                Self::render_tree(&mut state, host, focus_id.as_deref());
                 host.toggle_panel(PANEL_ID, Some(true));
                 true
             }
@@ -1683,14 +1739,6 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
             }
             CMD_ZOEKEN => {
                 Self::do_search(&mut self.state.lock().unwrap(), host);
-                true
-            }
-            CMD_AANMAKEN => {
-                Self::create_layer(&mut self.state.lock().unwrap(), host);
-                true
-            }
-            CMD_BOOM_KIES => {
-                Self::do_tree_pick(&mut self.state.lock().unwrap(), host);
                 true
             }
             CMD_TEKEN_GEOMETRIE => {
@@ -1766,36 +1814,77 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
         _command_id: Option<u64>,
         notification: HostNotification,
     ) {
-        if let HostNotification::PanelAction {
-            panel_id,
-            control_id,
-            action,
-            value,
-        } = notification
-        {
-            if panel_id == PANEL_ID {
-                let state = self.state.get_mut().unwrap();
-                Self::handle_panel_change(state, &control_id, &action, value);
-                if control_id == "boom" && action == "change" {
-                    let focus_id = state
-                        .wizard
-                        .tree_node_ids
-                        .get(state.wizard.tree_index)
-                        .cloned();
-                    Self::render_tree(state, host, focus_id.as_deref());
-                } else if control_id == "boom" && action == "double_click" {
-                    let leaf_id = state
-                        .wizard
-                        .tree_node_ids
-                        .get(state.wizard.tree_index)
-                        .cloned()
-                        .filter(|id| Self::tree_children_ids(id).is_empty());
-                    if let Some(id) = leaf_id {
-                        Self::pick_object_from_tree(state, host, &id);
-                        Self::create_layer(state, host);
+        match notification {
+            HostNotification::PanelAction {
+                panel_id,
+                control_id,
+                action,
+                value,
+            } => {
+                if panel_id == PANEL_ID {
+                    let state = self.state.get_mut().unwrap();
+                    Self::handle_panel_change(state, &control_id, &action, value);
+                    if control_id == "boom" && action == "change" {
+                        let focus_id = state
+                            .wizard
+                            .tree_node_ids
+                            .get(state.wizard.tree_index)
+                            .cloned();
+                        // v0.8.0: selecting a row IS choosing it now — "als
+                        // ik hem selecteer, vind ik al dat ik die kies" —
+                        // so a single click on any row that actually names
+                        // an object (not a hoofdgroep, which is never
+                        // itself drawable) picks it the same way the now-
+                        // removed "Kies dit object" button used to,
+                        // *in addition* to the expand/collapse toggle
+                        // `handle_panel_change` already did above. Real NLCS
+                        // rows like "KANTOPSLUITING_OPSLUITBAND" are both a
+                        // complete, drawable object AND the parent of more
+                        // specific size variants, so having children does
+                        // not disqualify a row here either.
+                        if let Some(id) = &focus_id {
+                            if !Self::is_hoofdgroep_id(id) {
+                                Self::pick_object_from_tree(state, host, id);
+                            }
+                        }
+                        Self::render_tree(state, host, focus_id.as_deref());
+                    } else if control_id == "boom" && action == "double_click" {
+                        let leaf_id = state
+                            .wizard
+                            .tree_node_ids
+                            .get(state.wizard.tree_index)
+                            .cloned()
+                            .filter(|id| Self::tree_children_ids(id).is_empty());
+                        if let Some(id) = leaf_id {
+                            Self::pick_object_from_tree(state, host, &id);
+                            Self::create_layer(state, host);
+                        }
                     }
                 }
             }
+            // v0.8.0: "zodra ik een geometrie-commando geef moet de laag
+            // vanzelf aangemaakt worden" — a real host hook for this
+            // exists (`HostNotification::CommandStateChanged`, API v7,
+            // confirmed against the pinned source: broadcast from
+            // `publish_command_state_changed` in `src/app/update/mod.rs`
+            // whenever a tab's generic `active_cmd` changes, which covers
+            // every native interactive command, not just plugin ones — see
+            // `Self::variant_family_for_native_command`'s doc comment for
+            // the exact citations and the one real limitation this has).
+            // Only acts when an object is actually selected — starting an
+            // unrelated native command with nothing selected must do
+            // nothing, not demand one.
+            HostNotification::CommandStateChanged {
+                command: Some(cmd), ..
+            } => {
+                if let Some((label, matches)) = Self::variant_family_for_native_command(&cmd) {
+                    let state = self.state.get_mut().unwrap();
+                    if Self::selected_object(state).is_some() {
+                        Self::draw_trigger(state, host, label, matches);
+                    }
+                }
+            }
+            _ => {}
         }
     }
 }
@@ -2158,8 +2247,9 @@ mod tests {
             .into_iter()
             .next()
             .expect("VH must have at least one root object");
+        // v0.8.0: selecting the row itself already picks it now — no
+        // separate "Kies dit object" dispatch exists any more.
         select_tree_row(&mut plugin, &mut host, &first_child);
-        plugin.dispatch(&mut host, CMD_BOOM_KIES);
 
         let state = plugin.state.lock().unwrap();
         assert_eq!(
@@ -2172,24 +2262,37 @@ mod tests {
         assert_eq!(picked.hoofdgroep, "VH");
     }
 
-    /// "Kies dit object" must still be refused for a hoofdgroep row itself
-    /// (never a drawable object) — the rebuilt tree keeps this guard even
-    /// though the old "disable the button at the hoofdgroep level" UX
-    /// band-aid is gone (a persistent tree has no single "hoofdgroep
-    /// level" to gate on; every row, at any depth, could be a hoofdgroep
-    /// or an object).
+    /// Selecting a hoofdgroep row (v0.8.0: a single click now also picks
+    /// an object row, see `on_notification_with_host`) must NOT pick it
+    /// as an object — a hoofdgroep is never itself drawable. Silently a
+    /// no-op, not an error: expanding a hoofdgroep to look inside it is
+    /// completely ordinary navigation, not a mistaken pick attempt the
+    /// way clicking the old, now-removed "Kies dit object" button on a
+    /// hoofdgroep row used to be.
     #[test]
-    fn kies_dit_object_is_still_refused_for_a_hoofdgroep_row() {
-        let plugin = NlcsOpentoolPlugin::default();
+    fn selecting_a_hoofdgroep_row_never_picks_it_as_an_object() {
+        let mut plugin = NlcsOpentoolPlugin::default();
         let mut host = RecordingHost::default();
         plugin.dispatch(&mut host, CMD_LAAG);
         // tree_index defaults to 0, the first (alphabetically) hoofdgroep row.
-        plugin.dispatch(&mut host, CMD_BOOM_KIES);
+        let id = {
+            let state = plugin.state.lock().unwrap();
+            state.wizard.tree_node_ids[0].clone()
+        };
         assert!(
-            host.error_messages
-                .iter()
-                .any(|m| m.contains("een hoofdgroep is geen object")),
-            "errors so far: {:?}",
+            NlcsOpentoolPlugin::is_hoofdgroep_id(&id),
+            "the first row must be a hoofdgroep for this test to mean anything"
+        );
+
+        select_tree_row(&mut plugin, &mut host, &id);
+
+        assert!(
+            plugin.state.lock().unwrap().wizard.object_ids.is_empty(),
+            "a hoofdgroep row must never be picked as an object"
+        );
+        assert!(
+            host.error_messages.is_empty(),
+            "ordinary hoofdgroep navigation must never produce an error: {:?}",
             host.error_messages
         );
     }
@@ -2757,7 +2860,7 @@ mod tests {
             state.wizard.variant_index = 0;
         }
 
-        plugin.dispatch(&mut host, CMD_AANMAKEN);
+        NlcsOpentoolPlugin::create_layer(&mut plugin.state.lock().unwrap(), &mut host);
 
         assert!(
             !host
@@ -2800,7 +2903,7 @@ mod tests {
             state.wizard.variant_index = 0;
         }
 
-        plugin.dispatch(&mut host, CMD_AANMAKEN);
+        NlcsOpentoolPlugin::create_layer(&mut plugin.state.lock().unwrap(), &mut host);
 
         assert!(
             host.info_messages
@@ -2838,7 +2941,7 @@ mod tests {
             state.wizard.variant_index = 0;
         }
 
-        plugin.dispatch(&mut host, CMD_AANMAKEN);
+        NlcsOpentoolPlugin::create_layer(&mut plugin.state.lock().unwrap(), &mut host);
 
         assert!(
             host.error_messages.iter().any(|m| m.contains("01-99")),
@@ -2879,7 +2982,7 @@ mod tests {
             state.wizard.schaal_index = schaal_1_200;
         }
 
-        plugin.dispatch(&mut host, CMD_AANMAKEN);
+        NlcsOpentoolPlugin::create_layer(&mut plugin.state.lock().unwrap(), &mut host);
 
         assert!(
             host.info_messages
@@ -2918,7 +3021,7 @@ mod tests {
             state.wizard.schaal_index = schaal_1_200;
         }
 
-        plugin.dispatch(&mut host, CMD_AANMAKEN);
+        NlcsOpentoolPlugin::create_layer(&mut plugin.state.lock().unwrap(), &mut host);
 
         assert!(
             host.error_messages
@@ -2966,7 +3069,7 @@ mod tests {
             state.wizard.weergave_index = weergave_index("Doorsnede");
         }
 
-        plugin.dispatch(&mut host, CMD_AANMAKEN);
+        NlcsOpentoolPlugin::create_layer(&mut plugin.state.lock().unwrap(), &mut host);
 
         assert!(
             host.info_messages
@@ -3003,7 +3106,7 @@ mod tests {
             state.wizard.weergave_index = weergave_index("Doorsnede");
         }
 
-        plugin.dispatch(&mut host, CMD_AANMAKEN);
+        NlcsOpentoolPlugin::create_layer(&mut plugin.state.lock().unwrap(), &mut host);
 
         assert!(
             host.error_messages.iter().any(|m| m.contains("§5.1.6")),
@@ -3038,7 +3141,7 @@ mod tests {
             state.wizard.weergave_index = weergave_index("Niet zichtbaar");
         }
 
-        plugin.dispatch(&mut host, CMD_AANMAKEN);
+        NlcsOpentoolPlugin::create_layer(&mut plugin.state.lock().unwrap(), &mut host);
 
         assert!(
             host.error_messages.iter().any(|m| m.contains("§5.1.6")),
@@ -3073,7 +3176,7 @@ mod tests {
             state.wizard.weergave_index = weergave_index("Doorsnede");
         }
 
-        plugin.dispatch(&mut host, CMD_AANMAKEN);
+        NlcsOpentoolPlugin::create_layer(&mut plugin.state.lock().unwrap(), &mut host);
 
         assert!(
             host.error_messages
@@ -3160,6 +3263,223 @@ mod tests {
             host.error_messages
         );
         assert!(host.info_messages.is_empty());
+    }
+
+    /// Spot-checks `variant_family_for_native_command` against the exact
+    /// citations in its own doc comment — a real native command from each
+    /// of the five mapped families, plus a command that must map to
+    /// nothing (navigation/editing commands have no NLCS variant
+    /// implication at all, and must never trigger anything).
+    #[test]
+    fn variant_family_for_native_command_matches_the_real_host_groupings() {
+        let geometrie = NlcsOpentoolPlugin::variant_family_for_native_command("PLINE");
+        assert_eq!(geometrie.map(|(label, _)| label), Some("Geometrie"));
+        assert!(geometrie.unwrap().1("G"));
+        assert!(!geometrie.unwrap().1("A"));
+
+        let arcering = NlcsOpentoolPlugin::variant_family_for_native_command("HATCH");
+        assert_eq!(arcering.map(|(label, _)| label), Some("Arcering"));
+
+        let symbolen = NlcsOpentoolPlugin::variant_family_for_native_command("INSERT");
+        assert_eq!(symbolen.map(|(label, _)| label), Some("Symbolen"));
+
+        let maatvoering = NlcsOpentoolPlugin::variant_family_for_native_command("DIMLINEAR");
+        assert_eq!(maatvoering.map(|(label, _)| label), Some("Maatvoering"));
+
+        let tekst = NlcsOpentoolPlugin::variant_family_for_native_command("MTEXT");
+        assert_eq!(tekst.map(|(label, _)| label), Some("Tekst"));
+        assert!(tekst.unwrap().1("T25"));
+
+        assert_eq!(
+            NlcsOpentoolPlugin::variant_family_for_native_command("ZOOM"),
+            None,
+            "a navigation command must never imply an NLCS variant"
+        );
+        assert_eq!(
+            NlcsOpentoolPlugin::variant_family_for_native_command("MOVE"),
+            None,
+            "an editing command must never imply an NLCS variant"
+        );
+    }
+
+    /// The fully-automatic flow (v0.8.0): with an object already selected,
+    /// starting a native command that maps to a real NLCS variant (here
+    /// PLINE → Geometrie → "G") must create and activate that layer with
+    /// NO button click at all — "zodra ik een geometrie-commando geef moet
+    /// de laag vanzelf aangemaakt worden."
+    #[test]
+    fn starting_a_mapped_native_command_creates_the_layer_automatically() {
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+
+        let obj_id = object_tree()
+            .iter()
+            .find(|o| o.omschrijving == "KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP")
+            .expect("fixture object must exist")
+            .id
+            .clone();
+        {
+            let mut state = plugin.state.lock().unwrap();
+            state.wizard.status_index = 0;
+            state.wizard.object_ids = vec![obj_id];
+            state.wizard.object_index = 0;
+            state.wizard.variant_codes = vec!["G".to_string()];
+            state.wizard.variant_index = 0;
+        }
+
+        plugin.on_notification_with_host(
+            &mut host,
+            None,
+            HostNotification::CommandStateChanged {
+                tab_id: 0,
+                command: Some("PLINE".to_string()),
+            },
+        );
+
+        assert!(
+            host.info_messages
+                .iter()
+                .any(|m| m.contains("N-WE-VH-KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP-G")),
+            "info messages so far: {:?}",
+            host.info_messages
+        );
+    }
+
+    /// Starting a mapped native command with NO object selected at all
+    /// must do nothing — not demand one, not error. The automatic flow is
+    /// a convenience on top of an object already selected, not a
+    /// requirement that every native command go through this plugin.
+    #[test]
+    fn starting_a_mapped_native_command_with_no_object_selected_does_nothing() {
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+
+        plugin.on_notification_with_host(
+            &mut host,
+            None,
+            HostNotification::CommandStateChanged {
+                tab_id: 0,
+                command: Some("CIRCLE".to_string()),
+            },
+        );
+
+        assert!(host.info_messages.is_empty());
+        assert!(host.error_messages.is_empty());
+    }
+
+    /// Starting a mapped native command whose implied variant the selected
+    /// object doesn't actually have must fail clearly — same discipline as
+    /// the "direct tekenen" buttons themselves, since this reuses
+    /// `draw_trigger` directly.
+    #[test]
+    fn starting_a_mapped_native_command_fails_clearly_for_a_missing_variant() {
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+
+        let obj_id = object_tree()
+            .iter()
+            .find(|o| o.omschrijving == "KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP")
+            .expect("fixture object must exist")
+            .id
+            .clone();
+        {
+            let mut state = plugin.state.lock().unwrap();
+            state.wizard.object_ids = vec![obj_id];
+            state.wizard.object_index = 0;
+            state.wizard.variant_codes = vec!["G".to_string()];
+            state.wizard.variant_index = 0;
+        }
+
+        plugin.on_notification_with_host(
+            &mut host,
+            None,
+            HostNotification::CommandStateChanged {
+                tab_id: 0,
+                command: Some("HATCH".to_string()),
+            },
+        );
+
+        assert!(
+            host.error_messages
+                .iter()
+                .any(|m| m.contains("geen Arcering-variant beschikbaar")),
+            "errors so far: {:?}",
+            host.error_messages
+        );
+        assert!(host.info_messages.is_empty());
+    }
+
+    /// Reopening the panel (CMD_LAAG fires again, e.g. after the user
+    /// visited a different dock panel and came back) must keep the
+    /// previously-selected tree row in view, not reset the scroll
+    /// position to the top — "ik wil dat die altijd eerst in beeld komt"
+    /// (v0.8.0). The companion, real limitation this does NOT cover: the
+    /// plugin API has no notification at all for "this dock panel became
+    /// visible again" without going through CMD_LAAG (confirmed by
+    /// reading the complete `HostNotification` enum at the pinned host
+    /// source — see DEVELOPMENT_CONTEXT.md), so switching dock tabs
+    /// directly, without re-invoking the command, stays invisible to the
+    /// plugin; this test only covers the CMD_LAAG-reopen path, which is
+    /// the one real, fixable bug that was found.
+    #[test]
+    fn reopening_the_panel_keeps_the_previously_selected_tree_row_in_view() {
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+
+        select_tree_row(&mut plugin, &mut host, "VH");
+        let first_child = NlcsOpentoolPlugin::tree_children_ids("VH")
+            .into_iter()
+            .next()
+            .expect("VH must have at least one root object");
+        select_tree_row(&mut plugin, &mut host, &first_child);
+
+        // Simulate reopening the panel.
+        plugin.dispatch(&mut host, CMD_LAAG);
+
+        let state = plugin.state.lock().unwrap();
+        assert_eq!(
+            state.wizard.tree_node_ids.get(state.wizard.tree_index),
+            Some(&first_child),
+            "reopening the panel must not reset the tree's focus back to the top"
+        );
+    }
+
+    /// A single click (the "change" notification) on a row that names a
+    /// real object — not a hoofdgroep — now picks it immediately (v0.8.0):
+    /// the removed "Kies dit object" button is genuinely redundant, not
+    /// just hidden, because this already did its exact job.
+    #[test]
+    fn selecting_a_leaf_row_picks_it_as_the_object_with_no_extra_step() {
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+
+        select_tree_row(&mut plugin, &mut host, "VH");
+        let opsluitband_id = object_tree()
+            .iter()
+            .find(|o| o.omschrijving == "KANTOPSLUITING_OPSLUITBAND")
+            .expect("fixture object must exist")
+            .id
+            .clone();
+        // Expand down to it exactly as Stap 3b's own walkthrough does, via
+        // KANTOPSLUITING, so it's actually a visible row to click.
+        let kantopsluiting_id = NlcsOpentoolPlugin::tree_children_ids("VH")
+            .into_iter()
+            .find(|id| NlcsOpentoolPlugin::tree_node_label(id, None) == "KANTOPSLUITING")
+            .expect("KANTOPSLUITING must be a real child of VH");
+        select_tree_row(&mut plugin, &mut host, &kantopsluiting_id);
+        select_tree_row(&mut plugin, &mut host, &opsluitband_id);
+
+        let state = plugin.state.lock().unwrap();
+        assert_eq!(
+            state.wizard.object_ids,
+            vec![opsluitband_id],
+            "a single click must already pick the object, with no separate confirm step"
+        );
     }
 
     /// Confirms `variant_codes`'s source data is complete — this is a

@@ -390,6 +390,24 @@ Vink aan wat klopt, en noteer bij een ❌ wat je precies zag.
     het paneel.
   - **Dubbelklikken op een laag (een echt object) in de boomstructuur
     maakt die laag nu meteen aan** — zie Stap 3b1 hieronder.
+- **v0.8.0: laag aanmaken gebeurt helemaal automatisch, "Kies dit
+  object" en "Laag aanmaken" zijn weg.** Drie dingen, na een test met
+  v0.7.1:
+  - **Een object kiezen + een gewoon teken-commando geven (PLINE, HATCH,
+    DIMLINEAR, TEXT, INSERT, ...) maakt de bijbehorende laag nu vanzelf
+    aan en actief** — geen knop meer nodig, ook geen van de zes
+    teken-knoppen. Zie Stap 3k hieronder.
+  - **"Kies dit object" is weg** — één klik op een rij in de
+    boomstructuur kiest het object al.
+  - **"Laag aanmaken" is weg** — de zes teken-knoppen en de automatische
+    afhandeling hierboven dekken alles wat deze knop deed. Overal waar dit
+    stappenplan hieronder nog "klik Laag aanmaken" zegt, is dat vervangen
+    door de bijpassende teken-knop (meestal **Geometrie**).
+  - **De boomstructuur onthoudt nu waar je was** als je het paneel
+    opnieuw opent (bijv. na het lagenmenu bekeken te hebben) — geen reset
+    naar bovenaan meer, zolang je het paneel via het lint-commando weer
+    opent (rechtstreeks tussen docktabbladen wisselen kan de plugin niet
+    waarnemen — zie `DEVELOPMENT_CONTEXT.md`).
 - **Nog niet actief**: de check/overnemen/status-wijzigen-commando's. Die
   komen in Fase 4.
 
@@ -443,7 +461,7 @@ leeg). Kopieer deze tekst als je mij iets terugstuurt.
 
 ### Stap 3 — een laag kiezen en aanmaken
 
-1. Klik **NLCS laag kiezen** — het paneel "NLCS laag kiezen — v0.7.1"
+1. Klik **NLCS laag kiezen** — het paneel "NLCS laag kiezen — v0.8.0"
    (titel bevat sinds v0.5.2 het versienummer, zodat je altijd kunt zien
    welke versie er echt draait, ook zonder NLCS diagnose) verschijnt.
 2. Bovenaan staan sinds v0.7.1 twee compacte rijen: **Status/Substatus/
@@ -466,9 +484,11 @@ leeg). Kopieer deze tekst als je mij iets terugstuurt.
    "... object(en) gevonden voor 'opsluit'."
 6. Kies in "Object" de regel met `KANTOPSLUITING_OPSLUITBAND`. Er is geen
    zichtbaar "Variant"-veld meer (sinds v0.7.1 — zie "Wat is er nieuw"
-   hierboven); "Laag aanmaken" gebruikt automatisch de eigen
+   hierboven); laag aanmaken gebruikt automatisch de eigen
    standaardvariant van dit object.
-7. Klik **Laag aanmaken** (in het paneel, of de knop in het lint).
+7. Klik **Geometrie** (onderaan het paneel, of in het lint, groep
+   "Tekenen" — "Laag aanmaken" is sinds v0.8.0 weg, zie "Wat is er
+   nieuw").
    **Verwacht resultaat:** je zou nu laag
    `B-WE-VH-KANTOPSLUITING_OPSLUITBAND-G` moeten zien met kleur 150, lijntype
    `VH-OPSLUITBAND-SO`, dikte 0.18 mm — en die laag is meteen actief
@@ -476,6 +496,12 @@ leeg). Kopieer deze tekst als je mij iets terugstuurt.
    eigen hoofdgroep, niet van een handmatig veld; `-G` komt automatisch van
    dit object's eigen (enige) variant. Op de commandoregel en in het
    paneel verschijnt een bevestiging.
+8. Typ nu, zonder nog iets aan te klikken, het Open CAD Studio-commando
+   `PLINE` op de commandoregel (sinds v0.8.0 — zie Stap 3k hieronder voor
+   het volledige voorbeeld).
+   **Verwacht resultaat:** dezelfde laag `B-WE-VH-KANTOPSLUITING_OPSLUITBAND-G`
+   wordt opnieuw actief gemaakt (vanzelf, zonder knop), en je kunt meteen
+   een lijn tekenen die daarop terechtkomt.
 
 ### Stap 3b — de boomstructuur ("NLCS-objecten"), nu een echte uitklapbare boom
 
@@ -543,13 +569,14 @@ blijkt te gaan dan in je bericht:
    ▸/▾-teken) — vier niveaus onder RI, en alle vier de voorouders
    (RI/DRAINAGE/PUT/DOORSPUITPUT) nog steeds zichtbaar opengeklapt in
    dezelfde lijst.
-6. Kies **PE** en klik **Kies dit object**
-   (dit is een eindobject zonder subniveaus, dus er valt niets
-   open/dicht te klappen — kiezen alleen verandert hier niets zichtbaars).
+6. Kies **PE** (dit is een eindobject zonder subniveaus, dus er valt
+   niets open/dicht te klappen — sinds v0.8.0 kiest deze ene klik het
+   object meteen ook, geen aparte "Kies dit object" meer, zie "Wat is er
+   nieuw").
    **Verwacht resultaat:** het veld "Object" (in de "Zoeken"-sectie)
    springt naar `DRAINAGE_PUT_DOORSPUITPUT_PE` (dáár, buiten de boom, zie
    je nog steeds de volledige, echte naam) en er verschijnt een melding
-   "... gekozen via de boomstructuur." Status Nieuw + **Laag aanmaken**
+   "... gekozen via de boomstructuur." Status Nieuw + klik **Geometrie**
    geeft laag `N-WE-RI-DRAINAGE_PUT_DOORSPUITPUT_PE-G` (Vakdiscipline
    staat nog op de standaardwaarde WE; er is geen Variant-veld meer om
    apart te zetten, zie "Wat is er nieuw").
@@ -590,7 +617,7 @@ nieuw" hierboven.)
 ### Stap 3c — de twee foutjes uit het vorige rapport, opnieuw geprobeerd
 
 1. Status: **Nieuw**. Vakdiscipline: **WE**. Zoek object: `gazonband`, klik
-   **Zoek**, kies `KANTOPSLUITING_GAZONBAND_150X400`. Klik **Laag aanmaken**.
+   **Zoek**, kies `KANTOPSLUITING_GAZONBAND_150X400`. Klik **Geometrie**.
    **Verwacht resultaat (dit was de fout uit het vorige rapport):** als het
    lijntype `VH-GAZONBAND-SO` nog niet in de tekening geladen is, krijg je
    nu een duidelijke melding ("linetype '...' is niet geladen in deze
@@ -617,8 +644,7 @@ nieuw" hierboven.)
 ### Stap 3e — een leeg lijntype is geen fout meer
 
 1. Status: **Nieuw**. Zoek object: `trottoirband_130x150`, klik **Zoek**,
-   kies `KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP`. Klik **Laag
-   aanmaken**.
+   kies `KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP`. Klik **Geometrie**.
    **Verwacht resultaat (dit was de fout uit het vorige rapport):** de
    laag wordt gewoon aangemaakt (dit object heeft voor status Nieuw geen
    eigen lijntype in de NLCS-tabel — dat betekent "gebruik de standaard",
@@ -637,7 +663,7 @@ nieuw") moet dit vanzelf goed gaan, zonder enige handmatige stap.
    `GESLOTENVERHARDING_BENTONIET` zelf (bijvoorbeeld het eerste resultaat
    in de lijst).
 3. Kies nu alsnog `GESLOTENVERHARDING_BENTONIET` in "Object", en klik
-   direct **Laag aanmaken** (zonder tussendoor iets anders te doen).
+   direct **Geometrie** (zonder tussendoor iets anders te doen).
    **Verwacht resultaat:** laag `B-WE-VH-GESLOTENVERHARDING_BENTONIET-G`
    — de eigen standaardvariant ("G") van `GESLOTENVERHARDING_BENTONIET`,
    niet van het object dat je eerst even aanklikte.
@@ -650,23 +676,22 @@ Nieuw sinds v0.5.0 — vervangt het oude Hoofdgroep-veld.
    **Verwacht resultaat:** Vakdiscipline staat standaard op **WE — wegen**
    (jouw eigen gebruikelijke keuze, zoals je zelf aangaf).
 2. Zet Vakdiscipline op **WA — waterbouw**. Zoek object: `riool`, klik
-   **Zoek**, kies een object (bijv. `RIOOLBUIS`). Klik
-   **Laag aanmaken**.
+   **Zoek**, kies een object (bijv. `RIOOLBUIS`). Klik **Geometrie**.
    **Verwacht resultaat:** de laag krijgt discipline `WA` in de naam (bijv.
    `N-WA-RI-RIOOLBUIS-G`) — hoofdgroep `RI` komt automatisch van het
    object, niet van een apart veld.
 3. Zet Status op **Onafhankelijk van status/fase**, Vakdiscipline op
    **XX — Onafhankelijk van discipline**. Zoek een gewoon object dat NIET
    bij hoofdgroep AL hoort (bijv. opnieuw `KANTOPSLUITING_OPSLUITBAND`,
-   hoofdgroep VH) en klik **Laag aanmaken**.
+   hoofdgroep VH) en klik **Geometrie**.
    **Verwacht resultaat:** een duidelijke foutmelding dat discipline `XX`
    en hoofdgroep `AL` alleen samen mogen voorkomen (met status `X`) — de
    laag wordt NIET aangemaakt. Dit is de `X-XX-AL`-regel uit de echte
    NLCS-spec (`requirementscadmodels`, §5.1.2/5.1.3), nu afgedwongen bij
    het aanmaken, niet alleen gecontroleerd achteraf.
-4. Zoek nu een `AL`-object (bijv. `TEKENBLAD`) en klik **Laag aanmaken**
-   (Status nog steeds "Onafhankelijk van status/fase", Vakdiscipline nog
-   steeds `XX`).
+4. Zoek nu een `AL`-object (bijv. `TEKENBLAD`, enige variant: S) en klik
+   **Symbolen** (Status nog steeds "Onafhankelijk van status/fase",
+   Vakdiscipline nog steeds `XX`).
    **Verwacht resultaat:** dit lukt wel — laag `X-XX-AL-TEKENBLAD-S`
    (`TEKENBLAD` heeft alleen de `-S`-variant, zie `nlcs-zoek TEKENBLAD`).
 
@@ -677,35 +702,38 @@ Nieuw sinds v0.6.0, gelezen uit `requirementscadmodels` §5.1.1/§5.1.6/§5.1.7
 Substatus en Schaal bovenaan, naast Status/Vakdiscipline (zie "Wat is er
 nieuw"), en is er geen Variant-veld meer om handmatig op een niet-
 standaardwaarde te zetten — waar dat voor dit stappenplan nodig is
-(stap 4), gebruik je daarvoor een van de teken-knoppen in plaats van
-"Laag aanmaken".
+(stap 4), gebruik je daarvoor een van de teken-knoppen (sinds v0.8.0
+geen "Laag aanmaken" meer).
 
-1. Open (of heropen) het paneel "NLCS laag kiezen — v0.7.1".
+1. Open (of heropen) het paneel "NLCS laag kiezen — v0.8.0".
 2. Status: **Nieuw**. Substatus (nu een getalveld, naast Status): typ
    `3`. Zoek object: `opsluit`, klik **Zoek**, kies
    `KANTOPSLUITING_OPSLUITBAND` (enige variant: G). Laat Schaal op
-   **Annotatief** staan. Klik **Laag aanmaken**.
+   **Annotatief** staan. Klik **Geometrie**.
    **Verwacht resultaat:** laag `N03-WE-VH-KANTOPSLUITING_OPSLUITBAND-G` —
    de substatus `03` staat direct achter de statusletter, zonder
    koppelteken ertussen, precies zoals de spec het voorschrijft.
-3. Typ in Substatus `100` en klik **Laag aanmaken** opnieuw.
+3. Typ in Substatus `100` en klik **Geometrie** opnieuw.
    **Verwacht resultaat:** een duidelijke foutmelding dat substatus een
    geheel getal van 01-99 moet zijn (of 0 voor geen substatus) — er wordt
    geen laag aangemaakt. (De spec geeft het bereik expliciet als 01-99.)
 4. Zet Substatus terug op **0**. Zoek `bentoniet`, kies
    `GESLOTENVERHARDING_BENTONIET` (heeft varianten G, S én A — de
    standaardvariant is G, niet A). Schaal: kies **1:100**. Klik
-   **Arcering** (niet "Laag aanmaken" — die zou de standaardvariant G
+   **Arcering** (niet **Geometrie** — die zou de standaardvariant G
    gebruiken; de knop **Arcering** forceert variant A).
    **Verwacht resultaat:** laag
    `N-WE-VH-GESLOTENVERHARDING_BENTONIET-A-100` — de schaal staat achter de
    variant met een koppelteken ertussen.
-5. Zoek `koudenet`, kies `KOUDENET` (hoofdgroep KL — dit object heeft
-   geen enkele variant). Schaal: laat op **1:100** staan. Klik **Laag
-   aanmaken**.
+5. Schaal: laat op **1:100** staan. Klap in de boomstructuur hoofdgroep
+   **KL** open en dubbelklik direct op **STROOK** (een eindobject zonder
+   enkele variant — sinds v0.8.0 is dubbelklikken in de boom de ENIGE
+   manier om dit specifieke geval nog te testen: elk van de zes
+   teken-knoppen zou hier al meteen weigeren omdat STROOK geen enkele
+   variant heeft, vóórdat de schaal-check ooit aan de beurt komt).
    **Verwacht resultaat:** een duidelijke foutmelding dat schaal alleen
-   samen met een variant mag — er wordt geen laag aangemaakt. (De spec
-   laat SCHAAL alleen ná een ELEMENT zien, nooit alleen.)
+   samen met een variant mag — er wordt geen laag aangemaakt. De spec
+   laat SCHAAL alleen ná een ELEMENT zien, nooit alleen.
 
 ### Stap 3i — Elementcode (Bovenaanzicht/Doorsnede/Niet zichtbaar), v0.7.0
 
@@ -718,17 +746,17 @@ spec-tekst aan het licht kwamen (de spec noemt het "Doorsnede", niet
 zitten — `GD`, niet een los toegevoegd teken achter de hele laagnaam).
 
 1. Zoek object: `opsluit`, kies `KANTOPSLUITING_OPSLUITBAND` (enige
-   variant: G). Elementcode: **Doorsnede**. Klik **Laag aanmaken**.
+   variant: G). Elementcode: **Doorsnede**. Klik **Geometrie**.
    **Verwacht resultaat:** laag `N-WE-VH-KANTOPSLUITING_OPSLUITBAND-GD` —
    de "D" zit vast aan de "G", niet er los achteraan.
 2. Zoek `(M)` (het maatvoeringsobject in hoofdgroep ZZ — enige variant:
-   M), kies het. Elementcode: **Doorsnede**. Klik **Laag aanmaken**.
+   M), kies het. Elementcode: **Doorsnede**. Klik **Maatvoering**.
    **Verwacht resultaat:** een duidelijke foutmelding die naar §5.1.6
    verwijst — er bestaat geen `MD`-code, Doorsnede is alleen gedefinieerd
    voor G/A/S.
 3. Zoek `bentoniet`, kies `GESLOTENVERHARDING_BENTONIET` (standaardvariant
    G, niet A). Elementcode: **Niet zichtbaar**. Klik **Arcering** (niet
-   "Laag aanmaken" — die zou de standaardvariant G gebruiken; de knop
+   **Geometrie** — die zou de standaardvariant G gebruiken; de knop
    **Arcering** forceert variant A).
    **Verwacht resultaat:** een duidelijke foutmelding — er bestaat geen
    `AN`-code, Niet zichtbaar is alleen gedefinieerd voor G/S. Zet
@@ -738,9 +766,8 @@ zitten — `GD`, niet een los toegevoegd teken achter de hele laagnaam).
 ### Stap 3j — de zes teken-knoppen (v0.7.0, begin van Fase 3)
 
 Matcht InfraDesign's eigen linker iconenbalk. Kies eerst een object (via
-zoeken of de boomstructuur) zoals bij een gewone laag, maar klik dan een
-van de knoppen onderaan het paneel (of in het lint, groep "Tekenen") in
-plaats van "Laag aanmaken".
+zoeken of de boomstructuur), en klik dan een van de knoppen onderaan het
+paneel (of in het lint, groep "Tekenen").
 
 1. Zoek `opsluit`, kies `KANTOPSLUITING_OPSLUITBAND`. Klik **Geometrie**.
    **Verwacht resultaat:** laag `B-WE-VH-KANTOPSLUITING_OPSLUITBAND-G`
@@ -757,6 +784,52 @@ plaats van "Laag aanmaken".
    **Verwacht resultaat:** een duidelijke foutmelding dat dit object geen
    Arcering-variant heeft — er wordt geen laag aangemaakt, niets wordt
    actief gemaakt.
+
+### Stap 3k — laag aanmaken helemaal automatisch, zonder enige knop (v0.8.0)
+
+Dit is het nieuwe hoofdpad: een object kiezen en meteen een gewoon Open
+CAD Studio-tekencommando geven, zonder ook maar één knop in dit paneel
+aan te raken. Werkt dankzij een echte functie van Open CAD Studio zelf
+(zie `DEVELOPMENT_CONTEXT.md` voor de precieze broncode-citaten).
+
+1. Zoek `opsluit`, kies `KANTOPSLUITING_OPSLUITBAND`. Typ meteen, zonder
+   een knop aan te klikken, het commando `PLINE` op de commandoregel.
+   **Verwacht resultaat:** laag `B-WE-VH-KANTOPSLUITING_OPSLUITBAND-G`
+   wordt vanzelf aangemaakt en actief, en `PLINE` loopt gewoon door — je
+   kunt meteen een lijn tekenen.
+2. Zoek `bentoniet`, kies `GESLOTENVERHARDING_BENTONIET`. Typ `HATCH`.
+   **Verwacht resultaat:** laag `B-WE-VH-GESLOTENVERHARDING_BENTONIET-A`
+   wordt vanzelf aangemaakt en actief (`HATCH` hoort bij Arcering, niet
+   bij de standaardvariant G van dit object).
+3. Zoek `opsluit`, kies `KANTOPSLUITING_OPSLUITBAND` (heeft geen
+   Arcering-variant). Typ `HATCH`.
+   **Verwacht resultaat:** een duidelijke foutmelding dat dit object geen
+   Arcering-variant heeft — geen laag wordt aangemaakt of actief gemaakt,
+   en het `HATCH`-commando loopt gewoon door op de laag die al actief
+   was (de plugin kan een al gestart commando niet meer tegenhouden — zie
+   `DEVELOPMENT_CONTEXT.md`).
+4. Zonder een object te kiezen: typ een willekeurig commando, bijv.
+   `ZOOM` of `MOVE`.
+   **Verwacht resultaat:** niets gebeurt vanuit de plugin — geen melding,
+   geen laagwijziging. Dit pad bemoeit zich alleen met tekencommando's
+   als er ook echt een object gekozen is.
+
+### Stap 3l — de boomstructuur onthoudt waar je was (v0.8.0)
+
+1. Klap de boomstructuur open tot een paar niveaus diep (bijv.
+   RI ▸ DRAINAGE ▸ PUT, zoals in Stap 3b) en kies een rij een eind naar
+   beneden, zodat die niet meer bovenaan zichtbaar zou zijn als de lijst
+   weer naar boven sprong.
+2. Open het lagenmenu (of een ander dockpaneel) en klik daarna weer op
+   **NLCS laag kiezen** in het lint om het paneel opnieuw te openen.
+   **Verwacht resultaat:** de boomstructuur toont nog steeds dezelfde,
+   eerder gekozen rij (en zijn opengeklapte voorouders), niet weer
+   bovenaan de lijst. (Let op: dit werkt alleen via dit lint-commando.
+   Rechtstreeks tussen docktabbladen wisselen — zonder het paneel opnieuw
+   via het lint te openen — kan de plugin niet waarnemen; zie
+   `DEVELOPMENT_CONTEXT.md`. Als je dat laatste probeert en het gaat toch
+   mis, is dat dus een apart, nog niet oplosbaar geval — laat het weten
+   wat je precies deed.)
 
 ### Stap 4 — opslaan en opnieuw openen
 
@@ -814,8 +887,8 @@ het DWG-bestand, niet alleen in de huidige sessie.
 - [ ] ✅/❌ Stap 3h.4: Schaal is een keuzelijst (geen los tekstveld), en
       staat bovenaan naast Vakdiscipline; **Arcering**-knop + schaal
       1:100 geeft laagnaam `N-WE-VH-GESLOTENVERHARDING_BENTONIET-A-100`
-- [ ] ✅/❌ Stap 3h.5: schaal zonder variant (object `KOUDENET`, geen enkele
-      variant) wordt geweigerd, geen laag aangemaakt
+- [ ] ✅/❌ Stap 3h.5: schaal zonder variant (dubbelklik op `STROOK` in de
+      boom, geen enkele variant) wordt geweigerd, geen laag aangemaakt
 - [ ] ✅/❌ Stap 3i.1: Elementcode Doorsnede op `KANTOPSLUITING_OPSLUITBAND`
       (variant G) geeft laagnaam eindigend op `-GD` (vast aan elkaar,
       geen los teken)
@@ -830,6 +903,16 @@ het DWG-bestand, niet alleen in de huidige sessie.
       object iets anders was
 - [ ] ✅/❌ Stap 3j.3: **Arcering** op een object zonder Arcering-variant
       geeft een duidelijke foutmelding, geen laag
+- [ ] ✅/❌ Stap 3k.1-2: object kiezen + rechtstreeks `PLINE`/`HATCH` typen
+      (geen knop) maakt en activeert vanzelf de juiste laag
+- [ ] ✅/❌ Stap 3k.3: `HATCH` op een object zonder Arcering-variant geeft
+      een duidelijke foutmelding; het `HATCH`-commando loopt zelf gewoon
+      door
+- [ ] ✅/❌ Stap 3k.4: een willekeurig commando (`ZOOM`/`MOVE`) zonder
+      gekozen object doet niets vanuit de plugin
+- [ ] ✅/❌ Stap 3l: de boomstructuur toont bij het heropenen van het
+      paneel (via het lint-commando) nog steeds de eerder gekozen rij,
+      niet weer bovenaan
 - [ ] ✅/❌ Stap 4: de laag overleeft opslaan + opnieuw openen
 - [ ] Opmerkingen: ______________________________________________
 

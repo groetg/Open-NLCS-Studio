@@ -2360,3 +2360,145 @@ surface). **Not verified**: the actual panel rendering (row layout,
 whether `Number` really looks narrower, whether the tree genuinely opens
 expanded) and the leaf-double-click gesture in a live session — all need
 the user's own next test, as always.
+
+## v0.8.0 — layer creation fully automatic on starting a native command; "Kies dit object"/"Laag aanmaken" removed
+
+Real-world feedback after the first live v0.7.1 test confirmed things were
+"going the right direction," plus one new, deliberately-investigated-first
+ask.
+
+### The investigation: does a "native command started" hook exist?
+
+User's described ideal: select an object in the tree, then just type
+`PLINE` (or any other drawing command) — no button at all — and the
+layer gets created and made current automatically. Read the pinned host
+source exhaustively before concluding either way, the same way every
+other API question this project has answered (the v46→v66 API pin, the
+v29 "surface" panel incompatibility, the `BuiltinPlugin` trait's full
+method list):
+
+- The complete `BuiltinPlugin` trait (`crates/ocs_plugin_api/src/host.rs`)
+  has no "command about to start"/"command started" callback of its own.
+- The complete `HostNotification` enum (same file, all 19 named variants
+  plus `Unknown`) DOES have one that fits:
+  `CommandStateChanged { tab_id, command: Option<String> }` (API v7 —
+  `crates/ocs_plugin_api/src/runner.rs:381` gates it at major 7, far
+  below our pinned 66). Traced where it's actually broadcast:
+  `src/app/update/mod.rs` diffs `tab.active_cmd.name()` before/after every
+  message `update_inner` processes and calls
+  `crate::plugin::v4_support::publish_command_state_changed` whenever it
+  changed. `tab.active_cmd` is the SAME generic field the whole app uses
+  for every interactive command — native built-ins (PLINE, CIRCLE, LINE,
+  AREA, ...) and plugin-driven ones alike (confirmed by grepping every
+  real assignment site: `measurement.rs`, `quick_calc.rs`,
+  `block_action_bars.rs`, `surfacing.rs`, `find_replace.rs`, ...) — not a
+  plugin-only mechanism.
+- One real, honestly-reported limitation: the notification fires AFTER
+  `active_cmd` already changed internally (the before/after diff happens
+  once `update_inner` has already run), and there is no
+  `cancel`/`abort`-style method anywhere on `HostApi` for a plugin to stop
+  an already-started command. In practice this is not a problem for this
+  feature — the notification still arrives in the very same synchronous
+  message-processing tick, well before the user can supply a first point
+  — but it does mean a variant-mismatch (see below) can only be reported
+  as a clear error, never used to block the native command itself from
+  proceeding (on whatever layer was already current).
+
+Outcome: **1 — a real hook exists**, so the fully-automatic flow is
+implemented as described, not approximated.
+
+### What got built
+
+`Self::variant_family_for_native_command(cmd: &str) -> Option<VariantFamily>`
+maps a native command name to the exact same (label, matches) pair
+`draw_trigger` already takes for the six "direct tekenen" buttons — so
+`on_notification_with_host`'s new `CommandStateChanged` arm just calls
+`draw_trigger` directly, reusing its existing variant-matching,
+error-reporting and layer-creation logic unchanged. The mapping itself is
+grounded in the host's own real command groupings, not guessed:
+
+- Geometrie (`G`): `LINE`/`PLINE`/`ARC`/`CIRCLE`/`ELLIPSE`/`POINT`/
+  `SPLINE`/`RECT`/`RECTANG`/`POLYGON`/`RAY`/`XLINE`/`3DPOLY`/`MLINE` — the
+  plain-linework subset of `src/app/control/mod.rs`'s own `"create"`
+  command category.
+- Maatvoering (`M`): `DIM`/`DIMLINEAR`/`DIMALIGNED`/`DIMANGULAR`/`DIMARC`/
+  `DIMRADIUS`/`DIMDIAMETER`/`DIMJOGGED`/`DIMORDINATE`/`DIMBASELINE`/
+  `DIMCONTINUE`/`QDIM` — the exact list `src/app/commands/anno_scale_prompt.rs`
+  itself groups together as "the dimension commands."
+- Tekst (`T`, any size): `TEXT`/`MTEXT` — same file's "the text commands."
+- Arcering (`A`): `HATCH` (aliased `-HATCH`/`BH` in `src/app/alias.rs`).
+- Symbolen (`S`): `INSERT`.
+- **Not mapped, a real gap, not an oversight**: Vlakvulling (`V`) and
+  Oppervlak (`O`) have no native command of their own (a solid-fill hatch
+  is still just `HATCH`) — matching how zero real NLCS objects use either
+  code (see v0.7.0's own finding), this costs nothing in practice.
+
+Only acts when an object is actually selected (`Self::selected_object`)
+— starting an unrelated native command with nothing selected does
+nothing, no error, no interference. When an object IS selected but
+doesn't have the implied variant, `draw_trigger`'s existing error fires
+("dit object heeft geen Arcering-variant beschikbaar"), and — per the
+limitation above — the native command still proceeds on whatever layer
+was already current, since there is no way to stop it.
+
+### "Kies dit object" and "Laag aanmaken" removed
+
+Investigated rather than assumed, per instruction: before this round, a
+single click on a tree row only toggled expand/collapse (for a branch)
+or did nothing further (for a leaf) — it did NOT already pick the object,
+contrary to the assumption that double-click-to-create (v0.7.1) already
+built on top of that. Fixed first, then removed the button: selecting
+ANY row that names a real object (not a hoofdgroep, which is never
+itself drawable — same guard `do_tree_pick` used) now calls
+`pick_object_from_tree` immediately, in `on_notification_with_host`'s
+"boom"/"change" handling, right alongside the existing expand toggle.
+With that in place, "Kies dit object" (`CMD_BOOM_KIES`, `do_tree_pick`)
+did nothing a single click didn't already do, so both are gone — this
+one was panel-only, with no ribbon equivalent to remove alongside it.
+
+"Laag aanmaken" (`CMD_AANMAKEN`) is gone too, panel button and ribbon
+tool both. Judgment call, as asked: the six "direct tekenen" buttons
+already each do exactly what the generic button did, for one specific
+variant, and the new automatic flow above now does it with no button at
+all for five of six variant families. The one case "Laag aanmaken" could
+still have uniquely served — activating a layer without being handed
+into a drawing command — is already covered by the Geometrie button
+(`-G`, confirmed last round as the variant ~76% of real objects use
+anyway); nothing in the real NLCS data needs more than that. `create_layer`
+itself is unchanged and untouched — every one of these paths still calls
+it, it just lost its own, now-redundant generic trigger.
+
+### A real, independent bug found and fixed: reopening the panel reset the tree's scroll position
+
+User: switching to the native Layers panel and back to "NLCS laag
+kiezen" loses the previously-selected row, landing back at the top of
+the tree. Investigated the panel-lifecycle question first: the complete
+`HostNotification` enum has no "this dock panel became visible again"
+variant at all (checked exhaustively, same pass as the command-start
+hook above) — switching dock panels directly, without re-invoking the
+plugin's own command, is genuinely invisible to the plugin, a real,
+unfixable-from-here limitation.
+
+But CMD_LAAG's own dispatch handler had a real, independently-fixable bug
+that produces the identical symptom through a different, very plausible
+path (re-clicking "NLCS laag kiezen" in the ribbon, or whatever reopens
+the panel through that command): it called `render_tree(&mut state, host, None)`
+unconditionally — passing `None` as the focus id snaps `render_tree`'s
+`selected_index` back to 0 every time, discarding whatever row
+`tree_index` actually pointed at. This is the exact same "stale dropdown"
+principle this file's own CMD_LAAG comment already documents for
+`discipline_index` a few lines above it — just never applied to the
+tree. Fixed: compute the current focus id from `tree_index` and pass
+that instead.
+
+104 tests total (60 `nlcs_core` + 44 plugin): 9 new/rewritten covering
+the command-mapping function, the automatic flow (success, no-object
+no-op, variant-mismatch error), the CMD_LAAG-reopen fix, and single-click
+now picking an object. `cargo build/test/fmt/clippy --workspace -- -D
+warnings` clean. Bumped 0.7.1 → 0.8.0 (minor — a genuinely new feature
+surface, not a fix). **Not verified**: whether the automatic flow
+actually feels instantaneous in a live session (the notification timing
+argument above is reasoned from source, not measured), and whether
+switching dock panels directly (rather than via CMD_LAAG) still loses
+the scroll position — that specific case remains outside what the plugin
+can observe or fix, and needs the user's own confirmation either way.
