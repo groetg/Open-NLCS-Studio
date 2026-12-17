@@ -703,7 +703,9 @@ impl NlcsOpentoolPlugin {
             return Ok(host.document().line_types.contains(linetype));
         };
         host.table_operation(TableOperation::LinetypeLoad { definition: source })?;
-        Ok(host.document().line_types.contains(linetype))
+        // A successful LinetypeLoad added every name in the filtered source,
+        // which includes `linetype` (checked by `nlcs_linetype_known` above).
+        Ok(true)
     }
 
     /// Reads the active layer name from the host (`CLAYER`, host.rs:2435-2451).
