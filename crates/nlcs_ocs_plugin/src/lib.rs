@@ -1112,11 +1112,11 @@ impl NlcsOpentoolPlugin {
     /// DEVELOPMENT_CONTEXT.md.
     fn do_search(state: &mut PluginState, host: &mut dyn HostApi) {
         let needle = state.wizard.search_text.trim().to_string();
-        let discipline = Self::discipline_code_at(state.wizard.discipline_index);
+        let discipline = discipline_code_at(state.wizard.discipline_index);
         let mut hits: Vec<_> = object_tree()
             .search(&needle)
             .into_iter()
-            .filter(|o| Self::discipline_allows(discipline, &o.hoofdgroep))
+            .filter(|o| discipline_allows(discipline, &o.hoofdgroep))
             .collect();
         hits.sort_by(|a, b| a.omschrijving.cmp(&b.omschrijving));
         hits.truncate(50);
@@ -1358,10 +1358,10 @@ impl NlcsOpentoolPlugin {
     /// showing you that branch, not jump you away from it.
     fn render_tree(state: &mut PluginState, host: &mut dyn HostApi, focus_id: Option<&str>) {
         state.wizard.tree_zoomed = false;
-        let discipline = Self::discipline_code_at(state.wizard.discipline_index);
+        let discipline = discipline_code_at(state.wizard.discipline_index);
         let rows = Self::flatten_tree_for(
             &state.wizard.tree_expanded,
-            Self::discipline_hoofdgroepen(discipline),
+            discipline_hoofdgroepen(discipline),
         );
         state.wizard.tree_node_ids = rows.iter().map(|(id, _, _)| id.clone()).collect();
         let selected_index = focus_id
@@ -1403,8 +1403,8 @@ impl NlcsOpentoolPlugin {
             Self::render_tree(state, host, None);
             return;
         };
-        let discipline = Self::discipline_code_at(state.wizard.discipline_index);
-        if Self::discipline_hoofdgroepen(discipline)
+        let discipline = discipline_code_at(state.wizard.discipline_index);
+        if discipline_hoofdgroepen(discipline)
             .is_some_and(|list| !list.contains(&obj.hoofdgroep.as_str()))
         {
             Self::render_tree(state, host, None);
