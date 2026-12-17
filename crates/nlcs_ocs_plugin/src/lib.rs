@@ -633,6 +633,79 @@ impl NlcsOpentoolPlugin {
         }
     }
 
+    /// The bundled NLCS 5.0 linetype definitions (same file as
+    /// `data/nlcs/lijntypes/autocad/NLCS-5.0.lin`, 50 KB). The host loads
+    /// them with `TableOperation::LinetypeLoad` (API v40), complex shapes
+    /// included; the matching `NLCS.SHX` is not embedded here (the host needs
+    /// it in its own font folder for the shapes to draw).
+    fn nlcs_linetype_source() -> &'static str {
+        include_str!("../../../data/nlcs/lijntypes/autocad/NLCS-5.0.lin")
+    }
+
+    /// The `*NAME,description` blocks of a `.lin` source, split so a caller
+    /// can drop the definitions the drawing already has. The host refuses a
+    /// whole `LinetypeLoad` when one name exists, so filtering the source is
+    /// the way to add only what is missing.
+    fn split_linetype_blocks(source: &str) -> Vec<(String, String)> {
+        let mut blocks: Vec<(String, String)> = Vec::new();
+        for line in source.lines() {
+            if let Some(rest) = line.strip_prefix('*') {
+                let name = rest.split(',').next().unwrap_or("").trim().to_string();
+                if !name.is_empty() {
+                    blocks.push((name, format!("{line}\n")));
+                }
+            } else if let Some((_, block)) = blocks.last_mut() {
+                block.push_str(line);
+                block.push('\n');
+            }
+        }
+        blocks
+    }
+
+    /// A `.lin` source without the definitions whose name `exists` reports,
+    /// or `None` when nothing is left to add.
+    fn missing_linetype_source(source: &str, exists: impl Fn(&str) -> bool) -> Option<String> {
+        let blocks: Vec<String> = Self::split_linetype_blocks(source)
+            .into_iter()
+            .filter(|(name, _)| !exists(name))
+            .map(|(_, block)| block)
+            .collect();
+        if blocks.is_empty() {
+            None
+        } else {
+            Some(blocks.join("\n"))
+        }
+    }
+
+    fn nlcs_linetype_known(name: &str) -> bool {
+        Self::split_linetype_blocks(Self::nlcs_linetype_source())
+            .iter()
+            .any(|(block_name, _)| block_name.eq_ignore_ascii_case(name.trim()))
+    }
+
+    /// Make sure `linetype` is in the drawing's linetype table, loading the
+    /// missing definitions from the bundled NLCS-5.0.lin when needed.
+    /// Returns `true` when the linetype is available afterwards.
+    fn ensure_linetype_loaded(host: &mut dyn HostApi, linetype: &str) -> Result<bool, String> {
+        if host.document().line_types.contains(linetype) {
+            return Ok(true);
+        }
+        if !Self::nlcs_linetype_known(linetype) {
+            return Ok(false);
+        }
+        let source = {
+            let doc = host.document();
+            Self::missing_linetype_source(Self::nlcs_linetype_source(), |name| {
+                doc.line_types.contains(name)
+            })
+        };
+        let Some(source) = source else {
+            return Ok(host.document().line_types.contains(linetype));
+        };
+        host.table_operation(TableOperation::LinetypeLoad { definition: source })?;
+        Ok(host.document().line_types.contains(linetype))
+    }
+
     /// Reads the active layer name from the host (`CLAYER`, host.rs:2435-2451).
     fn current_layer_name(host: &dyn HostApi) -> Option<String> {
         match host.system_variable("CLAYER") {
@@ -1682,9 +1755,9 @@ impl NlcsOpentoolPlugin {
         // document's own layer/linetype tables first instead: this is what
         // actually failed for a real report (`N-VH-KANTOPSLUITING_GAZONBAND_150X400`,
         // whose "Nieuw" linetype is the custom NLCS linetype
-        // "VH-GAZONBAND-SO" — never loaded into a fresh drawing; loading
-        // NLCS `.lin` resources is Fase 3 scope, out of reach here). See
-        // DEVELOPMENT_CONTEXT.md.
+        // "VH-GAZONBAND-SO" — not loaded into a fresh drawing; since v0.9.5
+        // `ensure_linetype_loaded` loads the missing definitions from the
+        // embedded NLCS-5.0.lin before `add_layer`. See DEVELOPMENT_CONTEXT.md.
         //
         // An EMPTY `effective.lijntype.value` is not "a specific linetype
         // that happens to be missing" — the real NLCS tables leave `lt_n`/
@@ -1702,13 +1775,31 @@ impl NlcsOpentoolPlugin {
         // empty value there instead of checking/forwarding it as if it
         // named a real linetype.
         let linetype_value = effective.lijntype.value.trim();
-        let (already_existed, linetype_available) = {
-            let doc = host.document();
-            (
-                doc.layers.contains(&layer_name),
-                linetype_value.is_empty() || doc.line_types.contains(linetype_value),
-            )
-        };
+        let already_existed = host.document().layers.contains(&layer_name);
+        let mut linetype_available =
+            linetype_value.is_empty() || host.document().line_types.contains(linetype_value);
+        // v0.9.5: a missing NLCS linetype is loaded from the embedded
+        // NLCS-5.0.lin instead of refusing the layer. Only the definitions
+        // the drawing does not have yet are sent, because the host rejects a
+        // LinetypeLoad that repeats a name. An existing layer is never a
+        // reason to change the linetype table.
+        if !already_existed && !linetype_available && !linetype_value.is_empty() {
+            match Self::ensure_linetype_loaded(host, linetype_value) {
+                Ok(true) => linetype_available = true,
+                Ok(false) => {}
+                Err(e) => {
+                    Self::error(
+                        state,
+                        host,
+                        &format!(
+                            "NLCS laag kiezen: linetype '{}' kon niet uit NLCS-5.0.lin geladen worden: {e}",
+                            linetype_value
+                        ),
+                    );
+                    return false;
+                }
+            }
+        }
 
         match Self::plan_layer_creation(already_existed, linetype_available) {
             LayerPlan::MissingLinetype => {
@@ -1716,7 +1807,7 @@ impl NlcsOpentoolPlugin {
                     state,
                     host,
                     &format!(
-                        "NLCS laag kiezen: linetype '{}' is niet geladen in deze tekening; laag '{layer_name}' is niet aangemaakt. (NLCS-linetypes laden volgt in een latere fase.)",
+                        "NLCS laag kiezen: linetype '{}' is niet geladen in deze tekening en staat niet in NLCS-5.0.lin; laag '{layer_name}' is niet aangemaakt.",
                         effective.lijntype.value
                     ),
                 );
@@ -2474,6 +2565,8 @@ mod tests {
         executed_commands: Vec<String>,
         /// What `system_variable("CLAYER")` answers, if set.
         current_layer: Option<String>,
+        /// Linetype names a `LinetypeLoad` request added (v0.9.5).
+        linetypes_loaded: Vec<String>,
     }
 
     impl RecordingHost {
@@ -2584,7 +2677,7 @@ mod tests {
                 return None;
             }
             if let Some(lt) = &config.linetype {
-                if !self.doc.line_types.contains(lt) {
+                if !self.doc.line_types.contains(lt) && !self.linetypes_loaded.contains(lt) {
                     return None;
                 }
             }
@@ -2597,6 +2690,12 @@ mod tests {
         ) -> Result<ocs_plugin_api::host::Handle, String> {
             match operation {
                 TableOperation::LayerSetCurrent { .. } => Ok(ocs_plugin_api::host::Handle::NULL),
+                TableOperation::LinetypeLoad { definition } => {
+                    for (name, _) in NlcsOpentoolPlugin::split_linetype_blocks(&definition) {
+                        self.linetypes_loaded.push(name);
+                    }
+                    Ok(ocs_plugin_api::host::Handle::NULL)
+                }
                 _ => Err("not supported by RecordingHost".to_string()),
             }
         }
@@ -3599,6 +3698,77 @@ mod tests {
         assert_eq!(
             NlcsOpentoolPlugin::plan_layer_creation(true, false),
             LayerPlan::AlreadyExists
+        );
+    }
+
+    /// v0.9.5: the embedded NLCS-5.0.lin defines the custom linetypes the
+    /// object tables name, and filtering drops only the names the drawing
+    /// already has (the host refuses a LinetypeLoad that repeats a name).
+    #[test]
+    fn nlcs_linetype_source_holds_the_real_linetypes_and_filters_existing() {
+        let source = NlcsOpentoolPlugin::nlcs_linetype_source();
+        let blocks = NlcsOpentoolPlugin::split_linetype_blocks(source);
+        assert!(blocks.len() > 500, "expected the full NLCS set, got {}", blocks.len());
+        assert!(NlcsOpentoolPlugin::nlcs_linetype_known("VH-GAZONBAND-SO"));
+        assert!(!NlcsOpentoolPlugin::nlcs_linetype_known("BESTAAT-NIET-SO"));
+
+        let filtered = NlcsOpentoolPlugin::missing_linetype_source(source, |name| {
+            name.eq_ignore_ascii_case("VH-GAZONBAND-SO")
+        })
+        .expect("there is always something left to load");
+        assert!(!filtered.contains("*VH-GAZONBAND-SO,"));
+        assert!(filtered.contains("*AL-DETAILS-SO,"));
+        assert!(NlcsOpentoolPlugin::missing_linetype_source(source, |_| true).is_none());
+    }
+
+    /// v0.9.5: creating a layer for a real object whose Nieuw linetype is the
+    /// custom NLCS linetype first loads it into the drawing, then creates the
+    /// layer with that linetype.
+    #[test]
+    fn create_layer_loads_a_missing_nlcs_linetype_then_creates_the_layer() {
+        let plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+
+        let obj_id = object_tree()
+            .iter()
+            .find(|o| o.omschrijving == "KANTOPSLUITING_GAZONBAND_150X400")
+            .expect("fixture object must exist")
+            .id
+            .clone();
+        {
+            let mut state = plugin.state.lock().unwrap();
+            state.wizard.status_index = 0; // "Nieuw" -> linetype VH-GAZONBAND-SO
+            state.wizard.object_ids = vec![obj_id];
+            state.wizard.object_index = 0;
+            state.wizard.variant_codes = vec!["G".to_string()];
+            state.wizard.variant_index = 0;
+        }
+
+        NlcsOpentoolPlugin::create_layer(&mut plugin.state.lock().unwrap(), &mut host);
+
+        assert!(
+            host.linetypes_loaded
+                .iter()
+                .any(|name| name == "VH-GAZONBAND-SO"),
+            "the missing linetype must be loaded; loaded: {:?}",
+            host.linetypes_loaded
+        );
+        assert!(
+            host.linetypes_loaded.len() > 500,
+            "one LinetypeLoad adds the whole missing NLCS set"
+        );
+        assert!(
+            host.error_messages.is_empty(),
+            "creating the layer must succeed: {:?}",
+            host.error_messages
+        );
+        assert!(
+            host.info_messages
+                .iter()
+                .any(|m| m.contains("KANTOPSLUITING_GAZONBAND_150X400")),
+            "info messages: {:?}",
+            host.info_messages
         );
     }
 
