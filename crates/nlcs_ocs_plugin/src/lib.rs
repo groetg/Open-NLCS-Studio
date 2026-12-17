@@ -300,6 +300,88 @@ fn discipline_codes() -> &'static [String] {
     })
 }
 
+/// Which hoofdgroepen belong to each discipline (v0.9.4, same idea as
+/// InfraCAD's "Disciplines instellen..." with its `NLCSDisciplines.xml`
+/// defaults). NLCS itself has no such table: `5.02_disciplines.csv` and
+/// `5.02_hoofdgroepen.csv` contain no relation between the two, and the
+/// object tables' `discipline` column is almost everywhere `**`. This is
+/// therefore our own default; adjust the lists here to match what
+/// InfraCAD/InfraDesign show. A discipline not listed (or an unknown code)
+/// shows every hoofdgroep, so nothing can disappear by accident.
+const HOOFDGROEPEN_PER_DISCIPLINE: &[(&str, &[&str])] = &[
+    ("XX", &["AL"]),
+    (
+        "WE",
+        &[
+            "VH", "VW", "KL", "RI", "GW", "GR", "IE", "OV", "IW", "BV", "FV", "KW", "GK", "AM",
+        ],
+    ),
+    (
+        "WA",
+        &[
+            "WH", "OB", "KW", "GC", "GK", "OG", "VV", "IV", "BV", "FV", "GR", "GW",
+        ],
+    ),
+    (
+        "SB",
+        &[
+            "AM", "KL", "KW", "OV", "BV", "GK", "GC", "GW", "IE", "GR", "VW",
+        ],
+    ),
+    ("GV", &["GR", "IE", "GW", "BV", "FV", "WH", "VH"]),
+    ("MI", &["MO", "OG", "WH", "GW", "OB"]),
+    (
+        "PV",
+        &[
+            "KG", "KL", "KW", "MO", "OB", "OG", "RI", "VH", "VV", "VW", "WH", "AM", "IW", "IV",
+            "OV", "BV", "FV", "GK", "GR", "GW", "IE",
+        ],
+    ),
+    (
+        "OI",
+        &["KL", "RI", "OG", "KG", "IE", "GW", "VH", "VW", "OV", "IW"],
+    ),
+    (
+        "CO",
+        &[
+            "BC", "FC", "GC", "HC", "HU", "MC", "SC", "KC", "MW", "KW", "GK", "OB", "GW", "WH",
+        ],
+    ),
+    (
+        "ME",
+        &[
+            "KG", "KL", "KW", "MO", "OB", "OG", "RI", "VH", "VV", "VW", "WH", "AM", "IW", "IV",
+            "OV", "BV", "FV", "GK", "GR", "GW", "IE", "BC", "FC",
+        ],
+    ),
+];
+
+/// The discipline code at `index` in `discipline_codes()` (sorted).
+fn discipline_code_at(index: usize) -> &'static str {
+    discipline_codes()
+        .get(index)
+        .map(String::as_str)
+        .unwrap_or("XX")
+}
+
+/// `Some(list)` when this discipline has an explicit hoofdgroep list,
+/// `None` for a discipline without one (show everything). `ZZ` ("Voor alle
+/// hoofdgroepen", a meta row) never appears in any list and is hidden when
+/// an explicit list is active.
+fn discipline_hoofdgroepen(code: &str) -> Option<&'static [&'static str]> {
+    HOOFDGROEPEN_PER_DISCIPLINE
+        .iter()
+        .find(|(c, _)| *c == code)
+        .map(|(_, list)| *list)
+}
+
+fn discipline_allows(code: &str, hoofdgroep: &str) -> bool {
+    match discipline_hoofdgroepen(code) {
+        Some(list) => list.contains(&hoofdgroep),
+        None => true,
+    }
+}
+
 fn discipline_name_map() -> &'static HashMap<String, String> {
     static MAP: OnceLock<HashMap<String, String>> = OnceLock::new();
     MAP.get_or_init(|| {
@@ -1030,7 +1112,12 @@ impl NlcsOpentoolPlugin {
     /// DEVELOPMENT_CONTEXT.md.
     fn do_search(state: &mut PluginState, host: &mut dyn HostApi) {
         let needle = state.wizard.search_text.trim().to_string();
-        let mut hits: Vec<_> = object_tree().search(&needle).into_iter().collect();
+        let discipline = Self::discipline_code_at(state.wizard.discipline_index);
+        let mut hits: Vec<_> = object_tree()
+            .search(&needle)
+            .into_iter()
+            .filter(|o| Self::discipline_allows(discipline, &o.hoofdgroep))
+            .collect();
         hits.sort_by(|a, b| a.omschrijving.cmp(&b.omschrijving));
         hits.truncate(50);
 
@@ -1220,8 +1307,18 @@ impl NlcsOpentoolPlugin {
     /// statics — never re-parses the embedded snapshot (the mistake fixed
     /// for `on_load` in v0.2.1; see DEVELOPMENT_CONTEXT.md).
     fn flatten_tree(expanded: &HashSet<String>) -> Vec<(String, String, usize)> {
+        Self::flatten_tree_for(expanded, None)
+    }
+
+    fn flatten_tree_for(
+        expanded: &HashSet<String>,
+        allowed: Option<&[&str]>,
+    ) -> Vec<(String, String, usize)> {
         let mut rows = Vec::new();
         for code in hoofdgroep_codes() {
+            if allowed.is_some_and(|list| !list.contains(&code.as_str())) {
+                continue;
+            }
             Self::push_tree_node(&mut rows, code, None, 0, expanded);
         }
         rows
@@ -1261,7 +1358,11 @@ impl NlcsOpentoolPlugin {
     /// showing you that branch, not jump you away from it.
     fn render_tree(state: &mut PluginState, host: &mut dyn HostApi, focus_id: Option<&str>) {
         state.wizard.tree_zoomed = false;
-        let rows = Self::flatten_tree(&state.wizard.tree_expanded);
+        let discipline = Self::discipline_code_at(state.wizard.discipline_index);
+        let rows = Self::flatten_tree_for(
+            &state.wizard.tree_expanded,
+            Self::discipline_hoofdgroepen(discipline),
+        );
         state.wizard.tree_node_ids = rows.iter().map(|(id, _, _)| id.clone()).collect();
         let selected_index = focus_id
             .and_then(|id| state.wizard.tree_node_ids.iter().position(|x| x == id))
@@ -1302,6 +1403,13 @@ impl NlcsOpentoolPlugin {
             Self::render_tree(state, host, None);
             return;
         };
+        let discipline = Self::discipline_code_at(state.wizard.discipline_index);
+        if Self::discipline_hoofdgroepen(discipline)
+            .is_some_and(|list| !list.contains(&obj.hoofdgroep.as_str()))
+        {
+            Self::render_tree(state, host, None);
+            return;
+        }
         let mut chain = vec![obj.id.clone()];
         let mut parent_id = obj.kind_van.clone();
         while let Some(pid) = parent_id {
@@ -2224,7 +2332,22 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                                 Self::pick_object_from_tree(state, host, id);
                             }
                         }
-                        Self::render_tree(state, host, focus_id.as_deref());
+                        // v0.9.4: a row selected far enough down that the
+                        // host's ListBox would show it only after scrolling
+                        // is shown with the short path to it, so coming back
+                        // from another dock palette (which resets the
+                        // ListBox scroll and gives the plugin no event) still
+                        // shows the chosen object. Shallow rows keep the full
+                        // tree; a click on any row in the short view brings
+                        // the full tree back.
+                        const TREE_VISIBLE_ROWS: usize = 12;
+                        if state.wizard.tree_index >= TREE_VISIBLE_ROWS
+                            && Self::selected_object(state).is_some()
+                        {
+                            Self::render_tree_zoomed(state, host);
+                        } else {
+                            Self::render_tree(state, host, focus_id.as_deref());
+                        }
                     } else if control_id == "boom" && action == "double_click" {
                         let leaf_id = state
                             .wizard
@@ -2235,6 +2358,16 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                         if let Some(id) = leaf_id {
                             Self::pick_object_from_tree(state, host, &id);
                             Self::create_layer(state, host);
+                        }
+                    } else if control_id == "discipline" && action == "change" {
+                        // v0.9.4: the discipline filter changes which
+                        // hoofdgroepen the tree shows — redraw it right away
+                        // (short path to the chosen object when it is still
+                        // allowed, full filtered tree otherwise).
+                        if Self::selected_object(state).is_some() {
+                            Self::render_tree_zoomed(state, host);
+                        } else {
+                            Self::render_tree(state, host, None);
                         }
                     } else if control_id == "tabs" && action == "change" {
                         // v0.9.1: returning to "NLCS-objecten" with an object
