@@ -2685,3 +2685,34 @@ stand-ins. `find_control` matcht nu elk control-type op id.
 - Of de `:visible`-updates in hetzelfde `update_panel`-bericht aankomen
   vóór het paneel voor de eerste keer opent (CMD_LAAG stuurt ze vóór
   `toggle_panel(true)`).
+
+
+## v0.9.3 — 2026-12-16 (derde feedbackronde)
+
+**Wat de gebruiker vroeg.**
+1. Vakdiscipline bovenaan op de plek van Elementcode; Elementcode naar
+   rechts (in de bovenste rij); boom daardoor iets langer.
+2. Naar beneden scrollen en "Metselwerk - Isolatie" selecteren, dan naar het
+   Blocks-palet en terug: object blijft geselecteerd maar de boom staat weer
+   bovenaan, dus het geselecteerde object is niet zichtbaar.
+
+**Wat er is aangepast (lib.rs).**
+- `panel_def`: bovenste rij `status`, `substatus`, `weergave`, `schaal`;
+  `discipline` direct daaronder; overige volgorde ongewijzigd (resultaat
+  laatst). `boom` ListBox-hoogte 340 -> 380.
+- `CMD_LAAG`: bij heropenen van het paneel met een gekozen object roept het
+  nu `render_tree_zoomed` aan (zelfde korte-padweergave als bij tabwissel),
+  omdat de host de ListBox na verbergen weer bovenaan start; zonder gekozen
+  object blijft `render_tree` met de bestaande focus.
+- Versie 0.9.3.
+
+**Tests.** `layout_v093_puts_discipline_under_the_top_row_and_elementcode_in_it`;
+`reopening_the_panel_keeps_the_previously_selected_tree_row_in_view` controleert
+nu ook `tree_zoomed` en de korte padlijst.
+
+**Niet in een echte sessie getest / niet geverifieerd.**
+- Of het terugkomen uit het Blocks-palet inderdaad via een nieuwe CMD_LAAG
+  loopt (zo niet, dan vuurt de host geen event dat de plugin ziet en kan de
+  plugin de zoom niet herstellen — dit is de enige haak die de plugin-API
+  daarvoor heeft).
+- Of de vier velden in de bovenste rij bij 360 px breedte leesbaar blijven.

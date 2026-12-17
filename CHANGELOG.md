@@ -2,6 +2,18 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## v0.9.3 — Vakdiscipline bovenin, Elementcode in de bovenste rij, boom langer en blijft bij het gekozen object
+
+- **Indeling:** bovenste rij is nu Status, Sub, Elementcode en Schaal (Schaal
+  rechts). Vakdiscipline staat direct daaronder (op de plek waar Elementcode
+  stond). Daardoor is er een rij vrijgekomen en is de boomlijst gegroeid van
+  340 naar 380.
+- **Terugkomen van een ander palet (bijv. Blocks) zoomt weer naar het
+  gekozen object.** De tabbladen en het heropenen van het paneel tonen nu
+  allebei het korte pad naar het gekozen object, met dat object
+  geselecteerd, in plaats van bovenaan de boom te beginnen. Eén klik op een
+  rij toont weer de hele boom.
+
 ## v0.9.2 — knoppen met kleur, altijd zichtbare onderdelen, indelingswijziging
 
 - **Teken-knoppen met een variant krijgen een kleur.** De knop licht op in

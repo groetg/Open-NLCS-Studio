@@ -645,11 +645,13 @@ impl NlcsOpentoolPlugin {
         .with_style(PanelStyle::Form)
         .with_width(360.0)
         .with_command(CMD_LAAG)
-        // v0.9.2 layout: Status, Sub and Schaal share the top row, with
-        // Schaal at the far right (the user asked for Schaal top right).
+        // v0.9.3 layout: Status, Sub, Elementcode and Schaal share the top
+        // row (Schaal at the far right, Elementcode moved up to the right
+        // of Sub). Vakdiscipline takes the row Elementcode used to occupy,
+        // which frees one row so the tree ListBox can be taller.
         // The dialog API has no per-control width for text fields (only
         // buttons carry a width), so "Sub" cannot be made independently
-        // narrower than its two neighbours in the same Row.
+        // narrower than its neighbours in the same Row.
         .with_control(DialogControl::Row {
             controls: vec![
                 DialogControl::Choice {
@@ -672,6 +674,19 @@ impl NlcsOpentoolPlugin {
                     label: "Sub".to_string(),
                     default: String::new(),
                 },
+                // §5.1.6's view-type modifier (v0.9.3: inside the top row) —
+                // see `WEERGAVE_UI`'s doc comment for the exact spec
+                // citation and the discrepancy flagged against the user's
+                // own description of this field.
+                DialogControl::Choice {
+                    id: "weergave".to_string(),
+                    label: "Elementcode".to_string(),
+                    options: WEERGAVE_UI
+                        .iter()
+                        .map(|(label, _)| label.to_string())
+                        .collect(),
+                    default_index: 0,
+                },
                 // §5.1.7 (v0.9.1: moved next to Vakdiscipline, v0.9.2 moved
                 // into the top row at the right) — see `SCHAAL_UI`'s doc
                 // comment.
@@ -688,17 +703,20 @@ impl NlcsOpentoolPlugin {
             align_h: None,
             align_v: None,
         })
-        // §5.1.6's view-type modifier (v0.7.1: moved up next to
-        // Status/Substatus) — see `WEERGAVE_UI`'s doc comment for the exact
-        // spec citation and the discrepancy flagged against the user's own
-        // description of this field.
+        // Vakdiscipline directly under the top row (v0.9.3: was at the
+        // bottom in v0.9.2). The discipline list itself is filled in from
+        // CMD_LAAG (see there for why not in `on_load`).
         .with_control(DialogControl::Choice {
-            id: "weergave".to_string(),
-            label: "Elementcode".to_string(),
-            options: WEERGAVE_UI
-                .iter()
-                .map(|(label, _)| label.to_string())
-                .collect(),
+            id: "discipline".to_string(),
+            label: "Vakdiscipline".to_string(),
+            // Placeholder only - see CMD_LAAG in dispatch(). The
+            // real list needs the embedded NLCS snapshot parsed,
+            // which must NOT happen here: `on_load` is a
+            // host-waited call (the host blocks on it during the
+            // plugin's init handshake), and this kind of work
+            // belongs in a later, ordinary dispatch instead. See
+            // DEVELOPMENT_CONTEXT.md on the Fase 2 hang.
+            options: vec!["(laden...)".to_string()],
             default_index: 0,
         })
         // "Laag automatisch meesturen" (v0.9.0, review point 3): a plain
@@ -753,10 +771,11 @@ impl NlcsOpentoolPlugin {
                             options: vec!["(laden...)".to_string()],
                             default_selected: vec![0],
                             multi_select: false,
-                            // v0.9.2: taller than the 260 of v0.9.0 so more
-                            // of the tree fits on screen without scrolling
-                            // the panel itself.
-                            height: Some(340.0),
+                            // v0.9.3: 380 high (was 260 in v0.9.0, 340 in v0.9.2) so more of
+                            // the tree fits on screen without scrolling the
+                            // panel itself; the freed Elementcode row pays for
+                            // the increase.
+                            height: Some(380.0),
                         },
                         // "Kies dit object" (CMD_BOOM_KIES) is gone (v0.8.0):
                         // selecting ANY row that names a real object now picks it
@@ -851,22 +870,6 @@ impl NlcsOpentoolPlugin {
             id: "resultaat".to_string(),
             text: String::new(),
             align_h: None,
-        })
-        // §5.1.7/v0.9.2: Vakdiscipline at the very bottom of the panel,
-        // per the user's request; the discipline list itself is filled in
-        // from CMD_LAAG (see there for why not in `on_load`).
-        .with_control(DialogControl::Choice {
-            id: "discipline".to_string(),
-            label: "Vakdiscipline".to_string(),
-            // Placeholder only - see CMD_LAAG in dispatch(). The
-            // real list needs the embedded NLCS snapshot parsed,
-            // which must NOT happen here: `on_load` is a
-            // host-waited call (the host blocks on it during the
-            // plugin's init handshake), and this kind of work
-            // belongs in a later, ordinary dispatch instead. See
-            // DEVELOPMENT_CONTEXT.md on the Fase 2 hang.
-            options: vec!["(laden...)".to_string()],
-            default_index: 0,
         })
         // Six teken-knoppen open disabled (API 56, dialog.rs:1193-1203):
         // they only make sense once an object is chosen; both the primary
@@ -2050,7 +2053,17 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                     .tree_node_ids
                     .get(state.wizard.tree_index)
                     .cloned();
-                Self::render_tree(&mut state, host, focus_id.as_deref());
+                // v0.9.3: reopening the panel (e.g. coming back from the
+                // Blocks palette) with an object chosen shows the short path
+                // to that object again, exactly like switching back to the
+                // "NLCS-objecten" tab: the host starts the ListBox at the
+                // top after the pane was hidden, so the full tree would put
+                // the selected row off screen.
+                if Self::selected_object(&state).is_some() {
+                    Self::render_tree_zoomed(&mut state, host);
+                } else {
+                    Self::render_tree(&mut state, host, focus_id.as_deref());
+                }
                 Self::update_panel_preview(&mut state, host);
                 host.toggle_panel(PANEL_ID, Some(true));
                 true
@@ -3072,13 +3085,13 @@ mod tests {
         None
     }
 
-    /// v0.9.2 layout: Status, Sub and Schaal share the top row (Schaal
-    /// rightmost), Elementcode stands on its own, the tree and search tabs
-    /// hold their controls directly (no collapsible `Fields` group), the
-    /// Vakdiscipline choice is the last control of the panel, and the tree
-    /// ListBox is taller than before.
+    /// v0.9.3 layout: Status, Sub, Elementcode and Schaal share the top
+    /// row (Schaal rightmost), Vakdiscipline sits directly under it (the
+    /// spot Elementcode used to hold), the tree and search tabs hold their
+    /// controls directly (no collapsible `Fields` group), and the tree
+    /// ListBox is taller again because one row was freed.
     #[test]
-    fn layout_v092_puts_schaal_top_right_and_discipline_at_the_bottom() {
+    fn layout_v093_puts_discipline_under_the_top_row_and_elementcode_in_it() {
         let panel = NlcsOpentoolPlugin::panel_def();
 
         let rows: Vec<&Vec<DialogControl>> = panel
@@ -3092,24 +3105,22 @@ mod tests {
         assert_eq!(rows.len(), 3, "expected the top row plus two button rows");
         assert_eq!(
             row_ids(rows[0]),
-            vec!["status", "substatus", "schaal"],
-            "expected Status, Sub and Schaal in the top row, in that order"
+            vec!["status", "substatus", "weergave", "schaal"],
+            "expected Status, Sub, Elementcode and Schaal in the top row, in that order"
         );
-        // Elementcode sits on its own, right under the top row.
         assert!(
             matches!(
                 panel.controls.get(1),
-                Some(DialogControl::Choice { id, .. }) if id == "weergave"
+                Some(DialogControl::Choice { id, .. }) if id == "discipline"
             ),
-            "expected Elementcode as its own control after the top row"
+            "expected Vakdiscipline directly under the top row"
         );
-        // Vakdiscipline is the very last control (v0.9.2).
         assert!(
             matches!(
                 panel.controls.last(),
-                Some(DialogControl::Choice { id, .. }) if id == "discipline"
+                Some(DialogControl::Label { id, .. }) if id == "resultaat"
             ),
-            "expected Vakdiscipline as the last control"
+            "expected the result label as the last control now"
         );
 
         // Two real tabs, no collapsible Fields sections anymore.
@@ -3143,8 +3154,8 @@ mod tests {
             panic!("expected the boom ListBox");
         };
         assert!(
-            height.is_some_and(|h| h > 260.0),
-            "the tree ListBox must be taller than the old 260, got {height:?}"
+            height.is_some_and(|h| h > 340.0),
+            "the tree ListBox must be taller than the v0.9.2 340, got {height:?}"
         );
     }
 
@@ -4363,6 +4374,18 @@ mod tests {
             state.wizard.tree_node_ids.get(state.wizard.tree_index),
             Some(&first_child),
             "reopening the panel must not reset the tree's focus back to the top"
+        );
+        // v0.9.3: with an object chosen, reopening shows the short path to
+        // it (the host restarts the ListBox at the top when the pane was
+        // hidden), with the chosen object still selected.
+        assert!(
+            state.wizard.tree_zoomed,
+            "reopening with a chosen object must zoom to it"
+        );
+        assert!(
+            state.wizard.tree_node_ids.len() <= 8,
+            "the zoomed path should be short, got {:?}",
+            state.wizard.tree_node_ids
         );
     }
 
