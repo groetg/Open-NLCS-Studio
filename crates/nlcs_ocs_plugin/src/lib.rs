@@ -2341,7 +2341,11 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                         // tree; a click on any row in the short view brings
                         // the full tree back.
                         const TREE_VISIBLE_ROWS: usize = 12;
-                        if state.wizard.tree_index >= TREE_VISIBLE_ROWS
+                        let picked_leaf = focus_id.as_deref().is_some_and(|id| {
+                            !Self::is_hoofdgroep_id(id) && Self::tree_children_ids(id).is_empty()
+                        });
+                        if picked_leaf
+                            && state.wizard.tree_index >= TREE_VISIBLE_ROWS
                             && Self::selected_object(state).is_some()
                         {
                             Self::render_tree_zoomed(state, host);
@@ -3289,6 +3293,81 @@ mod tests {
         assert!(
             height.is_some_and(|h| h > 340.0),
             "the tree ListBox must be taller than the v0.9.2 340, got {height:?}"
+        );
+    }
+
+    /// v0.9.4: the discipline filter (same effect as InfraCAD's
+    /// "Disciplines instellen..."): the tree and the search only use the
+    /// hoofdgroepen of the chosen discipline; switching discipline redraws
+    /// the tree immediately.
+    #[test]
+    fn discipline_filter_limits_tree_and_search() {
+        let we = flatten_tree_for(&HashSet::new(), discipline_hoofdgroepen("WE"));
+        let we_ids: Vec<&str> = we.iter().map(|(id, _, _)| id.as_str()).collect();
+        assert!(
+            we_ids.contains(&"VH") && we_ids.contains(&"RI"),
+            "{we_ids:?}"
+        );
+        assert!(
+            !we_ids.contains(&"MW") && !we_ids.contains(&"BC") && !we_ids.contains(&"ZZ"),
+            "WE must not show construction or meta hoofdgroepen: {we_ids:?}"
+        );
+        let xx = flatten_tree_for(&HashSet::new(), discipline_hoofdgroepen("XX"));
+        assert_eq!(
+            xx.iter().map(|(id, _, _)| id.as_str()).collect::<Vec<_>>(),
+            vec!["AL"],
+            "XX only allows AL"
+        );
+
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG); // seeds WE
+        {
+            let mut state = plugin.state.lock().unwrap();
+            state.wizard.search_text = "kantopsluiting".to_string();
+        }
+        plugin.dispatch(&mut host, CMD_ZOEKEN);
+        let Some(DialogValue::ChoiceOptions { options, .. }) = host.last_value("object") else {
+            panic!("expected search options");
+        };
+        assert!(
+            options.iter().any(|o| o.contains("KANTOPSLUITING")),
+            "WE must find a VH object: {options:?}"
+        );
+
+        let co = discipline_codes()
+            .iter()
+            .position(|c| c == "CO")
+            .expect("CO must exist");
+        plugin.on_notification_with_host(
+            &mut host,
+            None,
+            HostNotification::PanelAction {
+                panel_id: PANEL_ID.to_string(),
+                control_id: "discipline".to_string(),
+                action: "change".to_string(),
+                value: Some(DialogValue::Choice {
+                    index: co,
+                    text: String::new(),
+                }),
+            },
+        );
+        assert_eq!(plugin.state.lock().unwrap().wizard.discipline_index, co);
+        plugin.dispatch(&mut host, CMD_ZOEKEN);
+        let Some(DialogValue::ChoiceOptions { options, .. }) = host.last_value("object") else {
+            panic!("expected search options after switching to CO");
+        };
+        assert_eq!(
+            options,
+            &vec!["(geen objecten gevonden)".to_string()],
+            "a VH object must not be found under CO"
+        );
+        let Some(DialogValue::ChoiceOptions { options, .. }) = host.last_value("boom") else {
+            panic!("expected redrawn tree");
+        };
+        assert!(
+            !options.iter().any(|o| o.starts_with("\u{25B8} VH")),
+            "VH must be gone from the tree under CO: {options:?}"
         );
     }
 
