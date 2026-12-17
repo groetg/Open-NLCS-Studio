@@ -2716,3 +2716,48 @@ nu ook `tree_zoomed` en de korte padlijst.
   plugin de zoom niet herstellen — dit is de enige haak die de plugin-API
   daarvoor heeft).
 - Of de vier velden in de bovenste rij bij 360 px breedte leesbaar blijven.
+
+
+## v0.9.4 — 2026-12-16 (vierde feedbackronde)
+
+**Wat de gebruiker vroeg.**
+1. Vakdiscipline → hoofdgroepen filter inbouwen (InfraCAD/InfraDesign doen
+   dat ook om de boom kleiner te maken). Akkoord: bouwen.
+2. Terugkomen uit een ander OpenCAD-palet Reset de ListBox-scroll nog steeds
+   naar boven; het gekozen object is dan niet zichtbaar. De v0.9.3-zoom op
+   CMD_LAAG helpt niet, dus de host stuurt bij zo'n paletwissel geen CMD_LAAG.
+3. Vraag: kunnen lijntypes en blocks er nu bij, of is dat een latere fase?
+
+**Wat er is aangepast (lib.rs).**
+- `HOOFDGROEPEN_PER_DISCIPLINE`: eigen standaardtabel Discipline →
+  hoofdgroepen (WE/WA/SB/GV/MI/PV/OI/CO/ME/XX). NLCS zelf bevat zo'n
+  koppeling niet (zie `docs/opencad/VAKDISCIPLINE-FILTER-ONDERZOEK.md`);
+  InfraCAD gebruikt `NLCSDisciplines.xml` + `NLCSDisciplinesGebruiker.xml`.
+  Onbekende discipline → geen filter (alles zichtbaar); `ZZ` valt weg zodra
+  er een expliciete lijst actief is; `XX` → alleen `AL`.
+- `flatten_tree_for(expanded, allowed)`; `flatten_tree` delegeert met `None`
+  (bestaande tests ongewijzigd). `render_tree` gebruikt de discipline van
+  `discipline_index`; `do_search` filtert de treffers op dezelfde hoofdgroepen;
+  een wijziging van `discipline` in het paneel tekent de boom direct opnieuw
+  (kort pad als het gekozen object nog mag, anders de gefilterde boom).
+- Scrollprobleem: de host geeft geen melding bij verbergen/tonen van een
+  dockpaneel en de ListBox-scroll verdwijnt daar. Daarom zoomt een klik op
+  een **blad** diep in de boom (index ≥ 12 in de platte lijst, alleen als de
+  rij geen kinderen heeft) direct naar het korte pad. Die korte lijst past
+  altijd en blijft dus zichtbaar bij terugkomst. Takken klikken blijft de
+  volledige boom tonen (geen onbedoeld dichtklappen tijdens het bladeren);
+  een klik op een rij in het korte pad toont weer de hele boom.
+- `render_tree_zoomed` valt terug op de volledige boom als het gekozen object
+  niet in de hoofdgroepen van de huidige discipline valt.
+- Versie 0.9.4; test `discipline_filter_limits_tree_and_search`.
+
+**Niet in een echte sessie getest / niet geverifieerd.**
+- De standaardtabel is onze eigen inschatting (WE bevat o.a. VH, VW, KL, RI,
+  GW, GR, IE, OV, IW, BV, FV, KW, GK, AM; CO de constructie-hoofdgroepen).
+  Dit is niet InfraCAD's of InfraDesign's echte indeling; die is niet
+  openbaar. Graag aanpassen aan wat de gebruiker in InfraCAD ziet.
+- Of een gekozen blad in de praktijk altijd via deze route (diep in de boom)
+  gekozen wordt; objecten met kinderen diep in de boom zoomen nog niet.
+- Of `discipline`-wijziging in het echte paneel direct een nieuwe boom
+  oplevert (host stuurt PanelAction change; in tests via dezelfde notificatie
+  nagebootst).

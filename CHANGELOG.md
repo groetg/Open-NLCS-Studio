@@ -2,6 +2,20 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## v0.9.4 — Vakdiscipline filtert de boom en het zoeken; diep gekozen object blijft zichtbaar
+
+- **Vakdiscipline beperkt de boom en het zoeken.** Bij elke discipline hoort
+  een vaste lijst hoofdgroepen (eigen standaardtabel, zoals InfraCAD's
+  "Disciplines instellen..."). Hoofdgroepen die niet bij de gekozen discipline
+  horen verdwijnen uit de boom onder "NLCS-objecten", en zoeken kijkt alleen
+  in de toegestane hoofdgroepen. Wisselen van discipline tekent de boom
+  direct opnieuw.
+- **Gekozen object blijft zichtbaar na wisselen van palet.** Wordt een blad
+  (niet-uitklapbaar object) diep in de boom gekozen, dan toont de boom daarna
+  het korte pad naar dat object. Kom je terug van een ander palet, dan staat
+  dat korte pad er nog steeds en zie je het gekozen object. Eén klik op een
+  rij toont weer de hele boom.
+
 ## v0.9.3 — Vakdiscipline bovenin, Elementcode in de bovenste rij, boom langer en blijft bij het gekozen object
 
 - **Indeling:** bovenste rij is nu Status, Sub, Elementcode en Schaal (Schaal
