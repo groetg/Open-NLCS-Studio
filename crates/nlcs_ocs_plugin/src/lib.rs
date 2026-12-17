@@ -3302,7 +3302,8 @@ mod tests {
     /// the tree immediately.
     #[test]
     fn discipline_filter_limits_tree_and_search() {
-        let we = flatten_tree_for(&HashSet::new(), discipline_hoofdgroepen("WE"));
+        let we =
+            NlcsOpentoolPlugin::flatten_tree_for(&HashSet::new(), discipline_hoofdgroepen("WE"));
         let we_ids: Vec<&str> = we.iter().map(|(id, _, _)| id.as_str()).collect();
         assert!(
             we_ids.contains(&"VH") && we_ids.contains(&"RI"),
@@ -3312,7 +3313,8 @@ mod tests {
             !we_ids.contains(&"MW") && !we_ids.contains(&"BC") && !we_ids.contains(&"ZZ"),
             "WE must not show construction or meta hoofdgroepen: {we_ids:?}"
         );
-        let xx = flatten_tree_for(&HashSet::new(), discipline_hoofdgroepen("XX"));
+        let xx =
+            NlcsOpentoolPlugin::flatten_tree_for(&HashSet::new(), discipline_hoofdgroepen("XX"));
         assert_eq!(
             xx.iter().map(|(id, _, _)| id.as_str()).collect::<Vec<_>>(),
             vec!["AL"],
