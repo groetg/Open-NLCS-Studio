@@ -906,7 +906,10 @@ impl NlcsOpentoolPlugin {
         .with_control(DialogControl::Choice {
             id: "drawing_units".to_string(),
             label: "Drawing units".to_string(),
-            options: UNITS_UI.iter().map(|(label, _)| label.to_string()).collect(),
+            options: UNITS_UI
+                .iter()
+                .map(|(label, _)| label.to_string())
+                .collect(),
             default_index: DEFAULT_UNITS_INDEX,
         })
         // "Laag automatisch meesturen" (v0.9.0, review point 3): a plain
@@ -2300,7 +2303,10 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 values.insert(
                     "drawing_units".to_string(),
                     DialogValue::ChoiceOptions {
-                        options: UNITS_UI.iter().map(|(label, _)| label.to_string()).collect(),
+                        options: UNITS_UI
+                            .iter()
+                            .map(|(label, _)| label.to_string())
+                            .collect(),
                         selected_index: units_selected,
                     },
                 );
@@ -3802,7 +3808,11 @@ mod tests {
     fn nlcs_linetype_source_holds_the_real_linetypes_and_filters_existing() {
         let source = NlcsOpentoolPlugin::nlcs_linetype_source();
         let blocks = NlcsOpentoolPlugin::split_linetype_blocks(source);
-        assert!(blocks.len() > 500, "expected the full NLCS set, got {}", blocks.len());
+        assert!(
+            blocks.len() > 500,
+            "expected the full NLCS set, got {}",
+            blocks.len()
+        );
         assert!(NlcsOpentoolPlugin::nlcs_linetype_known("VH-GAZONBAND-SO"));
         assert!(!NlcsOpentoolPlugin::nlcs_linetype_known("BESTAAT-NIET-SO"));
 
@@ -4130,14 +4140,22 @@ mod tests {
             .controls
             .iter()
             .find_map(|c| match c {
-                DialogControl::Choice { id, label, options, default_index } if id == "drawing_units" => {
+                DialogControl::Choice {
+                    id,
+                    label,
+                    options,
+                    default_index,
+                } if id == "drawing_units" => {
                     Some((label.clone(), options.clone(), *default_index))
                 }
                 _ => None,
             })
             .expect("expected a top-level drawing_units Choice control");
         assert_eq!(units.0, "Drawing units");
-        assert_eq!(units.1, vec!["Meters".to_string(), "Millimeters".to_string()]);
+        assert_eq!(
+            units.1,
+            vec!["Meters".to_string(), "Millimeters".to_string()]
+        );
         assert_eq!(units.2, 0);
         assert_eq!(UNITS_UI[0], ("Meters", 6));
         assert_eq!(UNITS_UI[1], ("Millimeters", 4));
@@ -4161,18 +4179,28 @@ mod tests {
                 &mut state,
                 "drawing_units",
                 "change",
-                Some(DialogValue::Choice { index: 1, text: "Millimeters".to_string() }),
+                Some(DialogValue::Choice {
+                    index: 1,
+                    text: "Millimeters".to_string(),
+                }),
             );
-            assert!(NlcsOpentoolPlugin::apply_drawing_units(&mut state, &mut host));
+            assert!(NlcsOpentoolPlugin::apply_drawing_units(
+                &mut state, &mut host
+            ));
         }
-        assert_eq!(host.executed_commands.last().map(String::as_str), Some("INSUNITS 4"));
+        assert_eq!(
+            host.executed_commands.last().map(String::as_str),
+            Some("INSUNITS 4")
+        );
         assert_eq!(host.insunits, 4.0);
 
         // Already millimeters: selecting millimeters again sends nothing.
         {
             let mut state = plugin.state.lock().unwrap();
             let before = host.executed_commands.len();
-            assert!(NlcsOpentoolPlugin::apply_drawing_units(&mut state, &mut host));
+            assert!(NlcsOpentoolPlugin::apply_drawing_units(
+                &mut state, &mut host
+            ));
             assert_eq!(host.executed_commands.len(), before);
         }
     }
