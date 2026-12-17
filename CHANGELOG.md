@@ -2,6 +2,26 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## v0.9.6 — geen schaal meer achter geometrie, alleen gebruikte lijntype laden, Drawing units
+
+- **Geen `-200` meer achter een geometrie-laag.** Volgens NLCS §5.1.7 mag een
+  schaal alleen achter arcering (A), symbool (S), tekst (T), maatvoering (M)
+  en bepaalde lijntypen. De plugin zette de schaal altijd achter de variant,
+  waardoor een laag als `...-G-200` ontstond. Bij G (en andere varianten
+  zonder schaal) wordt de schaal nu weggelaten. De keuze in de dropdown
+  Schaal blijft werken voor A/S/T/M.
+- **Alleen de lijntype van de laag wordt geladen.** v0.9.5 laadde in één keer
+  alle ontbrekende NLCS-lijntypes zodra er één nodig was; nu gaat alleen het
+  blok van de gevraagde lijntype naar de host, zoals InfraCAD/InfraDesign
+  pas een lijntype laden wanneer een laag het gebruikt.
+- **Nieuw: `Drawing units`-keuze (Meters / Millimeters), standaard Meters.**
+  Bij het openen van het paneel toont de keuze de eenheid van de tekening
+  (4 = mm, 6 = m). Heeft de tekening geen meters/mm-instelling, dan zet de
+  plugin hem op de standaard Meters. Wisselen van de keuze zet de
+  drawing units van de tekening direct om via de host-opdracht `INSUNITS 6`
+  (meters) of `INSUNITS 4` (millimeters). Een bestaande mm-tekening blijft
+  mm tot je zelf Meters kiest.
+
 ## v0.9.5 — NLCS-lijntypes worden automatisch geladen
 
 - **NLCS-5.0.lin zit nu in de plugin.** Bij het aanmaken van een laag met een

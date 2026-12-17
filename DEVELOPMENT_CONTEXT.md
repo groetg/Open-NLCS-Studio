@@ -2763,6 +2763,45 @@ nu ook `tree_zoomed` en de korte padlijst.
   nagebootst).
 
 
+## v0.9.6 — 2026-12-17
+
+**Wat.** Drie correcties na de eerste echte test met v0.9.5:
+
+1. **Schaal alleen waar NLCS het toestaat.** Een gemaakte laag
+   `N-WE-VH-KANTOPSLUITING_GAZONBAND_100X200-G-200` kreeg `-200` terwijl
+   InfraDesign dat niet doet. NLCS §5.1.7 staat een SCHAAL alleen toe na
+   arcering (A), symbool (S), tekst (T), maatvoering (M) en bepaalde
+   lijntypen. `compose_layer_name` laat de schaal nu weg als het eerste
+   teken van de variant niet A/S/T/M is; de gekozen schaal blijft wel
+   staan voor die varianten. Test: `create_layer_does_not_chain_a_schaal_after_geometry`
+   en de bestaande schaal-test gebruikt nu variant S.
+2. **Niet alle lijntypes in één keer laden.** `ensure_linetype_loaded` stuurt
+   nu alleen het blok van de gevraagde lijntype (`linetype_block_for`) naar
+   `TableOperation::LinetypeLoad`, niet de volledige resterende
+   `NLCS-5.0.lin`. `missing_linetype_source` is verwijderd. Test controleert
+   `linetypes_loaded == ["VH-GAZONBAND-SO"]`.
+3. **Drawing units-keuze.** Nieuwe `DialogControl::Choice` id `drawing_units`
+   met `UNITS_UI = [("Meters", 6), ("Millimeters", 4)]`, standaard Meters
+   (`DEFAULT_UNITS_INDEX = 0`). `set_system_variable` op de host accepteert
+   alleen CLAYER en SNAPANG (`crates/ocs_plugin_api/src/host.rs:2447-2454`),
+   dus `apply_drawing_units` gebruikt `host.execute_command("INSUNITS 6" /
+   "INSUNITS 4")`. `CMD_LAAG` leest `system_variable("INSUNITS")`: 4 → toont
+   Millimeters zonder iets te zetten; 6 → Meters; anders → standaard Meters
+   en zet `INSUNITS 6`. Bij wijzigen van de keuze in het paneel zet
+   `on_notification` de tekening om en meldt een fout als de opdracht niet
+   uitgevoerd kan worden (bijv. SCRIPTCOMMANDS uit). `RecordingHost` heeft
+   nu `insunits: f64` (standaard 6.0) en verwerkt `INSUNITS n`.
+
+**Tests.** 59/59 groen op FW13 (`nix develop -c cargo test -p nlcs_ocs_plugin`).
+
+**Niet in een echte sessie getest.**
+- Of `execute_command("INSUNITS 4/6")` in Open CAD Studio het drawing units
+  echt omzet en het paneel daarna de juiste waarde blijft tonen.
+- Of een laag met variant S (of A/T/M) en schaal 1:200 in de praktijk
+  `-S-200` krijgt (alleen in de nagebootste host getest).
+- Of het laden van één lijntype in de echte host goed gaat (de mock
+  controleert alleen dat er precies één blok wordt aangeboden).
+
 ## v0.9.5 — 2026-12-17
 
 **Wat.** Lijntypes inbouwen: de laagaanmaak weigerde eerder een linetype die
