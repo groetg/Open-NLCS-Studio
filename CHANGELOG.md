@@ -2,6 +2,20 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## v0.9.5 — NLCS-lijntypes worden automatisch geladen
+
+- **NLCS-5.0.lin zit nu in de plugin.** Bij het aanmaken van een laag met een
+  NLCS-lijntype dat nog niet in de tekening staat, laadt de plugin de
+  ontbrekende definities uit de ingebedde `NLCS-5.0.lin` (via
+  `TableOperation::LinetypeLoad`) en maakt daarna de laag met dat lijntype
+  aan. Alleen definities die de tekening nog niet heeft worden meegestuurd,
+  omdat de host een lading met een bestaande naam weigert.
+- Een lijntype dat niet in `NLCS-5.0.lin` bestaat (of waarvan het laden
+  mislukt) geeft nog steeds een duidelijke foutmelding; de laag wordt dan
+  niet aangemaakt.
+- De `NLCS.SHX` voor de vormpjes in complexe lijntypes zit niet in de plugin;
+  die moet in de fontmap van Open CAD Studio staan.
+
 ## v0.9.4 — Vakdiscipline filtert de boom en het zoeken; diep gekozen object blijft zichtbaar
 
 - **Vakdiscipline beperkt de boom en het zoeken.** Bij elke discipline hoort

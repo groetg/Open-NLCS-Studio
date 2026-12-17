@@ -2761,3 +2761,38 @@ nu ook `tree_zoomed` en de korte padlijst.
 - Of `discipline`-wijziging in het echte paneel direct een nieuwe boom
   oplevert (host stuurt PanelAction change; in tests via dezelfde notificatie
   nagebootst).
+
+
+## v0.9.5 — 2026-12-17
+
+**Wat.** Lijntypes inbouwen: de laagaanmaak weigerde eerder een linetype die
+nog niet in de tekening stond (`LayerPlan::MissingLinetype`). Nu laadt de
+plugin de ontbrekende NLCS-definities uit de ingebedde
+`data/nlcs/lijntypes/autocad/NLCS-5.0.lin` (50 KB, 542 definities) met
+`TableOperation::LinetypeLoad { definition }` (API v40) voordat `add_layer`
+wordt aangeroepen.
+
+**Hoe.**
+- `nlcs_linetype_source()` (`include_str!`), `split_linetype_blocks()`,
+  `missing_linetype_source()`, `nlcs_linetype_known()` en
+  `ensure_linetype_loaded()` in `lib.rs`.
+- De host weigert een `LinetypeLoad` zodra één naam al in de tekening bestaat
+  (`src/app/plugin_host/tables.rs:360-381`). Daarom filtert
+  `missing_linetype_source` de blokken waarvan `doc.line_types.contains(name)`
+  waar is eruit; de rest gaat in één keer mee.
+- Een bestaande laag wordt niet aangeraakt en laadt geen lijntypes.
+- Ontbrekende linetype die niet in `NLCS-5.0.lin` staat of waarvan
+  `table_operation` faalt: foutmelding, laag niet aangemaakt.
+- `RecordingHost` in de tests kent nu `linetypes_loaded` en een
+  `LinetypeLoad`-tak; twee nieuwe tests: de bron/filter-test en
+  `create_layer_loads_a_missing_nlcs_linetype_then_creates_the_layer`.
+
+**Niet in een echte sessie getest.**
+- `LinetypeLoad` met de echte 542 definities in Open CAD Studio (test op de
+  FW13 was met de nagebootste host, niet de echte).
+- Of de complexe shapes van `NLCS.SHX` goed renderen; de host zoekt het
+  `.shx`-bestand in de fontmap/naast de tekening, en de plugin levert het
+  bestand niet mee.
+- Of een tweede object met een andere ontbrekende linetype zonder fout werkt
+  (de eerste lading voegt de hele resterende set toe, dus daarna is alles
+  aanwezig).
