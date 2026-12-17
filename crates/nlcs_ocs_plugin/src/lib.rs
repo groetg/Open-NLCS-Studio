@@ -228,6 +228,12 @@ const SCHAAL_UI: [(&str, Option<&str>); 19] = [
 /// silently change the default to another scale.
 const DEFAULT_SCHAAL_INDEX: usize = 8;
 
+/// Drawing units offered by the "Drawing units" control (v0.9.5): the label
+/// and the AutoCAD INSUNITS code the host's `INSUNITS` command takes
+/// (4 = millimeters, 6 = meters). Default is meters.
+const UNITS_UI: [(&str, i16); 2] = [("Meters", 6), ("Millimeters", 4)];
+const DEFAULT_UNITS_INDEX: usize = 0;
+
 static SNAPSHOT: OnceLock<NlcsSnapshot> = OnceLock::new();
 static OBJECT_TREE: OnceLock<ObjectTree> = OnceLock::new();
 static HOOFDGROEP_CODES: OnceLock<Vec<String>> = OnceLock::new();
@@ -505,6 +511,9 @@ struct WizardState {
     /// `DEFAULT_SCHAAL_INDEX`; index 0 ("Annotatief") embeds no numeric
     /// segment at all.
     schaal_index: usize,
+    /// Index into `UNITS_UI` — the "Drawing units" control (v0.9.5). Default
+    /// is meters; `apply_drawing_units` sets the drawing's INSUNITS to match.
+    drawing_units_index: usize,
     /// Node ids currently *expanded* in the "NLCS-objecten" tree browser —
     /// either a hoofdgroep code or an `NlcsObject::id`. A persistent,
     /// multi-level tree (no native tree widget exists in this host's
@@ -546,6 +555,7 @@ impl Default for WizardState {
             variant_index: 0,
             weergave_index: 0,
             schaal_index: DEFAULT_SCHAAL_INDEX,
+            drawing_units_index: DEFAULT_UNITS_INDEX,
             tree_expanded: HashSet::new(),
             tree_node_ids: Vec::new(),
             tree_index: 0,
@@ -662,50 +672,65 @@ impl NlcsOpentoolPlugin {
         blocks
     }
 
-    /// A `.lin` source without the definitions whose name `exists` reports,
-    /// or `None` when nothing is left to add.
-    fn missing_linetype_source(source: &str, exists: impl Fn(&str) -> bool) -> Option<String> {
-        let blocks: Vec<String> = Self::split_linetype_blocks(source)
+    /// The one `.lin` block (`*NAME,...` plus its pattern line) for `name`,
+    /// if the bundled NLCS source defines it.
+    fn linetype_block_for(source: &str, name: &str) -> Option<String> {
+        Self::split_linetype_blocks(source)
             .into_iter()
-            .filter(|(name, _)| !exists(name))
+            .find(|(block_name, _)| block_name.eq_ignore_ascii_case(name.trim()))
             .map(|(_, block)| block)
-            .collect();
-        if blocks.is_empty() {
-            None
-        } else {
-            Some(blocks.join("\n"))
-        }
     }
 
     fn nlcs_linetype_known(name: &str) -> bool {
-        Self::split_linetype_blocks(Self::nlcs_linetype_source())
-            .iter()
-            .any(|(block_name, _)| block_name.eq_ignore_ascii_case(name.trim()))
+        Self::linetype_block_for(Self::nlcs_linetype_source(), name).is_some()
     }
 
-    /// Make sure `linetype` is in the drawing's linetype table, loading the
-    /// missing definitions from the bundled NLCS-5.0.lin when needed.
-    /// Returns `true` when the linetype is available afterwards.
+    /// Make sure `linetype` is in the drawing's linetype table, loading only
+    /// that one definition from the bundled NLCS-5.0.lin when needed (the
+    /// same "only when a layer uses it" behaviour as InfraCAD). Returns
+    /// `true` when the linetype is available afterwards.
     fn ensure_linetype_loaded(host: &mut dyn HostApi, linetype: &str) -> Result<bool, String> {
         if host.document().line_types.contains(linetype) {
             return Ok(true);
         }
-        if !Self::nlcs_linetype_known(linetype) {
+        let Some(block) = Self::linetype_block_for(Self::nlcs_linetype_source(), linetype) else {
             return Ok(false);
-        }
-        let source = {
-            let doc = host.document();
-            Self::missing_linetype_source(Self::nlcs_linetype_source(), |name| {
-                doc.line_types.contains(name)
-            })
         };
-        let Some(source) = source else {
-            return Ok(host.document().line_types.contains(linetype));
-        };
-        host.table_operation(TableOperation::LinetypeLoad { definition: source })?;
-        // A successful LinetypeLoad added every name in the filtered source,
-        // which includes `linetype` (checked by `nlcs_linetype_known` above).
+        host.table_operation(TableOperation::LinetypeLoad { definition: block })?;
         Ok(true)
+    }
+
+    /// The drawing's current INSUNITS code, when the host reports it.
+    fn current_drawing_units(host: &dyn HostApi) -> Option<i16> {
+        match host.system_variable("INSUNITS") {
+            Some(HostSettingValue::Number(n)) if n.is_finite() => Some(n.round() as i16),
+            _ => None,
+        }
+    }
+
+    /// Make the drawing's INSUNITS match the "Drawing units" choice. Uses the
+    /// host's `INSUNITS` command because `set_system_variable` refuses
+    /// INSUNITS (it only accepts CLAYER and SNAPANG on this host).
+    fn apply_drawing_units(state: &mut PluginState, host: &mut dyn HostApi) -> bool {
+        let Some((label, code)) = UNITS_UI.get(state.wizard.drawing_units_index) else {
+            return false;
+        };
+        if Self::current_drawing_units(host) == Some(*code) {
+            return true;
+        }
+        let cmd = format!("INSUNITS {code}");
+        if host.execute_command(&cmd) {
+            true
+        } else {
+            Self::error(
+                state,
+                host,
+                &format!(
+                    "NLCS: kon drawing units niet op '{label}' zetten ({cmd}); staat SCRIPTCOMMANDS misschien uit?"
+                ),
+            );
+            false
+        }
     }
 
     /// Reads the active layer name from the host (`CLAYER`, host.rs:2435-2451).
@@ -875,6 +900,14 @@ impl NlcsOpentoolPlugin {
             // DEVELOPMENT_CONTEXT.md on the Fase 2 hang.
             options: vec!["(laden...)".to_string()],
             default_index: 0,
+        })
+        // "Drawing units" (v0.9.5): choose meters or millimeters for the
+        // drawing's INSUNITS; default meters. See `apply_drawing_units`.
+        .with_control(DialogControl::Choice {
+            id: "drawing_units".to_string(),
+            label: "Drawing units".to_string(),
+            options: UNITS_UI.iter().map(|(label, _)| label.to_string()).collect(),
+            default_index: DEFAULT_UNITS_INDEX,
         })
         // "Laag automatisch meesturen" (v0.9.0, review point 3): a plain
         // Checkbox, default on — see `WizardState::auto_layer`.
@@ -1133,6 +1166,9 @@ impl NlcsOpentoolPlugin {
             }
             ("schaal", "change", Some(DialogValue::Choice { index, .. })) => {
                 state.wizard.schaal_index = index;
+            }
+            ("drawing_units", "change", Some(DialogValue::Choice { index, .. })) => {
+                state.wizard.drawing_units_index = index;
             }
             // Switching back to the "NLCS-objecten" tab with an object
             // chosen (v0.9.1): show only the path to that object so the
@@ -1691,6 +1727,14 @@ impl NlcsOpentoolPlugin {
                     .to_string(),
             );
         }
+        // v0.9.5: NLCS schrijft de SCHAAL alleen voor bij arcering (A),
+        // symbool (S), tekst (T), maatvoering (M) en bepaalde lijntypen —
+        // nooit bij gewone geometrie (G). Zo komt er geen "-200" meer achter
+        // een geometrie-laag zoals InfraDesign ook niet doet.
+        let schaal = match variant {
+            Some(v) if matches!(v.chars().next(), Some('A' | 'S' | 'T' | 'M')) => *schaal,
+            _ => None,
+        };
 
         let layer = LayerName::build(
             status_code,
@@ -1699,7 +1743,7 @@ impl NlcsOpentoolPlugin {
             &hoofdgroep,
             &obj.omschrijving,
             variant,
-            *schaal,
+            schaal,
         );
         Ok(LayerSpec {
             status_label,
@@ -2231,12 +2275,33 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                     .discipline_index
                     .min(labels.len().saturating_sub(1));
                 state.wizard.discipline_index = selected_index;
+                // Drawing units (v0.9.5): reflect what the drawing already
+                // has; a drawing without meters/millimeters gets the default
+                // meters. Existing mm drawings stay mm until the user picks
+                // meters themselves.
+                match Self::current_drawing_units(host) {
+                    Some(4) => state.wizard.drawing_units_index = 1,
+                    Some(6) => state.wizard.drawing_units_index = 0,
+                    Some(_) => {
+                        state.wizard.drawing_units_index = DEFAULT_UNITS_INDEX;
+                        let _ = Self::apply_drawing_units(&mut state, host);
+                    }
+                    None => state.wizard.drawing_units_index = DEFAULT_UNITS_INDEX,
+                }
+                let units_selected = state.wizard.drawing_units_index;
                 let mut values = HashMap::new();
                 values.insert(
                     "discipline".to_string(),
                     DialogValue::ChoiceOptions {
                         options: labels,
                         selected_index,
+                    },
+                );
+                values.insert(
+                    "drawing_units".to_string(),
+                    DialogValue::ChoiceOptions {
+                        options: UNITS_UI.iter().map(|(label, _)| label.to_string()).collect(),
+                        selected_index: units_selected,
                     },
                 );
                 host.update_panel(PANEL_ID, values);
@@ -2385,6 +2450,9 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 if panel_id == PANEL_ID {
                     let state = self.state.get_mut().unwrap();
                     Self::handle_panel_change(state, &control_id, &action, value);
+                    if control_id == "drawing_units" && action == "change" {
+                        Self::apply_drawing_units(state, host);
+                    }
                     // Refresh the "which layer will this be" label and the
                     // enabled state of the six teken-knoppen (v0.9.0, review
                     // points 2 and 5) for the controls that affect them.
@@ -2556,7 +2624,6 @@ mod tests {
         }
     }
 
-    #[derive(Default)]
     struct RecordingHost {
         doc: ocs_plugin_api::host::Document,
         /// Every `update_panel` call, in order: (panel_id, values).
@@ -2569,6 +2636,24 @@ mod tests {
         current_layer: Option<String>,
         /// Linetype names a `LinetypeLoad` request added (v0.9.5).
         linetypes_loaded: Vec<String>,
+        /// Drawing units the simulated host reports for INSUNITS. Defaults
+        /// to meters (6) so CMD_LAAG does not need to change it in tests.
+        insunits: f64,
+    }
+
+    impl Default for RecordingHost {
+        fn default() -> Self {
+            Self {
+                doc: Default::default(),
+                panel_updates: Vec::new(),
+                error_messages: Vec::new(),
+                info_messages: Vec::new(),
+                executed_commands: Vec::new(),
+                current_layer: None,
+                linetypes_loaded: Vec::new(),
+                insunits: 6.0,
+            }
+        }
     }
 
     impl RecordingHost {
@@ -2595,12 +2680,19 @@ mod tests {
         fn system_variable(&self, name: &str) -> Option<HostSettingValue> {
             if name.eq_ignore_ascii_case("CLAYER") {
                 self.current_layer.clone().map(HostSettingValue::Text)
+            } else if name.eq_ignore_ascii_case("INSUNITS") {
+                Some(HostSettingValue::Number(self.insunits))
             } else {
                 None
             }
         }
         fn execute_command(&mut self, cmd: &str) -> bool {
             self.executed_commands.push(cmd.to_string());
+            if let Some(rest) = cmd.trim().strip_prefix("INSUNITS ") {
+                if let Ok(code) = rest.trim().parse::<f64>() {
+                    self.insunits = code;
+                }
+            }
             true
         }
         fn add_entity(
@@ -3714,13 +3806,11 @@ mod tests {
         assert!(NlcsOpentoolPlugin::nlcs_linetype_known("VH-GAZONBAND-SO"));
         assert!(!NlcsOpentoolPlugin::nlcs_linetype_known("BESTAAT-NIET-SO"));
 
-        let filtered = NlcsOpentoolPlugin::missing_linetype_source(source, |name| {
-            name.eq_ignore_ascii_case("VH-GAZONBAND-SO")
-        })
-        .expect("there is always something left to load");
-        assert!(!filtered.contains("*VH-GAZONBAND-SO,"));
-        assert!(filtered.contains("*AL-DETAILS-SO,"));
-        assert!(NlcsOpentoolPlugin::missing_linetype_source(source, |_| true).is_none());
+        let block = NlcsOpentoolPlugin::linetype_block_for(source, "VH-GAZONBAND-SO")
+            .expect("VH-GAZONBAND-SO must be in the NLCS source");
+        assert!(block.to_ascii_uppercase().starts_with("*VH-GAZONBAND-SO,"));
+        assert!(!block.contains("*AL-DETAILS-SO,"));
+        assert!(NlcsOpentoolPlugin::linetype_block_for(source, "BESTAAT-NIET-SO").is_none());
     }
 
     /// v0.9.5: creating a layer for a real object whose Nieuw linetype is the
@@ -3756,9 +3846,10 @@ mod tests {
             "the missing linetype must be loaded; loaded: {:?}",
             host.linetypes_loaded
         );
-        assert!(
-            host.linetypes_loaded.len() > 500,
-            "one LinetypeLoad adds the whole missing NLCS set"
+        assert_eq!(
+            host.linetypes_loaded,
+            vec!["VH-GAZONBAND-SO".to_string()],
+            "only the linetype this layer uses is loaded, like InfraCAD does"
         );
         assert!(
             host.error_messages.is_empty(),
@@ -3940,10 +4031,51 @@ mod tests {
         );
     }
 
-    /// §5.1.7: a schaal chosen from the fixed "Schaal" dropdown must end
-    /// up chained after the variant in the created layer's name.
+    /// §5.1.7: a schaal chosen from the fixed "Schaal" dropdown ends up
+    /// chained after the variant for A/S/T/M variants (where the standard
+    /// allows a SCHAAL) — here a Symbool variant.
     #[test]
     fn create_layer_with_a_schaal_chains_it_after_the_variant() {
+        let plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+
+        let obj_id = object_tree()
+            .iter()
+            .find(|o| o.omschrijving == "KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP")
+            .expect("fixture object must exist")
+            .id
+            .clone();
+        let schaal_1_200 = SCHAAL_UI
+            .iter()
+            .position(|(label, _)| *label == "1:200")
+            .expect("1:200 must be in SCHAAL_UI");
+        {
+            let mut state = plugin.state.lock().unwrap();
+            state.wizard.status_index = 0;
+            state.wizard.object_ids = vec![obj_id];
+            state.wizard.object_index = 0;
+            state.wizard.variant_codes = vec!["S".to_string()];
+            state.wizard.variant_index = 0;
+            state.wizard.schaal_index = schaal_1_200;
+        }
+
+        NlcsOpentoolPlugin::create_layer(&mut plugin.state.lock().unwrap(), &mut host);
+
+        assert!(
+            host.info_messages
+                .iter()
+                .any(|m| m.contains("N-WE-VH-KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP-S-200")),
+            "the schaal must be chained after the variant; info messages so far: {:?}",
+            host.info_messages
+        );
+    }
+
+    /// v0.9.5: geometry (G) never gets a SCHAAL suffix, even when the Schaal
+    /// dropdown stands on 1:200 — NLCS §5.1.7 allows SCHAAL only after
+    /// A/S/T/M, and InfraDesign also doesn't write "-200" on a G layer.
+    #[test]
+    fn create_layer_does_not_chain_a_schaal_after_geometry() {
         let plugin = NlcsOpentoolPlugin::default();
         let mut host = RecordingHost::default();
         plugin.dispatch(&mut host, CMD_LAAG);
@@ -3973,14 +4105,91 @@ mod tests {
         assert!(
             host.info_messages
                 .iter()
-                .any(|m| m.contains("N-WE-VH-KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP-G-200")),
-            "the schaal must be chained after the variant; info messages so far: {:?}",
+                .any(|m| m.contains("N-WE-VH-KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP-G'")),
+            "a G layer must not carry -200; info messages so far: {:?}",
+            host.info_messages
+        );
+        assert!(
+            !host
+                .info_messages
+                .iter()
+                .any(|m| m.contains("-OP DE KOP-G-200")),
+            "got a SCHAAL suffix on a geometry layer: {:?}",
             host.info_messages
         );
     }
 
     /// A schaal without a variant is refused — the spec only ever shows
     /// SCHAAL following an ELEMENT, never standing alone.
+    /// v0.9.5: "Drawing units" offers exactly Meters and Millimeters, with
+    /// Meters as the default.
+    #[test]
+    fn drawing_units_control_defaults_to_meters() {
+        let panel = NlcsOpentoolPlugin::panel_def();
+        let units = panel
+            .controls
+            .iter()
+            .find_map(|c| match c {
+                DialogControl::Choice { id, label, options, default_index } if id == "drawing_units" => {
+                    Some((label.clone(), options.clone(), *default_index))
+                }
+                _ => None,
+            })
+            .expect("expected a top-level drawing_units Choice control");
+        assert_eq!(units.0, "Drawing units");
+        assert_eq!(units.1, vec!["Meters".to_string(), "Millimeters".to_string()]);
+        assert_eq!(units.2, 0);
+        assert_eq!(UNITS_UI[0], ("Meters", 6));
+        assert_eq!(UNITS_UI[1], ("Millimeters", 4));
+    }
+
+    /// v0.9.5: choosing a unit runs the host's INSUNITS command; choosing the
+    /// unit the drawing already has does nothing. A fresh drawing without a
+    /// meters/millimeters setting is set to the default meters on CMD_LAAG.
+    #[test]
+    fn drawing_units_choice_sets_insunits_through_the_host_command() {
+        let plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        host.insunits = 0.0;
+        plugin.dispatch(&mut host, CMD_LAAG);
+        assert_eq!(host.executed_commands, vec!["INSUNITS 6".to_string()]);
+        assert_eq!(host.insunits, 6.0);
+
+        {
+            let mut state = plugin.state.lock().unwrap();
+            NlcsOpentoolPlugin::handle_panel_change(
+                &mut state,
+                "drawing_units",
+                "change",
+                Some(DialogValue::Choice { index: 1, text: "Millimeters".to_string() }),
+            );
+            assert!(NlcsOpentoolPlugin::apply_drawing_units(&mut state, &mut host));
+        }
+        assert_eq!(host.executed_commands.last().map(String::as_str), Some("INSUNITS 4"));
+        assert_eq!(host.insunits, 4.0);
+
+        // Already millimeters: selecting millimeters again sends nothing.
+        {
+            let mut state = plugin.state.lock().unwrap();
+            let before = host.executed_commands.len();
+            assert!(NlcsOpentoolPlugin::apply_drawing_units(&mut state, &mut host));
+            assert_eq!(host.executed_commands.len(), before);
+        }
+    }
+
+    /// A drawing that already is millimeters keeps that setting when the
+    /// panel reopens, and the dropdown shows Millimeters.
+    #[test]
+    fn opening_the_panel_keeps_an_existing_millimeters_drawing() {
+        let plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        host.insunits = 4.0;
+        plugin.dispatch(&mut host, CMD_LAAG);
+        assert!(host.executed_commands.is_empty());
+        let state = plugin.state.lock().unwrap();
+        assert_eq!(state.wizard.drawing_units_index, 1);
+    }
+
     #[test]
     fn create_layer_rejects_a_schaal_without_a_variant() {
         let plugin = NlcsOpentoolPlugin::default();
