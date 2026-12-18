@@ -125,6 +125,10 @@ const PANEL_ID: &str = "nlcs_laag";
 const CMD_LAAG: &str = "NLCS_LAAG";
 const CMD_DIAG: &str = "NLCS_DIAG";
 const CMD_ZOEKEN: &str = "NLCS_ZOEKEN";
+/// "Vakdisciplines" tab (v0.16.0): per discipline aan- en uitzetten welke
+/// hoofdgroepen de boom, het zoeken en de Symbolen-tab tonen.
+const CMD_VAKDISCIPLINE_ALLES: &str = "NLCS_VAKDISCIPLINE_ALLES";
+const CMD_VAKDISCIPLINE_STANDAARD: &str = "NLCS_VAKDISCIPLINE_STANDAARD";
 /// "Direct tekenen" buttons (Fase 3, v0.7.0): the user selects an object
 /// (tree or search) and picks one of these instead of a separate NLCS_LAAG
 /// trip, exactly the `docs/opencad/FASE0.md` §5 flow
@@ -333,6 +337,45 @@ fn discipline_codes() -> &'static [String] {
     })
 }
 
+/// Alles wat in het tabblad "Vakdisciplines" aan te vinken is: de 31 echte
+/// hoofdgroepen, in dezelfde volgorde als `hoofdgroep_codes()` (zonder de
+/// metarij `ZZ`). De namen staan hier als vaste tekst zodat `panel_def()`
+/// tijdens de init-handshake geen ingebedde NLCS-snapshot hoeft te parsen;
+/// een test controleert dat ze gelijk zijn aan `hoofdgroep_label_for`.
+const HOOFDGROEP_CHECKBOXES: &[(&str, &str)] = &[
+    ("AL", "ALgemeen"),
+    ("AM", "Assen en Metrering"),
+    ("BC", "BetonConstructies"),
+    ("BV", "BermbeveiligingsVoorzieningen"),
+    ("FC", "FunderingsConstructies"),
+    ("FV", "FaunaVoorzieningen"),
+    ("GC", "GrondkerendeConstructies"),
+    ("GK", "GrondKeringen"),
+    ("GR", "GRoen"),
+    ("GW", "GrondWerk"),
+    ("HC", "HoutConstructies"),
+    ("HU", "HUlpconstructies"),
+    ("IE", "InrichtingsElementen"),
+    ("IV", "Installaties Vaarweg"),
+    ("IW", "Installaties Weg"),
+    ("KC", "KunststofConstructies"),
+    ("KG", "Kadastrale informatie en Grenzen"),
+    ("KL", "Kabels en Leidingen"),
+    ("KW", "KunstWerken"),
+    ("MC", "MechanischeConstructies"),
+    ("MO", "Milieu en Onderzoek"),
+    ("MW", "MetselWerk"),
+    ("OB", "Oever- en Bodembescherming"),
+    ("OG", "OnderGrond"),
+    ("OV", "Openbare Verlichting"),
+    ("RI", "RIolering"),
+    ("SC", "StaalConstructies"),
+    ("VH", "VerHardingen"),
+    ("VV", "Verkeersmaatregelen Vaarweg"),
+    ("VW", "Verkeersmaatregelen Weg"),
+    ("WH", "WaterHuishouding"),
+];
+
 /// Which hoofdgroepen belong to each discipline (v0.9.4, same idea as
 /// InfraCAD's "Disciplines instellen..." with its `NLCSDisciplines.xml`
 /// defaults). NLCS itself has no such table: `5.02_disciplines.csv` and
@@ -421,11 +464,138 @@ fn discipline_hoofdgroepen(code: &str) -> Option<&'static [&'static str]> {
         .map(|(_, list)| *list)
 }
 
-fn discipline_allows(code: &str, hoofdgroep: &str) -> bool {
-    match discipline_hoofdgroepen(code) {
-        Some(list) => list.contains(&hoofdgroep),
+/// The effective list of visible hoofdgroepen for one discipline. A user
+/// override wins; without one the built-in table applies. `None` means an
+/// unknown code (or a code without a table entry), which still shows
+/// everything so nothing can disappear by accident.
+fn effective_discipline_list(
+    overrides: &HashMap<String, Vec<String>>,
+    code: &str,
+) -> Option<Vec<String>> {
+    if let Some(list) = overrides.get(code) {
+        let mut normalized: Vec<String> = HOOFDGROEP_CHECKBOXES
+            .iter()
+            .map(|(c, _)| (*c).to_string())
+            .filter(|c| list.iter().any(|item| item == c))
+            .collect();
+        normalized.sort();
+        return Some(normalized);
+    }
+    discipline_hoofdgroepen(code).map(|list| {
+        let mut out: Vec<String> = list.iter().map(|s| (*s).to_string()).collect();
+        out.sort();
+        out
+    })
+}
+
+fn discipline_allows_with(
+    overrides: &HashMap<String, Vec<String>>,
+    code: &str,
+    hoofdgroep: &str,
+) -> bool {
+    match effective_discipline_list(overrides, code) {
+        Some(list) => list.iter().any(|item| item == hoofdgroep),
         None => true,
     }
+}
+
+fn all_hoofdgroep_codes() -> Vec<String> {
+    HOOFDGROEP_CHECKBOXES
+        .iter()
+        .map(|(code, _)| (*code).to_string())
+        .collect()
+}
+
+fn discipline_checkbox_id(code: &str) -> String {
+    format!("hg_{code}")
+}
+
+/// Saves `selected` as the user's choice for `code`, or removes the override
+/// when it equals the built-in default. Keeping only real differences means
+/// untouched disciplines follow future built-in defaults automatically.
+fn store_visibility_override(
+    overrides: &mut HashMap<String, Vec<String>>,
+    code: &str,
+    selected: &[String],
+) {
+    let mut normalized: Vec<String> = HOOFDGROEP_CHECKBOXES
+        .iter()
+        .map(|(c, _)| (*c).to_string())
+        .filter(|c| selected.iter().any(|item| item == c))
+        .collect();
+    normalized.sort();
+    normalized.dedup();
+    let mut default: Vec<String> = discipline_hoofdgroepen(code)
+        .map(|list| list.iter().map(|s| (*s).to_string()).collect())
+        .unwrap_or_default();
+    default.sort();
+    if normalized == default {
+        overrides.remove(code);
+    } else {
+        overrides.insert(code.to_string(), normalized);
+    }
+}
+
+fn toggle_visibility_override(
+    overrides: &mut HashMap<String, Vec<String>>,
+    code: &str,
+    hoofdgroep: &str,
+    on: bool,
+) {
+    let mut selected = effective_discipline_list(overrides, code)
+        .unwrap_or_else(all_hoofdgroep_codes);
+    if on {
+        if !selected.iter().any(|item| item == hoofdgroep) {
+            selected.push(hoofdgroep.to_string());
+        }
+    } else {
+        selected.retain(|item| item != hoofdgroep);
+    }
+    store_visibility_override(overrides, code, &selected);
+}
+
+fn parse_vakdiscipline_overrides(text: &str) -> HashMap<String, Vec<String>> {
+    let mut overrides = HashMap::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some((code, rest)) = line.split_once('\t') else {
+            continue;
+        };
+        let code = code.trim();
+        if discipline_hoofdgroepen(code).is_none() {
+            continue;
+        }
+        let mut selected: Vec<String> = rest
+            .split(',')
+            .map(str::trim)
+            .filter(|item| HOOFDGROEP_CHECKBOXES.iter().any(|(c, _)| c == item))
+            .map(str::to_string)
+            .collect();
+        selected.sort();
+        selected.dedup();
+        store_visibility_override(&mut overrides, code, &selected);
+    }
+    overrides
+}
+
+fn format_vakdiscipline_overrides(overrides: &HashMap<String, Vec<String>>) -> String {
+    let mut out = String::from(
+        "# Open NLCS Studio — zichtbare hoofdgroepen per vakdiscipline\n\
+         # Een regel per aangepaste discipline: CODE<TAB>AL,VH,...\n\
+         # Verwijder deze file om de meegeleverde standaard terug te krijgen.\n",
+    );
+    let mut codes: Vec<&String> = overrides.keys().collect();
+    codes.sort();
+    for code in codes {
+        out.push_str(code);
+        out.push('\t');
+        out.push_str(&overrides[code].join(","));
+        out.push('\n');
+    }
+    out
 }
 
 fn discipline_name_map() -> &'static HashMap<String, String> {
@@ -479,6 +649,33 @@ fn config_dir() -> PathBuf {
 
 fn override_store_path() -> PathBuf {
     config_dir().join("overrides.json")
+}
+
+/// Personal choice of visible hoofdgroepen per Vakdiscipline (v0.16.0).
+/// Plain text, one `CODE<TAB>hoofdgroep,hoofdgroep,...` line per discipline
+/// that differs from the built-in table; a missing file means "use the
+/// built-in defaults". Kept next to `overrides.json` so it survives updates.
+const VAKDISCIPLINE_FILE: &str = "vakdisciplines.txt";
+
+fn vakdiscipline_store_path() -> PathBuf {
+    config_dir().join(VAKDISCIPLINE_FILE)
+}
+
+fn load_vakdiscipline_overrides(path: &Path) -> HashMap<String, Vec<String>> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => parse_vakdiscipline_overrides(&text),
+        Err(_) => HashMap::new(),
+    }
+}
+
+fn save_vakdiscipline_overrides(
+    path: &Path,
+    overrides: &HashMap<String, Vec<String>>,
+) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(path, format_vakdiscipline_overrides(overrides))
 }
 
 /// Where the installer puts the standard NLCS symbol DWGs, preserving the
@@ -1074,6 +1271,10 @@ struct WizardState {
     tree_zoomed: bool,
     /// Which tab the host currently shows; 2 is Symbolen.
     active_tab: usize,
+    /// v0.16.0: which Vakdiscipline the "Vakdisciplines" tab is editing.
+    /// Kept separate from `discipline_index` so the user can inspect or
+    /// change another discipline without changing what the object tree uses.
+    visibility_discipline_index: usize,
 }
 
 impl Default for WizardState {
@@ -1108,6 +1309,7 @@ impl Default for WizardState {
             tree_index: 0,
             tree_zoomed: false,
             active_tab: 0,
+            visibility_discipline_index: 0,
         }
     }
 }
@@ -1115,6 +1317,12 @@ impl Default for WizardState {
 #[derive(Default)]
 struct PluginState {
     wizard: WizardState,
+    /// v0.16.0: personal visible-hoofdgroep lists, keyed by Vakdiscipline
+    /// code. Only disciplines whose choice differs from the built-in table
+    /// have an entry; an empty map means "use the built-in defaults". Loaded
+    /// from `vakdisciplines.txt` when the panel opens and saved after every
+    /// change on the "Vakdisciplines" tab.
+    vakdiscipline_overrides: HashMap<String, Vec<String>>,
     /// Ring buffer of recent command-line messages for `NLCS_DIAG` (section
     /// 5.3.5: replace "send me a screenshot" with "send me this output").
     recent_messages: Vec<String>,
@@ -1540,7 +1748,7 @@ impl NlcsOpentoolPlugin {
             format!("NLCS laag kiezen — v{}", MANIFEST.version),
         )
         .with_style(PanelStyle::Form)
-        .with_width(360.0)
+        .with_width(460.0)
         .with_command(CMD_LAAG)
         // v0.9.3 layout: Status, Sub, Elementcode and Schaal share the top
         // row (Schaal at the far right, Elementcode moved up to the right
@@ -1649,6 +1857,7 @@ impl NlcsOpentoolPlugin {
                 "Zoeken".to_string(),
                 "Symbolen".to_string(),
                 "Bibliotheek".to_string(),
+                "Vakdisciplines".to_string(),
             ],
             pages: vec![
                 DialogControl::Column {
@@ -1825,6 +2034,12 @@ impl NlcsOpentoolPlugin {
                     align_h: None,
                     align_v: None,
                 },
+                // v0.16.0: per Vakdiscipline aanvinken welke hoofdgroepen de
+                // boom, het zoeken en de Symbolen-tab tonen. Opgeslagen in
+                // `vakdisciplines.txt` naast `overrides.json`; de vaste tabel
+                // hierboven blijft de standaard voor disciplines zonder eigen
+                // keuze.
+                Self::vakdiscipline_settings_page(),
             ],
             default_index: 0,
         })
@@ -1945,6 +2160,173 @@ impl NlcsOpentoolPlugin {
         .with_placeholder("symbool_zoek", "naam van het symbool")
     }
 
+    /// The fifth tab (v0.16.0): choose a Vakdiscipline, then tick the
+    /// hoofdgroepen that should be visible for it. Built only from the
+    /// static `HOOFDGROEP_CHECKBOXES` table so `panel_def()` never parses
+    /// the embedded NLCS snapshot during the host's init handshake. The
+    /// real values arrive in `CMD_LAAG` and after every change.
+    fn vakdiscipline_settings_page() -> DialogControl {
+        let mut controls = vec![
+            DialogControl::Label {
+                id: "vakdiscipline_uitleg".to_string(),
+                text: "Vink per vakdiscipline aan welke hoofdgroepen je wilt zien. Wijzigingen worden direct bewaard."
+                    .to_string(),
+                align_h: None,
+            },
+            DialogControl::Choice {
+                id: "vakdiscipline_keuze".to_string(),
+                label: "Vakdiscipline".to_string(),
+                options: vec!["(laden...)".to_string()],
+                default_index: 0,
+            },
+            DialogControl::Row {
+                controls: vec![
+                    DialogControl::Button {
+                        id: "vakdiscipline_alles".to_string(),
+                        label: "Alles aan".to_string(),
+                        action: Some(CMD_VAKDISCIPLINE_ALLES.to_string()),
+                        align_h: None,
+                        width: None,
+                    },
+                    DialogControl::Button {
+                        id: "vakdiscipline_standaard".to_string(),
+                        label: "Standaard".to_string(),
+                        action: Some(CMD_VAKDISCIPLINE_STANDAARD.to_string()),
+                        align_h: None,
+                        width: None,
+                    },
+                ],
+                align_h: None,
+                align_v: None,
+            },
+            DialogControl::Label {
+                id: "vakdiscipline_status".to_string(),
+                text: "(vakdiscipline laden...)".to_string(),
+                align_h: None,
+            },
+        ];
+        for (code, name) in HOOFDGROEP_CHECKBOXES {
+            controls.push(DialogControl::Checkbox {
+                id: discipline_checkbox_id(code),
+                label: format!("{code} — {name}"),
+                default: false,
+            });
+        }
+        DialogControl::Column {
+            controls,
+            align_h: None,
+            align_v: None,
+        }
+    }
+
+    /// Values for the "Vakdisciplines" tab: every checkbox plus the status
+    /// line. Used on panel open, on tab switch, and after every change.
+    fn vakdiscipline_visibility_values(state: &PluginState) -> HashMap<String, DialogValue> {
+        let last = discipline_codes().len().saturating_sub(1);
+        let index = state.wizard.visibility_discipline_index.min(last);
+        let code = discipline_code_at(index);
+        let visible = effective_discipline_list(&state.vakdiscipline_overrides, code)
+            .unwrap_or_else(all_hoofdgroep_codes);
+        let mut values = HashMap::new();
+        for (hg, _) in HOOFDGROEP_CHECKBOXES {
+            values.insert(
+                discipline_checkbox_id(hg),
+                DialogValue::Bool(visible.iter().any(|item| item == hg)),
+            );
+        }
+        let count = HOOFDGROEP_CHECKBOXES
+            .iter()
+            .filter(|(hg, _)| visible.iter().any(|item| item == hg))
+            .count();
+        let source = if state.vakdiscipline_overrides.contains_key(code) {
+            "eigen keuze"
+        } else {
+            "standaard"
+        };
+        values.insert(
+            "vakdiscipline_status".to_string(),
+            DialogValue::Text(format!(
+                "{code}: {count} van {} hoofdgroepen zichtbaar ({source})",
+                HOOFDGROEP_CHECKBOXES.len()
+            )),
+        );
+        values
+    }
+
+    /// The visibility values plus the discipline dropdown, so opening the
+    /// panel or switching to the tab keeps both in sync.
+    fn vakdiscipline_full_values(state: &PluginState) -> HashMap<String, DialogValue> {
+        let mut values = Self::vakdiscipline_visibility_values(state);
+        let last = discipline_codes().len().saturating_sub(1);
+        let index = state.wizard.visibility_discipline_index.min(last);
+        values.insert(
+            "vakdiscipline_keuze".to_string(),
+            DialogValue::ChoiceOptions {
+                options: discipline_labels(),
+                selected_index: index,
+            },
+        );
+        values
+    }
+
+    fn persist_vakdisciplines(state: &PluginState, host: &mut dyn HostApi) {
+        if let Err(err) = save_vakdiscipline_overrides(
+            &vakdiscipline_store_path(),
+            &state.vakdiscipline_overrides,
+        ) {
+            host.push_error(&format!(
+                "Open NLCS Studio: kon de vakdiscipline-instelling niet opslaan: {err}"
+            ));
+        }
+    }
+
+    fn apply_visibility_preset(state: &mut PluginState, everything_on: bool) {
+        let last = discipline_codes().len().saturating_sub(1);
+        let index = state.wizard.visibility_discipline_index.min(last);
+        let code = discipline_code_at(index);
+        if everything_on {
+            store_visibility_override(
+                &mut state.vakdiscipline_overrides,
+                code,
+                &all_hoofdgroep_codes(),
+            );
+        } else {
+            state.vakdiscipline_overrides.remove(code);
+        }
+    }
+
+    /// Rebuilds the main tree and the Symbolen tree only when the edited
+    /// discipline is also the active one; editing another discipline should
+    /// not disturb the current selections.
+    fn refresh_views_after_visibility_change(
+        state: &mut PluginState,
+        host: &mut dyn HostApi,
+    ) {
+        let edited = {
+            let last = discipline_codes().len().saturating_sub(1);
+            discipline_code_at(state.wizard.visibility_discipline_index.min(last))
+        };
+        let active = discipline_code_at(state.wizard.discipline_index);
+        if edited != active {
+            return;
+        }
+        if Self::selected_object(state).is_some() {
+            Self::render_tree_zoomed(state, host);
+        } else {
+            Self::render_tree(state, host, None);
+        }
+        Self::enter_symbol_tab(state, host);
+    }
+
+    /// Saves, refreshes the tab's own values, and updates the visible trees
+    /// when the edited discipline is the active one.
+    fn after_visibility_change(state: &mut PluginState, host: &mut dyn HostApi) {
+        Self::persist_vakdisciplines(state, host);
+        let values = Self::vakdiscipline_full_values(state);
+        host.update_panel(PANEL_ID, values);
+        Self::refresh_views_after_visibility_change(state, host);
+    }
+
     /// Called from `on_notification_with_host`: record a control's new
     /// value in pure in-memory state only, no `host` parameter — kept this
     /// way (rather than folded directly into `on_notification_with_host`)
@@ -1975,6 +2357,28 @@ impl NlcsOpentoolPlugin {
             }
             ("discipline", "change", Some(DialogValue::Choice { index, .. })) => {
                 state.wizard.discipline_index = index;
+            }
+            (
+                "vakdiscipline_keuze",
+                "change",
+                Some(DialogValue::Choice { index, .. }),
+            ) => {
+                state.wizard.visibility_discipline_index = index;
+            }
+            (id, action, Some(DialogValue::Bool(on)))
+                if id.starts_with("hg_")
+                    && (action == "change" || action == "toggle") =>
+            {
+                let code = discipline_code_at(state.wizard.visibility_discipline_index);
+                let hg = id.strip_prefix("hg_").unwrap_or("");
+                if HOOFDGROEP_CHECKBOXES.iter().any(|(c, _)| *c == hg) {
+                    toggle_visibility_override(
+                        &mut state.vakdiscipline_overrides,
+                        code,
+                        hg,
+                        on,
+                    );
+                }
             }
             ("zoek", "change", Some(DialogValue::Text(text))) => {
                 state.wizard.search_text = text;
@@ -2126,7 +2530,13 @@ impl NlcsOpentoolPlugin {
         let mut hits: Vec<_> = object_tree()
             .search(&needle)
             .into_iter()
-            .filter(|o| discipline_allows(discipline, &o.hoofdgroep))
+            .filter(|o| {
+                discipline_allows_with(
+                    &state.vakdiscipline_overrides,
+                    discipline,
+                    &o.hoofdgroep,
+                )
+            })
             .collect();
         hits.sort_by(|a, b| a.omschrijving.cmp(&b.omschrijving));
         hits.truncate(50);
@@ -2323,11 +2733,11 @@ impl NlcsOpentoolPlugin {
 
     fn flatten_tree_for(
         expanded: &HashSet<String>,
-        allowed: Option<&[&str]>,
+        allowed: Option<&[String]>,
     ) -> Vec<(String, String, usize)> {
         let mut rows = Vec::new();
         for code in hoofdgroep_codes() {
-            if allowed.is_some_and(|list| !list.contains(&code.as_str())) {
+            if allowed.is_some_and(|list| !list.contains(code)) {
                 continue;
             }
             Self::push_tree_node(&mut rows, code, None, 0, expanded);
@@ -2408,11 +2818,11 @@ impl NlcsOpentoolPlugin {
 
     fn flatten_symbol_tree_for(
         expanded: &HashSet<String>,
-        allowed: Option<&[&str]>,
+        allowed: Option<&[String]>,
     ) -> Vec<(String, String, usize)> {
         let mut rows = Vec::new();
         for code in hoofdgroep_codes() {
-            if allowed.is_some_and(|list| !list.contains(&code.as_str())) {
+            if allowed.is_some_and(|list| !list.contains(&code)) {
                 continue;
             }
             if !Self::symbol_hoofdgroep_has(&code) {
@@ -2458,9 +2868,10 @@ impl NlcsOpentoolPlugin {
         focus_id: Option<&str>,
     ) {
         let discipline = discipline_code_at(state.wizard.discipline_index);
+        let allowed = effective_discipline_list(&state.vakdiscipline_overrides, discipline);
         let rows = Self::flatten_symbol_tree_for(
             &state.wizard.symbol_tree_expanded,
-            discipline_hoofdgroepen(discipline),
+            allowed.as_deref(),
         );
         state.wizard.symbol_tree_node_ids = rows.iter().map(|(id, _, _)| id.clone()).collect();
         let selected_index = focus_id
@@ -2992,9 +3403,10 @@ impl NlcsOpentoolPlugin {
     fn render_tree(state: &mut PluginState, host: &mut dyn HostApi, focus_id: Option<&str>) {
         state.wizard.tree_zoomed = false;
         let discipline = discipline_code_at(state.wizard.discipline_index);
+        let allowed = effective_discipline_list(&state.vakdiscipline_overrides, discipline);
         let rows = Self::flatten_tree_for(
             &state.wizard.tree_expanded,
-            discipline_hoofdgroepen(discipline),
+            allowed.as_deref(),
         );
         state.wizard.tree_node_ids = rows.iter().map(|(id, _, _)| id.clone()).collect();
         let selected_index = focus_id
@@ -3037,9 +3449,11 @@ impl NlcsOpentoolPlugin {
             return;
         };
         let discipline = discipline_code_at(state.wizard.discipline_index);
-        if discipline_hoofdgroepen(discipline)
-            .is_some_and(|list| !list.contains(&obj.hoofdgroep.as_str()))
-        {
+        if !discipline_allows_with(
+            &state.vakdiscipline_overrides,
+            discipline,
+            &obj.hoofdgroep,
+        ) {
             Self::render_tree(state, host, None);
             return;
         }
@@ -3778,6 +4192,8 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 // dropdown" bug this control inherited from the old
                 // Hoofdgroep one it replaced. See DEVELOPMENT_CONTEXT.md.
                 let mut state = self.state.lock().unwrap();
+                state.vakdiscipline_overrides =
+                    load_vakdiscipline_overrides(&vakdiscipline_store_path());
                 let labels = discipline_labels();
                 // Default to "WE" (Wegenbouw) the first time ever, per the
                 // user's own stated typical practice — only once, via the
@@ -3797,6 +4213,9 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                     .discipline_index
                     .min(labels.len().saturating_sub(1));
                 state.wizard.discipline_index = selected_index;
+                // Start the "Vakdisciplines" tab on the currently active
+                // discipline; switching to that tab can change it afterwards.
+                state.wizard.visibility_discipline_index = selected_index;
                 // Drawing units (v0.9.5): reflect what the drawing already
                 // has; a drawing without meters/millimeters gets the default
                 // meters. Existing mm drawings stay mm until the user picks
@@ -3829,6 +4248,7 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                         selected_index: units_selected,
                     },
                 );
+                values.extend(Self::vakdiscipline_full_values(&state));
                 host.update_panel(PANEL_ID, values);
                 // Populate the Bibliotheek tab (v0.10.0) — also rescans the
                 // eigen folder so files added while the app is open appear.
@@ -3862,6 +4282,18 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 }
                 Self::update_panel_preview(&mut state, host);
                 host.toggle_panel(PANEL_ID, Some(true));
+                true
+            }
+            CMD_VAKDISCIPLINE_ALLES => {
+                let mut state = self.state.lock().unwrap();
+                Self::apply_visibility_preset(&mut state, true);
+                Self::after_visibility_change(&mut state, host);
+                true
+            }
+            CMD_VAKDISCIPLINE_STANDAARD => {
+                let mut state = self.state.lock().unwrap();
+                Self::apply_visibility_preset(&mut state, false);
+                Self::after_visibility_change(&mut state, host);
                 true
             }
             CMD_DIAG => {
@@ -4075,6 +4507,14 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                     if control_id == "drawing_units" && action == "change" {
                         Self::apply_drawing_units(state, host);
                     }
+                    if control_id == "vakdiscipline_keuze" && action == "change" {
+                        let values = Self::vakdiscipline_full_values(state);
+                        host.update_panel(PANEL_ID, values);
+                    } else if control_id.starts_with("hg_")
+                        && (action == "change" || action == "toggle")
+                    {
+                        Self::after_visibility_change(state, host);
+                    }
                     // Refresh the "which layer will this be" label and the
                     // enabled state of the six teken-knoppen (v0.9.0, review
                     // points 2 and 5) for the controls that affect them.
@@ -4189,6 +4629,12 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                         }
                         if state.wizard.active_tab == 2 {
                             Self::enter_symbol_tab(state, host);
+                        }
+                        if state.wizard.active_tab == 4 {
+                            state.wizard.visibility_discipline_index =
+                                state.wizard.discipline_index;
+                            let values = Self::vakdiscipline_full_values(state);
+                            host.update_panel(PANEL_ID, values);
                         }
                     }
                 }
@@ -5162,7 +5608,8 @@ mod tests {
                 "NLCS-objecten".to_string(),
                 "Zoeken".to_string(),
                 "Symbolen".to_string(),
-                "Bibliotheek".to_string()
+                "Bibliotheek".to_string(),
+                "Vakdisciplines".to_string()
             ]
         );
         assert!(
@@ -5180,6 +5627,12 @@ mod tests {
         assert!(
             find_control(std::slice::from_ref(&pages[3]), "symbool_lijst").is_some(),
             "the fourth tab must hold the free symbol library list"
+        );
+        assert!(
+            find_control(std::slice::from_ref(&pages[4]), "vakdiscipline_keuze").is_some()
+                && find_control(std::slice::from_ref(&pages[4]), "hg_AL").is_some()
+                && find_control(std::slice::from_ref(&pages[4]), "vakdiscipline_alles").is_some(),
+            "the fifth tab must hold the Vakdisciplines settings"
         );
         assert!(
             find_control(&panel.controls, "groep_boom").is_none()
@@ -5203,8 +5656,12 @@ mod tests {
     /// the tree immediately.
     #[test]
     fn discipline_filter_limits_tree_and_search() {
-        let we =
-            NlcsOpentoolPlugin::flatten_tree_for(&HashSet::new(), discipline_hoofdgroepen("WE"));
+        let we_allowed: Vec<String> = discipline_hoofdgroepen("WE")
+            .unwrap()
+            .iter()
+            .map(|code| code.to_string())
+            .collect();
+        let we = NlcsOpentoolPlugin::flatten_tree_for(&HashSet::new(), Some(&we_allowed));
         let we_ids: Vec<&str> = we.iter().map(|(id, _, _)| id.as_str()).collect();
         assert!(
             we_ids.contains(&"VH") && we_ids.contains(&"RI"),
@@ -5214,8 +5671,12 @@ mod tests {
             !we_ids.contains(&"MW") && !we_ids.contains(&"BC") && !we_ids.contains(&"ZZ"),
             "WE must not show construction or meta hoofdgroepen: {we_ids:?}"
         );
-        let xx =
-            NlcsOpentoolPlugin::flatten_tree_for(&HashSet::new(), discipline_hoofdgroepen("XX"));
+        let xx_allowed: Vec<String> = discipline_hoofdgroepen("XX")
+            .unwrap()
+            .iter()
+            .map(|code| code.to_string())
+            .collect();
+        let xx = NlcsOpentoolPlugin::flatten_tree_for(&HashSet::new(), Some(&xx_allowed));
         let xx_ids: Vec<&str> = xx.iter().map(|(id, _, _)| id.as_str()).collect();
         let expected_xx: Vec<&str> = {
             let mut codes: Vec<&str> = hoofdgroep_codes()
@@ -5286,6 +5747,288 @@ mod tests {
             !options.iter().any(|o| o.starts_with("\u{25B8} VH")),
             "VH must be gone from the tree under CO: {options:?}"
         );
+    }
+
+    /// v0.16.0: the tick boxes in the "Vakdisciplines" tab cover exactly the
+    /// 31 real hoofdgroepen (no ZZ), in the same order as the bundled data,
+    /// and their labels match the tree labels character for character.
+    #[test]
+    fn vakdiscipline_checkboxes_match_every_real_hoofdgroep() {
+        let expected: Vec<String> = hoofdgroep_codes()
+            .iter()
+            .filter(|code| code.as_str() != "ZZ")
+            .cloned()
+            .collect();
+        let actual: Vec<String> = HOOFDGROEP_CHECKBOXES
+            .iter()
+            .map(|(code, _)| (*code).to_string())
+            .collect();
+        assert_eq!(actual, expected, "checkbox list must match 31 real hoofdgroepen");
+        assert_eq!(actual.len(), 31);
+        for (code, name) in HOOFDGROEP_CHECKBOXES {
+            assert_eq!(
+                format!("{code} — {name}"),
+                hoofdgroep_label_for(code),
+                "checkbox label for {code} must match the tree label"
+            );
+        }
+        let panel = NlcsOpentoolPlugin::panel_def();
+        let Some(DialogControl::Tabs { pages, .. }) = panel
+            .controls
+            .iter()
+            .find(|c| matches!(c, DialogControl::Tabs { id, .. } if id == "tabs"))
+        else {
+            panic!("expected tabs");
+        };
+        let DialogControl::Column { controls, .. } = &pages[4] else {
+            panic!("the fifth tab must be a Column");
+        };
+        let checkboxes: Vec<&String> = controls
+            .iter()
+            .filter_map(|control| match control {
+                DialogControl::Checkbox { id, .. } if id.starts_with("hg_") => Some(id),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(checkboxes.len(), 31, "the tab must show 31 tick boxes");
+        let unique: HashSet<&String> = checkboxes.iter().copied().collect();
+        assert_eq!(unique.len(), 31, "checkbox ids must be unique");
+        assert!(controls.iter().any(|control| matches!(
+            control,
+            DialogControl::Choice { id, .. } if id == "vakdiscipline_keuze"
+        )));
+        let row_buttons: Vec<(&String, &Option<String>)> = controls
+            .iter()
+            .filter_map(|control| match control {
+                DialogControl::Row { controls, .. } => Some(controls),
+                _ => None,
+            })
+            .flatten()
+            .filter_map(|control| match control {
+                DialogControl::Button { id, action, .. } => Some((id, action)),
+                _ => None,
+            })
+            .collect();
+        assert!(row_buttons.iter().any(|(id, action)| {
+            id.as_str() == "vakdiscipline_alles"
+                && action.as_deref() == Some(CMD_VAKDISCIPLINE_ALLES)
+        }));
+        assert!(row_buttons.iter().any(|(id, action)| {
+            id.as_str() == "vakdiscipline_standaard"
+                && action.as_deref() == Some(CMD_VAKDISCIPLINE_STANDAARD)
+        }));
+    }
+
+    /// v0.16.0: toggling one box changes only that discipline, compared
+    /// against the built-in default; choosing exactly the default removes
+    /// the override again so future bundled tables still apply.
+    #[test]
+    fn vakdiscipline_override_toggle_and_default_removal() {
+        let mut overrides: HashMap<String, Vec<String>> = HashMap::new();
+        assert!(discipline_allows_with(&overrides, "WE", "AL"));
+        assert!(!discipline_allows_with(&overrides, "WE", "BC"));
+        toggle_visibility_override(&mut overrides, "WE", "BC", true);
+        assert!(discipline_allows_with(&overrides, "WE", "BC"));
+        assert!(
+            overrides.get("WE").is_some_and(|list| list.contains(&"BC".to_string())),
+            "an explicit choice must be stored"
+        );
+        toggle_visibility_override(&mut overrides, "WE", "BC", false);
+        assert!(!discipline_allows_with(&overrides, "WE", "BC"));
+        assert!(
+            !overrides.contains_key("WE"),
+            "back at the default must drop the override"
+        );
+
+        let we_default: Vec<String> = discipline_hoofdgroepen("WE")
+            .unwrap()
+            .iter()
+            .map(|code| code.to_string())
+            .collect();
+        store_visibility_override(&mut overrides, "WE", &we_default);
+        assert!(overrides.is_empty());
+
+        store_visibility_override(&mut overrides, "WE", &all_hoofdgroep_codes());
+        assert!(discipline_allows_with(&overrides, "WE", "MW"));
+        assert!(discipline_allows_with(&overrides, "WE", "AL"));
+        assert!(!discipline_allows_with(&overrides, "WE", "ZZ"));
+        assert!(!discipline_allows_with(&overrides, "WA", "MW"));
+    }
+
+    /// v0.16.0: the text file written next to overrides.json loads back
+    /// identically, filters unknown codes and ignores comments/blank lines.
+    #[test]
+    fn vakdiscipline_store_roundtrip() {
+        let mut overrides: HashMap<String, Vec<String>> = HashMap::new();
+        overrides.insert(
+            "WE".to_string(),
+            vec!["AL".to_string(), "BC".to_string()],
+        );
+        overrides.insert(
+            "XX".to_string(),
+            vec!["AL".to_string(), "OG".to_string(), "VH".to_string()],
+        );
+        let text = format_vakdiscipline_overrides(&overrides);
+        let parsed = parse_vakdiscipline_overrides(&text);
+        assert_eq!(
+            parsed.get("WE"),
+            Some(&vec!["AL".to_string(), "BC".to_string()])
+        );
+        assert_eq!(
+            parsed.get("XX"),
+            Some(&vec![
+                "AL".to_string(),
+                "OG".to_string(),
+                "VH".to_string()
+            ])
+        );
+
+        let parsed_dirty = parse_vakdiscipline_overrides(
+            "# comment\n\nWE\tAL, BC, ZZ, ONBEKEND\nBADLINE\nONBEKEND\tAL\n",
+        );
+        assert_eq!(
+            parsed_dirty.get("WE"),
+            Some(&vec!["AL".to_string(), "BC".to_string()])
+        );
+        assert!(!parsed_dirty.contains_key("ONBEKEND"));
+        assert!(!parsed_dirty.contains_key("BADLINE"));
+
+        let path = std::env::temp_dir().join(format!(
+            "nlcs-vakdisciplines-test-{}.txt",
+            std::process::id()
+        ));
+        save_vakdiscipline_overrides(&path, &overrides).unwrap();
+        let loaded = load_vakdiscipline_overrides(&path);
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(loaded, overrides);
+    }
+
+    /// v0.16.0: the checkbox and dropdown handlers edit the right discipline
+    /// without disturbing the other one, and turning a box off returns to the
+    /// built-in default.
+    #[test]
+    fn vakdiscipline_handlers_edit_the_selected_discipline() {
+        let mut state = PluginState::default();
+        let we = discipline_codes()
+            .iter()
+            .position(|code| *code == "WE")
+            .expect("WE must exist");
+        let wa = discipline_codes()
+            .iter()
+            .position(|code| *code == "WA")
+            .expect("WA must exist");
+        state.wizard.visibility_discipline_index = we;
+        NlcsOpentoolPlugin::handle_panel_change(
+            &mut state,
+            "hg_BC",
+            "change",
+            Some(DialogValue::Bool(true)),
+        );
+        assert!(discipline_allows_with(
+            &state.vakdiscipline_overrides,
+            "WE",
+            "BC"
+        ));
+        assert!(!discipline_allows_with(
+            &state.vakdiscipline_overrides,
+            "WA",
+            "BC"
+        ));
+
+        NlcsOpentoolPlugin::handle_panel_change(
+            &mut state,
+            "vakdiscipline_keuze",
+            "change",
+            Some(DialogValue::Choice {
+                index: wa,
+                text: String::new(),
+            }),
+        );
+        assert_eq!(state.wizard.visibility_discipline_index, wa);
+        NlcsOpentoolPlugin::handle_panel_change(
+            &mut state,
+            "hg_BC",
+            "change",
+            Some(DialogValue::Bool(true)),
+        );
+        assert!(discipline_allows_with(
+            &state.vakdiscipline_overrides,
+            "WA",
+            "BC"
+        ));
+        assert!(discipline_allows_with(
+            &state.vakdiscipline_overrides,
+            "WE",
+            "BC"
+        ));
+        NlcsOpentoolPlugin::handle_panel_change(
+            &mut state,
+            "hg_BC",
+            "change",
+            Some(DialogValue::Bool(false)),
+        );
+        assert!(!discipline_allows_with(
+            &state.vakdiscipline_overrides,
+            "WA",
+            "BC"
+        ));
+        assert!(!state.vakdiscipline_overrides.contains_key("WA"));
+
+        // An unknown checkbox id must never change anything.
+        NlcsOpentoolPlugin::handle_panel_change(
+            &mut state,
+            "hg_ZZ",
+            "change",
+            Some(DialogValue::Bool(true)),
+        );
+        assert!(!discipline_allows_with(
+            &state.vakdiscipline_overrides,
+            "WA",
+            "ZZ"
+        ));
+    }
+
+    /// v0.16.0: "Alles aan" and "Standaard" operate on the discipline being
+    /// edited, and "Standaard" restores exactly the built-in table.
+    #[test]
+    fn vakdiscipline_presets_apply_to_the_edited_discipline() {
+        let mut state = PluginState::default();
+        let we = discipline_codes()
+            .iter()
+            .position(|code| *code == "WE")
+            .expect("WE must exist");
+        state.wizard.visibility_discipline_index = we;
+        NlcsOpentoolPlugin::apply_visibility_preset(&mut state, true);
+        assert!(discipline_allows_with(
+            &state.vakdiscipline_overrides,
+            "WE",
+            "MW"
+        ));
+        assert!(!discipline_allows_with(
+            &state.vakdiscipline_overrides,
+            "WA",
+            "MW"
+        ));
+        assert!(
+            state.vakdiscipline_overrides.contains_key("WE"),
+            "31 of 31 differs from WE's default and must be stored"
+        );
+        NlcsOpentoolPlugin::apply_visibility_preset(&mut state, false);
+        assert!(!state.vakdiscipline_overrides.contains_key("WE"));
+        assert!(!discipline_allows_with(
+            &state.vakdiscipline_overrides,
+            "WE",
+            "MW"
+        ));
+
+        // "Alles aan" on XX closes the tab: XX already shows all 31.
+        let xx = discipline_codes()
+            .iter()
+            .position(|code| *code == "XX")
+            .expect("XX must exist");
+        state.wizard.visibility_discipline_index = xx;
+        NlcsOpentoolPlugin::apply_visibility_preset(&mut state, true);
+        assert!(!state.vakdiscipline_overrides.contains_key("XX"));
     }
 
     /// v0.9.2: every teken-knop is a pair — a primary StyledButton with the
@@ -7314,9 +8057,10 @@ mod tests {
             .clone();
         let mut expanded = HashSet::new();
         expanded.insert("OG".to_string());
+        let allowed = vec!["OG".to_string()];
         let mut found = false;
         for _ in 0..12 {
-            let og_rows = NlcsOpentoolPlugin::flatten_symbol_tree_for(&expanded, Some(&["OG"]));
+            let og_rows = NlcsOpentoolPlugin::flatten_symbol_tree_for(&expanded, Some(&allowed));
             assert!(og_rows.iter().any(|(id, _, _)| id == "OG"));
             if og_rows.iter().any(|(id, _, _)| id == &target_id) {
                 found = true;

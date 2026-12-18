@@ -2,6 +2,26 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## v0.16.0 — zelf aanvinken welke hoofdgroepen bij een Vakdiscipline horen
+
+- **Nieuw tabblad `Vakdisciplines`.** Kies een vakdiscipline, vink de 31
+  hoofdgroepen aan of uit die je wilt zien, en klik eventueel **Alles aan** of
+  **Standaard**. De wijziging geldt direct voor de boom onder
+  `NLCS-objecten`, het zoeken en de tab `Symbolen`.
+- **Je keuze wordt per vakdiscipline bewaard** in
+  `~/.config/open-nlcs-studio/vakdisciplines.txt` (Windows:
+  `%APPDATA%\Open-NLCS-Studio\vakdisciplines.txt`), naast `overrides.json`.
+  Alleen disciplines die afwijken van de meegeleverde tabel staan in het
+  bestand; **Standaard** haalt de eigen keuze weg.
+- De vinkjes bepalen alleen wat je ziet. De NLCS-regel dat discipline `XX`
+  alleen met hoofdgroep `AL` mag en `AL` alleen met status `X` blijft bij het
+  maken van een laag afgedwongen.
+- De vaste standaardtabel blijft ongewijzigd: `AL` bij elke discipline en
+  `XX` met alle 31 echte hoofdgroepen; `ZZ` (Voor alle hoofdgroepen) is geen
+  vinkje en blijft verborgen.
+- Het paneel is iets breder (460 px) zodat de vijf tabbladen naast elkaar
+  passen.
+
 ## v0.15.0 — AL-Algemeen bij elke Vakdiscipline, XX toont alles
 
 - **`AL` (Algemeen) staat nu bij alle Vakdisciplines in de boom en in de

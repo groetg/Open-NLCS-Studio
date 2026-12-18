@@ -58,12 +58,10 @@ NLCS-bestanden. Elke leverancier levert zijn eigen standaardtabel mee.
 
 ## Wat dit betekent voor Open NLCS Studio
 
-Mogelijk (wacht op akkoord van Guido): een standaardtabel
-`discipline → toegestane hoofdgroepen` in de plugin, die:
-- de boom onder de tab "NLCS-objecten" filtert (hoofdgroepen die niet bij de
-  gekozen discipline horen niet tonen),
-- de zoekfunctie op de tab "Zoeken" tot dezelfde hoofdgroepen beperkt,
-- later eventueel aanpasbaar wordt, net als InfraCAD's
-  `NLCSDisciplinesGebruiker.xml`.
-
-Nog niets van dit filter is gebouwd of getest.
+Sinds v0.9.4 is dit filter als standaardtabel in de plugin gebouwd. Sinds
+v0.16.0 is het ook aanpasbaar in het tabblad `Vakdisciplines`: per
+vakdiscipline 31 vinkjes, knoppen **Alles aan** en **Standaard**, direct
+toepassen op de boom, het zoeken en de tab `Symbolen`, en bewaren in
+`~/.config/open-nlcs-studio/vakdisciplines.txt` (Windows:
+`%APPDATA%\Open-NLCS-Studio\vakdisciplines.txt`). De vinkjes bepalen alleen de
+zichtbaarheid; de laagregels van NLCS blijven afgedwongen.

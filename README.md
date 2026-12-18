@@ -62,6 +62,12 @@ bewuste positionering, geen claim dat ze nu al samenwerken.
   Bij invoegen wordt de ingestelde schaal omgerekend als scale factor
   (`1000 / schaalnoemer`: `S 5` bij 1:200, `S 10` bij 1:100, `S 2` bij
   1:500); bij Annotatief blijft de factor 1.
+- **Vakdisciplines aanpassen**: op het tabblad **Vakdisciplines** kies je een
+  vakdiscipline en vink je de 31 hoofdgroepen aan of uit die je wilt zien voor
+  de boom, het zoeken en de tab **Symbolen**. Knoppen **Alles aan** en
+  **Standaard** helpen daarbij; je keuze wordt per vakdiscipline bewaard in
+  `~/.config/open-nlcs-studio/vakdisciplines.txt` (Windows:
+  `%APPDATA%\Open-NLCS-Studio\vakdisciplines.txt`).
 - **NLCS diagnose**: kopieerbare technische info (versie, databron, laatste
   meldingen) voor als er iets misgaat.
 - **Eigen afwijkingen**: een kleur/lijndikte/lijntype bewust laten afwijken

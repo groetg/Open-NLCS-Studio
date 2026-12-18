@@ -3127,6 +3127,41 @@ grote groepen (tot 310 symbolen) soepel blijft; de tests gebruiken de mockhost
 en de ingebedde snapshot.
 
 
+## v0.16.0 — 2026-12-18 (Vakdisciplines-tab: hoofdgroepen zelf aanvinken)
+
+- `HOOFDGROEP_CHECKBOXES` (`lib.rs`, vast) bevat de 31 echte hoofdgroepen met
+  exact dezelfde labels als de ingebedde NLCS-snapshot; `panel_def()` gebruikt
+  alleen deze vaste tabel zodat de init-handshake geen snapshot parseert.
+- Nieuw tabblad `Vakdisciplines` (vijfde tab, paneelbreedte 460 px) met
+  `vakdiscipline_keuze`, 31 `DialogControl::Checkbox`-controls (`hg_<code>`),
+  knoppen `vakdiscipline_alles` (`NLCS_VAKDISCIPLINE_ALLES`) en
+  `vakdiscipline_standaard` (`NLCS_VAKDISCIPLINE_STANDAARD`), plus statusregel.
+- Effectieve zichtbaarheid: `effective_discipline_list(overrides, code)` en
+  `discipline_allows_with(overrides, code, hoofdgroep)`; gebruikt in
+  `do_search`, `render_tree`, `render_tree_zoomed` en `render_symbol_tree`.
+  `flatten_tree_for`/`flatten_symbol_tree_for` nemen nu `Option<&[String]>`.
+- `PluginState.vakdiscipline_overrides: HashMap<String, Vec<String>>` en
+  `WizardState.visibility_discipline_index` (los van de actieve
+  `discipline_index`). Alleen afwijkingen van de standaardtabel worden bewaard;
+  `Standaard` verwijdert de override.
+- Opslag: `vakdisciplines.txt` naast `overrides.json` in `config_dir()`
+  (`~/.config/open-nlcs-studio` of `%APPDATA%\Open-NLCS-Studio`), formaat
+  `CODE<TAB>HG,HG,...` met commentaarregels; onbekende codes/hoofdgroepen en
+  kapotte regels worden bij het laden genegeerd. Geladen in `CMD_LAAG`,
+  bewaard na elke wijziging op het tabblad.
+- `on_notification_with_host` verwerkt `vakdiscipline_keuze`,
+  `hg_<code>` en de tabwissel naar tab 4, en ververst daarna de waarden en
+  (als de bewerkte discipline de actieve is) de bomen. Presetknoppen lopen via
+  `dispatch`.
+- Tests: 83/83 groen op de FW13 (was 78), waaronder
+  `vakdiscipline_checkboxes_match_every_real_hoofdgroep`,
+  `vakdiscipline_override_toggle_and_default_removal`,
+  `vakdiscipline_store_roundtrip`, `vakdiscipline_handlers_edit_the_selected_discipline`
+  en `vakdiscipline_presets_apply_to_the_edited_discipline`.
+- **Niet in een echte CAD-sessie getest**: de 31 vinkjes in het host-paneel,
+  de vijf tabbladen naast elkaar bij 460 px, het direct verversen van de boom
+  na een klik en het bewaren/herladen over een herstart heen.
+
 ## v0.15.0 — 2026-12-18 (AL bij elke Vakdiscipline, XX toont alles)
 
 **Wat.** In `HOOFDGROEPEN_PER_DISCIPLINE` staat hoofdgroep `AL` nu bij alle
