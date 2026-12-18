@@ -2,6 +2,22 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## v0.13.0 — attributen vragen en stromingsrichting-symbolen vinden
+
+- **Bij een blok met attributen vraagt de plugin nu om de waarde.** Na het
+  klikken van het invoegpunt vraagt de opdrachtregel per attribuut om een
+  waarde, met de standaardwaarde erbij. Typ je niets en druk je op Enter, dan
+  blijft de standaardwaarde staan. Constante en vooraf ingestelde attributen
+  worden overgeslagen, net als bij de gewone INSERT van Open CAD Studio.
+- **`RI-Riolering - DWA - Stromingsrichting` toont nu de drie symbolen.**
+  De objecttabel schrijft `STROMINGSRICHTING`, terwijl de symbool-DWG's
+  `STROOMRICHTING` schrijven en daarnaast `_LINKS` en `_RECHTS`-varianten
+  hebben. Die spellings- en variantverschillen worden nu bij het matchen
+  gelijkgetrokken, zodat `SRI-STROOMRICHTING-SO`,
+  `SRI-STROOMRICHTING_LINKS-SO` en `SRI-STROOMRICHTING_RECHTS-SO` alle drie
+  als kandidaat verschijnen. Dit blijft een naamhulp, geen officiële
+  NLCS-koppeling.
+
 ## v0.12.0 — symbolen direct als blok invoegen
 
 - **Een NLCS-symbool wordt nu één keer als blok gedefinieerd en daarna als

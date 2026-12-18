@@ -101,7 +101,7 @@ use ocs_plugin_api::dialog::{
 use ocs_plugin_api::host::document::types::{Color, LineWeight};
 use ocs_plugin_api::host::{
     BuiltinPlugin, CommandStep, EntityType, Handle, HostApi, HostNotification, HostSettingValue,
-    InteractiveCommand, LayerConfig, PreviewWire, TableOperation,
+    InteractiveCommand, InteractiveInputKind, LayerConfig, PreviewWire, TableOperation,
 };
 use ocs_plugin_api::manifest::{ApiVersion, PluginManifest};
 use ocs_plugin_api::ribbon::{CadModule, IconKind, ModuleEvent, RibbonGroup, RibbonItem, ToolDef};
@@ -592,10 +592,21 @@ fn symbol_name_tokens(name: &str, is_symbol: bool) -> Vec<String> {
                 token.as_str(),
                 "B" | "V" | "SO" | "SOD" | "SODMM" | "D" | "MM" | "MMD"
             );
-            if is_library || is_marker {
+            // Left/right are variant markers, not separate concepts: an
+            // object such as DWA_STROMINGSRICHTING offers the base symbol
+            // plus its LINKS and RECHTS variants.
+            let is_direction = matches!(token.as_str(), "LINKS" | "RECHTS");
+            if is_library || is_marker || is_direction {
                 continue;
             }
         }
+        // NLCS uses two spellings for the same concept in object and symbol
+        // names: STROMINGSRICHTING (object table) and STROOMRICHTING (symbol
+        // DWGs). Normalise the object spelling so name matching finds them.
+        let token = match token.as_str() {
+            "STROMINGSRICHTING" => "STROOMRICHTING".to_string(),
+            _ => token,
+        };
         out.push(token);
     }
     out
@@ -1042,6 +1053,16 @@ enum LayerPlan {
 const NLCS_BLOCK_PREFIX: &str = "NLCS_SYM_";
 const NLCS_BLOCK_DESCRIPTION_PREFIX: &str = "Open NLCS Studio symbool: ";
 
+/// One attribute prompt to ask after the insertion point is clicked.
+#[derive(Clone)]
+struct AttributePrompt {
+    /// Index into `SymbolPlaceCommand::attributes`.
+    attribute_index: usize,
+    tag: String,
+    prompt: String,
+    default_value: String,
+}
+
 /// One NLCS or eigen symbol prepared for direct insertion through
 /// `TableOperation::BlockCreate` and an `Insert` entity.
 struct DirectSymbolPlan {
@@ -1052,31 +1073,102 @@ struct DirectSymbolPlan {
     /// Attribute instances for the `Insert`, positioned relative to the
     /// block base and without the insertion scale applied yet.
     attributes: Vec<AttributeEntity>,
+    /// Attributes that ask for a value after the point is clicked.
+    prompts: Vec<AttributePrompt>,
     /// Preview polylines in block-local coordinates, already scaled.
     preview: Vec<Vec<[f64; 3]>>,
 }
 
-/// Interactive point picker that places the prepared block with one click.
+/// Interactive point picker that places the prepared block with one click
+/// and then asks for the value of each non-constant, non-preset attribute.
 struct SymbolPlaceCommand {
     block_name: String,
     layer: String,
     scale: f64,
     attributes: Vec<AttributeEntity>,
+    prompts: Vec<AttributePrompt>,
+    /// Once the point is clicked, `Some` while attribute values are asked.
+    placed: Option<Vector3>,
+    next_prompt: usize,
     preview: Vec<Vec<[f64; 3]>>,
     symbol_name: String,
     scale_note: String,
 }
 
+impl SymbolPlaceCommand {
+    fn finish(&mut self) -> CommandStep {
+        let Some(at) = self.placed.take() else {
+            return CommandStep::Cancel;
+        };
+        let mut insert =
+            Insert::new(self.block_name.clone(), at).with_uniform_scale(self.scale);
+        insert.common.layer = self.layer.clone();
+        insert.common.color = Color::ByLayer;
+        insert.common.line_weight = LineWeight::ByLayer;
+        let scale = Vector3::new(self.scale, self.scale, self.scale);
+        insert.attributes = self
+            .attributes
+            .iter()
+            .cloned()
+            .map(|mut attribute| {
+                attribute.apply_insert_transform(at, scale, 0.0);
+                attribute
+            })
+            .collect();
+        CommandStep::CommitAndEnd(EntityType::Insert(insert))
+    }
+
+    fn ask_current(&mut self, text: Option<&str>) -> CommandStep {
+        let Some(prompt) = self.prompts.get(self.next_prompt).cloned() else {
+            return self.finish();
+        };
+        let value = match text {
+            Some(text) if !text.trim().is_empty() => text.to_string(),
+            _ => prompt.default_value.clone(),
+        };
+        if let Some(attribute) = self.attributes.get_mut(prompt.attribute_index) {
+            attribute.set_value(value);
+        }
+        self.next_prompt += 1;
+        if self.next_prompt >= self.prompts.len() {
+            self.finish()
+        } else {
+            CommandStep::NeedPoint
+        }
+    }
+}
+
 impl InteractiveCommand for SymbolPlaceCommand {
     fn prompt(&self) -> String {
+        if self.placed.is_some() {
+            if let Some(prompt) = self.prompts.get(self.next_prompt) {
+                let label = if prompt.prompt.trim().is_empty() {
+                    format!("Waarde voor attribuut '{}'", prompt.tag)
+                } else {
+                    format!("{} ({})", prompt.prompt.trim(), prompt.tag)
+                };
+                return format!(
+                    "{} [Enter = '{}']: ",
+                    label, prompt.default_value
+                );
+            }
+        }
         format!(
             "NLCS symbool '{}'{}: klik het invoegpunt (laag '{}').",
             self.symbol_name, self.scale_note, self.layer
         )
     }
 
+    fn input_kind(&self) -> InteractiveInputKind {
+        if self.placed.is_some() && self.next_prompt < self.prompts.len() {
+            InteractiveInputKind::FreeText
+        } else {
+            InteractiveInputKind::Point
+        }
+    }
+
     fn on_cursor_move(&mut self, pt: [f64; 3]) -> Vec<PreviewWire> {
-        if !pt.iter().all(|v| v.is_finite()) {
+        if self.placed.is_some() || !pt.iter().all(|v| v.is_finite()) {
             return Vec::new();
         }
         self.preview
@@ -1095,23 +1187,32 @@ impl InteractiveCommand for SymbolPlaceCommand {
         if !pt.iter().all(|v| v.is_finite()) {
             return CommandStep::Cancel;
         }
-        let at = Vector3::new(pt[0], pt[1], pt[2]);
-        let mut insert =
-            Insert::new(self.block_name.clone(), at).with_uniform_scale(self.scale);
-        insert.common.layer = self.layer.clone();
-        insert.common.color = Color::ByLayer;
-        insert.common.line_weight = LineWeight::ByLayer;
-        let scale = Vector3::new(self.scale, self.scale, self.scale);
-        insert.attributes = self
-            .attributes
-            .iter()
-            .cloned()
-            .map(|mut attribute| {
-                attribute.apply_insert_transform(at, scale, 0.0);
-                attribute
-            })
-            .collect();
-        CommandStep::CommitAndEnd(EntityType::Insert(insert))
+        if self.placed.is_some() {
+            return CommandStep::NeedPoint;
+        }
+        self.placed = Some(Vector3::new(pt[0], pt[1], pt[2]));
+        self.next_prompt = 0;
+        if self.prompts.is_empty() {
+            self.finish()
+        } else {
+            CommandStep::NeedPoint
+        }
+    }
+
+    fn on_enter(&mut self) -> CommandStep {
+        if self.placed.is_some() && self.next_prompt < self.prompts.len() {
+            // Enter with an empty value accepts the attribute's default.
+            self.ask_current(None)
+        } else {
+            CommandStep::Cancel
+        }
+    }
+
+    fn on_text_input(&mut self, text: &str) -> CommandStep {
+        if self.placed.is_none() {
+            return CommandStep::NeedPoint;
+        }
+        self.ask_current(Some(text))
     }
 }
 
@@ -2513,6 +2614,7 @@ impl NlcsOpentoolPlugin {
         }
         let preview = Self::preview_wires_for_document(&doc, base, scale);
         let mut attributes = Vec::new();
+        let mut prompts = Vec::new();
         for entity in &mut entities {
             if let EntityType::AttributeDefinition(definition) = entity {
                 let mut attribute = AttributeEntity::from_definition(definition, None);
@@ -2527,7 +2629,18 @@ impl NlcsOpentoolPlugin {
                 attribute.alignment_point.x -= base[0];
                 attribute.alignment_point.y -= base[1];
                 attribute.alignment_point.z -= base[2];
+                let attribute_index = attributes.len();
                 attributes.push(attribute);
+                // Match the host's INSERT rule: constant and preset
+                // definitions carry their own value and are not asked.
+                if !definition.flags.constant && !definition.flags.preset {
+                    prompts.push(AttributePrompt {
+                        attribute_index,
+                        tag: definition.tag.clone(),
+                        prompt: definition.prompt.clone(),
+                        default_value: definition.default_value.clone(),
+                    });
+                }
             }
             let common = entity.common_mut();
             *common = EntityCommon::default();
@@ -2539,6 +2652,7 @@ impl NlcsOpentoolPlugin {
             base,
             entities,
             attributes,
+            prompts,
             preview,
         })
     }
@@ -2587,6 +2701,7 @@ impl NlcsOpentoolPlugin {
             base,
             entities,
             attributes,
+            prompts,
             preview,
         }) = Self::prepare_direct_symbol(&entry.path, factor)
         else {
@@ -2636,6 +2751,9 @@ impl NlcsOpentoolPlugin {
             layer: layer.to_string(),
             scale: factor,
             attributes,
+            prompts,
+            placed: None,
+            next_prompt: 0,
             preview,
             symbol_name: entry.name.clone(),
             scale_note,
@@ -7423,8 +7541,53 @@ mod tests {
             "fixture must contain AttributeDefinition entities"
         );
         let mut command = host.interactive.take().expect("interactive placement");
-        let insert = insert_from_command(command.as_mut(), [100.0, 200.0, 0.0]);
+        let first = command.on_point([100.0, 200.0, 0.0]);
+        match first {
+            CommandStep::NeedPoint => {}
+            other => panic!("attributes must be asked before committing: {other:?}"),
+        }
+        assert!(matches!(
+            command.input_kind(),
+            InteractiveInputKind::FreeText
+        ));
+        let prompt = command.prompt();
+        assert!(
+            prompt.contains("Enter"),
+            "attribute prompt should mention the default: {prompt}"
+        );
+        let mut step = command.on_text_input("EIGEN WAARDE");
+        let mut entered = 1usize;
+        while !matches!(step, CommandStep::CommitAndEnd(_)) {
+            assert!(
+                matches!(step, CommandStep::NeedPoint),
+                "prompt step was {step:?}"
+            );
+            assert!(matches!(
+                command.input_kind(),
+                InteractiveInputKind::FreeText
+            ));
+            // Enter with no text accepts the definition's default value.
+            step = command.on_enter();
+            entered += 1;
+            assert!(
+                entered <= definition_count,
+                "more prompts than AttributeDefinitions"
+            );
+        }
+        let insert = match step {
+            CommandStep::CommitAndEnd(EntityType::Insert(insert)) => insert,
+            other => panic!("expected an Insert commit, got {other:?}"),
+        };
+        assert!(entered >= 1);
         assert_eq!(insert.attributes.len(), definition_count);
+        assert!(
+            insert
+                .attributes
+                .iter()
+                .any(|attribute| attribute.value == "EIGEN WAARDE"),
+            "the typed value must be on an attribute: {:?}",
+            insert.attributes
+        );
         assert!(insert.attributes.iter().all(|attribute| {
             !attribute.tag.is_empty()
                 && attribute.common.layer == "0"
@@ -7454,6 +7617,9 @@ mod tests {
             layer: "N-WE-OG-X-S-200".to_string(),
             scale: 5.0,
             attributes: vec![attribute],
+            prompts: Vec::new(),
+            placed: None,
+            next_prompt: 0,
             preview: Vec::new(),
             symbol_name: "X".to_string(),
             scale_note: " (schaal 1:200, factor 5)".to_string(),
@@ -7539,6 +7705,105 @@ mod tests {
         let name = NlcsOpentoolPlugin::direct_symbol_block_name(&doc, path);
         assert_ne!(name, "NLCS_SYM_SVH-KOLK-SO");
         assert!(name.starts_with("NLCS_SYM_SVH-KOLK-SO ("));
+    }
+
+    /// v0.13.0: an attribute prompt waits for free text, keeps the typed
+    /// value and commits the Insert afterwards.
+    #[test]
+    fn symbol_place_command_asks_attribute_value_before_commit() {
+        let make_command = || {
+            let mut attribute = AttributeEntity::new("VERWIJZING".to_string(), "STANDAARD".to_string());
+            attribute.common.layer = "0".to_string();
+            attribute.common.color = Color::ByBlock;
+            SymbolPlaceCommand {
+                block_name: "NLCS_SYM_X".to_string(),
+                layer: "N-WE-OG-X-S-200".to_string(),
+                scale: 5.0,
+                attributes: vec![attribute],
+                prompts: vec![AttributePrompt {
+                    attribute_index: 0,
+                    tag: "VERWIJZING".to_string(),
+                    prompt: "Referentie".to_string(),
+                    default_value: "STANDAARD".to_string(),
+                }],
+                placed: None,
+                next_prompt: 0,
+                preview: Vec::new(),
+                symbol_name: "X".to_string(),
+                scale_note: " (schaal 1:200, factor 5)".to_string(),
+            }
+        };
+
+        let mut command = make_command();
+        assert!(matches!(
+            command.input_kind(),
+            InteractiveInputKind::Point
+        ));
+        assert!(matches!(
+            command.on_point([10.0, 20.0, 0.0]),
+            CommandStep::NeedPoint
+        ));
+        assert!(matches!(
+            command.input_kind(),
+            InteractiveInputKind::FreeText
+        ));
+        let prompt = command.prompt();
+        assert!(prompt.contains("Referentie"), "prompt: {prompt}");
+        assert!(prompt.contains("VERWIJZING"), "prompt: {prompt}");
+        assert!(prompt.contains("STANDAARD"), "prompt: {prompt}");
+        assert!(
+            command.on_cursor_move([99.0, 99.0, 0.0]).is_empty(),
+            "the cursor preview must stop while attribute values are asked"
+        );
+        let step = command.on_text_input("EIGEN TEKST");
+        let insert = match step {
+            CommandStep::CommitAndEnd(EntityType::Insert(insert)) => insert,
+            other => panic!("expected an Insert commit, got {other:?}"),
+        };
+        assert_eq!(insert.attributes[0].value, "EIGEN TEKST");
+
+        let mut command = make_command();
+        assert!(matches!(
+            command.on_point([10.0, 20.0, 0.0]),
+            CommandStep::NeedPoint
+        ));
+        let step = command.on_enter();
+        let insert = match step {
+            CommandStep::CommitAndEnd(EntityType::Insert(insert)) => insert,
+            other => panic!("Enter must accept the default, got {other:?}"),
+        };
+        assert_eq!(insert.attributes[0].value, "STANDAARD");
+    }
+
+    /// v0.13.0: DWA_STROMINGSRICHTING must offer all three flow-direction
+    /// symbols, despite the object table spelling STROMINGSRICHTING and the
+    /// symbol DWGs spelling STROOMRICHTING with LINKS/RECHTS variants.
+    #[test]
+    fn symbol_candidates_find_all_three_stromingsrichting_symbols() {
+        let entries = vec![
+            fake_symbol("SRI-STROOMRICHTING-SO"),
+            fake_symbol("SRI-STROOMRICHTING_LINKS-SO"),
+            fake_symbol("SRI-STROOMRICHTING_RECHTS-SO"),
+            fake_symbol("SRI-PUTNUMMER-SO"),
+            fake_symbol("SMO-GRONDWATER_STROOMRICHTING-SO"),
+        ];
+        let dwa = object_tree()
+            .iter()
+            .find(|o| o.hoofdgroep == "RI" && o.omschrijving == "DWA_STROMINGSRICHTING")
+            .expect("DWA_STROMINGSRICHTING must exist");
+        let candidates = symbol_candidates_for_object(dwa, &entries);
+        let names: Vec<&str> = candidates.iter().map(|e| e.name.as_str()).collect();
+        for expected in [
+            "SRI-STROOMRICHTING-SO",
+            "SRI-STROOMRICHTING_LINKS-SO",
+            "SRI-STROOMRICHTING_RECHTS-SO",
+        ] {
+            assert!(names.contains(&expected), "missing {expected}: {names:?}");
+        }
+        assert!(
+            !names.contains(&"SMO-GRONDWATER_STROOMRICHTING-SO"),
+            "another library's groundwater symbol must not match: {names:?}"
+        );
     }
 }
 

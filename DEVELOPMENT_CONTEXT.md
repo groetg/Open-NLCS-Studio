@@ -3051,3 +3051,39 @@ plugincode op gebaseerd.
 **Nog niet live getest.** Of de host de `Insert` met ingebedde attributen en
 de cursorpreview in een echte CAD-sessie correct toont; alle controles zijn
 tegen de bron en de mockhost gedaan.
+
+
+## v0.13.0 — 2026-12-18 (attributen vragen en stromingsrichting-symbolen)
+
+**Wat.** Na het invoegpunt vraagt de directe invoegroute nu per attribuut om
+een waarde. Leeg laten + Enter houdt de standaardwaarde. Constante en preset
+attributen worden niet gevraagd (zelfde regel als de host-INSERT).
+
+**Hoe.** `InteractiveCommand` heeft sinds API v27 `input_kind()` en
+`on_text_input()`. `SymbolPlaceCommand` houdt na de klik `placed` bij en
+schakelt naar `InteractiveInputKind::FreeText` voor elk attribuut dat
+`!flags.constant && !flags.preset` is. `prompt()` toont de prompt/tag en de
+standaardwaarde; `on_text_input()` zet de waarde met `AttributeEntity::set_value`;
+`on_enter()` accepteert de standaard. Pas na de laatste waarde volgt
+`CommitAndEnd(Insert)`. De cursorpreview stopt zolang er om waarden wordt
+gevraagd.
+
+**Waarom miste `DWA_STROMINGSRICHTING` de drie symbolen?** De objecttabel
+schrijft `STROMINGSRICHTING`, de symbolen heten `STROOMRICHTING`. De naam-
+matcher vergeleek tokens letterlijk, dus `STROMINGSRICHTING` matchte niet met
+`STROOMRICHTING`; daarnaast werden `_LINKS` en `_RECHTS` als gewone
+naamtokens behandeld, waardoor die varianten ook afvielen. In
+`symbol_name_tokens()` wordt `STROMINGSRICHTING` nu genormaliseerd naar
+`STROOMRICHTING` en worden `LINKS`/`RECHTS` als variantmarkering behandeld
+(net als `SO`, `B` en `V`). Daardoor vindt `RI DWA STROMINGSRICHTING` alle
+drie de `SRI-STROOMRICHTING*`-kandidaten. Het blijft naammatching, geen
+officiële InfraCAD-koppeling. `Cargo.toml`/`plugin.toml`/`Cargo.lock` →
+0.13.0.
+
+**Tests.** FW13: 77/77 groen. Nieuwe tests: vrije tekst als attribuutwaarde
+en Enter voor standaard, en de drie stromingsrichting-symbolen bij
+`DWA_STROMINGSRICHTING`.
+
+**Nog niet live getest.** Of de host in een echte CAD-sessie de vrije-tekst-
+prompt toont en het getypte attribuut bewaart; de API-route is tegen bron en
+mock getest.
