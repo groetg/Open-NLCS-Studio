@@ -2250,17 +2250,23 @@ impl NlcsOpentoolPlugin {
     }
 
     /// v0.11.1: scale factor for block insertion from the panel's Schaal
-    /// choice. `1:200` gives 200, `1:1` and `Annotatief` need no extra
-    /// INSERT scale prompt (factor 1). Returns `None` when the scale is 1 or
-    /// annotative; otherwise the denominator and the display label.
+    /// choice. The NLCS symbol blocks are drawn at 1:1000, so the INSERT
+    /// factor is `1000 / denominator`: 1:200 → 5, 1:100 → 10, 1:500 → 2.
+    /// `Annotatief` has no scale segment in the layer name and keeps factor 1.
+    /// Returns `None` for Annotatief; otherwise the factor text and label.
     fn symbol_insert_scale(state: &PluginState) -> Option<(String, String)> {
         let (label, value) = SCHAAL_UI.get(state.wizard.schaal_index)?;
-        let value = (*value)?;
-        let raw = value.parse::<f64>().ok()?;
-        if !raw.is_finite() || raw <= 0.0 || (raw - 1.0).abs() <= 1e-9 {
+        let denominator = (*value)?.parse::<f64>().ok()?;
+        if !denominator.is_finite() || denominator <= 0.0 {
             return None;
         }
-        Some((value.to_string(), (*label).to_string()))
+        let factor = 1000.0 / denominator;
+        let factor_text = if (factor - factor.round()).abs() <= 1e-9 {
+            format!("{}", factor.round() as i64)
+        } else {
+            format!("{factor}")
+        };
+        Some((factor_text, (*label).to_string()))
     }
 
     /// Sends the current candidate label, Sketch preview and button states.
@@ -6534,8 +6540,8 @@ mod tests {
                     path.to_string_lossy().replace('\\', "/")
                 ),
                 // v0.11.1: default Schaal is 1:200, so the active INSERT
-                // command receives the matching scale factor.
-                "S 200".to_string(),
+                // command receives 1000 / 200 = 5 as scale factor.
+                "S 5".to_string(),
             ]
         );
         assert!(
@@ -6580,9 +6586,23 @@ mod tests {
                     "_-INSERTFILE \"{}\"",
                     path.to_string_lossy().replace('\\', "/")
                 ),
-                "S 50".to_string(),
+                "S 20".to_string(),
             ]
         );
+
+        for (label, expected) in [("1:100", "10"), ("1:500", "2")] {
+            host.executed_commands.clear();
+            {
+                let mut state = plugin.state.lock().unwrap();
+                state.wizard.schaal_index = SCHAAL_UI
+                    .iter()
+                    .position(|(l, _)| *l == label)
+                    .expect("label must be in SCHAAL_UI");
+            }
+            assert!(plugin.dispatch(&mut host, CMD_SYMBOOL_INVOEGEN));
+            assert_eq!(host.executed_commands.len(), 2);
+            assert_eq!(host.executed_commands[1], format!("S {expected}"));
+        }
 
         host.executed_commands.clear();
         {
@@ -6819,7 +6839,7 @@ mod tests {
                     "_-INSERTFILE \"{}\"",
                     path.to_string_lossy().replace('\\', "/")
                 ),
-                "S 200".to_string(),
+                "S 5".to_string(),
             ]
         );
         assert!(

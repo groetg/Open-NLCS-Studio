@@ -2986,3 +2986,23 @@ paneltest en tab-labeltest bijgewerkt (vier tabbladen).
   laag (de plugin maakt de laag actief vóór het commando, zoals bij de
   tekenknoppen).
 
+
+## v0.11.2 — 2026-12-18 (schaalfactor 1000 / noemer)
+
+**Wat.** De v0.11.1 stuurde de schaalnoemer als INSERT-scale factor
+(1:200 → `S 200`). De gebruiker corrigeerde het principe: de symbolen zijn
+getekend op 1:1000, dus scale factor = `1000 / schaalnoemer`.
+
+**Hoe.** `symbol_insert_scale()` rekent nu `1000.0 / denominator` en
+formatteert heel getal zonder `.0` (`1:200` → `"5"`, `1:100` → `"10"`,
+`1:500` → `"2"`, `1:1000` → `"1"`, `1:50` → `"20"`; 1:2000 → `"0.5"`,
+1:10000 → `"0.1"`). `Annotatief` (`SCHAAL_UI` waarde `None`) geeft `None` en
+houdt factor 1. `Cargo.toml`/`plugin.toml`/`Cargo.lock` → 0.11.2.
+
+**Tests.** FW13: plugin 69/69 groen. De schaaltest controleert nu 1:50 →
+`S 20`, 1:100 → `S 10`, 1:500 → `S 2`; beide invoegtests verwachten `S 5`
+(bij default 1:200).
+
+**Nog niet live getest.** Of de host `S 5` daadwerkelijk toepast en het blok
+op de bedoelde maat invoegt; alleen de bron van `InsertBlockCommand` en de
+mockhost zijn gecontroleerd.

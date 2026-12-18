@@ -2,6 +2,15 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## v0.11.2 — schaalfactor volgens 1000 / schaalnoemer
+
+- **Invoegen gebruikt nu `1000 / schaalnoemer` als scale factor.** Bij
+  **1:200** is dat **5**, bij **1:100** **10**, bij **1:500** **2**, bij
+  **1:1000** **1** en bij **1:50** **20**. Bij **Annotatief** blijft de
+  factor 1. De plugin stuurde in v0.11.1 nog de noemer zelf (bij 1:200 dus
+  200); dat was fout.
+- Geldt voor invoegen vanuit zowel **Symbolen** als **Bibliotheek**.
+
 ## v0.11.1 — schaalfactor bij invoegen en meer symboolkandidaten
 
 - **Blokken worden met de ingestelde schaal ingevoegd.** Na
