@@ -3088,3 +3088,40 @@ en Enter voor standaard, en de drie stromingsrichting-symbolen bij
 **Nog niet live getest.** Of de host in een echte CAD-sessie de vrije-tekst-
 prompt toont en het getypte attribuut bewaart; de API-route is tegen bron en
 mock getest.
+
+
+## v0.14.0 — 2026-12-18 (officiële object-symboolkoppeling uit linked data)
+
+**Wat.** De Symbolen-tab gebruikt nu eerst de officiële object→symboolrelatie
+uit de NLCS 5.0.2 linked-data-publicatie. De relatie dekt 697 objecten, 5.588
+object/symboolparen en 3.465 lokale symbool-DWG's; 676 van de 684
+`S`-objecten hebben een officiële relatie. De overige 8 vallen terug op de
+bestaande naamkoppeling. De officiële kandidaten komen vooraan en worden niet
+door `MAX_SYMBOL_CANDIDATES` (50) afgekapt; de naamkoppeling blijft als
+aanvulling/terugval bestaan.
+
+**Hoe.** `crates/nlcs_ocs_plugin/data/object_symbolen.tsv` bevat per rij
+`hoofdgroep`, `object`, `symbool` (5.588 rijen). `symbol_candidates_for_object`
+leest die via `OnceLock<HashMap<...>>` uit `include_str!`, zoekt de lokale
+`SymbolEntry` op naam en zet die vóór de naamkandidaten; dubbele namen worden
+overgeslagen. Er is geen netwerkverzoek tijdens gebruik.
+
+**Bron.** SPARQL-endpoint
+`https://hub.laces.tech/digitalbuildingdata/nlcs/live/nlcs/versions/5_0_2/sparql`,
+query `query objects` (zie `docs/opencad/OFFICIELE-SYMBOOLKOPPELING.md`), 2.907
+relatierijen; symboolconcepten (3.786) uitgeklapt over 3.785
+`rdfs:subClassOf`-edges en gefilterd op de lokale 3.570 DWG-stammen. Het
+genereerscript staat in `tools/nlcs_object_symbolen.py`; opnieuw draaien gaf
+een byte-identiek TSV-bestand.
+
+**Tests.** FW13: 78/78 groen. Nieuwe test
+`official_linked_data_maps_symbols_the_name_matcher_cannot_find` controleert
+`DWA_RIOOLPUT` → `SRI-PUT_INSPECTIE-SO` + `V-SRI-PUT_INSPECTIE-SO`,
+`DWA_STROMINGSRICHTING` → de drie stromingsrichting-symbolen, en de tellingen
+(697 objecten, 5.588 paren, 676/684 `S`-objecten). `Cargo.toml`, `plugin.toml`
+en `Cargo.lock` → 0.14.0.
+
+**Nog niet live getest.** Of de Symbolen-tab in een echte Open CAD
+Studio-sessie de nieuwe officiële kandidaten toont en de Volgende-knop bij
+grote groepen (tot 310 symbolen) soepel blijft; de tests gebruiken de mockhost
+en de ingebedde snapshot.

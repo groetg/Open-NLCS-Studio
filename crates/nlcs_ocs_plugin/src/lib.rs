@@ -561,9 +561,10 @@ fn filter_symbol_entries<'a>(entries: &'a [SymbolEntry], needle: &str) -> Vec<&'
         .collect()
 }
 
-/// True when the NLCS object table gives this object an S (symbool) variant.
-/// This is the only object→symbol fact the NLCS data actually contains; the
-/// table does not name a DWG file per object (`nlcs_core::symbol`).
+/// True when the object table gives this object an S (symbool) variant.
+/// This flag still decides whether the object appears in the Symbolen tree.
+/// The symbol names themselves come from the NLCS linked-data relation
+/// (embedded in `data/object_symbolen.tsv`), with name matching as fallback.
 fn object_has_symbol(obj: &nlcs_core::object::NlcsObject) -> bool {
     obj.elementen.iter().any(|e| e == "S")
 }
@@ -632,21 +633,85 @@ fn symbol_token_score(a: &str, b: &str) -> f32 {
     0.0
 }
 
-/// Finds symbol DWGs whose file name matches an object name. This is a
-/// best-effort name match, never a claim of the official InfraCAD mapping:
-/// NLCS has no object→block table. Two directions are accepted:
+/// Official object → symbol relation from the NLCS 5.0.2 linked-data
+/// publication (SPARQL `query objects`, also discussed in issue #584).
+/// `data/object_symbolen.tsv` has one row per object/symbol pair; symbol
+/// groups are expanded to their leaf DWG symbols. Keyed by hoofdgroep and
+/// object name so a lookup needs no allocation.
+static OFFICIAL_SYMBOLS: OnceLock<HashMap<String, HashMap<String, Vec<String>>>> = OnceLock::new();
+
+fn official_symbol_map() -> &'static HashMap<String, HashMap<String, Vec<String>>> {
+    OFFICIAL_SYMBOLS.get_or_init(|| {
+        let mut map: HashMap<String, HashMap<String, Vec<String>>> = HashMap::new();
+        for line in include_str!("../data/object_symbolen.tsv").lines().skip(1) {
+            let mut fields = line.split('\t');
+            let (Some(hoofdgroep), Some(object), Some(symbol)) =
+                (fields.next(), fields.next(), fields.next())
+            else {
+                continue;
+            };
+            if hoofdgroep.is_empty() || object.is_empty() || symbol.is_empty() {
+                continue;
+            }
+            map.entry(hoofdgroep.to_string())
+                .or_default()
+                .entry(object.to_string())
+                .or_default()
+                .push(symbol.to_string());
+        }
+        for objects in map.values_mut() {
+            for symbols in objects.values_mut() {
+                symbols.sort_by_key(|s| s.to_lowercase());
+                symbols.dedup();
+            }
+        }
+        map
+    })
+}
+
+/// The official symbol names linked to `obj`, if the linked-data
+/// publication has a relation for it.
+fn official_symbol_names(
+    obj: &nlcs_core::object::NlcsObject,
+) -> Option<&'static [String]> {
+    official_symbol_map()
+        .get(&obj.hoofdgroep)
+        .and_then(|objects| objects.get(&obj.omschrijving))
+        .map(Vec::as_slice)
+}
+
+/// Finds symbol DWGs for an object. The official NLCS linked-data
+/// relation comes first (in its published per-object grouping, expanded to
+/// individual DWG leaves), because it is the authoritative object→symbol
+/// relation. Name matching is then used as a fallback and to add extra
+/// candidates when the official relation does not name every local variant:
 /// 1. every object token matches a symbol token (BEBOUWING_ENTREE ↔
 ///    SOG-BEBOUWING_ENTREE-SO);
 /// 2. every symbol token matches an object token, when the symbol name is
 ///    not longer than the object name (OVERIG_PUTNUMMER ↔ SRI-PUTNUMMER-SO,
-///    DWA_AFSCHEIDER ↔ SRI-AFSCHEIDER-SO). The second direction closes the
-///    gap that hid roughly two-thirds of the RI and KL symbols.
-/// The object's own library (`S<hoofdgroep>`) comes first, then exact
-/// object-token matches, then the shorter names.
+///    DWA_AFSCHEIDER ↔ SRI-AFSCHEIDER-SO).
+/// The official entries are never truncated by `MAX_SYMBOL_CANDIDATES`; the
+/// cap only limits the name-match fallback.
 fn symbol_candidates_for_object(
     obj: &nlcs_core::object::NlcsObject,
     entries: &[SymbolEntry],
 ) -> Vec<SymbolEntry> {
+    let mut official_entries = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    if let Some(names) = official_symbol_names(obj) {
+        for name in names {
+            if let Some(entry) = entries
+                .iter()
+                .find(|entry| entry.name.eq_ignore_ascii_case(name))
+            {
+                let lower = entry.name.to_lowercase();
+                if seen.insert(lower) {
+                    official_entries.push(entry.clone());
+                }
+            }
+        }
+    }
+
     const GENERIC_OBJECT_WORDS: &[&str] = &["WEG", "RIOOL"];
     let all_obj_tokens = symbol_name_tokens(&obj.omschrijving, false);
     let core: Vec<String> = {
@@ -662,7 +727,7 @@ fn symbol_candidates_for_object(
         }
     };
     if core.is_empty() {
-        return Vec::new();
+        return official_entries;
     }
     let own_library = format!("S{}", obj.hoofdgroep);
     let mut scored: Vec<(bool, usize, usize, usize, String, SymbolEntry)> = Vec::new();
@@ -735,11 +800,23 @@ fn symbol_candidates_for_object(
             .then_with(|| a.3.cmp(&b.3))
             .then_with(|| a.4.cmp(&b.4))
     });
-    scored
-        .into_iter()
-        .take(MAX_SYMBOL_CANDIDATES)
-        .map(|(_, _, _, _, _, entry)| entry)
-        .collect()
+    let extra_limit = if official_entries.is_empty() {
+        MAX_SYMBOL_CANDIDATES
+    } else {
+        MAX_SYMBOL_CANDIDATES.saturating_sub(official_entries.len())
+    };
+    let mut out = official_entries;
+    let mut added = 0usize;
+    for (_, _, _, _, lower, entry) in scored {
+        if added >= extra_limit {
+            break;
+        }
+        if seen.insert(lower) {
+            out.push(entry);
+            added += 1;
+        }
+    }
+    out
 }
 
 /// Converts a compiled CAD display list into a Sketch the panel can draw.
@@ -7773,6 +7850,60 @@ mod tests {
             other => panic!("Enter must accept the default, got {other:?}"),
         };
         assert_eq!(insert.attributes[0].value, "STANDAARD");
+    }
+
+    /// v0.14.0: the NLCS linked-data relation is authoritative for object →
+    /// symbol matching, even when the names do not resemble each other
+    /// (DWA_RIOOLPUT → SRI-PUT_INSPECTIE-SO). It expands symbol groups to
+    /// their leaf DWGs and covers every object the relation names.
+    #[test]
+    fn official_linked_data_maps_symbols_the_name_matcher_cannot_find() {
+        let entries = vec![
+            fake_symbol("SRI-PUT_INSPECTIE-SO"),
+            fake_symbol("V-SRI-PUT_INSPECTIE-SO"),
+            fake_symbol("SRI-PUTNUMMER-SO"),
+        ];
+        let object = object_tree()
+            .iter()
+            .find(|o| o.hoofdgroep == "RI" && o.omschrijving == "DWA_RIOOLPUT")
+            .expect("DWA_RIOOLPUT must exist");
+        let candidates = symbol_candidates_for_object(object, &entries);
+        let names: Vec<&str> = candidates.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(
+            names,
+            vec!["SRI-PUT_INSPECTIE-SO", "V-SRI-PUT_INSPECTIE-SO"],
+            "the official relation must supply both inspectieput variants"
+        );
+
+        let dwa = object_tree()
+            .iter()
+            .find(|o| o.hoofdgroep == "RI" && o.omschrijving == "DWA_STROMINGSRICHTING")
+            .expect("DWA_STROMINGSRICHTING must exist");
+        assert_eq!(
+            official_symbol_names(dwa).map(|names| names.to_vec()),
+            Some(vec![
+                "SRI-STROOMRICHTING-SO".to_string(),
+                "SRI-STROOMRICHTING_LINKS-SO".to_string(),
+                "SRI-STROOMRICHTING_RECHTS-SO".to_string(),
+            ])
+        );
+
+        let object_count: usize = official_symbol_map().values().map(HashMap::len).sum();
+        let pair_count: usize = official_symbol_map()
+            .values()
+            .flat_map(|objects| objects.values())
+            .map(Vec::len)
+            .sum();
+        assert_eq!(object_count, 697, "official mapping object count changed");
+        assert_eq!(pair_count, 5588, "official mapping symbol pair count changed");
+        let mapped_symbol_objects = object_tree()
+            .iter()
+            .filter(|o| object_has_symbol(o) && official_symbol_names(o).is_some())
+            .count();
+        assert_eq!(
+            mapped_symbol_objects, 676,
+            "the 5.0.2 publication names 676 of the 684 S objects; the other 8 use name matching"
+        );
     }
 
     /// v0.13.0: DWA_STROMINGSRICHTING must offer all three flow-direction

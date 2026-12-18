@@ -1,10 +1,13 @@
 # Koppellijst object → symbool
 
 Deze map bevat de handmatige koppeling tussen NLCS-objecten en symbool-DWG's.
-De officiële NLCS-tabellen leggen die koppeling niet vast: de objecttabel heeft
+De NLCS-CSV-tabellen leggen die koppeling niet vast: de objecttabel heeft
 alleen de varianten (`G`, `A`, `S`, `T`, `M`) en `5.02-symbolen.csv` bevat
-alleen symbolen, zonder verwijzing naar een object. Daarom vult de gebruiker
-deze lijst samen met de pluginontwikkelaar in.
+alleen symbolen, zonder verwijzing naar een object. Sinds v0.14.0 gebruikt de
+plugin wel de officiële object→symboolrelatie uit de NLCS
+linked-data-publicatie (5.0.2; zie `../OFFICIELE-SYMBOOLKOPPELING.md`). Deze
+handmatige lijst is bedoeld voor eigen aanvullingen en keuzes daar bovenop; de
+kolom `gekozen_symbool` wordt nog niet door de plugin ingelezen.
 
 ## Bestand
 
@@ -42,7 +45,8 @@ geen extra kolommen tussen bestaande kolommen.
 
 ## Wat de plugin ermee gaat doen
 
-Zodra de lijst gevuld is, gebruikt de plugin `gekozen_symbool` als eerste
-kandidaten voor de boom in **Symbolen** en voor de bijbehorende S-laag. Zonder
-invulling blijft de bestaande naamheuristiek gelden; de plugin gokt nooit stil
-een symbool als er geen koppeling is.
+De officiële linked-data-relatie staat sinds v0.14.0 als eerste in de kandidaten
+voor de boom in **Symbolen** en voor de bijbehorende S-laag. De handmatige
+`gekozen_symbool`-kolom is nog niet aangesloten; die volgt in een latere versie.
+Zonder officiële koppeling of handmatige keuze blijft de naamheuristiek gelden;
+de plugin gokt nooit stil een symbool als er geen koppeling is.

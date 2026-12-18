@@ -2,6 +2,27 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## v0.14.0 — officiële object-symboolkoppeling uit NLCS linked data
+
+- **De tab Symbolen gebruikt nu de officiële object→symboolrelatie uit de
+  NLCS linked-data-publicatie.** De publicatie 5.0.2 noemt 697 objecten, met
+  samen 5.588 symboolkoppelingen naar 3.465 symbolen uit de bibliotheek. Van de
+  684 objecten met een `S`-variant hebben er 676 zo'n officiële koppeling; de
+  overige 8 vallen terug op naamkoppeling.
+- **Officiële symbolen staan vooraan en worden niet tot 50 afgekapt.** Bij
+  `RI-Riolering - DWA - Rioolput` verschijnen nu
+  `SRI-PUT_INSPECTIE-SO` en `V-SRI-PUT_INSPECTIE-SO`, ook al lijken die namen
+  niet op elkaar. Bij `DWA_STROMINGSRICHTING` staan alle drie de
+  stromingsrichting-symbolen vooraan. Groepen uit de linked data worden
+  uitgeklapt naar de losse DWG's.
+- **Naamkoppeling blijft bestaan** voor de 8 objecten zonder officiële
+  koppeling en als aanvulling wanneer de officiële relatie niet alle lokale
+  varianten noemt.
+- De koppeling is vooraf uit het SPARQL-endpoint gehaald en meegecompileerd in
+  `crates/nlcs_ocs_plugin/data/object_symbolen.tsv`; de plugin doet geen
+  netwerkverzoek tijdens gebruik. Zie
+  `docs/opencad/OFFICIELE-SYMBOOLKOPPELING.md` voor bron en query.
+
 ## v0.13.0 — attributen vragen en stromingsrichting-symbolen vinden
 
 - **Bij een blok met attributen vraagt de plugin nu om de waarde.** Na het
