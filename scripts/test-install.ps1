@@ -138,5 +138,34 @@ if ($StrayDirs.Count -gt 0) {
     Write-Warning "Open CAD Studio kan per ongeluk een van deze in plaats van de zojuist geïnstalleerde versie laden. Verwijder ze handmatig."
 }
 
+# NLCS-symbolen (blocks) en ruimte voor eigen symbolen (v0.10.0).
+$SymbolRoot = Join-Path $env:APPDATA "Open-NLCS-Studio\symbolen"
+$SymbolSource = "data\nlcs\symbolen\autocad"
+if (Test-Path $SymbolSource) {
+    Write-Host ""
+    Write-Host "NLCS-symbolen installeren naar $SymbolRoot\nlcs ..."
+    New-Item -ItemType Directory -Force -Path (Join-Path $SymbolRoot "nlcs") | Out-Null
+    New-Item -ItemType Directory -Force -Path (Join-Path $SymbolRoot "eigen") | Out-Null
+    Copy-Item -Recurse -Force (Join-Path $SymbolSource "*") (Join-Path $SymbolRoot "nlcs")
+    $Leesmij = Join-Path $SymbolRoot "eigen\LEESMIJ.txt"
+    if (-not (Test-Path $Leesmij)) {
+        @"
+Eigen symbolen voor Open NLCS Studio
+====================================
+
+Zet hier je eigen DWG-bestanden (.dwg). De plugin toont ze in het tabblad
+"Symbolen" van het NLCS-paneel, met het label [eigen]. Submappen mogen ook.
+
+De standaardsymbolen van NLCS staan in de map "nlcs" hiernaast. Die map
+wordt bijwerken van de plugin opnieuw gevuld; zet daar niets eigens in.
+"@ | Set-Content -Encoding UTF8 $Leesmij
+    }
+    $NlcsAantal = @(Get-ChildItem -Path (Join-Path $SymbolRoot "nlcs") -Recurse -Filter *.dwg -File).Count
+    $EigenAantal = @(Get-ChildItem -Path (Join-Path $SymbolRoot "eigen") -Recurse -Filter *.dwg -File).Count
+    Write-Host "Symbolen beschikbaar: $NlcsAantal NLCS, $EigenAantal eigen. Eigen symbolen toevoegen kan in $SymbolRoot\eigen."
+} else {
+    Write-Warning "data\nlcs\symbolen\autocad ontbreekt; NLCS-symbolen niet gekopieerd."
+}
+
 Write-Host ""
 Write-Host "Klaar. Start Open CAD Studio opnieuw."

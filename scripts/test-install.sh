@@ -136,5 +136,33 @@ if [ -n "$STRAY_DIRS" ]; then
   echo "zojuist geïnstalleerde versie laden. Verwijder ze handmatig." >&2
 fi
 
+# NLCS-symbolen (blocks) en ruimte voor eigen symbolen (v0.10.0). De 3570
+# standaard-DWG's (193 MB) gaan naar de configmap van de plugin; de map
+# "eigen" is voor de gebruiker en wordt nooit overschreven of geleegd.
+SYMBOL_ROOT="$HOME/.config/open-nlcs-studio/symbolen"
+if [ -d "data/nlcs/symbolen/autocad" ]; then
+  echo ""
+  echo "NLCS-symbolen installeren naar $SYMBOL_ROOT/nlcs ..."
+  mkdir -p "$SYMBOL_ROOT/nlcs" "$SYMBOL_ROOT/eigen"
+  cp -R "data/nlcs/symbolen/autocad/." "$SYMBOL_ROOT/nlcs/"
+  if [ ! -f "$SYMBOL_ROOT/eigen/LEESMIJ.txt" ]; then
+    cat > "$SYMBOL_ROOT/eigen/LEESMIJ.txt" <<'LEESMIJ_EOF'
+Eigen symbolen voor Open NLCS Studio
+====================================
+
+Zet hier je eigen DWG-bestanden (.dwg). De plugin toont ze in het tabblad
+"Symbolen" van het NLCS-paneel, met het label [eigen]. Submappen mogen ook.
+
+De standaardsymbolen van NLCS staan in de map "nlcs" hiernaast. Die map
+wordt bijwerken van de plugin opnieuw gevuld; zet daar niets eigens in.
+LEESMIJ_EOF
+  fi
+  NLCS_AANTAL="$(find "$SYMBOL_ROOT/nlcs" -type f -name '*.dwg' | wc -l | tr -d ' ')"
+  EIGEN_AANTAL="$(find "$SYMBOL_ROOT/eigen" -type f -name '*.dwg' | wc -l | tr -d ' ')"
+  echo "Symbolen beschikbaar: $NLCS_AANTAL NLCS, $EIGEN_AANTAL eigen. Eigen symbolen toevoegen kan in $SYMBOL_ROOT/eigen."
+else
+  echo "WAARSCHUWING: data/nlcs/symbolen/autocad ontbreekt; NLCS-symbolen niet gekopieerd." >&2
+fi
+
 echo ""
 echo "Klaar. Start Open CAD Studio opnieuw."

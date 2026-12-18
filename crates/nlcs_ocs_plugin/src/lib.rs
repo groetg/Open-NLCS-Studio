@@ -101,7 +101,7 @@ use ocs_plugin_api::host::{
 use ocs_plugin_api::manifest::{ApiVersion, PluginManifest};
 use ocs_plugin_api::ribbon::{CadModule, IconKind, ModuleEvent, RibbonGroup, RibbonItem, ToolDef};
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 static MANIFEST: PluginManifest = PluginManifest {
@@ -131,6 +131,11 @@ const CMD_TEKEN_ARCERING: &str = "NLCS_TEKEN_ARCERING";
 const CMD_TEKEN_VLAKVULLING: &str = "NLCS_TEKEN_VLAKVULLING";
 const CMD_TEKEN_TEKST: &str = "NLCS_TEKEN_TEKST";
 const CMD_TEKEN_MAATVOERING: &str = "NLCS_TEKEN_MAATVOERING";
+/// Symbol library tab (v0.10.0): search the installed NLCS symbols plus the
+/// user's own DWGs in the `eigen` folder and insert the chosen file.
+const CMD_SYMBOOL_ZOEKEN: &str = "NLCS_SYMBOOL_ZOEKEN";
+const CMD_SYMBOOL_INVOEGEN: &str = "NLCS_SYMBOOL_INVOEGEN";
+const MAX_SYMBOL_RESULTS: usize = 200;
 /// The native command each "direct tekenen" button starts right after the
 /// layer is ready (v0.9.0, review point 1): one click = laag klaarzetten +
 /// tekenen. Chosen per family, since this plugin has no "last used command"
@@ -426,19 +431,112 @@ fn discipline_labels() -> Vec<String> {
 /// — an override file saved under the old path is not migrated, since
 /// overrides are a lightweight, re-settable preference, not data worth a
 /// migration step.
-fn override_store_path() -> PathBuf {
+fn config_dir() -> PathBuf {
     if cfg!(windows) {
         let appdata = std::env::var("APPDATA").unwrap_or_default();
-        PathBuf::from(appdata)
-            .join("Open-NLCS-Studio")
-            .join("overrides.json")
+        PathBuf::from(appdata).join("Open-NLCS-Studio")
     } else {
         let base = std::env::var("XDG_CONFIG_HOME")
             .unwrap_or_else(|_| format!("{}/.config", std::env::var("HOME").unwrap_or_default()));
-        PathBuf::from(base)
-            .join("open-nlcs-studio")
-            .join("overrides.json")
+        PathBuf::from(base).join("open-nlcs-studio")
     }
+}
+
+fn override_store_path() -> PathBuf {
+    config_dir().join("overrides.json")
+}
+
+/// Where the installer puts the standard NLCS symbol DWGs, preserving the
+/// library subfolders from `data/nlcs/symbolen/autocad` (`SVH`, `SRI`, …).
+fn nlcs_symbols_dir() -> PathBuf {
+    config_dir().join("symbolen").join("nlcs")
+}
+
+/// The user's own symbol folder: drop `.dwg` files (flat or in subfolders)
+/// here and the Symbolen tab lists them next to the NLCS symbols.
+fn eigen_symbols_dir() -> PathBuf {
+    config_dir().join("symbolen").join("eigen")
+}
+
+/// One symbol available in the Symbolen tab: an installed NLCS DWG or a
+/// user-supplied DWG from the `eigen` folder.
+#[derive(Debug, Clone)]
+struct SymbolEntry {
+    /// The file stem, which is also the block name the host gives it.
+    name: String,
+    path: PathBuf,
+    /// True for files from `symbolen/eigen`.
+    eigen: bool,
+}
+
+impl SymbolEntry {
+    fn label(&self) -> String {
+        if self.eigen {
+            format!("{}  [eigen]", self.name)
+        } else {
+            format!("{}  [NLCS]", self.name)
+        }
+    }
+}
+
+fn scan_dwg_dir(dir: &Path, eigen: bool, out: &mut Vec<SymbolEntry>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            scan_dwg_dir(&path, eigen, out);
+            continue;
+        }
+        let is_dwg = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.eq_ignore_ascii_case("dwg"))
+            == Some(true);
+        if !is_dwg {
+            continue;
+        }
+        let Some(name) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        out.push(SymbolEntry {
+            name: name.to_string(),
+            path,
+            eigen,
+        });
+    }
+}
+
+/// Scans both symbol folders. Eigen symbols come first, then the standard
+/// NLCS set, each sorted alphabetically by name. Missing folders simply
+/// contribute nothing.
+fn collect_symbol_entries(nlcs_dir: &Path, eigen_dir: &Path) -> Vec<SymbolEntry> {
+    let mut entries = Vec::new();
+    scan_dwg_dir(eigen_dir, true, &mut entries);
+    scan_dwg_dir(nlcs_dir, false, &mut entries);
+    entries.sort_by(|a, b| {
+        b.eigen
+            .cmp(&a.eigen)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    entries
+}
+
+/// Case-insensitive substring filter; several whitespace-separated words
+/// must all occur in the symbol name.
+fn filter_symbol_entries<'a>(entries: &'a [SymbolEntry], needle: &str) -> Vec<&'a SymbolEntry> {
+    let terms: Vec<String> = needle
+        .split_whitespace()
+        .map(|t| t.to_lowercase())
+        .collect();
+    entries
+        .iter()
+        .filter(|entry| {
+            let name = entry.name.to_lowercase();
+            terms.iter().all(|term| name.contains(term))
+        })
+        .collect()
 }
 
 /// Everything the "NLCS laag kiezen" panel needs to remember between one
@@ -485,6 +583,11 @@ struct WizardState {
     /// real, valid discipline).
     discipline_initialized: bool,
     search_text: String,
+    /// Symbolen-tab (v0.10.0): search text, the symbols currently shown in
+    /// the list and the selected row.
+    symbol_search_text: String,
+    symbol_shown: Vec<SymbolEntry>,
+    symbol_index: usize,
     /// Object ids parallel to the "object" Choice's current options.
     object_ids: Vec<String>,
     object_index: usize,
@@ -549,6 +652,9 @@ impl Default for WizardState {
             discipline_index: 0,
             discipline_initialized: false,
             search_text: String::new(),
+            symbol_search_text: String::new(),
+            symbol_shown: Vec::new(),
+            symbol_index: 0,
             object_ids: Vec::new(),
             object_index: 0,
             variant_codes: Vec::new(),
@@ -929,7 +1035,11 @@ impl NlcsOpentoolPlugin {
         // visible.
         .with_control(DialogControl::Tabs {
             id: "tabs".to_string(),
-            labels: vec!["NLCS-objecten".to_string(), "Zoeken".to_string()],
+            labels: vec![
+                "NLCS-objecten".to_string(),
+                "Zoeken".to_string(),
+                "Symbolen".to_string(),
+            ],
             pages: vec![
                 DialogControl::Column {
                     controls: vec![
@@ -996,6 +1106,53 @@ impl NlcsOpentoolPlugin {
                             id: "zoeken".to_string(),
                             label: "Zoek".to_string(),
                             action: Some(CMD_ZOEKEN.to_string()),
+                            align_h: None,
+                            width: None,
+                        },
+                    ],
+                    align_h: None,
+                    align_v: None,
+                },
+                // v0.10.0: NLCS symbols plus the user's own DWGs. Object and
+                // symbol names are not 1:1, so this is a search/list picker
+                // rather than a per-object lookup.
+                DialogControl::Column {
+                    controls: vec![
+                        DialogControl::Label {
+                            id: "symbool_info".to_string(),
+                            text: "(symbolen laden...)".to_string(),
+                            align_h: None,
+                        },
+                        DialogControl::Row {
+                            controls: vec![
+                                DialogControl::Text {
+                                    id: "symbool_zoek".to_string(),
+                                    label: "Zoek symbool".to_string(),
+                                    default: String::new(),
+                                },
+                                DialogControl::Button {
+                                    id: "symbool_zoeken".to_string(),
+                                    label: "Zoek".to_string(),
+                                    action: Some(CMD_SYMBOOL_ZOEKEN.to_string()),
+                                    align_h: None,
+                                    width: None,
+                                },
+                            ],
+                            align_h: None,
+                            align_v: None,
+                        },
+                        DialogControl::ListBox {
+                            id: "symbool_lijst".to_string(),
+                            label: "Symbool".to_string(),
+                            options: vec!["(symbolen laden...)".to_string()],
+                            default_selected: vec![0],
+                            multi_select: false,
+                            height: Some(250.0),
+                        },
+                        DialogControl::Button {
+                            id: "symbool_invoegen".to_string(),
+                            label: "Symbool invoegen".to_string(),
+                            action: Some(CMD_SYMBOOL_INVOEGEN.to_string()),
                             align_h: None,
                             width: None,
                         },
@@ -1080,6 +1237,7 @@ impl NlcsOpentoolPlugin {
         .with_disabled("teken_tekst_uit")
         .with_disabled("teken_maatvoering")
         .with_disabled("teken_maatvoering_uit")
+        .with_disabled("symbool_invoegen")
         // Tooltips (API 59, dialog.rs:1209-1212) explain what a click does.
         .with_tooltip(
             "teken_geometrie",
@@ -1109,10 +1267,15 @@ impl NlcsOpentoolPlugin {
             "object",
             "Gekozen NLCS-object; typ om de lijst te filteren.",
         )
+        .with_tooltip(
+            "symbool_invoegen",
+            "Voegt het gekozen symbool in op de actieve laag (start _-INSERTFILE).",
+        )
         // Doorzoekbare keuzelijst (API 60, dialog.rs:1213-1216).
         .with_searchable("object")
         // Hints for empty text fields (API v56, dialog.rs:1274).
         .with_placeholder("substatus", "01-99")
+        .with_placeholder("symbool_zoek", "naam van het symbool")
     }
 
     /// Called from `on_notification_with_host`: record a control's new
@@ -1148,6 +1311,12 @@ impl NlcsOpentoolPlugin {
             }
             ("zoek", "change", Some(DialogValue::Text(text))) => {
                 state.wizard.search_text = text;
+            }
+            ("symbool_zoek", "change", Some(DialogValue::Text(text))) => {
+                state.wizard.symbol_search_text = text;
+            }
+            ("symbool_lijst", "change", Some(DialogValue::Choice { index, .. })) => {
+                state.wizard.symbol_index = index;
             }
             // Picking a DIFFERENT entry from "object" (e.g. a search
             // returned several hits and the first isn't the right one)
@@ -1213,6 +1382,54 @@ impl NlcsOpentoolPlugin {
             }
             _ => {}
         }
+    }
+
+    /// Scans the installed NLCS symbols and the user's eigen folder, filters
+    /// by `needle` and updates the Symbolen tab. The list is capped at
+    /// `MAX_SYMBOL_RESULTS`; the info label says how many were found.
+    fn refresh_symbols(state: &mut PluginState, host: &mut dyn HostApi, needle: &str) {
+        let entries = collect_symbol_entries(&nlcs_symbols_dir(), &eigen_symbols_dir());
+        let nlcs_count = entries.iter().filter(|e| !e.eigen).count();
+        let eigen_count = entries.iter().filter(|e| e.eigen).count();
+        let hits = filter_symbol_entries(&entries, needle);
+        let hit_count = hits.len();
+        let shown: Vec<SymbolEntry> = hits
+            .into_iter()
+            .take(MAX_SYMBOL_RESULTS)
+            .cloned()
+            .collect();
+        let labels: Vec<String> = if shown.is_empty() {
+            let trimmed = needle.trim();
+            if trimmed.is_empty() {
+                vec!["(geen symbolen gevonden)".to_string()]
+            } else {
+                vec![format!("(geen symbolen gevonden voor '{trimmed}')")]
+            }
+        } else {
+            shown.iter().map(SymbolEntry::label).collect()
+        };
+        let can_insert = !shown.is_empty();
+        state.wizard.symbol_shown = shown;
+        state.wizard.symbol_index = 0;
+        let extra = if hit_count > MAX_SYMBOL_RESULTS {
+            format!(" (eerste {MAX_SYMBOL_RESULTS} getoond)")
+        } else {
+            String::new()
+        };
+        let info = format!(
+            "NLCS: {nlcs_count} · Eigen: {eigen_count} · {hit_count} gevonden{extra}"
+        );
+        let mut values = HashMap::new();
+        values.insert(
+            "symbool_lijst".to_string(),
+            DialogValue::ChoiceOptions {
+                options: labels,
+                selected_index: 0,
+            },
+        );
+        values.insert("symbool_info".to_string(), DialogValue::Text(info));
+        values.insert("symbool_invoegen".to_string(), DialogValue::Enabled(can_insert));
+        host.update_panel(PANEL_ID, values);
     }
 
     /// Searches across every hoofdgroep, deliberately not scoped to
@@ -2311,6 +2528,9 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                     },
                 );
                 host.update_panel(PANEL_ID, values);
+                // Populate the Symbolen tab (v0.10.0) — also rescans the
+                // eigen folder so files added while the app is open appear.
+                Self::refresh_symbols(&mut state, host, "");
                 // v0.8.0: same "stale dropdown" principle as the
                 // discipline fix above, applied to the tree — CMD_LAAG
                 // fires again every time the panel is reopened (including
@@ -2407,6 +2627,66 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                     |c| c == "M",
                     DRAW_CMD_MAATVOERING,
                 );
+                true
+            }
+            CMD_SYMBOOL_ZOEKEN => {
+                let mut state = self.state.lock().unwrap();
+                let needle = state.wizard.symbol_search_text.clone();
+                Self::refresh_symbols(&mut state, host, &needle);
+                true
+            }
+            CMD_SYMBOOL_INVOEGEN => {
+                let selected = {
+                    let state = self.state.lock().unwrap();
+                    state
+                        .wizard
+                        .symbol_shown
+                        .get(state.wizard.symbol_index)
+                        .cloned()
+                };
+                let mut state = self.state.lock().unwrap();
+                let Some(entry) = selected else {
+                    Self::error(
+                        &mut state,
+                        host,
+                        "NLCS symbolen: kies eerst een symbool uit de lijst.",
+                    );
+                    return true;
+                };
+                if !entry.path.is_file() {
+                    Self::error(
+                        &mut state,
+                        host,
+                        &format!(
+                            "NLCS symbolen: het bestand '{}' is niet meer gevonden.",
+                            entry.path.display()
+                        ),
+                    );
+                    return true;
+                }
+                // Forward slashes keep the command readable on Windows too;
+                // the host strips the surrounding quotes and accepts both.
+                let path = entry.path.to_string_lossy().replace('\\', "/");
+                let cmd = format!("_-INSERTFILE \"{path}\"");
+                if host.execute_command(&cmd) {
+                    Self::info(
+                        &mut state,
+                        host,
+                        &format!(
+                            "NLCS symbool '{}' wordt ingevoegd; klik het invoegpunt in de tekening.",
+                            entry.name
+                        ),
+                    );
+                } else {
+                    Self::error(
+                        &mut state,
+                        host,
+                        &format!(
+                            "NLCS symbool '{}' kon niet worden ingevoegd; staat SCRIPTCOMMANDS misschien uit?",
+                            entry.name
+                        ),
+                    );
+                }
                 true
             }
             _ => false,
@@ -3469,7 +3749,11 @@ mod tests {
         };
         assert_eq!(
             labels,
-            &vec!["NLCS-objecten".to_string(), "Zoeken".to_string()]
+            &vec![
+                "NLCS-objecten".to_string(),
+                "Zoeken".to_string(),
+                "Symbolen".to_string()
+            ]
         );
         assert!(
             find_control(std::slice::from_ref(&pages[0]), "boom").is_some(),
@@ -3478,6 +3762,10 @@ mod tests {
         assert!(
             find_control(std::slice::from_ref(&pages[1]), "zoek").is_some(),
             "the second tab must hold the search box directly"
+        );
+        assert!(
+            find_control(std::slice::from_ref(&pages[2]), "symbool_lijst").is_some(),
+            "the third tab must hold the symbol ListBox directly"
         );
         assert!(
             find_control(&panel.controls, "groep_boom").is_none()
@@ -5361,4 +5649,111 @@ mod tests {
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
 mod export {
     ocs_plugin_api::export_plugin!(super::NlcsOpentoolPlugin::default());
+
+    /// v0.10.0: the Symbolen tab exists with its search box, list and insert
+    /// button; the insert button opens disabled.
+    #[test]
+    fn panel_has_a_symbols_tab_with_search_list_and_insert_button() {
+        let panel = NlcsOpentoolPlugin::panel_def();
+        assert!(find_control(&panel.controls, "symbool_zoek").is_some());
+        assert!(find_control(&panel.controls, "symbool_zoeken").is_some());
+        assert!(find_control(&panel.controls, "symbool_lijst").is_some());
+        assert!(find_control(&panel.controls, "symbool_invoegen").is_some());
+        assert!(
+            panel.disabled.iter().any(|d| d == "symbool_invoegen"),
+            "symbool_invoegen must open disabled"
+        );
+    }
+
+    /// v0.10.0: the symbol scan finds DWGs in the NLCS and eigen folders,
+    /// lists eigen ones first, ignores non-DWGs and filters case-insensitively
+    /// on every entered word.
+    #[test]
+    fn collect_and_filter_symbol_entries_reads_nlcs_and_eigen_dwgs() {
+        let root = std::env::temp_dir().join(format!(
+            "nlcs-symbol-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let nlcs = root.join("nlcs");
+        let eigen = root.join("eigen");
+        std::fs::create_dir_all(nlcs.join("SVH")).unwrap();
+        std::fs::create_dir_all(eigen.join("sub")).unwrap();
+        std::fs::write(nlcs.join("SVH").join("SVH-KOLK-SO.dwg"), b"x").unwrap();
+        std::fs::write(nlcs.join("SVH").join("readme.txt"), b"x").unwrap();
+        std::fs::write(eigen.join("sub").join("EIGEN_OBJ.DWG"), b"x").unwrap();
+
+        let entries = collect_symbol_entries(&nlcs, &eigen);
+        assert_eq!(entries.len(), 2);
+        assert!(entries[0].eigen, "an eigen symbol must come first");
+        assert_eq!(entries[0].name, "EIGEN_OBJ");
+        assert_eq!(entries[0].label(), "EIGEN_OBJ  [eigen]");
+        assert_eq!(entries[1].name, "SVH-KOLK-SO");
+        assert_eq!(entries[1].label(), "SVH-KOLK-SO  [NLCS]");
+
+        assert_eq!(filter_symbol_entries(&entries, "kolk").len(), 1);
+        assert_eq!(filter_symbol_entries(&entries, "eigen obj").len(), 1);
+        assert!(filter_symbol_entries(&entries, "bestaat niet").is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// v0.10.0: inserting runs the host's `_-INSERTFILE "<path>"` command
+    /// for the selected DWG and reports it.
+    #[test]
+    fn inserting_a_symbol_runs_insertfile_for_the_selected_dwg() {
+        let path = std::env::temp_dir().join(format!(
+            "nlcs-symbol-insert-{}.dwg",
+            std::process::id()
+        ));
+        std::fs::write(&path, b"x").unwrap();
+        let plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+        host.executed_commands.clear();
+        {
+            let mut state = plugin.state.lock().unwrap();
+            state.wizard.symbol_shown = vec![SymbolEntry {
+                name: "SVH-KOLK-SO".to_string(),
+                path: path.clone(),
+                eigen: false,
+            }];
+            state.wizard.symbol_index = 0;
+        }
+        assert!(plugin.dispatch(&mut host, CMD_SYMBOOL_INVOEGEN));
+        assert_eq!(
+            host.executed_commands,
+            vec![format!("_-INSERTFILE \"{}\"", path.to_string_lossy().replace('\\', "/"))]
+        );
+        assert!(
+            host.info_messages
+                .iter()
+                .any(|m| m.contains("SVH-KOLK-SO")),
+            "inserting must report the chosen symbol: {:?}",
+            host.info_messages
+        );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// v0.10.0: inserting without a chosen symbol is refused with a clear
+    /// message and starts no command.
+    #[test]
+    fn inserting_without_a_selected_symbol_errors_and_runs_nothing() {
+        let plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+        host.executed_commands.clear();
+        assert!(plugin.dispatch(&mut host, CMD_SYMBOOL_INVOEGEN));
+        assert!(host.executed_commands.is_empty());
+        assert!(
+            host.error_messages
+                .iter()
+                .any(|m| m.contains("kies eerst een symbool")),
+            "errors: {:?}",
+            host.error_messages
+        );
+    }
+
 }
