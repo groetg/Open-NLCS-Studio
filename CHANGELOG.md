@@ -2,6 +2,23 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## v0.11.1 — schaalfactor bij invoegen en meer symboolkandidaten
+
+- **Blokken worden met de ingestelde schaal ingevoegd.** Na
+  `_-INSERTFILE "<pad>"` stuurt de plugin direct `S <noemer>` naar het
+  actieve INSERT-commando: bij schaal 1:200 dus `S 200`, bij 1:50 `S 50`.
+  Bij `1:1` en `Annotatief` blijft de standaardschaal 1 gelden. Dit werkt
+  voor invoegen vanuit zowel **Symbolen** als **Bibliotheek**.
+- **Meer objecten vinden een symbool.** De naamkoppeling kijkt nu ook de
+  andere kant op: een korter symbolenaam die volledig in de objectnaam past
+  telt mee (`OVERIG_PUTNUMMER` → `SRI-PUTNUMMER-SO`, `DWA_AFSCHEIDER` →
+  `SRI-AFSCHEIDER-SO`). De eigen bibliotheek (`S<hoofdgroep>`) blijft vooraan
+  staan en exacte namen blijven bovenaan.
+- Dat verhoogt de dekking van 211 naar 455 van de 684 `S`-objecten (was 31%, nu
+  67%); 1799 verschillende symbolen kunnen als kandidaat verschijnen. De
+  overige 229 hebben geen naamovereenkomst in de 3570 NLCS-DWG's (vooral RI
+  154 en KL 25); die vallen terug op **Bibliotheek**.
+
 ## v0.11.0 — symboolbrowser zoals InfraDesign (voorstel A)
 
 - **Tabblad Symbolen is nu een gefilterde objectenboom.** Alleen objecten

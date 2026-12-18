@@ -2891,6 +2891,47 @@ aangepast (drie tabbladen).
 - De Windows-installatie (`test-install.ps1`) en Windows-paden zijn niet op
   Windows gedraaid; `\`-scheiding in het PowerShell-script is niet getest.
 
+## v0.11.1 — 2026-12-18 (schaalfactor + bredere naamkoppeling)
+
+**Wat.** Gebruiker meldde twee dingen: hij leek veel blocks te missen en wilde
+bij het invoegen de ingestelde schaal als scale factor. 
+
+**Hoe.**
+- `symbol_insert_scale()` leest `SCHAAL_UI[schaal_index]`: `1:200` →
+  `Some(("200", "1:200"))`; `1:1` en `Annotatief` → `None` (factor 1). Na een
+  geslaagde `_-INSERTFILE` sturen beide invoegacties (`CMD_SYMBOOL_INVOEGEN`
+  en `CMD_SYMBOOL_OBJECT_INVOEGEN`) `host.execute_command("S <factor>")`.
+  Het hostcommando `InsertBlockCommand` staat dan in `Step::Point` en de
+  optie `S` zet `Preset::Scale` (bron `insert_block.rs` in Open CAD Studio).
+- `symbol_candidates_for_object()` accepteert naast "alle objecttokens in de
+  symbolenaam" nu ook de omgekeerde richting als de symbolenaam niet langer
+  is dan de objectnaam: alle symboltokens moeten in de objectnaam passen
+  (min. 0.5, gem. 0.7). Dit vangt o.a. `OVERIG_PUTNUMMER` → `SRI-PUTNUMMER-SO`
+  en `DWA_AFSCHEIDER` → `SRI-AFSCHEIDER-SO`. Rangorde: eigen bibliotheek,
+  exacte objectmatch, extra symboltokens, kortste naam.
+- Gemeten op de echte data via `symbol_candidates_for_object()`: 684
+  S-objecten, 455 met kandidaten (was 211), 1799 verschillende kandidaten,
+  251 verschillende top-1-symbolen, 241 met meer dan 3 kandidaten. Resterend
+  zonder match: 229 (RI 154, KL 25, IE 18, MO 13, VH 10, VW 5, OG 2, AL 1,
+  GR 1). In SRI komen geen DWA-symbolen voor (DWA-substring 0), dus een deel
+  van RI kan niet via de bestandsnaam koppelen.
+- `Cargo.toml`/`plugin.toml` → 0.11.1.
+
+**Tests.** FW13: plugin 69/69, core 60/60. Nieuw:
+`inserting_uses_the_panel_scale_factor_and_skips_it_for_annotative`;
+bestaande invoegtests verwachten nu ook `S 200`; kandidatentest uitgebreid met
+`SRI-PUTNUMMER-SO` en `SRI-AFSCHEIDER-SO`.
+
+**Niet in een echte sessie getest.**
+- Of de host `S 200` daadwerkelijk als antwoord op de INSERT-prompts
+  verwerkt en het blok daarna op schaal 200 invoegt; alleen de bron van
+  `InsertBlockCommand` is gelezen en de mockhost controleert de commando's.
+- Of schaal 200 voor elk symbool de bedoelde maat is: de symbool-DWG's hebben
+  verschillende `INSUNITS` (0 unitless, 6 meters) en echte afmetingen
+  (bijv. 4,75 m auto); een vaste factor 200 maakt grote objecten 200× groot.
+  De gebruiker vroeg expliciet om de schaal als scale factor; dit is 1-op-1
+  met de schaalnoemer geïmplementeerd.
+
 ## v0.11.0 — 2026-12-18 (symboolbrowser, voorstel A)
 
 **Wat.** De gebruiker wilde de InfraDesign/InfraCAD-ervaring: in de

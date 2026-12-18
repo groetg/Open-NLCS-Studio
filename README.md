@@ -59,6 +59,8 @@ bewuste positionering, geen claim dat ze nu al samenwerken.
   standaard NLCS-symbolen en je eigen DWG's uit
   `~/.config/open-nlcs-studio/symbolen/eigen` staan in het tabblad
   **Bibliotheek**, met vrije zoeklijst en invoegen via `_-INSERTFILE`.
+  Bij invoegen wordt de ingestelde schaal als scale factor doorgegeven
+  (bijvoorbeeld `S 200` bij 1:200); bij 1:1 en Annotatief blijft de factor 1.
 - **NLCS diagnose**: kopieerbare technische info (versie, databron, laatste
   meldingen) voor als er iets misgaat.
 - **Eigen afwijkingen**: een kleur/lijndikte/lijntype bewust laten afwijken

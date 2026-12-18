@@ -616,8 +616,15 @@ fn symbol_token_score(a: &str, b: &str) -> f32 {
 
 /// Finds symbol DWGs whose file name matches an object name. This is a
 /// best-effort name match, never a claim of the official InfraCAD mapping:
-/// NLCS has no object→block table. The object's own library (`S<hoofdgroep>`)
-/// comes first, then files that need no extra qualifier, then shorter names.
+/// NLCS has no object→block table. Two directions are accepted:
+/// 1. every object token matches a symbol token (BEBOUWING_ENTREE ↔
+///    SOG-BEBOUWING_ENTREE-SO);
+/// 2. every symbol token matches an object token, when the symbol name is
+///    not longer than the object name (OVERIG_PUTNUMMER ↔ SRI-PUTNUMMER-SO,
+///    DWA_AFSCHEIDER ↔ SRI-AFSCHEIDER-SO). The second direction closes the
+///    gap that hid roughly two-thirds of the RI and KL symbols.
+/// The object's own library (`S<hoofdgroep>`) comes first, then exact
+/// object-token matches, then the shorter names.
 fn symbol_candidates_for_object(
     obj: &nlcs_core::object::NlcsObject,
     entries: &[SymbolEntry],
@@ -640,42 +647,64 @@ fn symbol_candidates_for_object(
         return Vec::new();
     }
     let own_library = format!("S{}", obj.hoofdgroep);
-    let mut scored: Vec<(bool, usize, usize, String, SymbolEntry)> = Vec::new();
+    let mut scored: Vec<(bool, usize, usize, usize, String, SymbolEntry)> = Vec::new();
     for entry in entries {
         let sym_tokens = symbol_name_tokens(&entry.name, true);
         if sym_tokens.is_empty() {
             continue;
         }
-        let mut total = 0.0f32;
-        let mut matched_symbol_tokens = 0usize;
-        let mut every = true;
-        for object_token in &core {
-            let best = sym_tokens
-                .iter()
-                .map(|st| symbol_token_score(object_token, st))
-                .fold(0.0f32, f32::max);
-            if best < 0.5 {
-                every = false;
-                break;
-            }
-            total += best;
-            matched_symbol_tokens += 1;
-        }
-        if !every {
+        // Direction 1: the object name fits inside the symbol name.
+        let object_scores: Vec<f32> = core
+            .iter()
+            .map(|object_token| {
+                sym_tokens
+                    .iter()
+                    .map(|st| symbol_token_score(object_token, st))
+                    .fold(0.0f32, f32::max)
+            })
+            .collect();
+        let every_object = object_scores.iter().all(|&v| v >= 0.5);
+        let avg_object = if object_scores.is_empty() {
+            0.0
+        } else {
+            object_scores.iter().sum::<f32>() / object_scores.len() as f32
+        };
+        let direction_a = every_object && avg_object >= 0.7;
+        // Direction 2: the symbol name fits inside the object name, but only
+        // when it is not longer than the object name.
+        let symbol_scores: Vec<f32> = sym_tokens
+            .iter()
+            .map(|st| {
+                core.iter()
+                    .map(|ot| symbol_token_score(st, ot))
+                    .fold(0.0f32, f32::max)
+            })
+            .collect();
+        let every_symbol = symbol_scores.iter().all(|&v| v >= 0.5);
+        let avg_symbol = if symbol_scores.is_empty() {
+            0.0
+        } else {
+            symbol_scores.iter().sum::<f32>() / symbol_scores.len() as f32
+        };
+        let direction_b =
+            sym_tokens.len() <= core.len() && every_symbol && avg_symbol >= 0.7;
+        if !direction_a && !direction_b {
             continue;
         }
-        let avg = total / core.len() as f32;
-        if avg < 0.7 {
-            continue;
-        }
-        let extra = sym_tokens.len().saturating_sub(matched_symbol_tokens);
+        let (tier, extra) = if direction_a {
+            let extra = sym_tokens.len().saturating_sub(core.len());
+            let tier = if avg_object >= 0.99 { 0 } else { 1 };
+            (tier, extra)
+        } else {
+            (2, 0)
+        };
         let same_library = entry.name.to_uppercase().starts_with(&format!("{own_library}-"))
             || entry.name.to_uppercase().starts_with(&format!("B-{own_library}-"))
             || entry.name.to_uppercase().starts_with(&format!("V-{own_library}-"));
-        let rank_extra = if avg >= 0.99 { 0 } else { 1 };
         scored.push((
             !same_library,
-            extra + rank_extra,
+            tier,
+            extra,
             sym_tokens.len(),
             entry.name.to_lowercase(),
             entry.clone(),
@@ -686,11 +715,12 @@ fn symbol_candidates_for_object(
             .then_with(|| a.1.cmp(&b.1))
             .then_with(|| a.2.cmp(&b.2))
             .then_with(|| a.3.cmp(&b.3))
+            .then_with(|| a.4.cmp(&b.4))
     });
     scored
         .into_iter()
         .take(MAX_SYMBOL_CANDIDATES)
-        .map(|(_, _, _, _, entry)| entry)
+        .map(|(_, _, _, _, _, entry)| entry)
         .collect()
 }
 
@@ -2219,6 +2249,20 @@ impl NlcsOpentoolPlugin {
         Self::refresh_symbol_preview(state, host);
     }
 
+    /// v0.11.1: scale factor for block insertion from the panel's Schaal
+    /// choice. `1:200` gives 200, `1:1` and `Annotatief` need no extra
+    /// INSERT scale prompt (factor 1). Returns `None` when the scale is 1 or
+    /// annotative; otherwise the denominator and the display label.
+    fn symbol_insert_scale(state: &PluginState) -> Option<(String, String)> {
+        let (label, value) = SCHAAL_UI.get(state.wizard.schaal_index)?;
+        let value = (*value)?;
+        let raw = value.parse::<f64>().ok()?;
+        if !raw.is_finite() || raw <= 0.0 || (raw - 1.0).abs() <= 1e-9 {
+            return None;
+        }
+        Some((value.to_string(), (*label).to_string()))
+    }
+
     /// Sends the current candidate label, Sketch preview and button states.
     fn refresh_symbol_preview(state: &mut PluginState, host: &mut dyn HostApi) {
         let count = state.wizard.symbol_candidates.len();
@@ -3290,15 +3334,35 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 // the host strips the surrounding quotes and accepts both.
                 let path = entry.path.to_string_lossy().replace('\\', "/");
                 let cmd = format!("_-INSERTFILE \"{path}\"");
+                let scale = Self::symbol_insert_scale(&state);
+                let scale_note = scale
+                    .as_ref()
+                    .map(|(factor, label)| format!(" met scale factor {factor} (schaal {label})"))
+                    .unwrap_or_else(|| " met scale factor 1".to_string());
                 if host.execute_command(&cmd) {
-                    Self::info(
-                        &mut state,
-                        host,
-                        &format!(
-                            "NLCS symbool '{}' wordt ingevoegd; klik het invoegpunt in de tekening.",
-                            entry.name
-                        ),
-                    );
+                    let scale_ok = match &scale {
+                        Some((factor, _)) => host.execute_command(&format!("S {factor}")),
+                        None => true,
+                    };
+                    if scale_ok {
+                        Self::info(
+                            &mut state,
+                            host,
+                            &format!(
+                                "NLCS symbool '{}'{scale_note} wordt ingevoegd; klik het invoegpunt in de tekening.",
+                                entry.name
+                            ),
+                        );
+                    } else {
+                        Self::error(
+                            &mut state,
+                            host,
+                            &format!(
+                                "NLCS symbool '{}' is gestart, maar de schaalfactor kon niet worden ingesteld; kies in de tekening de schaal zelf of gebruik ESC.",
+                                entry.name
+                            ),
+                        );
+                    }
                 } else {
                     Self::error(
                         &mut state,
@@ -3355,15 +3419,35 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 }
                 let path = entry.path.to_string_lossy().replace('\\', "/");
                 let cmd = format!("_-INSERTFILE \"{path}\"");
+                let scale = Self::symbol_insert_scale(&state);
+                let scale_note = scale
+                    .as_ref()
+                    .map(|(factor, label)| format!(" met scale factor {factor} (schaal {label})"))
+                    .unwrap_or_else(|| " met scale factor 1".to_string());
                 if host.execute_command(&cmd) {
-                    Self::info(
-                        &mut state,
-                        host,
-                        &format!(
-                            "NLCS symbool '{}' wordt ingevoegd op de S-laag van het object; klik het invoegpunt in de tekening.",
-                            entry.name
-                        ),
-                    );
+                    let scale_ok = match &scale {
+                        Some((factor, _)) => host.execute_command(&format!("S {factor}")),
+                        None => true,
+                    };
+                    if scale_ok {
+                        Self::info(
+                            &mut state,
+                            host,
+                            &format!(
+                                "NLCS symbool '{}'{scale_note} wordt ingevoegd op de S-laag van het object; klik het invoegpunt in de tekening.",
+                                entry.name
+                            ),
+                        );
+                    } else {
+                        Self::error(
+                            &mut state,
+                            host,
+                            &format!(
+                                "NLCS symbool '{}' is gestart, maar de schaalfactor kon niet worden ingesteld; kies in de tekening de schaal zelf of gebruik ESC.",
+                                entry.name
+                            ),
+                        );
+                    }
                 } else {
                     Self::error(
                         &mut state,
@@ -6444,16 +6528,70 @@ mod tests {
         assert!(plugin.dispatch(&mut host, CMD_SYMBOOL_INVOEGEN));
         assert_eq!(
             host.executed_commands,
-            vec![format!(
-                "_-INSERTFILE \"{}\"",
-                path.to_string_lossy().replace('\\', "/")
-            )]
+            vec![
+                format!(
+                    "_-INSERTFILE \"{}\"",
+                    path.to_string_lossy().replace('\\', "/")
+                ),
+                // v0.11.1: default Schaal is 1:200, so the active INSERT
+                // command receives the matching scale factor.
+                "S 200".to_string(),
+            ]
         );
         assert!(
             host.info_messages.iter().any(|m| m.contains("SVH-KOLK-SO")),
             "inserting must report the chosen symbol: {:?}",
             host.info_messages
         );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// v0.11.1: the scale factor follows the panel's Schaal choice; with
+    /// Annotatief (or 1:1) no extra `S <factor>` prompt is sent.
+    #[test]
+    fn inserting_uses_the_panel_scale_factor_and_skips_it_for_annotative() {
+        let path = std::env::temp_dir().join(format!(
+            "nlcs-symbol-scale-{}.dwg",
+            std::process::id()
+        ));
+        std::fs::write(&path, b"x").unwrap();
+        let plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+        host.executed_commands.clear();
+        {
+            let mut state = plugin.state.lock().unwrap();
+            state.wizard.symbol_shown = vec![SymbolEntry {
+                name: "SVH-KOLK-SO".to_string(),
+                path: path.clone(),
+                eigen: false,
+            }];
+            state.wizard.symbol_index = 0;
+            state.wizard.schaal_index = SCHAAL_UI
+                .iter()
+                .position(|(label, _)| *label == "1:50")
+                .expect("1:50 must be in SCHAAL_UI");
+        }
+        assert!(plugin.dispatch(&mut host, CMD_SYMBOOL_INVOEGEN));
+        assert_eq!(
+            host.executed_commands,
+            vec![
+                format!(
+                    "_-INSERTFILE \"{}\"",
+                    path.to_string_lossy().replace('\\', "/")
+                ),
+                "S 50".to_string(),
+            ]
+        );
+
+        host.executed_commands.clear();
+        {
+            let mut state = plugin.state.lock().unwrap();
+            state.wizard.schaal_index = 0; // Annotatief
+        }
+        assert!(plugin.dispatch(&mut host, CMD_SYMBOOL_INVOEGEN));
+        assert_eq!(host.executed_commands.len(), 1);
+        assert!(host.executed_commands[0].starts_with("_-INSERTFILE \""));
         let _ = std::fs::remove_file(&path);
     }
 
@@ -6561,6 +6699,8 @@ mod tests {
             fake_symbol("SIE-WEG_ABRI-SO"),
             fake_symbol("SVH-BOUWWEG-SO"),
             fake_symbol("B-SRI-PUT_HWA-SO"),
+            fake_symbol("SRI-PUTNUMMER-SO"),
+            fake_symbol("SRI-AFSCHEIDER-SO"),
         ];
         let entree = object_tree()
             .iter()
@@ -6593,6 +6733,23 @@ mod tests {
             "RIOOLPUT must match PUT: {:?}",
             candidates
         );
+
+        // v0.11.1: a shorter symbol name inside a longer object name also
+        // matches (OVERIG_PUTNUMMER -> SRI-PUTNUMMER-SO), without pulling in
+        // unrelated symbols from another library.
+        let putnummer = object_tree()
+            .iter()
+            .find(|o| o.hoofdgroep == "RI" && o.omschrijving == "OVERIG_PUTNUMMER")
+            .expect("OVERIG_PUTNUMMER must exist");
+        let candidates = symbol_candidates_for_object(putnummer, &entries);
+        assert_eq!(candidates[0].name, "SRI-PUTNUMMER-SO", "got {candidates:?}");
+
+        let afscheider = object_tree()
+            .iter()
+            .find(|o| o.hoofdgroep == "RI" && o.omschrijving == "DWA_AFSCHEIDER")
+            .expect("DWA_AFSCHEIDER must exist");
+        let candidates = symbol_candidates_for_object(afscheider, &entries);
+        assert_eq!(candidates[0].name, "SRI-AFSCHEIDER-SO", "got {candidates:?}");
     }
 
     /// v0.11.0: the preview converts real NLCS DWG geometry into Sketch marks
@@ -6657,10 +6814,13 @@ mod tests {
         assert!(plugin.dispatch(&mut host, CMD_SYMBOOL_OBJECT_INVOEGEN));
         assert_eq!(
             host.executed_commands,
-            vec![format!(
-                "_-INSERTFILE \"{}\"",
-                path.to_string_lossy().replace('\\', "/")
-            )]
+            vec![
+                format!(
+                    "_-INSERTFILE \"{}\"",
+                    path.to_string_lossy().replace('\\', "/")
+                ),
+                "S 200".to_string(),
+            ]
         );
         assert!(
             host.info_messages
