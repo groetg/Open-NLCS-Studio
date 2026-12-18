@@ -1,6 +1,6 @@
 [package]
 name = "nlcs_ocs_plugin"
-version = "0.10.0"
+version = "0.11.0"
 edition.workspace = true
 description = "Open NLCS Studio plugin for Open CAD Studio (ocs_plugin_api integration). GPL-3.0-only because it links ocs_plugin_api; see DEVELOPMENT_CONTEXT.md."
 license = "GPL-3.0-only"
@@ -24,6 +24,13 @@ nlcs_core = { path = "../nlcs_core" }
 # DEVELOPMENT_CONTEXT.md).
 ocs_plugin_api = { git = "https://github.com/HakanSeven12/OpenCADStudio", rev = "ea0f51e65c546198bba333c95afff016d5f1866f", features = [
     "host",
+] }
+# Same acadrust revision the host's opencaddocument already resolves; the
+# render feature compiles a DWG's model space to strokes/polylines for the
+# Symbolen preview (Sketch control, API v64). Without render we could only
+# read entities ourselves and would miss nested INSERT transforms.
+acadrust = { git = "https://github.com/hakanaktt/acadrust.git", rev = "5dc5c6c06044574681f76afb4304b209883e667b", features = [
+    "render",
 ] }
 
 [build-dependencies]

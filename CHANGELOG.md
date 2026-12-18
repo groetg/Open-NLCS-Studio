@@ -2,6 +2,29 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## v0.11.0 — symboolbrowser zoals InfraDesign (voorstel A)
+
+- **Tabblad Symbolen is nu een gefilterde objectenboom.** Alleen objecten
+  waarvan de NLCS-objecttabel een `S`-variant heeft (symbool) zijn zichtbaar;
+  takken zonder symboolobject eronder worden weggelaten. Objecten zonder
+  symbool worden niet gegrijsd maar verborgen, omdat de lijstwidget geen
+  uitgrijzen per rij kent.
+- **Preview van het symbool.** Kies een object in de boom; onder de lijst
+  verschijnt een tekening (Sketch) van de bijpassende DWG, gemaakt uit de
+  echte DWG-geometrie met acadrust (werkt ook als een DWG geen ingebedde
+  thumbnail heeft). Met **Volgende** blader je door meerdere naamkandidaten.
+  De naamkoppeling is een hulpmiddel, niet de officiële InfraCAD-koppeling:
+  NLCS legt object→bestand niet vast. Zonder kandidaten staat er een melding
+  en verwijst de plugin naar de tab Bibliotheek.
+- **Symbool invoegen** maakt eerst de S-laag van het gekozen object aan
+  (dezelfde regels als de rest van het paneel) en start daarna
+  `_-INSERTFILE "<pad>"`.
+- **Tabblad Bibliotheek** bevat de vrije zoeklijst over alle 3570 NLCS-symbolen
+  plus eigen DWG's uit `symbolen/eigen` (de vroegere Symbolen-tab).
+- De plugin gebruikt hiervoor `acadrust` met de `render`-feature (dezelfde
+  revisie als de host al in de lockfile heeft) voor het lezen/omzetten van
+  DWG-geometrie naar Sketch-lijnen.
+
 ## v0.10.0 — symbolen (blocks): standaard NLCS-symbolen en eigen symbolen
 
 - **Tabblad Symbolen** in het NLCS-paneel: zoek een symbool op naam en klik

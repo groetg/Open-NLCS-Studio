@@ -91,8 +91,9 @@ use nlcs_core::object::ObjectTree;
 use nlcs_core::overrides::{effective_properties, GlobalOverrideStore};
 use nlcs_core::snapshot::NlcsSnapshot;
 use nlcs_core::status::Status;
+use acadrust::render::{compile as compile_scene, CompileOptions, DrawPath};
 use ocs_plugin_api::dialog::{
-    ButtonStyle, DialogControl, DialogValue, PanelDef, PanelStyle, TextStyle,
+    ButtonStyle, DialogControl, DialogValue, PanelDef, PanelStyle, SketchItem, TextStyle,
 };
 use ocs_plugin_api::host::document::types::{Color, LineWeight};
 use ocs_plugin_api::host::{
@@ -135,7 +136,21 @@ const CMD_TEKEN_MAATVOERING: &str = "NLCS_TEKEN_MAATVOERING";
 /// user's own DWGs in the `eigen` folder and insert the chosen file.
 const CMD_SYMBOOL_ZOEKEN: &str = "NLCS_SYMBOOL_ZOEKEN";
 const CMD_SYMBOOL_INVOEGEN: &str = "NLCS_SYMBOOL_INVOEGEN";
+/// v0.11.0: the Symbolen tab is an object-driven browser (InfraDesign look):
+/// only objects whose NLCS element list contains S are shown, and choosing
+/// one shows a preview of a matching DWG. These commands cycle the matching
+/// symbols and insert the chosen one on the object's own S layer.
+const CMD_SYMBOOL_VOLGENDE: &str = "NLCS_SYMBOOL_VOLGENDE";
+const CMD_SYMBOOL_OBJECT_INVOEGEN: &str = "NLCS_SYMBOOL_OBJECT_INVOEGEN";
 const MAX_SYMBOL_RESULTS: usize = 200;
+/// Size of the Sketch preview control (logical pixels) and its inner margin.
+const SYMBOL_PREVIEW_WIDTH: f32 = 320.0;
+const SYMBOL_PREVIEW_HEIGHT: f32 = 150.0;
+const SYMBOL_PREVIEW_PAD: f32 = 10.0;
+/// Sketch caps a drawing at 4096 marks; keep a little room for text labels.
+const MAX_SYMBOL_PREVIEW_ITEMS: usize = 3800;
+const MAX_SYMBOL_PREVIEW_POINTS: usize = 24000;
+const MAX_SYMBOL_CANDIDATES: usize = 50;
 /// The native command each "direct tekenen" button starts right after the
 /// layer is ready (v0.9.0, review point 1): one click = laag klaarzetten +
 /// tekenen. Chosen per family, since this plugin has no "last used command"
@@ -539,6 +554,272 @@ fn filter_symbol_entries<'a>(entries: &'a [SymbolEntry], needle: &str) -> Vec<&'
         .collect()
 }
 
+/// True when the NLCS object table gives this object an S (symbool) variant.
+/// This is the only object→symbol fact the NLCS data actually contains; the
+/// table does not name a DWG file per object (`nlcs_core::symbol`).
+fn object_has_symbol(obj: &nlcs_core::object::NlcsObject) -> bool {
+    obj.elementen.iter().any(|e| e == "S")
+}
+
+/// Tokens used to compare an object name with a symbol file name. Numbers
+/// (sizes such as 130X150 / A0) and symbol status/suffix markers are dropped
+/// so that `BEBOUWING_ENTREE` still matches `SOG-BEBOUWING_ENTREE-SO`.
+fn symbol_name_tokens(name: &str, is_symbol: bool) -> Vec<String> {
+    let mut out = Vec::new();
+    for raw in name.split(|c: char| !c.is_alphanumeric()) {
+        let token = raw.to_uppercase();
+        if token.is_empty() {
+            continue;
+        }
+        if token.chars().all(|c| c.is_ascii_digit() || c == '.') {
+            continue;
+        }
+        if token.contains('X') && token.chars().all(|c| c.is_ascii_digit() || c == 'X' || c == '.') {
+            continue;
+        }
+        if is_symbol {
+            let is_library = token.len() == 3
+                && token.starts_with('S')
+                && token[1..].chars().all(|c| c.is_ascii_uppercase());
+            let is_marker = matches!(
+                token.as_str(),
+                "B" | "V" | "SO" | "SOD" | "SODMM" | "D" | "MM" | "MMD"
+            );
+            if is_library || is_marker {
+                continue;
+            }
+        }
+        out.push(token);
+    }
+    out
+}
+
+/// A lenient token comparison: exact matches score 1.0; a long token ending
+/// in a shorter one (RIOOLPUT ↔ PUT) or sharing a long prefix scores lower.
+/// The threshold in `symbol_candidates_for_object` keeps a bare WEG from
+/// matching BOUWWEG.
+fn symbol_token_score(a: &str, b: &str) -> f32 {
+    if a == b {
+        return 1.0;
+    }
+    if a.len() >= 4 && b.len() >= 4 && (a.ends_with(b) || b.ends_with(a)) {
+        return 0.7;
+    }
+    if a.len() >= 6 && b.len() >= 3 && a.ends_with(b) {
+        return 0.5;
+    }
+    if a.len() >= 4 && b.len() >= 4 && (a.starts_with(b) || b.starts_with(a)) {
+        return 0.6;
+    }
+    0.0
+}
+
+/// Finds symbol DWGs whose file name matches an object name. This is a
+/// best-effort name match, never a claim of the official InfraCAD mapping:
+/// NLCS has no object→block table. The object's own library (`S<hoofdgroep>`)
+/// comes first, then files that need no extra qualifier, then shorter names.
+fn symbol_candidates_for_object(
+    obj: &nlcs_core::object::NlcsObject,
+    entries: &[SymbolEntry],
+) -> Vec<SymbolEntry> {
+    const GENERIC_OBJECT_WORDS: &[&str] = &["WEG", "RIOOL"];
+    let all_obj_tokens = symbol_name_tokens(&obj.omschrijving, false);
+    let core: Vec<String> = {
+        let filtered: Vec<String> = all_obj_tokens
+            .iter()
+            .filter(|t| !GENERIC_OBJECT_WORDS.contains(&t.as_str()))
+            .cloned()
+            .collect();
+        if filtered.is_empty() {
+            all_obj_tokens
+        } else {
+            filtered
+        }
+    };
+    if core.is_empty() {
+        return Vec::new();
+    }
+    let own_library = format!("S{}", obj.hoofdgroep);
+    let mut scored: Vec<(bool, usize, usize, String, SymbolEntry)> = Vec::new();
+    for entry in entries {
+        let sym_tokens = symbol_name_tokens(&entry.name, true);
+        if sym_tokens.is_empty() {
+            continue;
+        }
+        let mut total = 0.0f32;
+        let mut matched_symbol_tokens = 0usize;
+        let mut every = true;
+        for object_token in &core {
+            let best = sym_tokens
+                .iter()
+                .map(|st| symbol_token_score(object_token, st))
+                .fold(0.0f32, f32::max);
+            if best < 0.5 {
+                every = false;
+                break;
+            }
+            total += best;
+            matched_symbol_tokens += 1;
+        }
+        if !every {
+            continue;
+        }
+        let avg = total / core.len() as f32;
+        if avg < 0.7 {
+            continue;
+        }
+        let extra = sym_tokens.len().saturating_sub(matched_symbol_tokens);
+        let same_library = entry.name.to_uppercase().starts_with(&format!("{own_library}-"))
+            || entry.name.to_uppercase().starts_with(&format!("B-{own_library}-"))
+            || entry.name.to_uppercase().starts_with(&format!("V-{own_library}-"));
+        let rank_extra = if avg >= 0.99 { 0 } else { 1 };
+        scored.push((
+            !same_library,
+            extra + rank_extra,
+            sym_tokens.len(),
+            entry.name.to_lowercase(),
+            entry.clone(),
+        ));
+    }
+    scored.sort_by(|a, b| {
+        a.0.cmp(&b.0)
+            .then_with(|| a.1.cmp(&b.1))
+            .then_with(|| a.2.cmp(&b.2))
+            .then_with(|| a.3.cmp(&b.3))
+    });
+    scored
+        .into_iter()
+        .take(MAX_SYMBOL_CANDIDATES)
+        .map(|(_, _, _, _, entry)| entry)
+        .collect()
+}
+
+/// Converts a compiled CAD display list into a Sketch the panel can draw.
+/// Coordinates are logical pixels from the top-left (y down), fitted inside
+/// the control with a small margin. Hatch fills are ignored: a symbol preview
+/// needs clear linework, not a dark block. Text labels become Sketch Text.
+fn scene_to_symbol_sketch(
+    scene: &acadrust::render::Scene,
+    width: f32,
+    height: f32,
+) -> Vec<SketchItem> {
+    let mut min_x = f64::INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    let mut any = false;
+    for stroke in &scene.strokes {
+        if matches!(stroke.path, DrawPath::Infinite) {
+            continue;
+        }
+        for point in &stroke.points {
+            if point.x.is_finite() && point.y.is_finite() {
+                any = true;
+                min_x = min_x.min(point.x);
+                min_y = min_y.min(point.y);
+                max_x = max_x.max(point.x);
+                max_y = max_y.max(point.y);
+            }
+        }
+    }
+    if !any {
+        return Vec::new();
+    }
+    let dx = (max_x - min_x).max(f64::EPSILON);
+    let dy = (max_y - min_y).max(f64::EPSILON);
+    let usable_w = (width - 2.0 * SYMBOL_PREVIEW_PAD).max(1.0) as f64;
+    let usable_h = (height - 2.0 * SYMBOL_PREVIEW_PAD).max(1.0) as f64;
+    let scale = (usable_w / dx).min(usable_h / dy);
+    if !scale.is_finite() || scale <= 0.0 {
+        return Vec::new();
+    }
+    let draw_w = dx * scale;
+    let draw_h = dy * scale;
+    let off_x = SYMBOL_PREVIEW_PAD as f64 + (usable_w - draw_w) / 2.0;
+    let off_y = SYMBOL_PREVIEW_PAD as f64 + (usable_h - draw_h) / 2.0;
+    let map = |x: f64, y: f64| -> [f32; 2] {
+        [
+            (off_x + (x - min_x) * scale) as f32,
+            (off_y + (max_y - y) * scale) as f32,
+        ]
+    };
+    let sketch_color = |aci7: bool, rgb: [u8; 3]| -> Option<[u8; 3]> {
+        if aci7 || (rgb[0] >= 245 && rgb[1] >= 245 && rgb[2] >= 245) {
+            None
+        } else {
+            Some(rgb)
+        }
+    };
+
+    let mut items: Vec<SketchItem> = Vec::new();
+    let mut total_points = 0usize;
+    for stroke in &scene.strokes {
+        if matches!(stroke.path, DrawPath::Infinite) || stroke.points.len() < 2 {
+            continue;
+        }
+        if items.len() >= MAX_SYMBOL_PREVIEW_ITEMS
+            || total_points >= MAX_SYMBOL_PREVIEW_POINTS
+        {
+            break;
+        }
+        let points: Vec<[f32; 2]> = stroke
+            .points
+            .iter()
+            .filter(|p| p.x.is_finite() && p.y.is_finite())
+            .map(|p| map(p.x, p.y))
+            .collect();
+        if points.len() < 2 {
+            continue;
+        }
+        total_points = total_points.saturating_add(points.len());
+        items.push(SketchItem::Polyline {
+            points,
+            closed: stroke.closed,
+            color: sketch_color(stroke.style.aci7, stroke.style.rgb),
+        });
+    }
+    for glyph in scene.glyphs.iter().take(200) {
+        if items.len() >= MAX_SYMBOL_PREVIEW_ITEMS {
+            break;
+        }
+        let text = glyph.text.replace(['\r', '\n'], " ");
+        if text.trim().is_empty() {
+            continue;
+        }
+        let at = map(glyph.anchor.x, glyph.anchor.y);
+        let size = ((glyph.height * scale) as f32).clamp(4.0, 28.0);
+        items.push(SketchItem::Text {
+            at: [at[0], (at[1] - size).max(0.0)],
+            text,
+            size,
+            color: sketch_color(glyph.aci7, glyph.rgb),
+        });
+    }
+    items
+}
+
+/// Loads a DWG with acadrust and compiles its model space into Sketch marks.
+/// Works for files without an embedded DWG thumbnail (tested: several NLCS
+/// DWGs have none); an unreadable file returns a plain error string.
+fn render_symbol_preview(path: &Path) -> Result<Vec<SketchItem>, String> {
+    let doc = acadrust::DwgReader::from_file(path)
+        .map_err(|e| format!("DWG niet te lezen: {e}"))?
+        .read()
+        .map_err(|e| format!("DWG niet te lezen: {e}"))?;
+    let mut options = CompileOptions::default();
+    options.include_hidden_layers = true;
+    options.linetypes = Some(false);
+    options.curve_samples = true;
+    options.max_vertices = Some(30000);
+    options.max_hatch_pattern_lines = Some(200);
+    let scene = compile_scene(&doc, &options);
+    Ok(scene_to_symbol_sketch(
+        &scene,
+        SYMBOL_PREVIEW_WIDTH,
+        SYMBOL_PREVIEW_HEIGHT,
+    ))
+}
+
 /// Everything the "NLCS laag kiezen" panel needs to remember between one
 /// `PanelAction` and the next — the host hands the plugin only the control
 /// that just changed, never the whole panel's state (`docs/plugin-panel-api.md`:
@@ -588,6 +869,19 @@ struct WizardState {
     symbol_search_text: String,
     symbol_shown: Vec<SymbolEntry>,
     symbol_index: usize,
+    /// v0.11.0: separate expand state and rows for the filtered object tree
+    /// in the Symbolen tab (only objects with an S variant; other objects
+    /// are hidden because ListBox has no per-row disabled state).
+    symbol_tree_expanded: HashSet<String>,
+    symbol_tree_node_ids: Vec<String>,
+    symbol_tree_index: usize,
+    /// Matching symbol DWGs for the object chosen in the Symbolen tree.
+    symbol_candidates: Vec<SymbolEntry>,
+    symbol_candidate_index: usize,
+    /// One-entry preview cache so re-selecting the same candidate (or
+    /// reopening the panel) does not re-parse its DWG.
+    symbol_preview_path: Option<PathBuf>,
+    symbol_preview_items: Vec<SketchItem>,
     /// Object ids parallel to the "object" Choice's current options.
     object_ids: Vec<String>,
     object_index: usize,
@@ -640,6 +934,8 @@ struct WizardState {
     /// row on screen. Any click on a row clears it and redraws the full
     /// tree (see `render_tree`).
     tree_zoomed: bool,
+    /// Which tab the host currently shows; 2 is Symbolen.
+    active_tab: usize,
 }
 
 impl Default for WizardState {
@@ -655,6 +951,13 @@ impl Default for WizardState {
             symbol_search_text: String::new(),
             symbol_shown: Vec::new(),
             symbol_index: 0,
+            symbol_tree_expanded: HashSet::new(),
+            symbol_tree_node_ids: Vec::new(),
+            symbol_tree_index: 0,
+            symbol_candidates: Vec::new(),
+            symbol_candidate_index: 0,
+            symbol_preview_path: None,
+            symbol_preview_items: Vec::new(),
             object_ids: Vec::new(),
             object_index: 0,
             variant_codes: Vec::new(),
@@ -666,6 +969,7 @@ impl Default for WizardState {
             tree_node_ids: Vec::new(),
             tree_index: 0,
             tree_zoomed: false,
+            active_tab: 0,
         }
     }
 }
@@ -1040,6 +1344,7 @@ impl NlcsOpentoolPlugin {
                 "NLCS-objecten".to_string(),
                 "Zoeken".to_string(),
                 "Symbolen".to_string(),
+                "Bibliotheek".to_string(),
             ],
             pages: vec![
                 DialogControl::Column {
@@ -1114,9 +1419,64 @@ impl NlcsOpentoolPlugin {
                     align_h: None,
                     align_v: None,
                 },
-                // v0.10.0: NLCS symbols plus the user's own DWGs. Object and
-                // symbol names are not 1:1, so this is a search/list picker
-                // rather than a per-object lookup.
+                // v0.11.0: InfraDesign-style symbol browser. Only objects whose
+                // NLCS element list contains S are in this tree; clicking an
+                // object shows a Sketch preview of the best matching DWG and
+                // the insert button puts it on that object's own S layer.
+                DialogControl::Column {
+                    controls: vec![
+                        DialogControl::Label {
+                            id: "symbool_boom_pad".to_string(),
+                            text: "(kies een hoofdgroep)".to_string(),
+                            align_h: None,
+                        },
+                        DialogControl::ListBox {
+                            id: "symbool_boom".to_string(),
+                            label: "Object met symbool".to_string(),
+                            options: vec!["(objecten laden...)".to_string()],
+                            default_selected: vec![0],
+                            multi_select: false,
+                            height: Some(240.0),
+                        },
+                        DialogControl::Sketch {
+                            id: "symbool_preview".to_string(),
+                            width: SYMBOL_PREVIEW_WIDTH,
+                            height: SYMBOL_PREVIEW_HEIGHT,
+                            items: Vec::new(),
+                        },
+                        DialogControl::Label {
+                            id: "symbool_keuze".to_string(),
+                            text: "Kies een object in de boom.".to_string(),
+                            align_h: None,
+                        },
+                        DialogControl::Row {
+                            controls: vec![
+                                DialogControl::Button {
+                                    id: "symbool_volgende".to_string(),
+                                    label: "Volgende".to_string(),
+                                    action: Some(CMD_SYMBOOL_VOLGENDE.to_string()),
+                                    align_h: None,
+                                    width: None,
+                                },
+                                DialogControl::Button {
+                                    id: "symbool_object_invoegen".to_string(),
+                                    label: "Symbool invoegen".to_string(),
+                                    action: Some(CMD_SYMBOOL_OBJECT_INVOEGEN.to_string()),
+                                    align_h: None,
+                                    width: None,
+                                },
+                            ],
+                            align_h: None,
+                            align_v: None,
+                        },
+                    ],
+                    align_h: None,
+                    align_v: None,
+                },
+                // v0.10.0: free search over all NLCS symbols plus the user's
+                // own DWGs. Kept as its own tab so the Symbolen tab above can
+                // stay object-driven; insertion here does not change the
+                // active layer (the object-bound path above does).
                 DialogControl::Column {
                     controls: vec![
                         DialogControl::Label {
@@ -1239,6 +1599,8 @@ impl NlcsOpentoolPlugin {
         .with_disabled("teken_maatvoering")
         .with_disabled("teken_maatvoering_uit")
         .with_disabled("symbool_invoegen")
+        .with_disabled("symbool_volgende")
+        .with_disabled("symbool_object_invoegen")
         // Tooltips (API 59, dialog.rs:1209-1212) explain what a click does.
         .with_tooltip(
             "teken_geometrie",
@@ -1319,6 +1681,19 @@ impl NlcsOpentoolPlugin {
             ("symbool_lijst", "change", Some(DialogValue::Choice { index, .. })) => {
                 state.wizard.symbol_index = index;
             }
+            ("symbool_boom", "change", Some(DialogValue::Choice { index, .. })) => {
+                state.wizard.symbol_tree_index = index;
+                if let Some(id) = state.wizard.symbol_tree_node_ids.get(index).cloned() {
+                    if !Self::symbol_tree_children_ids(&id).is_empty()
+                        && !state.wizard.symbol_tree_expanded.remove(&id)
+                    {
+                        state.wizard.symbol_tree_expanded.insert(id);
+                    }
+                }
+            }
+            ("symbool_boom", "double_click", Some(DialogValue::Choice { index, .. })) => {
+                state.wizard.symbol_tree_index = index;
+            }
             // Picking a DIFFERENT entry from "object" (e.g. a search
             // returned several hits and the first isn't the right one)
             // used to leave `variant_codes` stale, still the PREVIOUSLY
@@ -1348,6 +1723,7 @@ impl NlcsOpentoolPlugin {
             // selected row is visible again (the host starts a fresh
             // ListBox at the top after every tab switch).
             ("tabs", "change", Some(DialogValue::Choice { index, .. })) => {
+                state.wizard.active_tab = index;
                 state.wizard.tree_zoomed = index == 0 && Self::selected_object(state).is_some();
             }
             ("auto_layer", "change", Some(DialogValue::Bool(on))) => {
@@ -1679,6 +2055,250 @@ impl NlcsOpentoolPlugin {
                 Self::push_tree_node(rows, &child_id, Some(id), depth + 1, expanded);
             }
         }
+    }
+
+    /// True when an object or one of its descendants has an S variant. Used
+    /// for the filtered Symbolen tree: an ancestor without S of its own stays
+    /// visible only to lead down to a symbol object.
+    fn symbol_subtree_has(id: &str) -> bool {
+        let Some(obj) = object_tree().get(id) else {
+            return false;
+        };
+        if object_has_symbol(obj) {
+            return true;
+        }
+        Self::tree_children_ids(id)
+            .iter()
+            .any(|child| Self::symbol_subtree_has(child))
+    }
+
+    fn symbol_hoofdgroep_has(code: &str) -> bool {
+        object_tree()
+            .roots()
+            .into_iter()
+            .filter(|o| o.hoofdgroep == code)
+            .any(|o| Self::symbol_subtree_has(&o.id))
+    }
+
+    /// Children in the filtered Symbolen tree: same hierarchy as the normal
+    /// tree, but branches with no S object anywhere below them are left out.
+    fn symbol_tree_children_ids(id: &str) -> Vec<String> {
+        if Self::is_hoofdgroep_id(id) {
+            let mut roots: Vec<_> = object_tree()
+                .roots()
+                .into_iter()
+                .filter(|o| o.hoofdgroep == id && Self::symbol_subtree_has(&o.id))
+                .collect();
+            roots.sort_by(|a, b| a.omschrijving.cmp(&b.omschrijving));
+            roots.into_iter().map(|o| o.id.clone()).collect()
+        } else {
+            let mut children: Vec<_> = object_tree()
+                .children_of(id)
+                .into_iter()
+                .filter(|o| Self::symbol_subtree_has(&o.id))
+                .collect();
+            children.sort_by(|a, b| a.omschrijving.cmp(&b.omschrijving));
+            children.into_iter().map(|o| o.id.clone()).collect()
+        }
+    }
+
+    fn flatten_symbol_tree_for(
+        expanded: &HashSet<String>,
+        allowed: Option<&[&str]>,
+    ) -> Vec<(String, String, usize)> {
+        let mut rows = Vec::new();
+        for code in hoofdgroep_codes() {
+            if allowed.is_some_and(|list| !list.contains(&code.as_str())) {
+                continue;
+            }
+            if !Self::symbol_hoofdgroep_has(&code) {
+                continue;
+            }
+            Self::push_symbol_node(&mut rows, &code, None, 0, expanded);
+        }
+        rows
+    }
+
+    fn push_symbol_node(
+        rows: &mut Vec<(String, String, usize)>,
+        id: &str,
+        parent_id: Option<&str>,
+        depth: usize,
+        expanded: &HashSet<String>,
+    ) {
+        let children = Self::symbol_tree_children_ids(id);
+        let is_expanded = expanded.contains(id);
+        let marker = if children.is_empty() {
+            "  "
+        } else if is_expanded {
+            "\u{25BE} "
+        } else {
+            "\u{25B8} "
+        };
+        let indent = "  ".repeat(depth);
+        let label = format!("{indent}{marker}{}", Self::tree_node_label(id, parent_id));
+        rows.push((id.to_string(), label, depth));
+        if is_expanded {
+            for child_id in children {
+                Self::push_symbol_node(rows, &child_id, Some(id), depth + 1, expanded);
+            }
+        }
+    }
+
+    /// Renders the Symbolen tab's filtered object tree. All rows that are not
+    /// hoofdgroepen are objects with an S variant; objects without one are
+    /// absent because ListBox has no per-row grey/disabled state.
+    fn render_symbol_tree(
+        state: &mut PluginState,
+        host: &mut dyn HostApi,
+        focus_id: Option<&str>,
+    ) {
+        let discipline = discipline_code_at(state.wizard.discipline_index);
+        let rows = Self::flatten_symbol_tree_for(
+            &state.wizard.symbol_tree_expanded,
+            discipline_hoofdgroepen(discipline),
+        );
+        state.wizard.symbol_tree_node_ids = rows.iter().map(|(id, _, _)| id.clone()).collect();
+        let selected_index = focus_id
+            .and_then(|id| state.wizard.symbol_tree_node_ids.iter().position(|x| x == id))
+            .unwrap_or(0);
+        state.wizard.symbol_tree_index = selected_index;
+        let options: Vec<String> = if rows.is_empty() {
+            vec!["(geen objecten met symbolen)".to_string()]
+        } else {
+            rows.into_iter().map(|(_, label, _)| label).collect()
+        };
+        let breadcrumb = state
+            .wizard
+            .symbol_tree_node_ids
+            .get(selected_index)
+            .map(|id| Self::tree_node_breadcrumb(id))
+            .unwrap_or_else(|| "(geen symboolobjecten in deze vakdiscipline)".to_string());
+        let mut values = HashMap::new();
+        values.insert(
+            "symbool_boom".to_string(),
+            DialogValue::ChoiceOptions {
+                options,
+                selected_index,
+            },
+        );
+        values.insert(
+            "symbool_boom_pad".to_string(),
+            DialogValue::Text(breadcrumb),
+        );
+        host.update_panel(PANEL_ID, values);
+    }
+
+    /// Picks an object from the Symbolen tree, recomputes its candidates and
+    /// refreshes the Sketch preview. The object also becomes the panel's
+    /// current object, so the existing S-layer rules apply unchanged.
+    fn choose_symbol_object(state: &mut PluginState, host: &mut dyn HostApi, id: &str) {
+        let Some(obj) = object_tree().get(id) else {
+            return;
+        };
+        if !object_has_symbol(obj) {
+            return;
+        }
+        state.wizard.object_ids = vec![obj.id.clone()];
+        state.wizard.object_index = 0;
+        let label = format!("{} ({}) — {}", obj.omschrijving, obj.hoofdgroep, obj.id);
+        let mut values = HashMap::new();
+        values.insert(
+            "object".to_string(),
+            DialogValue::ChoiceOptions {
+                options: vec![label],
+                selected_index: 0,
+            },
+        );
+        host.update_panel(PANEL_ID, values);
+        Self::recompute_variant_codes(state);
+        let entries = collect_symbol_entries(&nlcs_symbols_dir(), &eigen_symbols_dir());
+        state.wizard.symbol_candidates = symbol_candidates_for_object(obj, &entries);
+        state.wizard.symbol_candidate_index = 0;
+        Self::update_panel_preview(state, host);
+        Self::refresh_symbol_preview(state, host);
+    }
+
+    /// Sends the current candidate label, Sketch preview and button states.
+    fn refresh_symbol_preview(state: &mut PluginState, host: &mut dyn HostApi) {
+        let count = state.wizard.symbol_candidates.len();
+        let selected = state
+            .wizard
+            .symbol_candidates
+            .get(state.wizard.symbol_candidate_index)
+            .cloned();
+        let (mut label, has_candidate) = match selected.clone() {
+            Some(entry) => {
+                let prefix = if count > 1 {
+                    format!(
+                        "Symbool {}/{}: ",
+                        state.wizard.symbol_candidate_index + 1,
+                        count
+                    )
+                } else {
+                    "Symbool: ".to_string()
+                };
+                (format!("{prefix}{}", entry.label()), true)
+            }
+            None => (
+                if Self::selected_object(state).is_some() {
+                    "Geen symbool gevonden bij dit object; kies er een in de tab Bibliotheek."
+                        .to_string()
+                } else {
+                    "Kies een object in de boom.".to_string()
+                },
+                false,
+            ),
+        };
+        if let Some(entry) = selected {
+            let path = entry.path.clone();
+            if state.wizard.symbol_preview_path.as_deref() != Some(path.as_path()) {
+                state.wizard.symbol_preview_path = Some(path.clone());
+                match render_symbol_preview(&path) {
+                    Ok(items) => state.wizard.symbol_preview_items = items,
+                    Err(e) => {
+                        state.wizard.symbol_preview_items.clear();
+                        label.push_str(&format!(" — preview niet beschikbaar ({e})"));
+                    }
+                }
+            }
+        } else {
+            state.wizard.symbol_preview_path = None;
+            state.wizard.symbol_preview_items.clear();
+        }
+        let items = state.wizard.symbol_preview_items.clone();
+        let mut values = HashMap::new();
+        values.insert("symbool_preview".to_string(), DialogValue::Sketch(items));
+        values.insert("symbool_keuze".to_string(), DialogValue::Text(label));
+        values.insert(
+            "symbool_object_invoegen".to_string(),
+            DialogValue::Enabled(has_candidate),
+        );
+        values.insert(
+            "symbool_volgende".to_string(),
+            DialogValue::Enabled(has_candidate && count > 1),
+        );
+        host.update_panel(PANEL_ID, values);
+    }
+
+    /// Refreshes the filtered tree and candidate list for whatever object is
+    /// currently selected. Called when the Symbolen tab is opened and when
+    /// the panel opens.
+    fn enter_symbol_tab(state: &mut PluginState, host: &mut dyn HostApi) {
+        let selected_symbol = Self::selected_object(state)
+            .filter(|o| object_has_symbol(o))
+            .map(|o| (o.id.clone(), o));
+        let focus_id = selected_symbol.as_ref().map(|(id, _)| id.clone());
+        Self::render_symbol_tree(state, host, focus_id.as_deref());
+        if let Some((_, obj)) = selected_symbol {
+            let entries = collect_symbol_entries(&nlcs_symbols_dir(), &eigen_symbols_dir());
+            state.wizard.symbol_candidates = symbol_candidates_for_object(obj, &entries);
+            state.wizard.symbol_candidate_index = 0;
+        } else {
+            state.wizard.symbol_candidates.clear();
+            state.wizard.symbol_candidate_index = 0;
+        }
+        Self::refresh_symbol_preview(state, host);
     }
 
     /// Re-renders the "boom" ListBox (the full flattened tree for the
@@ -2528,9 +3148,11 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                     },
                 );
                 host.update_panel(PANEL_ID, values);
-                // Populate the Symbolen tab (v0.10.0) — also rescans the
+                // Populate the Bibliotheek tab (v0.10.0) — also rescans the
                 // eigen folder so files added while the app is open appear.
                 Self::refresh_symbols(&mut state, host, "");
+                // v0.11.0: fill the filtered Symbolen tree and its preview.
+                Self::enter_symbol_tab(&mut state, host);
                 // v0.8.0: same "stale dropdown" principle as the
                 // discipline fix above, applied to the tree — CMD_LAAG
                 // fires again every time the panel is reopened (including
@@ -2689,6 +3311,71 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 }
                 true
             }
+            CMD_SYMBOOL_VOLGENDE => {
+                let mut state = self.state.lock().unwrap();
+                let count = state.wizard.symbol_candidates.len();
+                if count > 0 {
+                    state.wizard.symbol_candidate_index =
+                        (state.wizard.symbol_candidate_index + 1) % count;
+                    Self::refresh_symbol_preview(&mut state, host);
+                }
+                true
+            }
+            CMD_SYMBOOL_OBJECT_INVOEGEN => {
+                let selected = {
+                    let state = self.state.lock().unwrap();
+                    state
+                        .wizard
+                        .symbol_candidates
+                        .get(state.wizard.symbol_candidate_index)
+                        .cloned()
+                };
+                let mut state = self.state.lock().unwrap();
+                let Some(entry) = selected else {
+                    Self::error(
+                        &mut state,
+                        host,
+                        "NLCS symbolen: kies eerst een object met een symbool.",
+                    );
+                    return true;
+                };
+                if !entry.path.is_file() {
+                    Self::error(
+                        &mut state,
+                        host,
+                        &format!(
+                            "NLCS symbolen: het bestand '{}' is niet meer gevonden.",
+                            entry.path.display()
+                        ),
+                    );
+                    return true;
+                }
+                if !Self::draw_trigger(&mut state, host, "Symbolen", |c| c == "S") {
+                    return true;
+                }
+                let path = entry.path.to_string_lossy().replace('\\', "/");
+                let cmd = format!("_-INSERTFILE \"{path}\"");
+                if host.execute_command(&cmd) {
+                    Self::info(
+                        &mut state,
+                        host,
+                        &format!(
+                            "NLCS symbool '{}' wordt ingevoegd op de S-laag van het object; klik het invoegpunt in de tekening.",
+                            entry.name
+                        ),
+                    );
+                } else {
+                    Self::error(
+                        &mut state,
+                        host,
+                        &format!(
+                            "NLCS symbool '{}' kon niet worden ingevoegd; staat SCRIPTCOMMANDS misschien uit?",
+                            entry.name
+                        ),
+                    );
+                }
+                true
+            }
             _ => false,
         }
     }
@@ -2820,6 +3507,23 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                         } else {
                             Self::render_tree(state, host, None);
                         }
+                        Self::enter_symbol_tab(state, host);
+                    } else if control_id == "symbool_boom" && action == "change" {
+                        let focus_id = state
+                            .wizard
+                            .symbol_tree_node_ids
+                            .get(state.wizard.symbol_tree_index)
+                            .cloned();
+                        if let Some(id) = &focus_id {
+                            if !Self::is_hoofdgroep_id(id) {
+                                Self::choose_symbol_object(state, host, id);
+                            } else {
+                                state.wizard.symbol_candidates.clear();
+                                state.wizard.symbol_candidate_index = 0;
+                                Self::refresh_symbol_preview(state, host);
+                            }
+                        }
+                        Self::render_symbol_tree(state, host, focus_id.as_deref());
                     } else if control_id == "tabs" && action == "change" {
                         // v0.9.1: returning to "NLCS-objecten" with an object
                         // chosen shows only the path to it, so the chosen
@@ -2833,6 +3537,9 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                                 .get(state.wizard.tree_index)
                                 .cloned();
                             Self::render_tree(state, host, focus_id.as_deref());
+                        }
+                        if state.wizard.active_tab == 2 {
+                            Self::enter_symbol_tab(state, host);
                         }
                     }
                 }
@@ -3752,7 +4459,8 @@ mod tests {
             &vec![
                 "NLCS-objecten".to_string(),
                 "Zoeken".to_string(),
-                "Symbolen".to_string()
+                "Symbolen".to_string(),
+                "Bibliotheek".to_string()
             ]
         );
         assert!(
@@ -3764,8 +4472,12 @@ mod tests {
             "the second tab must hold the search box directly"
         );
         assert!(
-            find_control(std::slice::from_ref(&pages[2]), "symbool_lijst").is_some(),
-            "the third tab must hold the symbol ListBox directly"
+            find_control(std::slice::from_ref(&pages[2]), "symbool_boom").is_some(),
+            "the third tab must hold the filtered symbol object tree"
+        );
+        assert!(
+            find_control(std::slice::from_ref(&pages[3]), "symbool_lijst").is_some(),
+            "the fourth tab must hold the free symbol library list"
         );
         assert!(
             find_control(&panel.controls, "groep_boom").is_none()
@@ -5639,19 +6351,39 @@ mod tests {
             "no real object needed the full-name fallback as of this NLCS data version"
         );
     }
-    /// v0.10.0: the Symbolen tab exists with its search box, list and insert
-    /// button; the insert button opens disabled.
+    /// v0.11.0: the Symbolen tab holds a filtered object tree and a Sketch
+    /// preview, while the old search/list/insert moved to Bibliotheek; the
+    /// relevant buttons start disabled.
     #[test]
-    fn panel_has_a_symbols_tab_with_search_list_and_insert_button() {
+    fn panel_has_a_symbol_object_tree_preview_and_a_library_tab() {
         let panel = NlcsOpentoolPlugin::panel_def();
+        assert!(find_control(&panel.controls, "symbool_boom").is_some());
+        assert!(find_control(&panel.controls, "symbool_boom_pad").is_some());
+        assert!(
+            matches!(
+                find_control(&panel.controls, "symbool_preview"),
+                Some(DialogControl::Sketch { width, height, .. })
+                    if *width == SYMBOL_PREVIEW_WIDTH && *height == SYMBOL_PREVIEW_HEIGHT
+            ),
+            "the Symbolen tab must hold the Sketch preview"
+        );
+        assert!(find_control(&panel.controls, "symbool_keuze").is_some());
+        assert!(find_control(&panel.controls, "symbool_volgende").is_some());
+        assert!(find_control(&panel.controls, "symbool_object_invoegen").is_some());
         assert!(find_control(&panel.controls, "symbool_zoek").is_some());
         assert!(find_control(&panel.controls, "symbool_zoeken").is_some());
         assert!(find_control(&panel.controls, "symbool_lijst").is_some());
         assert!(find_control(&panel.controls, "symbool_invoegen").is_some());
-        assert!(
-            panel.disabled.iter().any(|d| d == "symbool_invoegen"),
-            "symbool_invoegen must open disabled"
-        );
+        for id in [
+            "symbool_invoegen",
+            "symbool_volgende",
+            "symbool_object_invoegen",
+        ] {
+            assert!(
+                panel.disabled.iter().any(|d| d == id),
+                "{id} must open disabled"
+            );
+        }
     }
 
     /// v0.10.0: the symbol scan finds DWGs in the NLCS and eigen folders,
@@ -5749,6 +6481,195 @@ mod tests {
             "errors: {:?}",
             host.error_messages
         );
+    }
+
+    fn fake_symbol(name: &str) -> SymbolEntry {
+        SymbolEntry {
+            name: name.to_string(),
+            path: std::path::PathBuf::from(format!("/tmp/{name}.dwg")),
+            eigen: false,
+        }
+    }
+
+    /// v0.11.0: the S flag in the NLCS element list is the filter for the
+    /// Symbolen tree; an object without S is not a symbol object.
+    #[test]
+    fn object_has_symbol_reads_the_nlcs_element_list() {
+        let entree = object_tree()
+            .iter()
+            .find(|o| o.omschrijving == "BEBOUWING_ENTREE" && o.hoofdgroep == "OG")
+            .expect("fixture object must exist");
+        assert!(object_has_symbol(entree));
+        let geometry_only = object_tree()
+            .iter()
+            .find(|o| o.elementen == vec!["G".to_string()])
+            .expect("at least one geometry-only object must exist");
+        assert!(!object_has_symbol(geometry_only));
+    }
+
+    /// v0.11.0: the filtered tree keeps only branches that lead to an S
+    /// object; a hoofdgroep with no S object anywhere is omitted.
+    #[test]
+    fn symbol_tree_only_shows_branches_with_symbol_objects() {
+        let rows = NlcsOpentoolPlugin::flatten_symbol_tree_for(&HashSet::new(), None);
+        assert!(
+            rows.iter().any(|(id, _, _)| id == "OG"),
+            "OG has S objects and must be a root row"
+        );
+        let without_symbol = hoofdgroep_codes()
+            .into_iter()
+            .find(|code| !NlcsOpentoolPlugin::symbol_hoofdgroep_has(code));
+        if let Some(code) = without_symbol {
+            assert!(!rows.iter().any(|(id, _, _)| id.as_str() == code.as_str()));
+        }
+        let target_id = object_tree()
+            .iter()
+            .find(|o| o.omschrijving == "BEBOUWING_ENTREE" && o.hoofdgroep == "OG")
+            .unwrap()
+            .id
+            .clone();
+        let mut expanded = HashSet::new();
+        expanded.insert("OG".to_string());
+        let mut found = false;
+        for _ in 0..12 {
+            let og_rows = NlcsOpentoolPlugin::flatten_symbol_tree_for(&expanded, Some(&["OG"]));
+            assert!(og_rows.iter().any(|(id, _, _)| id == "OG"));
+            if og_rows.iter().any(|(id, _, _)| id == &target_id) {
+                found = true;
+                break;
+            }
+            for (id, _, _) in &og_rows {
+                if !NlcsOpentoolPlugin::is_hoofdgroep_id(id) {
+                    expanded.insert(id.clone());
+                }
+            }
+        }
+        assert!(
+            found,
+            "BEBOUWING_ENTREE must be reachable in the filtered OG branch"
+        );
+    }
+
+    /// v0.11.0: name matching finds the real BEBOUWING_ENTREE symbol and ranks
+    /// the exact name before the GARAGE variant; WEG_BOUWWEG finds the BOUWWEG
+    /// symbol without false-matching an unrelated WEG_ symbol.
+    #[test]
+    fn symbol_candidates_rank_the_best_name_match_first() {
+        let entries = vec![
+            fake_symbol("SOG-BEBOUWING_ENTREE_GARAGE-SO"),
+            fake_symbol("SOG-BEBOUWING_ENTREE-SO"),
+            fake_symbol("SIE-WEG_ABRI-SO"),
+            fake_symbol("SVH-BOUWWEG-SO"),
+            fake_symbol("B-SRI-PUT_HWA-SO"),
+        ];
+        let entree = object_tree()
+            .iter()
+            .find(|o| o.omschrijving == "BEBOUWING_ENTREE" && o.hoofdgroep == "OG")
+            .unwrap();
+        let candidates = symbol_candidates_for_object(entree, &entries);
+        assert_eq!(candidates.len(), 2, "got {:?}", candidates);
+        assert_eq!(candidates[0].name, "SOG-BEBOUWING_ENTREE-SO");
+        assert_eq!(candidates[1].name, "SOG-BEBOUWING_ENTREE_GARAGE-SO");
+
+        let bouwweg = object_tree()
+            .iter()
+            .find(|o| o.omschrijving == "WEG_BOUWWEG")
+            .unwrap();
+        let candidates = symbol_candidates_for_object(bouwweg, &entries);
+        assert_eq!(candidates[0].name, "SVH-BOUWWEG-SO");
+        assert!(
+            !candidates.iter().any(|e| e.name == "SIE-WEG_ABRI-SO"),
+            "a bare WEG must not match BOUWWEG: {:?}",
+            candidates
+        );
+
+        let rioolput = object_tree()
+            .iter()
+            .find(|o| o.omschrijving == "HWA_RIOOLPUT")
+            .expect("fixture object must exist");
+        let candidates = symbol_candidates_for_object(rioolput, &entries);
+        assert!(
+            candidates.iter().any(|e| e.name == "B-SRI-PUT_HWA-SO"),
+            "RIOOLPUT must match PUT: {:?}",
+            candidates
+        );
+    }
+
+    /// v0.11.0: the preview converts real NLCS DWG geometry into Sketch marks
+    /// inside the control's logical pixel bounds (works even when the DWG has
+    /// no embedded thumbnail).
+    #[test]
+    fn render_symbol_preview_reads_a_real_nlcs_symbol() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../data/nlcs/symbolen/autocad/SOG/SOG-BEBOUWING_ENTREE-SO.dwg");
+        let items = render_symbol_preview(&path).expect("the NLCS symbol must parse");
+        assert!(!items.is_empty(), "a real symbol must produce preview marks");
+        assert!(
+            items.len() <= ocs_plugin_api::dialog::MAX_SKETCH_ITEMS,
+            "preview exceeds the Sketch item limit"
+        );
+        for item in &items {
+            match item {
+                SketchItem::Polyline { points, .. } => {
+                    for p in points {
+                        assert!(p[0] >= -0.01 && p[0] <= SYMBOL_PREVIEW_WIDTH + 0.01);
+                        assert!(p[1] >= -0.01 && p[1] <= SYMBOL_PREVIEW_HEIGHT + 0.01);
+                    }
+                }
+                SketchItem::Text { .. } => {}
+                other => panic!("unexpected preview item: {other:?}"),
+            }
+        }
+    }
+
+    /// v0.11.0: inserting from the Symbolen tab goes through the ordinary
+    /// S-layer creation first and then runs INSERTFILE for the chosen DWG.
+    #[test]
+    fn inserting_from_the_symbol_tab_creates_the_s_layer_and_runs_insertfile() {
+        let path = std::env::temp_dir().join(format!(
+            "nlcs-symbol-object-insert-{}.dwg",
+            std::process::id()
+        ));
+        std::fs::write(&path, b"x").unwrap();
+        let plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+        host.executed_commands.clear();
+        let obj_id = object_tree()
+            .iter()
+            .find(|o| o.hoofdgroep == "OG" && o.omschrijving == "BEBOUWING_ENTREE")
+            .expect("BEBOUWING_ENTREE must exist")
+            .id
+            .clone();
+        {
+            let mut state = plugin.state.lock().unwrap();
+            state.wizard.object_ids = vec![obj_id];
+            state.wizard.object_index = 0;
+            state.wizard.variant_codes = vec!["S".to_string()];
+            state.wizard.variant_index = 0;
+            state.wizard.symbol_candidates = vec![SymbolEntry {
+                name: "SVH-KOLK-SO".to_string(),
+                path: path.clone(),
+                eigen: false,
+            }];
+            state.wizard.symbol_candidate_index = 0;
+        }
+        assert!(plugin.dispatch(&mut host, CMD_SYMBOOL_OBJECT_INVOEGEN));
+        assert_eq!(
+            host.executed_commands,
+            vec![format!(
+                "_-INSERTFILE \"{}\"",
+                path.to_string_lossy().replace('\\', "/")
+            )]
+        );
+        assert!(
+            host.info_messages
+                .iter()
+                .any(|m| m.contains("N-WE-OG-BEBOUWING_ENTREE-S-200")),
+            "the S layer must be created before inserting; info: {:?}",
+            host.info_messages
+        );
+        let _ = std::fs::remove_file(&path);
     }
 }
 

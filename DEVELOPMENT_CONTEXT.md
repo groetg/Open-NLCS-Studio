@@ -2890,3 +2890,58 @@ aangepast (drie tabbladen).
   laaginstellingen in de DWG.
 - De Windows-installatie (`test-install.ps1`) en Windows-paden zijn niet op
   Windows gedraaid; `\`-scheiding in het PowerShell-script is niet getest.
+
+## v0.11.0 — 2026-12-18 (symboolbrowser, voorstel A)
+
+**Wat.** De gebruiker wilde de InfraDesign/InfraCAD-ervaring: in de
+objectenboom alleen objecten met blocks, en bij aanklikken een preview. Gekozen
+is voorstel A: gefilterde boom op NLCS `S`-variant, preview uit DWG-geometrie,
+kandidaatlijst en invoegen op de S-laag; de vrije symbolenlijst verhuist naar
+tab **Bibliotheek**.
+
+**Hoe.**
+- `object_has_symbol()` leest `NlcsObject::elementen` (`S`); de Symbolen-boom
+  gebruikt `symbol_subtree_has()`, `symbol_tree_children_ids()`,
+  `flatten_symbol_tree_for()` en eigen `symbol_tree_*`-state. Objecten zonder
+  symbool zijn verborgen (ListBox kan per rij niet uitgrijzen).
+- Naamkandidaten: `symbol_name_tokens()` + `symbol_token_score()` +
+  `symbol_candidates_for_object()` (eigen bibliotheek `S<hoofdgroep>` eerst,
+  exacte naam vóór extra kwalificaties, maximaal 50 kandidaten). Dit blijft
+  een heuristiek; NLCS bevat geen object→DWG-tabel.
+- Preview: `acadrust` 0.6.9 met `render`-feature; `render_symbol_preview()`
+  leest de DWG (`DwgReader`) en compileert model space (`compile`) naar
+  `SketchItem::Polyline`/`Text` via `scene_to_symbol_sketch()`, begrensd op
+  `MAX_SYMBOL_PREVIEW_ITEMS` (3800) en `MAX_SYMBOL_PREVIEW_POINTS` (24000)
+  binnen 320×150 logische pixels. Eén-item cache `symbol_preview_*`.
+- `choose_symbol_object()` zet het object ook als huidig object;
+  `CMD_SYMBOOL_VOLGENDE` bladert door kandidaten;
+  `CMD_SYMBOOL_OBJECT_INVOEGEN` roept `draw_trigger(..., "S")` (maakt de
+  S-laag) en daarna `_-INSERTFILE "<pad>"`. `enter_symbol_tab()` vult boom,
+  kandidaten en preview bij openen en bij wisselen naar tab 2.
+- Vierde tab **Bibliotheek** bevat de bestaande zoeklijst en eigen symbolen.
+- `Cargo.toml`/`plugin.toml` naar 0.11.0; `Cargo.lock` aangevuld met de
+  render-afhankelijkheden van acadrust (o.a. wgpu/image) op FW13.
+
+**Tests.** 68/68 groen op FW13, `./scripts/test-install.sh` exit 0 (core
+60/60, plugin 68/68, 3570 symbolen geïnstalleerd). Nieuw:
+`object_has_symbol_reads_the_nlcs_element_list`,
+`symbol_tree_only_shows_branches_with_symbol_objects`,
+`symbol_candidates_rank_the_best_name_match_first`,
+`render_symbol_preview_reads_a_real_nlcs_symbol`,
+`inserting_from_the_symbol_tab_creates_the_s_layer_and_runs_insertfile`;
+paneltest en tab-labeltest bijgewerkt (vier tabbladen).
+
+**Niet in een echte sessie getest.**
+- Of de host `DialogValue::Sketch` direct na een ListBox-klik hertekent; de
+  plugin stuurt het bij elke objectkeuze/Volgende-klik, maar de echte UI is
+  niet met de hand bekeken.
+- Of de preview in de echte host op de juiste schaal/kleur leesbaar is en of
+  complexe DWG's binnen de 4096 Sketch-marks blijven (de test controleert één
+  symbool, `SOG-BEBOUWING_ENTREE-SO`).
+- Of alle 684 S-objecten nuttige kandidaten vinden: de naamkoppeling is een
+  hulpmiddel; KL-objecten vinden vaak niets en vallen terug op Bibliotheek.
+- Of `_-INSERTFILE` met een pad met spaties in de echte sessie werkt en of
+  het blok op de zojuist gemaakte S-laag terechtkomt in plaats van de actieve
+  laag (de plugin maakt de laag actief vóór het commando, zoals bij de
+  tekenknoppen).
+

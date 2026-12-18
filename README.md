@@ -53,10 +53,12 @@ bewuste positionering, geen claim dat ze nu al samenwerken.
   `DIMLINEAR`). Typ je zelf een tekencommando, dan maakt de plugin de laag
   van het gekozen object automatisch aan en actief — met de schakelaar "Laag
   automatisch meesturen" kun je dat uitzetten.
-- **Symbolen (blocks)**: tabblad **Symbolen** met de 3570 standaard
-  NLCS-symbolen die bij installatie meekomen plus je eigen DWG's uit
-  `~/.config/open-nlcs-studio/symbolen/eigen`. Zoeken op naam en invoegen
-  start `_-INSERTFILE` op de actieve laag.
+- **Symbolen (blocks)**: tabblad **Symbolen** met een gefilterde objectenboom
+  (alleen objecten met een NLCS `S`-variant), een preview van het bijpassende
+  DWG-symbool en **Symbool invoegen** op de S-laag van dat object. De 3570
+  standaard NLCS-symbolen en je eigen DWG's uit
+  `~/.config/open-nlcs-studio/symbolen/eigen` staan in het tabblad
+  **Bibliotheek**, met vrije zoeklijst en invoegen via `_-INSERTFILE`.
 - **NLCS diagnose**: kopieerbare technische info (versie, databron, laatste
   meldingen) voor als er iets misgaat.
 - **Eigen afwijkingen**: een kleur/lijndikte/lijntype bewust laten afwijken
