@@ -1393,11 +1393,7 @@ impl NlcsOpentoolPlugin {
         let eigen_count = entries.iter().filter(|e| e.eigen).count();
         let hits = filter_symbol_entries(&entries, needle);
         let hit_count = hits.len();
-        let shown: Vec<SymbolEntry> = hits
-            .into_iter()
-            .take(MAX_SYMBOL_RESULTS)
-            .cloned()
-            .collect();
+        let shown: Vec<SymbolEntry> = hits.into_iter().take(MAX_SYMBOL_RESULTS).cloned().collect();
         let labels: Vec<String> = if shown.is_empty() {
             let trimmed = needle.trim();
             if trimmed.is_empty() {
@@ -1416,9 +1412,8 @@ impl NlcsOpentoolPlugin {
         } else {
             String::new()
         };
-        let info = format!(
-            "NLCS: {nlcs_count} · Eigen: {eigen_count} · {hit_count} gevonden{extra}"
-        );
+        let info =
+            format!("NLCS: {nlcs_count} · Eigen: {eigen_count} · {hit_count} gevonden{extra}");
         let mut values = HashMap::new();
         values.insert(
             "symbool_lijst".to_string(),
@@ -1428,7 +1423,10 @@ impl NlcsOpentoolPlugin {
             },
         );
         values.insert("symbool_info".to_string(), DialogValue::Text(info));
-        values.insert("symbool_invoegen".to_string(), DialogValue::Enabled(can_insert));
+        values.insert(
+            "symbool_invoegen".to_string(),
+            DialogValue::Enabled(can_insert),
+        );
         host.update_panel(PANEL_ID, values);
     }
 
@@ -5693,10 +5691,8 @@ mod tests {
     /// for the selected DWG and reports it.
     #[test]
     fn inserting_a_symbol_runs_insertfile_for_the_selected_dwg() {
-        let path = std::env::temp_dir().join(format!(
-            "nlcs-symbol-insert-{}.dwg",
-            std::process::id()
-        ));
+        let path =
+            std::env::temp_dir().join(format!("nlcs-symbol-insert-{}.dwg", std::process::id()));
         std::fs::write(&path, b"x").unwrap();
         let plugin = NlcsOpentoolPlugin::default();
         let mut host = RecordingHost::default();
@@ -5714,12 +5710,13 @@ mod tests {
         assert!(plugin.dispatch(&mut host, CMD_SYMBOOL_INVOEGEN));
         assert_eq!(
             host.executed_commands,
-            vec![format!("_-INSERTFILE \"{}\"", path.to_string_lossy().replace('\\', "/"))]
+            vec![format!(
+                "_-INSERTFILE \"{}\"",
+                path.to_string_lossy().replace('\\', "/")
+            )]
         );
         assert!(
-            host.info_messages
-                .iter()
-                .any(|m| m.contains("SVH-KOLK-SO")),
+            host.info_messages.iter().any(|m| m.contains("SVH-KOLK-SO")),
             "inserting must report the chosen symbol: {:?}",
             host.info_messages
         );
@@ -5754,5 +5751,4 @@ mod tests {
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
 mod export {
     ocs_plugin_api::export_plugin!(super::NlcsOpentoolPlugin::default());
-
 }
