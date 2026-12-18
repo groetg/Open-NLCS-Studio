@@ -54,7 +54,7 @@ Daarmee hoef je zelf geen Rust te installeren.
 
 ```bash
 cd ~/Projects/Open-NLCS-Studio   # of waar je de repo hebt gecloned
-git checkout opencad-studio
+git checkout main
 git pull
 ./scripts/test-install.sh
 ```
@@ -415,7 +415,7 @@ Vink aan wat klopt, en noteer bij een ❌ wat je precies zag.
 
 ```bash
 cd ~/Projects/Open-NLCS-Studio
-git checkout opencad-studio
+git checkout main
 git pull
 ./scripts/test-install.sh
 ```

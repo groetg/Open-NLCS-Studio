@@ -151,10 +151,11 @@ python3 install/install.py
 
 Never commit the BRX SDK ZIP. It is ignored by `.gitignore`.
 
-## Open CAD Studio plugin (branch `opencad-studio`, Fase 0/1)
+## Open CAD Studio plugin (branch `main`, Fase 0/1)
 
 A second frontend was built for Open CAD Studio
-(github.com/HakanSeven12/OpenCADStudio), on branch `opencad-studio`. At the
+(github.com/HakanSeven12/OpenCADStudio), on branch `opencad-studio` (now
+`main`; the `opencad-studio` branch was merged and removed). At the
 time this was written, the BricsCAD plugin above (`src/`, `install/`,
 `brx/`) was a hard constraint: untouched by this work, kept working as-is.
 **That constraint no longer exists as of v0.3.0** — the user chose to drop
