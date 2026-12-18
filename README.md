@@ -160,6 +160,11 @@ Zie `DEVELOPMENT_CONTEXT.md` voor de volledige technische beslissingenlog
 (Alle 32 hoofdgroepen uit de officiële NLCS-publicatie, rechtstreeks
 ingelezen — niet met de hand overgetypt.)
 
+## Bijdragen
+
+- **Guido Groet** — initiatief, eisen, praktijktests en beheer.
+- **Hermes Agent** — AI-assistent voor onderzoek, code, tests en documentatie.
+
 ## Over NLCS
 
 De Nederlandse CAD Standaard (NLCS) is de nationale standaard voor

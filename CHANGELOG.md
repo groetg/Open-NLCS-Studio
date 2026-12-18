@@ -2,6 +2,22 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## v0.15.0 — AL-Algemeen bij elke Vakdiscipline, XX toont alles
+
+- **`AL` (Algemeen) staat nu bij alle Vakdisciplines in de boom en in de
+  zoekresultaten.** Eerder stond AL alleen bij `XX`, waardoor het bij
+  bijvoorbeeld `WE` wegviel.
+- **Bij `XX` (Onafhankelijk van discipline) zijn nu alle 31 echte
+  hoofdgroepen zichtbaar.** De metarij `ZZ` blijft verborgen zolang een
+  expliciete hoofdgroeplijst actief is.
+- De Vakdiscipline-lijst is nog steeds een vaste tabel in de plugin; er is
+  geen apart aanvinkvenster. De NLCS-regel dat discipline `XX` alleen met
+  hoofdgroep `AL` mag en `AL` alleen met status `X` blijft bij het maken van
+  een laag afgedwongen; het filter bepaalt alleen wat je in de boom en bij
+  zoeken ziet.
+- In `README.md` staat nu een sectie **Bijdragen** met Guido Groet en Hermes
+  Agent als contributors.
+
 ## v0.14.0 — officiële object-symboolkoppeling uit NLCS linked data
 
 - **De tab Symbolen gebruikt nu de officiële object→symboolrelatie uit de

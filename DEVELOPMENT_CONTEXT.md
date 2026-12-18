@@ -3125,3 +3125,32 @@ en `Cargo.lock` → 0.14.0.
 Studio-sessie de nieuwe officiële kandidaten toont en de Volgende-knop bij
 grote groepen (tot 310 symbolen) soepel blijft; de tests gebruiken de mockhost
 en de ingebedde snapshot.
+
+
+## v0.15.0 — 2026-12-18 (AL bij elke Vakdiscipline, XX toont alles)
+
+**Wat.** In `HOOFDGROEPEN_PER_DISCIPLINE` staat hoofdgroep `AL` nu bij alle
+Vakdisciplines (`WE`, `WA`, `SB`, `GV`, `MI`, `PV`, `OI`, `CO`, `ME` en `XX`).
+De lijst voor `XX` bevat nu alle 31 echte hoofdgroepen; de metarij `ZZ` blijft
+verborgen zolang een expliciete lijst actief is. Daardoor is `AL-Algemeen`
+niet meer alleen bij `XX` zichtbaar.
+
+**Waarom.** Guido zag `AL` niet bij `WE` en vroeg of de zichtbare hoofdgroepen
+per Vakdiscipline ergens aan te vinken zijn. De plugin heeft nog geen apart
+instellingenvenster; de tabel is een vaste `const`. Daarom is de gevraagde
+standaardstand nu direct aangepast.
+
+**Blijft gelden.** `compose_layer` handhaaft nog de NLCS-regel dat discipline
+`XX` alleen met hoofdgroep `AL` mag en `AL` alleen met status `X`; het filter
+bepaalt alleen wat in de boom en bij zoeken verschijnt. Een AL-object onder
+`WE` of een niet-AL-object onder `XX` levert bij laag maken dus nog de bestaande
+foutmelding op.
+
+**Tests.** FW13: 78/78 groen. `discipline_filter_limits_tree_and_search`
+controleert nu dat `XX` alle `hoofdgroep_codes()` behalve `ZZ` toont en dat
+elke discipline in de tabel `AL` bevat. `README.md` heeft een sectie
+**Bijdragen** met Guido Groet en Hermes Agent. `Cargo.toml`, `plugin.toml` en
+`Cargo.lock` → 0.15.0.
+
+**Nog niet live getest.** De bijgewerkte boom in een echte Open CAD
+Studio-sessie; de tests gebruiken de ingebedde snapshot en de mockhost.

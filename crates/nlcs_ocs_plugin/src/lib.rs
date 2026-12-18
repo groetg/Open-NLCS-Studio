@@ -341,49 +341,62 @@ fn discipline_codes() -> &'static [String] {
 /// therefore our own default; adjust the lists here to match what
 /// InfraCAD/InfraDesign show. A discipline not listed (or an unknown code)
 /// shows every hoofdgroep, so nothing can disappear by accident.
+///
+/// `AL` (Algemeen) is visible under every discipline (v0.15.0, at the user's
+/// request). `XX` ("Onafhankelijk van discipline") lists every real
+/// hoofdgroep; the meta row `ZZ` stays hidden when an explicit list is active.
+/// Note that `compose_layer` still enforces the NLCS X-XX-AL pairing rule when
+/// a layer is actually created.
 const HOOFDGROEPEN_PER_DISCIPLINE: &[(&str, &[&str])] = &[
-    ("XX", &["AL"]),
+    (
+        "XX",
+        &[
+            "AL", "AM", "BC", "BV", "FC", "FV", "GC", "GK", "GR", "GW", "HC", "HU", "IE", "IV", "IW",
+            "KC", "KG", "KL", "KW", "MC", "MO", "MW", "OB", "OG", "OV", "RI", "SC", "VH", "VV", "VW",
+            "WH",
+        ],
+    ),
     (
         "WE",
         &[
-            "VH", "VW", "KL", "RI", "GW", "GR", "IE", "OV", "IW", "BV", "FV", "KW", "GK", "AM",
+            "AL", "VH", "VW", "KL", "RI", "GW", "GR", "IE", "OV", "IW", "BV", "FV", "KW", "GK", "AM",
         ],
     ),
     (
         "WA",
         &[
-            "WH", "OB", "KW", "GC", "GK", "OG", "VV", "IV", "BV", "FV", "GR", "GW",
+            "AL", "WH", "OB", "KW", "GC", "GK", "OG", "VV", "IV", "BV", "FV", "GR", "GW",
         ],
     ),
     (
         "SB",
         &[
-            "AM", "KL", "KW", "OV", "BV", "GK", "GC", "GW", "IE", "GR", "VW",
+            "AL", "AM", "KL", "KW", "OV", "BV", "GK", "GC", "GW", "IE", "GR", "VW",
         ],
     ),
-    ("GV", &["GR", "IE", "GW", "BV", "FV", "WH", "VH"]),
-    ("MI", &["MO", "OG", "WH", "GW", "OB"]),
+    ("GV", &["AL", "GR", "IE", "GW", "BV", "FV", "WH", "VH"]),
+    ("MI", &["AL", "MO", "OG", "WH", "GW", "OB"]),
     (
         "PV",
         &[
-            "KG", "KL", "KW", "MO", "OB", "OG", "RI", "VH", "VV", "VW", "WH", "AM", "IW", "IV",
+            "AL", "KG", "KL", "KW", "MO", "OB", "OG", "RI", "VH", "VV", "VW", "WH", "AM", "IW", "IV",
             "OV", "BV", "FV", "GK", "GR", "GW", "IE",
         ],
     ),
     (
         "OI",
-        &["KL", "RI", "OG", "KG", "IE", "GW", "VH", "VW", "OV", "IW"],
+        &["AL", "KL", "RI", "OG", "KG", "IE", "GW", "VH", "VW", "OV", "IW"],
     ),
     (
         "CO",
         &[
-            "BC", "FC", "GC", "HC", "HU", "MC", "SC", "KC", "MW", "KW", "GK", "OB", "GW", "WH",
+            "AL", "BC", "FC", "GC", "HC", "HU", "MC", "SC", "KC", "MW", "KW", "GK", "OB", "GW", "WH",
         ],
     ),
     (
         "ME",
         &[
-            "KG", "KL", "KW", "MO", "OB", "OG", "RI", "VH", "VV", "VW", "WH", "AM", "IW", "IV",
+            "AL", "KG", "KL", "KW", "MO", "OB", "OG", "RI", "VH", "VV", "VW", "WH", "AM", "IW", "IV",
             "OV", "BV", "FV", "GK", "GR", "GW", "IE", "BC", "FC",
         ],
     ),
@@ -5203,11 +5216,25 @@ mod tests {
         );
         let xx =
             NlcsOpentoolPlugin::flatten_tree_for(&HashSet::new(), discipline_hoofdgroepen("XX"));
-        assert_eq!(
-            xx.iter().map(|(id, _, _)| id.as_str()).collect::<Vec<_>>(),
-            vec!["AL"],
-            "XX only allows AL"
-        );
+        let xx_ids: Vec<&str> = xx.iter().map(|(id, _, _)| id.as_str()).collect();
+        let expected_xx: Vec<&str> = {
+            let mut codes: Vec<&str> = hoofdgroep_codes()
+                .iter()
+                .map(String::as_str)
+                .filter(|code| *code != "ZZ")
+                .collect();
+            codes.sort_unstable();
+            codes
+        };
+        let mut actual_xx = xx_ids.clone();
+        actual_xx.sort_unstable();
+        assert_eq!(actual_xx, expected_xx, "XX must show every real hoofdgroep");
+        for (code, list) in HOOFDGROEPEN_PER_DISCIPLINE {
+            assert!(
+                list.contains(&"AL"),
+                "discipline {code} must show AL: {list:?}"
+            );
+        }
 
         let mut plugin = NlcsOpentoolPlugin::default();
         let mut host = RecordingHost::default();
