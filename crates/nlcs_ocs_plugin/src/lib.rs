@@ -787,6 +787,7 @@ impl NlcsOpentoolPlugin {
             .map(|(_, block)| block)
     }
 
+    #[cfg(test)]
     fn nlcs_linetype_known(name: &str) -> bool {
         Self::linetype_block_for(Self::nlcs_linetype_source(), name).is_some()
     }
@@ -1635,6 +1636,7 @@ impl NlcsOpentoolPlugin {
     /// filters/sorts the already-built `OBJECT_TREE`/`HOOFDGROEP_CODES`
     /// statics — never re-parses the embedded snapshot (the mistake fixed
     /// for `on_load` in v0.2.1; see DEVELOPMENT_CONTEXT.md).
+    #[cfg(test)]
     fn flatten_tree(expanded: &HashSet<String>) -> Vec<(String, String, usize)> {
         Self::flatten_tree_for(expanded, None)
     }

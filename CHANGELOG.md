@@ -2,6 +2,27 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## v0.10.0 — symbolen (blocks): standaard NLCS-symbolen en eigen symbolen
+
+- **Tabblad Symbolen** in het NLCS-paneel: zoek een symbool op naam en klik
+  op **Symbool invoegen**. De plugin start dan `_-INSERTFILE "<pad>"`; Open
+  CAD Studio maakt van het DWG-bestand een blok en vraagt om het invoegpunt.
+  Objecten en symbolen zijn niet 1-op-1 aan elkaar gekoppeld, daarom een
+  zoek- en keuzelijst in plaats van een vaste koppeling per object.
+- **Standaard NLCS-symbolen komen mee bij installatie.** `scripts/test-install.sh`
+  (en `.ps1`) kopiëren de 3570 DWG-bestanden uit `data/nlcs/symbolen/autocad`
+  naar `~/.config/open-nlcs-studio/symbolen/nlcs` (Windows:
+  `%APPDATA%\Open-NLCS-Studio\symbolen\nlcs`). Ze worden niet in de plugin
+  ingebed (samen 193 MB).
+- **Eigen symbolen toevoegen**: zet je DWG-bestanden in
+  `~/.config/open-nlcs-studio/symbolen/eigen` (submappen mogen). Ze staan
+  bovenaan in de Symbolen-lijst met het label `[eigen]`. De map krijgt bij
+  installatie een `LEESMIJ.txt` en wordt bij een nieuwe installatie niet
+  geleegd. De knop **Zoek** in het tabblad Symbolen scant de mappen opnieuw.
+- De lijst toont maximaal 200 treffers; boven de lijst staat hoeveel NLCS- en
+  eigen symbolen er zijn en hoeveel er gevonden werden. Zonder treffer blijft
+  **Symbool invoegen** uitgeschakeld.
+
 ## v0.9.6 — geen schaal meer achter geometrie, alleen gebruikte lijntype laden, Drawing units
 
 - **Geen `-200` meer achter een geometrie-laag.** Volgens NLCS §5.1.7 mag een

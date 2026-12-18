@@ -53,6 +53,10 @@ bewuste positionering, geen claim dat ze nu al samenwerken.
   `DIMLINEAR`). Typ je zelf een tekencommando, dan maakt de plugin de laag
   van het gekozen object automatisch aan en actief — met de schakelaar "Laag
   automatisch meesturen" kun je dat uitzetten.
+- **Symbolen (blocks)**: tabblad **Symbolen** met de 3570 standaard
+  NLCS-symbolen die bij installatie meekomen plus je eigen DWG's uit
+  `~/.config/open-nlcs-studio/symbolen/eigen`. Zoeken op naam en invoegen
+  start `_-INSERTFILE` op de actieve laag.
 - **NLCS diagnose**: kopieerbare technische info (versie, databron, laatste
   meldingen) voor als er iets misgaat.
 - **Eigen afwijkingen**: een kleur/lijndikte/lijntype bewust laten afwijken
@@ -61,9 +65,9 @@ bewuste positionering, geen claim dat ze nu al samenwerken.
 - **`nlcs-zoek`**: een command-line hulpmiddel om objecten, laagnamen en
   symbolen op te zoeken zonder Open CAD Studio te hoeven starten.
 
-**Nog niet gebouwd** (gepland): het daadwerkelijk tekenen van lijnen,
-symbolen, tekst en arceringen volgens NLCS (`NLCS_LIJN`/`NLCS_SYMBOOL`/
-`NLCS_TEKST`/`NLCS_ARCERING`), en de controle-/overname-commando's
+**Nog niet gebouwd** (gepland): het automatisch aanmaken van de NLCS-objecten
+zelf (nu start het paneel het bijpassende native tekencommando of
+`_-INSERTFILE` op de NLCS-laag) en de controle-/overname-commando's
 (`NLCS_CHECK`/`NLCS_STATUS`/`NLCS_OVERNEMEN`). Zie `DEVELOPMENT_CONTEXT.md`
 voor de volledige stand van zaken.
 

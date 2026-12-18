@@ -2835,3 +2835,58 @@ wordt aangeroepen.
 - Of een tweede object met een andere ontbrekende linetype zonder fout werkt
   (de eerste lading voegt de hele resterende set toe, dus daarna is alles
   aanwezig).
+
+
+## v0.10.0 — 2026-12-18 (symbolen / blocks)
+
+**Wat.** Symbolen uit de officiële NLCS-symboolbibliotheek en eigen DWG's
+invoegen via een nieuw tabblad **Symbolen** in het paneel. De gebruiker koos
+eerder voor Blocks; maatvoering en teksten blijven liggen.
+
+**Hoe.**
+- `SymbolEntry { name, path, eigen }` in `lib.rs`; `config_dir()` (Linux
+  `~/.config/open-nlcs-studio`, Windows `%APPDATA%\Open-NLCS-Studio`),
+  `nlcs_symbols_dir()` = `.../symbolen/nlcs`, `eigen_symbols_dir()` =
+  `.../symbolen/eigen`; `override_store_path()` gebruikt nu `config_dir()`.
+- `collect_symbol_entries()` scant beide mappen recursief op `.dwg`
+  (hoofdletterongevoelig), eigen eerst en daarna alfabetisch;
+  `filter_symbol_entries()` filtert hoofdletterongevoelig en alle
+  spatiegescheiden woorden moeten in de naam voorkomen.
+- `refresh_symbols()` vult `symbool_lijst` (maximaal `MAX_SYMBOL_RESULTS = 200`
+  treffers), `symbool_info` (aantallen) en schakelt `symbool_invoegen` in of
+  uit. Wordt aangeroepen bij openen van het paneel (`CMD_LAAG`, ook bij
+  heropenen) en bij `CMD_SYMBOOL_ZOEKEN`.
+- `CMD_SYMBOOL_INVOEGEN` stuurt `host.execute_command("_-INSERTFILE \"<pad>\"")`
+  (forward slashes op Windows) voor het geselecteerde bestand. Bestand weg:
+  foutmelding. `execute_command` geeft false (bijv. SCRIPTCOMMANDS uit):
+  foutmelding met hint. De host leest `_-INSERTFILE ` in
+  `src/app/commands/blocks.rs:1878-1911` (`start_insertfile_args` →
+  `import_file_as_block` → `InsertBlockCommand::classic_for_block`).
+- Installatie: `scripts/test-install.sh` en `.ps1` kopiëren
+  `data/nlcs/symbolen/autocad/**` naar `symbolen/nlcs` (3570 DWG's, 193 MB),
+  maken `symbolen/eigen` aan en schrijven daar alleen bij ontbreken een
+  `LEESMIJ.txt`. De map `eigen` wordt nooit geleegd of overschreven.
+- Dode-codewaarschuwingen opgelost: `nlcs_linetype_known` en `flatten_tree`
+  zijn `#[cfg(test)]` (alleen nog door tests gebruikt).
+
+**Tests.** 63/63 groen op FW13 (`nix develop -c cargo test -p nlcs_ocs_plugin`);
+`./scripts/test-install.sh` exit 0, `nlcs_core` 60/60, plugin 63/63, 3570
+NLCS-symbolen geïnstalleerd. Nieuwe tests: `panel_has_a_symbols_tab_with_search_list_and_insert_button`,
+`collect_and_filter_symbol_entries_reads_nlcs_and_eigen_dwgs`,
+`inserting_a_symbol_runs_insertfile_for_the_selected_dwg`,
+`inserting_without_a_selected_symbol_errors_and_runs_nothing`; tabbladtest
+aangepast (drie tabbladen).
+
+**Niet in een echte sessie getest.**
+- Of `_-INSERTFILE "<pad>"` in Open CAD Studio 2026.51 echt een blok maakt
+  en om het invoegpunt vraagt (promptreeks, pad met spaties in symbolnamen
+  zoals `SVH-KANTOPSLUITING_TROTTOIRBAND_130 150X160-D`, tweede keer hetzelfde
+  symbool). Alleen met de nagebootste host getest (`executed_commands`).
+- Of SCRIPTCOMMANDS standaard aanstaat in de echte sessie; anders volgt de
+  foutmelding met hint.
+- Of de Symbolen-lijst met 3570 bestanden vlot opent en of het invoegen op de
+  actieve NLCS-laag (kleur/lijntype/dikte van de laag) het gewenste resultaat
+  geeft. De plugin start alleen het blok; de symbooldefinitie heeft eigen
+  laaginstellingen in de DWG.
+- De Windows-installatie (`test-install.ps1`) en Windows-paden zijn niet op
+  Windows gedraaid; `\`-scheiding in het PowerShell-script is niet getest.
