@@ -5733,6 +5733,13 @@ mod tests {
         let mut host = RecordingHost::default();
         plugin.dispatch(&mut host, CMD_LAAG);
         host.executed_commands.clear();
+        // The panel scan may have found installed NLCS symbols; clear the
+        // selection explicitly so this test does not depend on the machine.
+        {
+            let mut state = plugin.state.lock().unwrap();
+            state.wizard.symbol_shown.clear();
+            state.wizard.symbol_index = 0;
+        }
         assert!(plugin.dispatch(&mut host, CMD_SYMBOOL_INVOEGEN));
         assert!(host.executed_commands.is_empty());
         assert!(
