@@ -5639,17 +5639,6 @@ mod tests {
             "no real object needed the full-name fallback as of this NLCS data version"
         );
     }
-}
-
-// The macro's generated C-ABI export function dereferences a raw pointer
-// without an `unsafe` marker on the generated fn itself — that's
-// ocs_plugin_api's own macro code, not this crate's, and every OCS plugin
-// using export_plugin! hits this lint. Allowed at the call site rather than
-// crate-wide.
-#[allow(clippy::not_unsafe_ptr_arg_deref)]
-mod export {
-    ocs_plugin_api::export_plugin!(super::NlcsOpentoolPlugin::default());
-
     /// v0.10.0: the Symbolen tab exists with its search box, list and insert
     /// button; the insert button opens disabled.
     #[test]
@@ -5755,5 +5744,15 @@ mod export {
             host.error_messages
         );
     }
+}
+
+// The macro's generated C-ABI export function dereferences a raw pointer
+// without an `unsafe` marker on the generated fn itself — that's
+// ocs_plugin_api's own macro code, not this crate's, and every OCS plugin
+// using export_plugin! hits this lint. Allowed at the call site rather than
+// crate-wide.
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
+mod export {
+    ocs_plugin_api::export_plugin!(super::NlcsOpentoolPlugin::default());
 
 }
