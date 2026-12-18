@@ -3006,3 +3006,48 @@ houdt factor 1. `Cargo.toml`/`plugin.toml`/`Cargo.lock` → 0.11.2.
 **Nog niet live getest.** Of de host `S 5` daadwerkelijk toepast en het blok
 op de bedoelde maat invoegt; alleen de bron van `InsertBlockCommand` en de
 mockhost zijn gecontroleerd.
+
+
+## v0.12.0 — 2026-12-18 (symbolen direct als blok invoegen)
+
+**Wat.** Symbolen worden niet meer via `_-INSERTFILE` + `S <factor>` ingevoegd,
+maar met `TableOperation::BlockCreate` en een gewone `Insert`-entiteit. Het
+blok heet `NLCS_SYM_<bestandsnaam>`; de beschrijving onthoudt het bronpad.
+Een bestaand eigen blok wordt hergebruikt, een botsend vreemd blok krijgt een
+teller (` (2)` en verder). De `Insert` krijgt de gekozen laag en de
+schaalfactor `1000 / schaalnoemer` direct mee.
+
+**Hoe.** `prepare_direct_symbol()` leest het DWG met `acadrust`, neemt de
+model-space-entiteiten over dezelfde route als de host-DWG-import, zet de
+common-velden op laag `0` en `ByBlock`, en maakt van elke
+`AttributeDefinition` een `AttributeEntity` met `EntityCommon::default()` en
+relatieve positie ten opzichte van het base point. De tijdelijke entiteiten
+gaan via `HostApi::add_entities` in de tekening, waarna
+`TableOperation::BlockCreate` (`erase_originals: true`) ze in het blok zet.
+Daarna start `SymbolPlaceCommand` als `InteractiveCommand`: cursorpreview uit
+dezelfde scene-strokes als het paneel, en bij een klik een `Insert` met laag,
+schaal en attributen. Blokcreatie en opruimen zitten in één undo-groep
+(`begin_undo_group`/`end_undo_group`). Onleesbare bestanden, geneste INSERTs
+en entiteittypen die de host in een blok weigert, vallen terug op de oude
+`_-INSERTFILE`-route. `Cargo.toml`/`plugin.toml`/`Cargo.lock` → 0.12.0.
+
+**Tests.** FW13: 75/75 groen. Nieuwe tests dekken: `BlockCreate` + `Insert`
+met een echt NLCS-symbool, de schaalfactor voor 1:50/1:100/1:200/1:500 en
+Annotatief, het overnemen van ATTRIBs uit een echte `AttributeDefinition`,
+de attribuuttransformatie in `SymbolPlaceCommand`, de S-laag bij invoegen
+vanuit de objectenboom, en het ontwijken van een vreemd blok met dezelfde naam.
+De bestaande tests voor de terugval met een onleesbaar bestand blijven groen.
+
+**Aanvullend onderzoek voorbeeldtekening.** De ZIP van NLCS-voorbeeldtekeningen
+(`N522-350842-41-11-01_1_Situatie-Standard.zip`) is uitgepakt en de DWG is
+met `acadrust` geanalyseerd: 10 model-space-INSERTs, 366 gebruikersblokken,
+geen attributen op die 10 INSERTs. De tekening gebruikt NLCS-symbolen als
+blokken met hun eigen symbolenaam (bijv. `SAL-ORIENTATIE_NOORDPIJL-SO`,
+`SAL-TEKENBLAD_TITELBLOK_VOLKERINFRA-SO`) en schaal 1,0. De meeste blokken
+zijn xref-/importblokken; de symbolen binnen xrefs zijn niet als losse
+model-space-INSERT geteld. Dit is nog geen koppellijst en er is nog geen
+plugincode op gebaseerd.
+
+**Nog niet live getest.** Of de host de `Insert` met ingebedde attributen en
+de cursorpreview in een echte CAD-sessie correct toont; alle controles zijn
+tegen de bron en de mockhost gedaan.

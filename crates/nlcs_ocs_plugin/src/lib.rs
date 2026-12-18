@@ -91,13 +91,17 @@ use nlcs_core::object::ObjectTree;
 use nlcs_core::overrides::{effective_properties, GlobalOverrideStore};
 use nlcs_core::snapshot::NlcsSnapshot;
 use nlcs_core::status::Status;
+use acadrust::entities::{AttributeEntity, EntityCommon, Insert};
+use acadrust::objects::ObjectType;
 use acadrust::render::{compile as compile_scene, CompileOptions, DrawPath};
+use acadrust::types::Vector3;
 use ocs_plugin_api::dialog::{
     ButtonStyle, DialogControl, DialogValue, PanelDef, PanelStyle, SketchItem, TextStyle,
 };
 use ocs_plugin_api::host::document::types::{Color, LineWeight};
 use ocs_plugin_api::host::{
-    BuiltinPlugin, HostApi, HostNotification, HostSettingValue, LayerConfig, TableOperation,
+    BuiltinPlugin, CommandStep, EntityType, Handle, HostApi, HostNotification, HostSettingValue,
+    InteractiveCommand, LayerConfig, PreviewWire, TableOperation,
 };
 use ocs_plugin_api::manifest::{ApiVersion, PluginManifest};
 use ocs_plugin_api::ribbon::{CadModule, IconKind, ModuleEvent, RibbonGroup, RibbonItem, ToolDef};
@@ -150,6 +154,9 @@ const SYMBOL_PREVIEW_PAD: f32 = 10.0;
 /// Sketch caps a drawing at 4096 marks; keep a little room for text labels.
 const MAX_SYMBOL_PREVIEW_ITEMS: usize = 3800;
 const MAX_SYMBOL_PREVIEW_POINTS: usize = 24000;
+/// Caps for the live cursor preview during direct symbol insertion.
+const MAX_SYMBOL_PLACE_WIRES: usize = 1500;
+const MAX_SYMBOL_PLACE_POINTS: usize = 20000;
 const MAX_SYMBOL_CANDIDATES: usize = 50;
 /// The native command each "direct tekenen" button starts right after the
 /// layer is ready (v0.9.0, review point 1): one click = laag klaarzetten +
@@ -1030,6 +1037,82 @@ enum LayerPlan {
     /// of proceeding to `LayerSetCurrent` against a layer that was never
     /// created.
     MissingLinetype,
+}
+
+const NLCS_BLOCK_PREFIX: &str = "NLCS_SYM_";
+const NLCS_BLOCK_DESCRIPTION_PREFIX: &str = "Open NLCS Studio symbool: ";
+
+/// One NLCS or eigen symbol prepared for direct insertion through
+/// `TableOperation::BlockCreate` and an `Insert` entity.
+struct DirectSymbolPlan {
+    base: [f64; 3],
+    /// Model-space entities with clean common fields (layer 0, ByBlock),
+    /// including the source `AttributeDefinition`s.
+    entities: Vec<EntityType>,
+    /// Attribute instances for the `Insert`, positioned relative to the
+    /// block base and without the insertion scale applied yet.
+    attributes: Vec<AttributeEntity>,
+    /// Preview polylines in block-local coordinates, already scaled.
+    preview: Vec<Vec<[f64; 3]>>,
+}
+
+/// Interactive point picker that places the prepared block with one click.
+struct SymbolPlaceCommand {
+    block_name: String,
+    layer: String,
+    scale: f64,
+    attributes: Vec<AttributeEntity>,
+    preview: Vec<Vec<[f64; 3]>>,
+    symbol_name: String,
+    scale_note: String,
+}
+
+impl InteractiveCommand for SymbolPlaceCommand {
+    fn prompt(&self) -> String {
+        format!(
+            "NLCS symbool '{}'{}: klik het invoegpunt (laag '{}').",
+            self.symbol_name, self.scale_note, self.layer
+        )
+    }
+
+    fn on_cursor_move(&mut self, pt: [f64; 3]) -> Vec<PreviewWire> {
+        if !pt.iter().all(|v| v.is_finite()) {
+            return Vec::new();
+        }
+        self.preview
+            .iter()
+            .map(|wire| {
+                PreviewWire::new(
+                    wire.iter()
+                        .map(|p| [pt[0] + p[0], pt[1] + p[1], pt[2] + p[2]])
+                        .collect(),
+                )
+            })
+            .collect()
+    }
+
+    fn on_point(&mut self, pt: [f64; 3]) -> CommandStep {
+        if !pt.iter().all(|v| v.is_finite()) {
+            return CommandStep::Cancel;
+        }
+        let at = Vector3::new(pt[0], pt[1], pt[2]);
+        let mut insert =
+            Insert::new(self.block_name.clone(), at).with_uniform_scale(self.scale);
+        insert.common.layer = self.layer.clone();
+        insert.common.color = Color::ByLayer;
+        insert.common.line_weight = LineWeight::ByLayer;
+        let scale = Vector3::new(self.scale, self.scale, self.scale);
+        insert.attributes = self
+            .attributes
+            .iter()
+            .cloned()
+            .map(|mut attribute| {
+                attribute.apply_insert_transform(at, scale, 0.0);
+                attribute
+            })
+            .collect();
+        CommandStep::CommitAndEnd(EntityType::Insert(insert))
+    }
 }
 
 /// `dispatch` only gets `&self` at this host's API version (v46), so any
@@ -2269,6 +2352,347 @@ impl NlcsOpentoolPlugin {
         Some((factor_text, (*label).to_string()))
     }
 
+    /// Block name for a directly inserted symbol: a stable prefix plus the
+    /// DWG stem, reusing a block this plugin created before and only adding
+    /// a counter when some unrelated block has that name.
+    fn direct_symbol_block_name(
+        doc: &ocs_plugin_api::host::Document,
+        path: &Path,
+    ) -> String {
+        let raw = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or("Symbool")
+            .trim();
+        let stem: String = if raw.is_empty() {
+            "Symbool".to_string()
+        } else {
+            raw.chars().take(160).collect()
+        };
+        let base = format!("{NLCS_BLOCK_PREFIX}{stem}");
+        let is_ours = |name: &str| {
+            doc.block_records
+                .get(name)
+                .is_some_and(|record| record.description.starts_with(NLCS_BLOCK_DESCRIPTION_PREFIX))
+        };
+        if doc.block_records.get(&base).is_none() || is_ours(&base) {
+            return base;
+        }
+        let mut n = 2;
+        loop {
+            let candidate = format!("{base} ({n})");
+            if doc.block_records.get(&candidate).is_none() || is_ours(&candidate) {
+                return candidate;
+            }
+            n += 1;
+        }
+    }
+
+    /// Model-space entities of an open DWG, using the same authoritative
+    /// ownership list as the host's own `import_document_block`.
+    fn model_space_entities(doc: &acadrust::CadDocument) -> Vec<EntityType> {
+        let model_br = doc
+            .objects
+            .values()
+            .find_map(|object| match object {
+                ObjectType::Layout(layout)
+                    if layout.name == "Model" && !layout.block_record.is_null() =>
+                {
+                    Some(layout.block_record)
+                }
+                _ => None,
+            })
+            .or_else(|| doc.block_records.get("*Model_Space").map(|record| record.handle))
+            .unwrap_or(Handle::NULL);
+        if model_br.is_null() {
+            return Vec::new();
+        }
+        let handles = doc
+            .block_records
+            .iter()
+            .find(|record| record.handle == model_br)
+            .map(|record| record.entity_handles.clone())
+            .unwrap_or_default();
+        let keep = |entity: &&EntityType| {
+            !matches!(entity, EntityType::Block(_) | EntityType::BlockEnd(_))
+        };
+        if !handles.is_empty() {
+            handles
+                .iter()
+                .filter_map(|handle| doc.get_entity(*handle))
+                .filter(keep)
+                .cloned()
+                .collect()
+        } else {
+            doc.entities()
+                .filter(|entity| {
+                    let owner = entity.common().owner_handle;
+                    owner == model_br || owner.is_null()
+                })
+                .filter(keep)
+                .cloned()
+                .collect()
+        }
+    }
+
+    /// Cursor preview from the same compiled scene strokes the panel preview
+    /// uses, in block-local coordinates and already multiplied by `scale`.
+    fn preview_wires_for_document(
+        doc: &acadrust::CadDocument,
+        base: [f64; 3],
+        scale: f64,
+    ) -> Vec<Vec<[f64; 3]>> {
+        let mut options = CompileOptions::default();
+        options.include_hidden_layers = true;
+        options.linetypes = Some(false);
+        options.curve_samples = true;
+        options.max_vertices = Some(30000);
+        options.max_hatch_pattern_lines = Some(200);
+        let scene = compile_scene(doc, &options);
+        let mut wires = Vec::new();
+        let mut total_points = 0usize;
+        for stroke in &scene.strokes {
+            if wires.len() >= MAX_SYMBOL_PLACE_WIRES || total_points >= MAX_SYMBOL_PLACE_POINTS
+            {
+                break;
+            }
+            let points: Vec<[f64; 3]> = stroke
+                .points
+                .iter()
+                .filter(|p| p.x.is_finite() && p.y.is_finite() && p.z.is_finite())
+                .map(|p| {
+                    [
+                        (p.x - base[0]) * scale,
+                        (p.y - base[1]) * scale,
+                        (p.z - base[2]) * scale,
+                    ]
+                })
+                .collect();
+            if points.len() < 2 {
+                continue;
+            }
+            total_points = total_points.saturating_add(points.len());
+            wires.push(points);
+        }
+        wires
+    }
+
+    /// Reads a symbol DWG and prepares it for `BlockCreate` + `Insert`.
+    /// Returns `None` when the file should use the old `-INSERTFILE` route:
+    /// unreadable files, nested INSERTs or entities the host refuses inside
+    /// a block. NLCS's own symbol files contain none of those.
+    fn prepare_direct_symbol(path: &Path, scale: f64) -> Option<DirectSymbolPlan> {
+        let doc = acadrust::DwgReader::from_file(path)
+            .ok()?
+            .read()
+            .ok()?;
+        let mut entities = Self::model_space_entities(&doc);
+        if entities.is_empty() {
+            return None;
+        }
+        let base_vec = doc.header.model_space_insertion_base;
+        if ![base_vec.x, base_vec.y, base_vec.z]
+            .iter()
+            .all(|value| value.is_finite())
+        {
+            return None;
+        }
+        let base = [base_vec.x, base_vec.y, base_vec.z];
+        if entities.iter().any(|entity| {
+            matches!(
+                entity,
+                EntityType::Insert(_)
+                    | EntityType::Viewport(_)
+                    | EntityType::Block(_)
+                    | EntityType::BlockEnd(_)
+                    | EntityType::AttributeEntity(_)
+                    | EntityType::Unknown(_)
+            )
+        }) {
+            return None;
+        }
+        let preview = Self::preview_wires_for_document(&doc, base, scale);
+        let mut attributes = Vec::new();
+        for entity in &mut entities {
+            if let EntityType::AttributeDefinition(definition) = entity {
+                let mut attribute = AttributeEntity::from_definition(definition, None);
+                attribute.common = EntityCommon::default();
+                attribute.common.layer = "0".to_string();
+                attribute.common.color = Color::ByBlock;
+                attribute.common.line_weight = LineWeight::ByBlock;
+                attribute.attdef_handle = Handle::NULL;
+                attribute.insertion_point.x -= base[0];
+                attribute.insertion_point.y -= base[1];
+                attribute.insertion_point.z -= base[2];
+                attribute.alignment_point.x -= base[0];
+                attribute.alignment_point.y -= base[1];
+                attribute.alignment_point.z -= base[2];
+                attributes.push(attribute);
+            }
+            let common = entity.common_mut();
+            *common = EntityCommon::default();
+            common.layer = "0".to_string();
+            common.color = Color::ByBlock;
+            common.line_weight = LineWeight::ByBlock;
+        }
+        Some(DirectSymbolPlan {
+            base,
+            entities,
+            attributes,
+            preview,
+        })
+    }
+
+    /// One-line message used by both insertion routes, so the direct route
+    /// keeps the wording users already know.
+    fn symbol_insert_message(
+        entry: &SymbolEntry,
+        scale: &Option<(String, String)>,
+        on_s_layer: bool,
+    ) -> String {
+        let scale_note = scale
+            .as_ref()
+            .map(|(factor, label)| format!(" met scale factor {factor} (schaal {label})"))
+            .unwrap_or_else(|| " met scale factor 1".to_string());
+        let layer_note = if on_s_layer {
+            " op de S-laag van het object"
+        } else {
+            ""
+        };
+        format!(
+            "NLCS symbool '{}'{scale_note} wordt ingevoegd{layer_note}; klik het invoegpunt in de tekening.",
+            entry.name
+        )
+    }
+
+    /// Tries the direct route: define/reuse the block with `BlockCreate`
+    /// and start a point-picking command that commits a normal `Insert`.
+    /// Returns `false` when the caller should fall back to `-INSERTFILE`.
+    fn start_direct_symbol_insert(
+        state: &PluginState,
+        host: &mut dyn HostApi,
+        entry: &SymbolEntry,
+        layer: &str,
+    ) -> bool {
+        let scale = Self::symbol_insert_scale(state);
+        let factor = scale
+            .as_ref()
+            .and_then(|(factor_text, _)| factor_text.parse::<f64>().ok())
+            .unwrap_or(1.0);
+        let scale_note = scale
+            .as_ref()
+            .map(|(factor_text, label)| format!(" (schaal {label}, factor {factor_text})"))
+            .unwrap_or_default();
+        let Some(DirectSymbolPlan {
+            base,
+            entities,
+            attributes,
+            preview,
+        }) = Self::prepare_direct_symbol(&entry.path, factor)
+        else {
+            return false;
+        };
+        let block_name = Self::direct_symbol_block_name(host.document(), &entry.path);
+        let block_exists = host.document().block_records.get(&block_name).is_some();
+        if !block_exists {
+            host.begin_undo_group(&format!("NLCS symbool: blok {}", entry.name));
+            let expected = entities.len();
+            let handles = host.add_entities(entities);
+            let all_added =
+                handles.len() == expected && handles.iter().all(|handle| !handle.is_null());
+            if !all_added {
+                for handle in handles {
+                    if !handle.is_null() {
+                        let _ = host.remove_entity(handle);
+                    }
+                }
+                host.end_undo_group();
+                return false;
+            }
+            let description = Some(format!(
+                "{NLCS_BLOCK_DESCRIPTION_PREFIX}{}",
+                entry.path.display()
+            ));
+            let created = host.table_operation(TableOperation::BlockCreate {
+                name: block_name.clone(),
+                entities: handles.clone(),
+                base_point: base,
+                erase_originals: true,
+                description,
+            });
+            if created.is_err() {
+                for handle in handles {
+                    if !handle.is_null() {
+                        let _ = host.remove_entity(handle);
+                    }
+                }
+                host.end_undo_group();
+                return false;
+            }
+            host.end_undo_group();
+        }
+        host.start_interactive(Box::new(SymbolPlaceCommand {
+            block_name,
+            layer: layer.to_string(),
+            scale: factor,
+            attributes,
+            preview,
+            symbol_name: entry.name.clone(),
+            scale_note,
+        }));
+        true
+    }
+
+    /// Shared insertion flow for the Symbolen and Bibliotheek buttons.
+    /// Direct insertion via `BlockCreate` + `Insert` is tried first; a symbol
+    /// with nested blocks, an unreadable file or a refused direct attempt
+    /// falls back to the old `-INSERTFILE` command.
+    fn insert_symbol_entry(
+        state: &mut PluginState,
+        host: &mut dyn HostApi,
+        entry: &SymbolEntry,
+        layer: &str,
+        on_s_layer: bool,
+    ) -> bool {
+        let scale = Self::symbol_insert_scale(state);
+        if Self::start_direct_symbol_insert(state, host, entry, layer) {
+            let msg = Self::symbol_insert_message(entry, &scale, on_s_layer);
+            Self::info(state, host, &msg);
+            return true;
+        }
+        let path = entry.path.to_string_lossy().replace('\\', "/");
+        let cmd = format!("_-INSERTFILE \"{path}\"");
+        if host.execute_command(&cmd) {
+            let scale_ok = match &scale {
+                Some((factor, _)) => host.execute_command(&format!("S {factor}")),
+                None => true,
+            };
+            if scale_ok {
+                let msg = Self::symbol_insert_message(entry, &scale, on_s_layer);
+                Self::info(state, host, &msg);
+            } else {
+                Self::error(
+                    state,
+                    host,
+                    &format!(
+                        "NLCS symbool '{}' is gestart, maar de schaalfactor kon niet worden ingesteld; kies in de tekening de schaal zelf of gebruik ESC.",
+                        entry.name
+                    ),
+                );
+            }
+        } else {
+            Self::error(
+                state,
+                host,
+                &format!(
+                    "NLCS symbool '{}' kon niet worden ingevoegd; staat SCRIPTCOMMANDS misschien uit?",
+                    entry.name
+                ),
+            );
+        }
+        true
+    }
+
     /// Sends the current candidate label, Sketch preview and button states.
     fn refresh_symbol_preview(state: &mut PluginState, host: &mut dyn HostApi) {
         let count = state.wizard.symbol_candidates.len();
@@ -3336,49 +3760,10 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                     );
                     return true;
                 }
-                // Forward slashes keep the command readable on Windows too;
-                // the host strips the surrounding quotes and accepts both.
-                let path = entry.path.to_string_lossy().replace('\\', "/");
-                let cmd = format!("_-INSERTFILE \"{path}\"");
-                let scale = Self::symbol_insert_scale(&state);
-                let scale_note = scale
-                    .as_ref()
-                    .map(|(factor, label)| format!(" met scale factor {factor} (schaal {label})"))
-                    .unwrap_or_else(|| " met scale factor 1".to_string());
-                if host.execute_command(&cmd) {
-                    let scale_ok = match &scale {
-                        Some((factor, _)) => host.execute_command(&format!("S {factor}")),
-                        None => true,
-                    };
-                    if scale_ok {
-                        Self::info(
-                            &mut state,
-                            host,
-                            &format!(
-                                "NLCS symbool '{}'{scale_note} wordt ingevoegd; klik het invoegpunt in de tekening.",
-                                entry.name
-                            ),
-                        );
-                    } else {
-                        Self::error(
-                            &mut state,
-                            host,
-                            &format!(
-                                "NLCS symbool '{}' is gestart, maar de schaalfactor kon niet worden ingesteld; kies in de tekening de schaal zelf of gebruik ESC.",
-                                entry.name
-                            ),
-                        );
-                    }
-                } else {
-                    Self::error(
-                        &mut state,
-                        host,
-                        &format!(
-                            "NLCS symbool '{}' kon niet worden ingevoegd; staat SCRIPTCOMMANDS misschien uit?",
-                            entry.name
-                        ),
-                    );
-                }
+                let layer = Self::current_layer_name(host)
+                    .filter(|name| !name.trim().is_empty())
+                    .unwrap_or_else(|| "0".to_string());
+                Self::insert_symbol_entry(&mut state, host, &entry, &layer, false);
                 true
             }
             CMD_SYMBOOL_VOLGENDE => {
@@ -3423,47 +3808,13 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 if !Self::draw_trigger(&mut state, host, "Symbolen", |c| c == "S") {
                     return true;
                 }
-                let path = entry.path.to_string_lossy().replace('\\', "/");
-                let cmd = format!("_-INSERTFILE \"{path}\"");
-                let scale = Self::symbol_insert_scale(&state);
-                let scale_note = scale
-                    .as_ref()
-                    .map(|(factor, label)| format!(" met scale factor {factor} (schaal {label})"))
-                    .unwrap_or_else(|| " met scale factor 1".to_string());
-                if host.execute_command(&cmd) {
-                    let scale_ok = match &scale {
-                        Some((factor, _)) => host.execute_command(&format!("S {factor}")),
-                        None => true,
-                    };
-                    if scale_ok {
-                        Self::info(
-                            &mut state,
-                            host,
-                            &format!(
-                                "NLCS symbool '{}'{scale_note} wordt ingevoegd op de S-laag van het object; klik het invoegpunt in de tekening.",
-                                entry.name
-                            ),
-                        );
-                    } else {
-                        Self::error(
-                            &mut state,
-                            host,
-                            &format!(
-                                "NLCS symbool '{}' is gestart, maar de schaalfactor kon niet worden ingesteld; kies in de tekening de schaal zelf of gebruik ESC.",
-                                entry.name
-                            ),
-                        );
-                    }
-                } else {
-                    Self::error(
-                        &mut state,
-                        host,
-                        &format!(
-                            "NLCS symbool '{}' kon niet worden ingevoegd; staat SCRIPTCOMMANDS misschien uit?",
-                            entry.name
-                        ),
-                    );
-                }
+                let layer = Self::compose_layer(&state)
+                    .map(|spec| spec.layer_name)
+                    .ok()
+                    .or_else(|| Self::current_layer_name(host))
+                    .filter(|name| !name.trim().is_empty())
+                    .unwrap_or_else(|| "0".to_string());
+                Self::insert_symbol_entry(&mut state, host, &entry, &layer, true);
                 true
             }
             _ => false,
@@ -3722,6 +4073,19 @@ mod tests {
         /// Drawing units the simulated host reports for INSUNITS. Defaults
         /// to meters (6) so CMD_LAAG does not need to change it in tests.
         insunits: f64,
+        /// Entities handed to `add_entities`, in order (direct symbol route).
+        added_entities: Vec<EntityType>,
+        /// Synthetic handles returned by `add_entities`.
+        next_handle: u64,
+        /// Recorded `BlockCreate` operations:
+        /// (name, entities, base_point, erase_originals, description).
+        created_blocks: Vec<(String, Vec<Handle>, [f64; 3], bool, Option<String>)>,
+        /// The interactive command started by a direct symbol insert.
+        interactive: Option<Box<dyn InteractiveCommand>>,
+        /// Undo group calls, in order (`begin:label` / `end`).
+        undo_groups: Vec<String>,
+        /// Handles passed to `remove_entity` (rollback/cleanup).
+        removed_handles: Vec<Handle>,
     }
 
     impl Default for RecordingHost {
@@ -3735,6 +4099,12 @@ mod tests {
                 current_layer: None,
                 linetypes_loaded: Vec::new(),
                 insunits: 6.0,
+                added_entities: Vec::new(),
+                next_handle: 1,
+                created_blocks: Vec::new(),
+                interactive: None,
+                undo_groups: Vec::new(),
+                removed_handles: Vec::new(),
             }
         }
     }
@@ -3784,6 +4154,27 @@ mod tests {
         ) -> ocs_plugin_api::host::Handle {
             ocs_plugin_api::host::Handle::NULL
         }
+        fn add_entities(&mut self, entities: Vec<EntityType>) -> Vec<Handle> {
+            entities
+                .into_iter()
+                .map(|entity| {
+                    let handle = Handle::from(self.next_handle);
+                    self.next_handle += 1;
+                    self.added_entities.push(entity);
+                    handle
+                })
+                .collect()
+        }
+        fn remove_entity(&mut self, handle: Handle) -> bool {
+            self.removed_handles.push(handle);
+            true
+        }
+        fn begin_undo_group(&mut self, label: &str) {
+            self.undo_groups.push(format!("begin:{label}"));
+        }
+        fn end_undo_group(&mut self) {
+            self.undo_groups.push("end".to_string());
+        }
         fn bump_geometry(&mut self) {}
         fn read_record(
             &self,
@@ -3815,7 +4206,9 @@ mod tests {
         fn push_error(&mut self, msg: &str) {
             self.error_messages.push(msg.to_string());
         }
-        fn start_interactive(&mut self, _command: Box<dyn InteractiveCommand>) {}
+        fn start_interactive(&mut self, command: Box<dyn InteractiveCommand>) {
+            self.interactive = Some(command);
+        }
         fn plugin_state_any(&self, _plugin_id: &str) -> Option<&(dyn std::any::Any + Send + Sync)> {
             None
         }
@@ -3867,6 +4260,17 @@ mod tests {
         ) -> Result<ocs_plugin_api::host::Handle, String> {
             match operation {
                 TableOperation::LayerSetCurrent { .. } => Ok(ocs_plugin_api::host::Handle::NULL),
+                TableOperation::BlockCreate {
+                    name,
+                    entities,
+                    base_point,
+                    erase_originals,
+                    description,
+                } => {
+                    self.created_blocks
+                        .push((name, entities, base_point, erase_originals, description));
+                    Ok(Handle::from(0xB10C))
+                }
                 TableOperation::LinetypeLoad { definition } => {
                     for (name, _) in NlcsOpentoolPlugin::split_linetype_blocks(&definition) {
                         self.linetypes_loaded.push(name);
@@ -6850,6 +7254,291 @@ mod tests {
             host.info_messages
         );
         let _ = std::fs::remove_file(&path);
+    }
+
+    fn real_symbol(relative: &str) -> PathBuf {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../data/nlcs/symbolen/autocad")
+            .join(relative);
+        assert!(path.is_file(), "missing test symbol: {}", path.display());
+        path
+    }
+
+    fn select_real_symbol(
+        plugin: &NlcsOpentoolPlugin,
+        name: &str,
+        path: &Path,
+        scale_label: &str,
+    ) {
+        let mut state = plugin.state.lock().unwrap();
+        state.wizard.symbol_shown = vec![SymbolEntry {
+            name: name.to_string(),
+            path: path.to_path_buf(),
+            eigen: false,
+        }];
+        state.wizard.symbol_index = 0;
+        state.wizard.schaal_index = SCHAAL_UI
+            .iter()
+            .position(|(label, _)| *label == scale_label)
+            .unwrap_or_else(|| panic!("{scale_label} must be in SCHAAL_UI"));
+    }
+
+    fn insert_from_command(command: &mut dyn InteractiveCommand, at: [f64; 3]) -> Insert {
+        match command.on_point(at) {
+            CommandStep::CommitAndEnd(EntityType::Insert(insert)) => insert,
+            other => panic!("expected an Insert commit, got {other:?}"),
+        }
+    }
+
+    /// v0.12.0: a real NLCS symbol is defined as a block with
+    /// `BlockCreate` and placed with a normal `Insert` from an interactive
+    /// point click — no `-INSERTFILE` command is started.
+    #[test]
+    fn direct_symbol_insert_creates_block_and_starts_insert_command() {
+        let path = real_symbol("SOG/SOG-BEBOUWING_ENTREE-SO.dwg");
+        let plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+        host.executed_commands.clear();
+        host.current_layer = Some("0".to_string());
+        select_real_symbol(&plugin, "SOG-BEBOUWING_ENTREE-SO", &path, "1:200");
+
+        assert!(plugin.dispatch(&mut host, CMD_SYMBOOL_INVOEGEN));
+        assert!(
+            host.executed_commands.is_empty(),
+            "direct insertion must not run -INSERTFILE: {:?}",
+            host.executed_commands
+        );
+        assert!(
+            host.error_messages.is_empty(),
+            "unexpected errors: {:?}",
+            host.error_messages
+        );
+        assert_eq!(host.created_blocks.len(), 1, "one block must be defined");
+        let (block_name, handles, base, erase, description) = &host.created_blocks[0];
+        assert_eq!(block_name, "NLCS_SYM_SOG-BEBOUWING_ENTREE-SO");
+        assert_eq!(handles.len(), 1);
+        assert_eq!(handles[0], Handle::from(1));
+        assert_eq!(*base, [0.0, 0.0, 0.0]);
+        assert!(*erase, "the temporary model-space copies must be erased");
+        assert!(
+            description
+                .as_deref()
+                .unwrap_or_default()
+                .contains("SOG-BEBOUWING_ENTREE-SO.dwg"),
+            "block description should name the source: {description:?}"
+        );
+        assert_eq!(host.undo_groups.len(), 2);
+        assert!(host.undo_groups[0].starts_with("begin:"));
+        assert_eq!(host.undo_groups[1], "end");
+        assert_eq!(host.added_entities.len(), 1);
+        let common = host.added_entities[0].common();
+        assert_eq!(common.layer, "0");
+        assert_eq!(common.color, Color::ByBlock);
+        assert_eq!(common.line_weight, LineWeight::ByBlock);
+        assert!(matches!(host.added_entities[0], EntityType::LwPolyline(_)));
+
+        let mut command = host
+            .interactive
+            .take()
+            .expect("placement must wait for a click");
+        assert!(command.prompt().contains("SOG-BEBOUWING_ENTREE-SO"));
+        let preview = command.on_cursor_move([100.0, 200.0, 0.0]);
+        assert!(!preview.is_empty(), "cursor preview should show the symbol");
+        match &preview[0] {
+            PreviewWire::Polyline { points, .. } => {
+                assert!(points.len() >= 2);
+                assert!(points.iter().all(|p| p.iter().all(|v| v.is_finite())));
+            }
+            other => panic!("expected a polyline preview, got {other:?}"),
+        }
+        let insert = insert_from_command(command.as_mut(), [10.0, 20.0, 0.0]);
+        assert_eq!(insert.block_name, "NLCS_SYM_SOG-BEBOUWING_ENTREE-SO");
+        assert_eq!(insert.insert_point.x, 10.0);
+        assert_eq!(insert.insert_point.y, 20.0);
+        assert_eq!(insert.insert_point.z, 0.0);
+        // Default 1:200 -> 1000 / 200 = 5.
+        assert_eq!(insert.x_scale(), 5.0);
+        assert_eq!(insert.y_scale(), 5.0);
+        assert_eq!(insert.z_scale(), 5.0);
+        assert_eq!(insert.common.layer, "0");
+        assert!(
+            host.info_messages
+                .iter()
+                .any(|m| m.contains("SOG-BEBOUWING_ENTREE-SO") && m.contains("scale factor 5")),
+            "insertion must be reported: {:?}",
+            host.info_messages
+        );
+    }
+
+    /// v0.12.0: the Insert's scale follows the panel's Schaal choice;
+    /// Annotatief keeps scale factor 1.
+    #[test]
+    fn direct_symbol_insert_uses_the_panel_scale_factor() {
+        let path = real_symbol("SOG/SOG-BEBOUWING_ENTREE-SO.dwg");
+        for (label, expected) in [
+            ("1:50", 20.0),
+            ("1:100", 10.0),
+            ("1:200", 5.0),
+            ("1:500", 2.0),
+            ("Annotatief", 1.0),
+        ] {
+            let plugin = NlcsOpentoolPlugin::default();
+            let mut host = RecordingHost::default();
+            plugin.dispatch(&mut host, CMD_LAAG);
+            host.executed_commands.clear();
+            host.current_layer = Some("0".to_string());
+            select_real_symbol(&plugin, "SOG-BEBOUWING_ENTREE-SO", &path, label);
+            assert!(plugin.dispatch(&mut host, CMD_SYMBOOL_INVOEGEN));
+            assert!(host.executed_commands.is_empty(), "scale test for {label}");
+            let mut command = host.interactive.take().expect("interactive placement");
+            let insert = insert_from_command(command.as_mut(), [1.0, 2.0, 0.0]);
+            assert_eq!(insert.x_scale(), expected, "scale for {label}");
+            assert_eq!(insert.y_scale(), expected, "scale for {label}");
+            assert_eq!(insert.z_scale(), expected, "scale for {label}");
+        }
+    }
+
+    /// v0.12.0: source AttributeDefinitions become ATTRIB instances on the
+    /// Insert, so labels such as VERWIJZING keep their default values.
+    #[test]
+    fn direct_symbol_insert_attaches_attributes_from_attdefs() {
+        let path = real_symbol("SAL/SAL-VERWIJZING_ONDERSCHRIFT-SO.dwg");
+        let plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+        host.executed_commands.clear();
+        host.current_layer = Some("0".to_string());
+        select_real_symbol(&plugin, "SAL-VERWIJZING_ONDERSCHRIFT-SO", &path, "1:200");
+
+        assert!(plugin.dispatch(&mut host, CMD_SYMBOOL_INVOEGEN));
+        assert!(host.executed_commands.is_empty());
+        let definition_count = host
+            .added_entities
+            .iter()
+            .filter(|entity| matches!(entity, EntityType::AttributeDefinition(_)))
+            .count();
+        assert!(
+            definition_count > 0,
+            "fixture must contain AttributeDefinition entities"
+        );
+        let mut command = host.interactive.take().expect("interactive placement");
+        let insert = insert_from_command(command.as_mut(), [100.0, 200.0, 0.0]);
+        assert_eq!(insert.attributes.len(), definition_count);
+        assert!(insert.attributes.iter().all(|attribute| {
+            !attribute.tag.is_empty()
+                && attribute.common.layer == "0"
+                && attribute.common.color == Color::ByBlock
+                && attribute.attdef_handle.is_null()
+                && attribute.height > 0.0
+                && attribute.insertion_point.x.is_finite()
+        }));
+        // Attribute positions are moved to the clicked point.
+        assert!(insert
+            .attributes
+            .iter()
+            .all(|attribute| attribute.insertion_point.y > -1.0e9 && attribute.insertion_point.x.is_finite()));
+    }
+
+    /// v0.12.0: the placement command transforms attribute positions and
+    /// text heights with the Insert's point and scale.
+    #[test]
+    fn symbol_place_command_transforms_attributes() {
+        let mut attribute = AttributeEntity::new("TAG".to_string(), "WAARDE".to_string());
+        attribute.common.layer = "0".to_string();
+        attribute.common.color = Color::ByBlock;
+        attribute.insertion_point = Vector3::new(1.0, 2.0, 0.0);
+        attribute.height = 2.0;
+        let mut command = SymbolPlaceCommand {
+            block_name: "NLCS_SYM_X".to_string(),
+            layer: "N-WE-OG-X-S-200".to_string(),
+            scale: 5.0,
+            attributes: vec![attribute],
+            preview: Vec::new(),
+            symbol_name: "X".to_string(),
+            scale_note: " (schaal 1:200, factor 5)".to_string(),
+        };
+        let insert = insert_from_command(&mut command, [10.0, 20.0, 0.0]);
+        assert_eq!(insert.common.layer, "N-WE-OG-X-S-200");
+        assert_eq!(insert.common.color, Color::ByLayer);
+        assert_eq!(insert.attributes.len(), 1);
+        let attribute = &insert.attributes[0];
+        assert_eq!(attribute.tag, "TAG");
+        assert_eq!(attribute.value, "WAARDE");
+        assert_eq!(attribute.insertion_point.x, 15.0);
+        assert_eq!(attribute.insertion_point.y, 30.0);
+        assert_eq!(attribute.height, 10.0);
+    }
+
+    /// v0.12.0: inserting from the Symbolen tree uses the object's newly
+    /// created S layer on the Insert, without running -INSERTFILE for a
+    /// real symbol DWG.
+    #[test]
+    fn direct_symbol_insert_from_the_symbol_tab_uses_the_s_layer() {
+        let path = real_symbol("SOG/SOG-BEBOUWING_ENTREE-SO.dwg");
+        let plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+        host.executed_commands.clear();
+        let obj_id = object_tree()
+            .iter()
+            .find(|o| o.hoofdgroep == "OG" && o.omschrijving == "BEBOUWING_ENTREE")
+            .expect("BEBOUWING_ENTREE must exist")
+            .id
+            .clone();
+        {
+            let mut state = plugin.state.lock().unwrap();
+            state.wizard.object_ids = vec![obj_id];
+            state.wizard.object_index = 0;
+            state.wizard.variant_codes = vec!["S".to_string()];
+            state.wizard.variant_index = 0;
+            state.wizard.schaal_index = SCHAAL_UI
+                .iter()
+                .position(|(label, _)| *label == "1:200")
+                .unwrap();
+            state.wizard.symbol_candidates = vec![SymbolEntry {
+                name: "SOG-BEBOUWING_ENTREE-SO".to_string(),
+                path: path.clone(),
+                eigen: false,
+            }];
+            state.wizard.symbol_candidate_index = 0;
+        }
+        assert!(plugin.dispatch(&mut host, CMD_SYMBOOL_OBJECT_INVOEGEN));
+        assert!(
+            host.error_messages.is_empty(),
+            "unexpected errors: {:?}",
+            host.error_messages
+        );
+        assert!(
+            host.executed_commands.is_empty(),
+            "direct object insertion must not run -INSERTFILE: {:?}",
+            host.executed_commands
+        );
+        let mut command = host.interactive.take().expect("interactive placement");
+        let insert = insert_from_command(command.as_mut(), [0.0, 0.0, 0.0]);
+        assert_eq!(insert.common.layer, "N-WE-OG-BEBOUWING_ENTREE-S-200");
+        assert_eq!(insert.x_scale(), 5.0);
+        assert!(
+            host.info_messages
+                .iter()
+                .any(|m| m.contains("N-WE-OG-BEBOUWING_ENTREE-S-200")),
+            "the S layer must be reported: {:?}",
+            host.info_messages
+        );
+    }
+
+    /// v0.12.0: a block name collision with a block this plugin did not
+    /// create gets a counter instead of reusing it.
+    #[test]
+    fn direct_symbol_block_name_avoids_a_foreign_block() {
+        let path = Path::new("/tmp/SVH-KOLK-SO.dwg");
+        let mut doc = ocs_plugin_api::host::Document::default();
+        doc.block_records
+            .add(acadrust::tables::BlockRecord::new("NLCS_SYM_SVH-KOLK-SO"))
+            .expect("test block record must be unique");
+        let name = NlcsOpentoolPlugin::direct_symbol_block_name(&doc, path);
+        assert_ne!(name, "NLCS_SYM_SVH-KOLK-SO");
+        assert!(name.starts_with("NLCS_SYM_SVH-KOLK-SO ("));
     }
 }
 

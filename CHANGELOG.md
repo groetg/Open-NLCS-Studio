@@ -2,6 +2,27 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## v0.12.0 — symbolen direct als blok invoegen
+
+- **Een NLCS-symbool wordt nu één keer als blok gedefinieerd en daarna als
+  gewone `Insert` geplaatst.** De plugin leest het symbool-DWG, zet de
+  model-space-entiteiten met `BlockCreate` in een blok
+  `NLCS_SYM_<bestandsnaam>` en laat je met één klik het invoegpunt kiezen.
+  De `Insert` krijgt direct de gekozen laag en schaalfactor mee; er wordt geen
+  `-INSERTFILE`-commandreeks meer gestart.
+- **Attribuutdefinities blijven behouden.** `AttributeDefinition`s uit het
+  symbool-DWG worden attributen op de `Insert`, zodat bijvoorbeeld een
+  `VERWIJZING`-label zijn standaardwaarde houdt.
+- **Eén undo-stap voor het maken van het blok.** Blokaanmaken en de
+  tijdelijke entiteiten opruimen zitten samen in één undo-groep.
+- **Bestaande blokken worden hergebruikt.** Heeft een ander blok al dezelfde
+  naam, dan krijgt het nieuwe blok ` (2)`, ` (3)` enzovoort.
+- **De oude `_-INSERTFILE`-route blijft als terugval bestaan** voor
+  onleesbare bestanden, geneste blokken of een symbool dat de host niet
+  direct accepteert.
+- Werkt zowel vanuit **Symbolen** als via de objectgekoppelde knop in de
+  objectenboom.
+
 ## v0.11.2 — schaalfactor volgens 1000 / schaalnoemer
 
 - **Invoegen gebruikt nu `1000 / schaalnoemer` als scale factor.** Bij
