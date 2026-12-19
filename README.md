@@ -49,9 +49,12 @@ bewuste positionering, geen claim dat ze nu al samenwerken.
   lijntype en lijndikte uit de officiële NLCS-tabellen.
 - **Eerst gereedschap, dan object**: zes modusknoppen (**Geometrie**,
   **Symbolen**, **Arcering**, **Vlakvulling**, **Tekst**, **Maatvoering**)
-  staan boven de objectenboom, elk met een eigen kleurrijk icoon. De gekozen
-  modus licht blauw op. Klik een modus en daarna een passend object; dat zet
-  de NLCS-laag klaar en start het
+  staan onder elkaar in een smalle icoonkolom links van de objectenboom, elk
+  met een eigen kleurrijk icoon en hover-uitleg. De gekozen modus licht blauw
+  op. Elke modus onthoudt het laatst gekozen object; klik je de modus opnieuw
+  terwijl het huidige object niet past, dan pakt de plugin dat laatste object
+  en start het commando. De boom staat rechts van de kolom. Klik een modus en
+  daarna een passend object; dat zet de NLCS-laag klaar en start het
   bijbehorende commando (`PLINE`, `INSERT`, `HATCH`, `TEXT`, `DIMLINEAR`).
   Objecten die niet passen zijn standaard verborgen. Zet het vinkje "Toon
   objecten met (n.v.t.)" aan om de volledige boom te zien; niet-passende
