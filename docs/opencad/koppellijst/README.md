@@ -1,5 +1,12 @@
 # Koppellijst object → symbool
 
+**Niet meer nodig voor 5.2:** sinds v0.17.1 zijn alle 5.910 symbolen in de
+bibliotheek aan een object gekoppeld via de officiële linked data plus zeven
+aanvullingen uit InfraDesign (zie `../OFFICIELE-SYMBOOLKOPPELING.md`). Deze
+Excel/CSV-lijst is alleen nog bedoeld voor eigen afwijkingen of extra keuzes
+bovenop die koppeling; de rest van dit bestand beschrijft de oorspronkelijke
+5.0.2-werkwijze en is niet nodig om de plugin goed te laten werken.
+
 Deze map bevat de handmatige koppeling tussen NLCS-objecten en symbool-DWG's.
 De NLCS-CSV-tabellen leggen die koppeling niet vast: de objecttabel heeft
 alleen de varianten (`G`, `A`, `S`, `T`, `M`) en `5.02-symbolen.csv` bevat

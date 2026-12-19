@@ -60,10 +60,31 @@ Tellingen voor 5.2:
 
 - 1.424 objecten met een `S`-variant en een officiële linked-data-relatie
   (100% van de `S`-objecten; geen terugval op naamkoppeling nodig);
-- 78.850 object/symboolparen na uitklappen;
-- 5.903 verschillende symbool-DWG's;
+- 78.850 object/symboolparen uit de officiële linked-data-relatie, plus 31
+  aanvullingen uit InfraDesign (7 symbolen zonder objectrelatie in 5.2);
+  totaal 78.881 paren over 1.424 objecten;
+- 5.910 verschillende symbool-DWG's — alle 5.910 DWG's in de bibliotheek zijn
+  nu aan een object gekoppeld;
 - de grootste groep is `VW VERKEERSTEKEN_BORD` met 1.105 symbolen. De officiële
   lijst wordt niet tot 50 afgekapt; de naamkoppeling als aanvulling wel.
+
+## Aanvullingen uit InfraDesign
+
+In de 5.2-acceptatiepublicatie hebben zeven symbolen geen objectrelatie,
+terwijl InfraDesign ze wel onder bestaande objecten aanbiedt. Deze aanvullingen
+staan in `tools/nlcs_object_symbolen.py` (`EXTRA_OBJECT_SYMBOLS`) en worden
+bij het genereren aan de koppeling toegevoegd:
+
+- `SGR-HEESTERS-SO`, `SGR-HEESTERS_KL-SO`, `V-SGR-HEESTERS-SO`,
+  `V-SGR-HEESTERS_KL-SO` → `GR HEESTER` en `GR HEESTER_SOLITAIR`.
+- `SVH-GRAS_GESTABILISEERD_KL-SO`, `V-SVH-GRAS_GESTABILISEERD_KL-SO` →
+  `VH HALFVERHARDING_GESTABILISEERD GRAS`, `GR GRAS` en alle negen GRAS-objecten
+  daaronder (`BERM`, `BLOEMRIJK`, `GAZON`, `GESTABILISEERD`, `GRAFVELD`,
+  `KRUIDENRIJK`, `KUNSTGRAS`, `NATUURLIJKE OEVER`, `RUIGGRAS`).
+- `SGR-BOOM-60JR-DYN` → `GR BOOM_OMLOOP_60JR`.
+
+De officiële linked-data-relatie blijft leidend; deze aanvullingen vullen alleen
+de gaten waar de publicatie (nog) geen relatie heeft.
 
 Tellingen voor de vorige publicatie (5.0.2): 697 objecten, 5.588 paren,
 3.465 DWG's; 676 van de 684 `S`-objecten hadden een officiële relatie en de

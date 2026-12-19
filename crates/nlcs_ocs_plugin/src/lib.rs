@@ -8718,18 +8718,67 @@ mod tests {
             .map(Vec::len)
             .sum();
         assert_eq!(object_count, 1424, "official mapping object count changed");
-        assert_eq!(
-            pair_count, 78_850,
-            "official mapping symbol pair count changed"
-        );
+        assert_eq!(pair_count, 78_881, "object symbol pair count changed");
         let mapped_symbol_objects = object_tree()
             .iter()
             .filter(|o| object_has_symbol(o) && official_symbol_names(o).is_some())
             .count();
         assert_eq!(
             mapped_symbol_objects, 1424,
-            "the 5.2 publication names all 1424 S objects; none fall back to name matching"
+            "all 1424 S objects must have a symbol mapping"
         );
+
+        let names_for = |hoofdgroep: &str, object: &str| -> Vec<String> {
+            object_tree()
+                .iter()
+                .find(|o| o.hoofdgroep == hoofdgroep && o.omschrijving == object)
+                .and_then(official_symbol_names)
+                .map(|names| names.to_vec())
+                .unwrap_or_default()
+        };
+        for heester in ["HEESTER", "HEESTER_SOLITAIR"] {
+            let names = names_for("GR", heester);
+            for expected in [
+                "SGR-HEESTERS-SO",
+                "SGR-HEESTERS_KL-SO",
+                "V-SGR-HEESTERS-SO",
+                "V-SGR-HEESTERS_KL-SO",
+            ] {
+                assert!(
+                    names.iter().any(|name| name == expected),
+                    "{heester} must offer {expected}; got {names:?}"
+                );
+            }
+        }
+        for gras in [
+            "GRAS",
+            "GRAS_BERM",
+            "GRAS_BLOEMRIJK",
+            "GRAS_GAZON",
+            "GRAS_GESTABILISEERD",
+            "GRAS_GRAFVELD",
+            "GRAS_KRUIDENRIJK",
+            "GRAS_KUNSTGRAS",
+            "GRAS_NATUURLIJKE OEVER",
+            "GRAS_RUIGGRAS",
+        ] {
+            let names = names_for("GR", gras);
+            for expected in [
+                "SVH-GRAS_GESTABILISEERD_KL-SO",
+                "V-SVH-GRAS_GESTABILISEERD_KL-SO",
+            ] {
+                assert!(
+                    names.iter().any(|name| name == expected),
+                    "{gras} must offer {expected}; got {names:?}"
+                );
+            }
+        }
+        let halfverharding = names_for("VH", "HALFVERHARDING_GESTABILISEERD GRAS");
+        assert!(halfverharding
+            .iter()
+            .any(|name| name == "SVH-GRAS_GESTABILISEERD_KL-SO"));
+        let boom = names_for("GR", "BOOM_OMLOOP_60JR");
+        assert!(boom.iter().any(|name| name == "SGR-BOOM-60JR-DYN"));
     }
 
     #[test]

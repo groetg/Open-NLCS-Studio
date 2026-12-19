@@ -160,9 +160,9 @@ mod tests {
         // README.md lists these as the supported main groups; every one must
         // resolve against the real table.
         for code in [
-            "AL", "AM", "BC", "BV", "ES", "FC", "FV", "GC", "GK", "GR", "GW", "HC", "HU", "IE", "IS",
-            "IV", "IW", "KC", "KG", "KL", "KW", "MC", "MO", "MW", "OB", "OG", "OV", "RI", "SB", "SC",
-            "VH", "VV", "VW", "WH", "ZZ",
+            "AL", "AM", "BC", "BV", "ES", "FC", "FV", "GC", "GK", "GR", "GW", "HC", "HU", "IE",
+            "IS", "IV", "IW", "KC", "KG", "KL", "KW", "MC", "MO", "MW", "OB", "OG", "OV", "RI",
+            "SB", "SC", "VH", "VV", "VW", "WH", "ZZ",
         ] {
             assert!(table.get(code).is_some(), "missing hoofdgroep {code}");
         }

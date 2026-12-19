@@ -82,6 +82,41 @@ def query(endpoint: str, sparql: str) -> list[dict[str, str]]:
     ]
 
 
+# Aanvullingen uit de praktijk (InfraDesign), 2026-12-19. In 5.2 hebben deze
+# zeven symbolen geen objectrelatie in de linked data, terwijl InfraDesign ze
+# wel onder bestaande objecten aanbiedt. Bron: Guido's controle in
+# InfraDesign. Alleen aanvullen; de officiële relatie blijft leidend.
+_HEESTER_SYMBOLS = (
+    "SGR-HEESTERS-SO",
+    "SGR-HEESTERS_KL-SO",
+    "V-SGR-HEESTERS-SO",
+    "V-SGR-HEESTERS_KL-SO",
+)
+_GESTABILISEERD_GRAS_SYMBOLS = (
+    "SVH-GRAS_GESTABILISEERD_KL-SO",
+    "V-SVH-GRAS_GESTABILISEERD_KL-SO",
+)
+_GRAS_OBJECTEN = (
+    "GRAS",
+    "GRAS_BERM",
+    "GRAS_BLOEMRIJK",
+    "GRAS_GAZON",
+    "GRAS_GESTABILISEERD",
+    "GRAS_GRAFVELD",
+    "GRAS_KRUIDENRIJK",
+    "GRAS_KUNSTGRAS",
+    "GRAS_NATUURLIJKE OEVER",
+    "GRAS_RUIGGRAS",
+)
+EXTRA_OBJECT_SYMBOLS: dict[tuple[str, str], tuple[str, ...]] = {
+    ("GR", "HEESTER"): _HEESTER_SYMBOLS,
+    ("GR", "HEESTER_SOLITAIR"): _HEESTER_SYMBOLS,
+    ("VH", "HALFVERHARDING_GESTABILISEERD GRAS"): _GESTABILISEERD_GRAS_SYMBOLS,
+    ("GR", "BOOM_OMLOOP_60JR"): ("SGR-BOOM-60JR-DYN",),
+    **{("GR", obj): _GESTABILISEERD_GRAS_SYMBOLS for obj in _GRAS_OBJECTEN},
+}
+
+
 def local_symbol_names(csv_path: pathlib.Path) -> set[str]:
     names: set[str] = set()
     text = csv_path.read_text(encoding="utf-8-sig")
@@ -272,6 +307,9 @@ def main() -> None:
                 linked[key].update(leaves)
             else:
                 unresolved.add(row["symboollabel"])
+
+    for (hoofdgroep, obj), extra_symbols in EXTRA_OBJECT_SYMBOLS.items():
+        linked[(hoofdgroep, obj)].update(extra_symbols)
 
     out_path = pathlib.Path(args.out)
     if not out_path.is_absolute():

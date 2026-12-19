@@ -55,7 +55,7 @@ bewuste positionering, geen claim dat ze nu al samenwerken.
   automatisch meesturen" kun je dat uitzetten.
 - **Symbolen (blocks)**: tabblad **Symbolen** met een gefilterde objectenboom
   (alleen objecten met een NLCS `S`-variant), een preview van het bijpassende
-  DWG-symbool en **Symbool invoegen** op de S-laag van dat object. De 5909
+  DWG-symbool en **Symbool invoegen** op de S-laag van dat object. De 5910
   standaard NLCS-symbolen en je eigen DWG's uit
   `~/.config/open-nlcs-studio/symbolen/eigen` staan in het tabblad
   **Bibliotheek**, met vrije zoeklijst en invoegen via `_-INSERTFILE`.

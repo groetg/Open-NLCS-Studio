@@ -2,6 +2,24 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## v0.17.1 — zeven extra symboolkoppelingen uit InfraDesign
+
+- **Alle 5.910 symbolen in de bibliotheek zijn nu aan een object gekoppeld.**
+  In de 5.2-linked-data ontbrak bij zeven symbolen de objectrelatie. Volgens
+  InfraDesign horen ze er wel bij; die koppelingen zijn als aanvulling in de
+  generator opgenomen:
+  - `SGR-HEESTERS-SO`, `SGR-HEESTERS_KL-SO`, `V-SGR-HEESTERS-SO` en
+    `V-SGR-HEESTERS_KL-SO` bij `GR HEESTER` en `GR HEESTER_SOLITAIR`.
+  - `SVH-GRAS_GESTABILISEERD_KL-SO` en `V-SVH-GRAS_GESTABILISEERD_KL-SO`
+    bij `VH HALFVERHARDING_GESTABILISEERD GRAS`, en bij `GR GRAS` en alle
+    negen objecten eronder (Berm tot en met Ruiggras).
+  - `SGR-BOOM-60JR-DYN` bij `GR BOOM_OMLOOP_60JR`, tezamen met de andere
+    60-jaar-boom-symbolen.
+- De officiële linked-data-relatie blijft leidend; de 31 extra paren
+  (7 symbolen) brengen het totaal op 78.881 paren over 1.424 objecten.
+- Een handmatige Excel-koppellijst is hiervoor niet nodig; de generator houdt
+  de aanvullingen bij. `koppellijst.csv` blijft alleen voor eigen afwijkingen.
+
 ## v0.17.0 — NLCS 5.2: statusfilter op symbolen en de 5.2-symboolkoppeling
 
 - **De plugin gebruikt nu de NLCS 5.2-data.** De submodule `data/nlcs` staat
