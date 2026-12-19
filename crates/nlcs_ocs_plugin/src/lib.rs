@@ -95,7 +95,9 @@ use nlcs_core::object::ObjectTree;
 use nlcs_core::overrides::{effective_properties, GlobalOverrideStore};
 use nlcs_core::snapshot::NlcsSnapshot;
 use nlcs_core::status::Status;
-use ocs_plugin_api::dialog::{DialogControl, DialogValue, PanelDef, PanelStyle, SketchItem};
+use ocs_plugin_api::dialog::{
+    ButtonStyle, DialogControl, DialogValue, HorizontalAlign, PanelDef, PanelStyle, SketchItem,
+};
 use ocs_plugin_api::host::document::types::{Color, LineWeight};
 use ocs_plugin_api::host::{
     BuiltinPlugin, CommandStep, EntityType, Handle, HostApi, HostNotification, HostSettingValue,
@@ -269,6 +271,53 @@ impl DrawMode {
             DrawMode::Vlakvulling => 3,
             DrawMode::Tekst => 4,
             DrawMode::Maatvoering => 5,
+        }
+    }
+
+    fn button_id(self) -> &'static str {
+        match self {
+            DrawMode::Geometrie => "teken_geometrie",
+            DrawMode::Symbolen => "teken_symbolen",
+            DrawMode::Arcering => "teken_arcering",
+            DrawMode::Vlakvulling => "teken_vlakvulling",
+            DrawMode::Tekst => "teken_tekst",
+            DrawMode::Maatvoering => "teken_maatvoering",
+        }
+    }
+
+    fn command_id(self) -> &'static str {
+        match self {
+            DrawMode::Geometrie => CMD_TEKEN_GEOMETRIE,
+            DrawMode::Symbolen => CMD_TEKEN_SYMBOLEN,
+            DrawMode::Arcering => CMD_TEKEN_ARCERING,
+            DrawMode::Vlakvulling => CMD_TEKEN_VLAKVULLING,
+            DrawMode::Tekst => CMD_TEKEN_TEKST,
+            DrawMode::Maatvoering => CMD_TEKEN_MAATVOERING,
+        }
+    }
+
+    /// Compact glyph for the fixed-width panel buttons (v0.20.1). The
+    /// host's ImageButton fills all available width and stretches its SVG,
+    /// so plain StyledButtons with a fixed width keep the rail small.
+    fn glyph(self) -> &'static str {
+        match self {
+            DrawMode::Geometrie => "△",
+            DrawMode::Symbolen => "◆",
+            DrawMode::Arcering => "▨",
+            DrawMode::Vlakvulling => "■",
+            DrawMode::Tekst => "T",
+            DrawMode::Maatvoering => "↔",
+        }
+    }
+
+    fn tooltip(self) -> &'static str {
+        match self {
+            DrawMode::Geometrie => "Geometrie — objecten met element G",
+            DrawMode::Symbolen => "Symbolen — objecten met element S",
+            DrawMode::Arcering => "Arcering — objecten met element A",
+            DrawMode::Vlakvulling => "Vlakvulling — objecten met element V",
+            DrawMode::Tekst => "Tekst — objecten met element T",
+            DrawMode::Maatvoering => "Maatvoering — objecten met element M",
         }
     }
 
@@ -1974,6 +2023,14 @@ impl NlcsOpentoolPlugin {
             "toon_niet_passend".to_string(),
             DialogValue::Visible(state.wizard.active_mode.is_some()),
         );
+        for mode in DrawMode::ALL {
+            let active = state.wizard.active_mode == Some(mode);
+            values.insert(mode.button_id().to_string(), DialogValue::Visible(!active));
+            values.insert(
+                format!("{}_actief", mode.button_id()),
+                DialogValue::Visible(active),
+            );
+        }
         let symbol_mode = state.wizard.active_mode == Some(DrawMode::Symbolen);
         for id in [
             "symbool_preview",
@@ -1984,6 +2041,39 @@ impl NlcsOpentoolPlugin {
             values.insert(id.to_string(), DialogValue::Visible(symbol_mode));
         }
         host.update_panel(PANEL_ID, values);
+    }
+
+    /// v0.20.1: six compact fixed-width mode buttons in one row above the
+    /// tabs. Each mode has a normal and a Primary (selected) StyledButton,
+    /// swapped with DialogValue::Visible; width 38 px is about 20% of the
+    /// old stretched ImageButton and sits outside the object-tree box.
+    fn mode_row() -> DialogControl {
+        let mut controls = Vec::with_capacity(12);
+        for mode in DrawMode::ALL {
+            controls.push(DialogControl::StyledButton {
+                id: mode.button_id().to_string(),
+                label: mode.glyph().to_string(),
+                style: ButtonStyle::Normal,
+                action: Some(mode.command_id().to_string()),
+                align_h: Some(HorizontalAlign::Center),
+                width: Some(38.0),
+            });
+        }
+        for mode in DrawMode::ALL {
+            controls.push(DialogControl::StyledButton {
+                id: format!("{}_actief", mode.button_id()),
+                label: mode.glyph().to_string(),
+                style: ButtonStyle::Primary,
+                action: Some(mode.command_id().to_string()),
+                align_h: Some(HorizontalAlign::Center),
+                width: Some(38.0),
+            });
+        }
+        DialogControl::Row {
+            controls,
+            align_h: Some(HorizontalAlign::Left),
+            align_v: None,
+        }
     }
 
     fn panel_def() -> PanelDef {
@@ -2090,6 +2180,8 @@ impl NlcsOpentoolPlugin {
             label: "Laag automatisch meesturen".to_string(),
             default: true,
         })
+        // v0.20.1: compact mode row outside the tree tab (visible on all tabs).
+        .with_control(Self::mode_row())
         // Two ways to pick an object, as two real tabs (v0.9.0, review
         // point 5): the dialog API has had `DialogControl::Tabs` since API
         // 57 (dialog.rs:516-525). Both tabs converge on the same "object"
@@ -2324,6 +2416,18 @@ impl NlcsOpentoolPlugin {
         // Hints for empty text fields (API v56, dialog.rs:1274).
         .with_placeholder("substatus", "01-99")
         .with_placeholder("symbool_zoek", "naam van het symbool")
+        .with_tooltip("teken_geometrie", DrawMode::Geometrie.tooltip())
+        .with_tooltip("teken_geometrie_actief", DrawMode::Geometrie.tooltip())
+        .with_tooltip("teken_symbolen", DrawMode::Symbolen.tooltip())
+        .with_tooltip("teken_symbolen_actief", DrawMode::Symbolen.tooltip())
+        .with_tooltip("teken_arcering", DrawMode::Arcering.tooltip())
+        .with_tooltip("teken_arcering_actief", DrawMode::Arcering.tooltip())
+        .with_tooltip("teken_vlakvulling", DrawMode::Vlakvulling.tooltip())
+        .with_tooltip("teken_vlakvulling_actief", DrawMode::Vlakvulling.tooltip())
+        .with_tooltip("teken_tekst", DrawMode::Tekst.tooltip())
+        .with_tooltip("teken_tekst_actief", DrawMode::Tekst.tooltip())
+        .with_tooltip("teken_maatvoering", DrawMode::Maatvoering.tooltip())
+        .with_tooltip("teken_maatvoering_actief", DrawMode::Maatvoering.tooltip())
     }
 
     /// The fourth tab (v0.16.0; third from v0.18.0): choose a Vakdiscipline, then tick the
@@ -5825,8 +5929,13 @@ mod tests {
             .collect();
         assert_eq!(
             rows.len(),
-            1,
-            "v0.18.0: the mode buttons moved into the first tab; only the top row stays outside"
+            2,
+            "v0.20.1: the top row plus the compact mode-button row outside the tabs"
+        );
+        assert_eq!(
+            rows[1].len(),
+            12,
+            "six normal + six Primary mode buttons in one compact row"
         );
         assert_eq!(
             row_ids(rows[0]),
@@ -5879,12 +5988,25 @@ mod tests {
             ("Maatvoering", "teken_maatvoering"),
         ] {
             assert!(
-                find_control(&panel.controls, id).is_none(),
-                "{id} must live in the ribbon, not in the tree panel"
+                matches!(
+                    find_control(&panel.controls, id),
+                    Some(DialogControl::StyledButton { width: Some(w), .. })
+                        if (20.0..=42.0).contains(w)
+                ),
+                "{id} must be a compact fixed-width StyledButton in the panel row"
             );
             assert!(
-                !panel.tooltips.contains_key(id),
-                "{id} must not leave a stale panel tooltip"
+                panel.tooltips.contains_key(id),
+                "{id} needs a tooltip to explain the compact glyph"
+            );
+            let active_id = format!("{id}_actief");
+            assert!(
+                matches!(
+                    find_control(&panel.controls, &active_id),
+                    Some(DialogControl::StyledButton { style: ButtonStyle::Primary, width: Some(w), .. })
+                        if (20.0..=42.0).contains(w)
+                ),
+                "{active_id} must be the compact Primary selected button"
             );
         }
         let DialogControl::Column {
@@ -6322,13 +6444,11 @@ mod tests {
         assert!(!state.vakdiscipline_overrides.contains_key("XX"));
     }
 
-    /// v0.18.0: every mode is a colorful ImageButton above the tree and is
-    /// always clickable (the mode-first workflow); the object choice is
-    /// v0.20.0: the six mode buttons are the existing colorful ribbon tools
-    /// in the "Tekenen" group, outside the panel. The tree panel itself has
-    /// no mode rail, so the tree uses the full width.
+    /// v0.20.1: the six mode buttons are compact fixed-width glyph buttons
+    /// in one row above the tabs (visible even when the ribbon is hidden),
+    /// and the same six tools remain in the ribbon "Tekenen" group.
     #[test]
-    fn mode_tools_are_colorful_ribbon_buttons_outside_the_panel() {
+    fn mode_buttons_are_compact_panel_buttons_and_colorful_ribbon_tools() {
         let panel = NlcsOpentoolPlugin::panel_def();
         for id in [
             "teken_geometrie",
@@ -6339,8 +6459,16 @@ mod tests {
             "teken_maatvoering",
         ] {
             assert!(
-                find_control(&panel.controls, id).is_none(),
-                "{id} must not be in the panel (ribbon only)"
+                matches!(
+                    find_control(&panel.controls, id),
+                    Some(DialogControl::StyledButton { width: Some(w), label, .. })
+                        if (20.0..=42.0).contains(w) && !label.is_empty()
+                ),
+                "{id} must be a compact fixed-width StyledButton with a glyph"
+            );
+            assert!(
+                panel.tooltips.contains_key(id),
+                "{id} must carry its mode name in a tooltip"
             );
         }
         let module = NlcsModule;
@@ -7401,8 +7529,14 @@ mod tests {
 
         assert_eq!(host.executed_commands, vec!["PLINE".to_string()]);
         assert!(
-            host.last_value("teken_geometrie").is_none(),
-            "v0.20.0: mode buttons are ribbon-only; no panel Visible updates"
+            matches!(
+                host.last_value("teken_geometrie"),
+                Some(DialogValue::Visible(true))
+            ) && matches!(
+                host.last_value("teken_geometrie_actief"),
+                Some(DialogValue::Visible(false))
+            ),
+            "the selected state clears after the one-shot mode ran"
         );
         let info_before = host.info_messages.len();
 
@@ -7564,11 +7698,15 @@ mod tests {
             "got {:?}",
             host.last_value("resultaat")
         );
-        // v0.20.0: the mode buttons are in the ribbon, so the preview
-        // must not send Visible updates for panel controls that no longer exist.
         assert!(
-            host.last_value("teken_geometrie").is_none(),
-            "no panel mode button updates may be sent"
+            matches!(
+                host.last_value("teken_geometrie"),
+                Some(DialogValue::Visible(true))
+            ) && matches!(
+                host.last_value("teken_geometrie_actief"),
+                Some(DialogValue::Visible(false))
+            ),
+            "without an active mode the normal button shows and the selected one is hidden"
         );
         assert!(
             matches!(host.last_value("modus_status"), Some(DialogValue::Text(t)) if t.contains("Kies een modus")),
@@ -8574,8 +8712,14 @@ mod tests {
             host.last_value("modus_status")
         );
         assert!(
-            host.last_value("teken_geometrie").is_none(),
-            "v0.20.0: no panel mode button Visible swap; the mode is shown in modus_status"
+            matches!(
+                host.last_value("teken_geometrie"),
+                Some(DialogValue::Visible(false))
+            ) && matches!(
+                host.last_value("teken_geometrie_actief"),
+                Some(DialogValue::Visible(true))
+            ),
+            "the active mode must swap to the Primary selected button"
         );
         assert!(
             matches!(

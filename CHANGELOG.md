@@ -2,6 +2,17 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## v0.20.1 — compacte knoppenrij boven de tabs, weer zichtbaar
+
+- **De zes modusknoppen staan nu in het NLCS-paneel**, direct boven de
+  tabbladen en buiten de boom. Het zijn vaste, kleine knoppen van 38 pixels
+  breed met een symbool (△ Geometrie, ◆ Symbolen, ▨ Arcering, ■ Vlakvulling,
+  T Tekst, ↔ Maatvoering) en uitleg bij hover. De actieve modus krijgt de
+  Primary-kleurstijl van de host. De host-API heeft geen breedteveld voor
+  `ImageButton`; daarom zijn het gewone vaste knoppen. De lintgroep
+  **Tekenen** houdt de zes groene icoonknoppen ernaast.
+- De boom houdt de volle breedte; alleen de compacte knoppenrij staat erboven.
+
 ## v0.20.0 — modusknoppen naar het lint, geen `-200` meer op de laagnaam
 
 - **Modusknoppen uit het NLCS-paneel.** De zes knoppen (Geometrie, Symbolen,
