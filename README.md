@@ -49,8 +49,9 @@ bewuste positionering, geen claim dat ze nu al samenwerken.
   lijntype en lijndikte uit de officiële NLCS-tabellen.
 - **Eerst gereedschap, dan object**: zes modusknoppen (**Geometrie**,
   **Symbolen**, **Arcering**, **Vlakvulling**, **Tekst**, **Maatvoering**)
-  staan boven de objectenboom, elk met een eigen kleurrijk icoon. Klik een
-  modus en daarna een passend object; dat zet de NLCS-laag klaar en start het
+  staan boven de objectenboom, elk met een eigen kleurrijk icoon. De gekozen
+  modus licht blauw op. Klik een modus en daarna een passend object; dat zet
+  de NLCS-laag klaar en start het
   bijbehorende commando (`PLINE`, `INSERT`, `HATCH`, `TEXT`, `DIMLINEAR`).
   Objecten die niet passen krijgen `⊘` vóór de naam en een klik daarop geeft
   een melding zonder uitvoering. Object eerst kiezen en dan een modus klikken

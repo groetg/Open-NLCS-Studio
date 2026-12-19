@@ -2,6 +2,17 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## v0.18.1 — actieve modusknoop blauw gemarkeerd
+
+- Klik je een modusknop (bijvoorbeeld **Symbolen**), dan wisselt die knop naar
+  de blauwe geselecteerde stand: een blauw vlak met wit icoon. De overige
+  modusknoppen blijven hun eigen kleur houden. Na een eenmalige actie (Object
+  eerst kiezen, dan modus) gaat de markering weer uit.
+- De host-API van Open CAD Studio 2026.51 kan in een ListBox geen afzonderlijke
+  regels uitgrijzen of van kleur voorzien; alle regels krijgen dezelfde
+  tekstkleur. Het `⊘`-teken vóór niet-passende objecten blijft daarom staan tot
+  de host per regel een uitgeschakelde stijl ondersteunt.
+
 ## v0.18.0 — eerst gereedschap kiezen, en `-D`-symbolen alleen bij Doorsnede
 
 - **Zes modusknoppen boven de objectenboom**, in twee rijen van drie:

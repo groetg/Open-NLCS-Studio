@@ -240,6 +240,15 @@ enum DrawMode {
 }
 
 impl DrawMode {
+    const ALL: [DrawMode; 6] = [
+        DrawMode::Geometrie,
+        DrawMode::Symbolen,
+        DrawMode::Arcering,
+        DrawMode::Vlakvulling,
+        DrawMode::Tekst,
+        DrawMode::Maatvoering,
+    ];
+
     fn label(self) -> &'static str {
         match self {
             DrawMode::Geometrie => "Geometrie",
@@ -320,15 +329,35 @@ impl DrawMode {
     /// Colorful panel icon; the ribbon icons themselves stay Groet Infra
     /// green. The base SVGs are the same line drawings with #03C001.
     fn icon_svg(self) -> String {
-        let (base, color) = match self {
+        let (base, color) = self.icon_source();
+        base.replace("#03C001", color)
+    }
+
+    fn icon_source(self) -> (&'static str, &'static str) {
+        match self {
             DrawMode::Geometrie => (include_str!("../assets/icons/geometrie.svg"), "#03C001"),
             DrawMode::Symbolen => (include_str!("../assets/icons/symbolen.svg"), "#1E88E5"),
             DrawMode::Arcering => (include_str!("../assets/icons/arcering.svg"), "#F57C00"),
             DrawMode::Vlakvulling => (include_str!("../assets/icons/vlakvulling.svg"), "#8E24AA"),
             DrawMode::Tekst => (include_str!("../assets/icons/tekst.svg"), "#00897B"),
             DrawMode::Maatvoering => (include_str!("../assets/icons/maatvoering.svg"), "#D32F2F"),
-        };
-        base.replace("#03C001", color)
+        }
+    }
+
+    /// Selected variant of the mode icon: the host has no selected style
+    /// for ImageButton, so the active mode shows a blue accent tile with a
+    /// white glyph, swapped in by `update_panel_preview` via a paired
+    /// `_actief` control.
+    fn icon_svg_selected(self) -> String {
+        let (base, _) = self.icon_source();
+        let inner = base
+            .split_once('>')
+            .and_then(|(_, rest)| rest.rsplit_once("</svg>"))
+            .map(|(inner, _)| inner.replace("#03C001", "#FFFFFF"))
+            .unwrap_or_default();
+        format!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24"><rect x="0.5" y="0.5" width="23" height="23" rx="5" fill="#3EA6FF"/><g transform="translate(3 3) scale(0.75)" fill="none" stroke="#FFFFFF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">{inner}</g></svg>"##
+        )
     }
 }
 
@@ -1971,6 +2000,14 @@ impl NlcsOpentoolPlugin {
             "modus_status".to_string(),
             DialogValue::Text(Self::mode_status_text(state)),
         );
+        for mode in DrawMode::ALL {
+            let active = state.wizard.active_mode == Some(mode);
+            values.insert(mode.button_id().to_string(), DialogValue::Visible(!active));
+            values.insert(
+                format!("{}_actief", mode.button_id()),
+                DialogValue::Visible(active),
+            );
+        }
         let symbol_mode = state.wizard.active_mode == Some(DrawMode::Symbolen);
         for id in [
             "symbool_preview",
@@ -1985,13 +2022,27 @@ impl NlcsOpentoolPlugin {
 
     /// One colorful mode button above the object tree (v0.18.0). Always
     /// clickable: choosing a mode before selecting an object is the point.
+    /// Two fixed ImageButtons per mode (`id` and `id_actief`) swap via
+    /// `DialogValue::Visible` because ImageButton has no selected style
+    /// (v0.18.1).
     fn mode_button(mode: DrawMode) -> DialogControl {
-        DialogControl::ImageButton {
-            id: mode.button_id().to_string(),
+        let button = |id: String, svg: String| DialogControl::ImageButton {
+            id,
             label: Some(mode.label().to_string()),
-            svg: mode.icon_svg(),
+            svg,
             height: Some(24.0),
             action: Some(mode.command_id().to_string()),
+        };
+        DialogControl::Column {
+            controls: vec![
+                button(mode.button_id().to_string(), mode.icon_svg()),
+                button(
+                    format!("{}_actief", mode.button_id()),
+                    mode.icon_svg_selected(),
+                ),
+            ],
+            align_h: None,
+            align_v: None,
         }
     }
 
@@ -6253,6 +6304,19 @@ mod tests {
                     colors.insert(rest.chars().take(6).collect::<String>());
                 }
             }
+            let active_id = format!("{id}_actief");
+            assert!(
+                matches!(
+                    find_control(&panel.controls, &active_id),
+                    Some(DialogControl::ImageButton {
+                        label: Some(_),
+                        svg,
+                        action: Some(_),
+                        ..
+                    }) if svg.contains("#3EA6FF") && svg.contains("#FFFFFF")
+                ),
+                "{active_id} must be the blue selected variant"
+            );
         }
         assert!(
             colors.len() > 1,
@@ -7269,6 +7333,16 @@ mod tests {
         plugin.dispatch(&mut host, CMD_TEKEN_GEOMETRIE);
 
         assert_eq!(host.executed_commands, vec!["PLINE".to_string()]);
+        assert!(
+            matches!(
+                host.last_value("teken_geometrie"),
+                Some(DialogValue::Visible(true))
+            ) && matches!(
+                host.last_value("teken_geometrie_actief"),
+                Some(DialogValue::Visible(false))
+            ),
+            "the selected state clears after the one-shot mode ran"
+        );
         let info_before = host.info_messages.len();
 
         plugin.on_notification_with_host(
@@ -7442,8 +7516,14 @@ mod tests {
         // v0.18.0: the mode buttons are always available; the preview
         // shows the active-mode instruction instead of toggling buttons.
         assert!(
-            host.last_value("teken_geometrie").is_none(),
-            "mode buttons must not be toggled by the preview"
+            matches!(
+                host.last_value("teken_geometrie"),
+                Some(DialogValue::Visible(true))
+            ) && matches!(
+                host.last_value("teken_geometrie_actief"),
+                Some(DialogValue::Visible(false))
+            ),
+            "without an active mode the normal button shows and the selected one is hidden"
         );
         assert!(
             matches!(host.last_value("modus_status"), Some(DialogValue::Text(t)) if t.contains("Kies een modus")),
@@ -8341,6 +8421,16 @@ mod tests {
             matches!(host.last_value("modus_status"), Some(DialogValue::Text(t)) if t.contains("Modus: Geometrie")),
             "got {:?}",
             host.last_value("modus_status")
+        );
+        assert!(
+            matches!(
+                host.last_value("teken_geometrie"),
+                Some(DialogValue::Visible(false))
+            ) && matches!(
+                host.last_value("teken_geometrie_actief"),
+                Some(DialogValue::Visible(true))
+            ),
+            "the active mode must swap to the blue selected ImageButton"
         );
         let options = match host.last_value("boom") {
             Some(DialogValue::ChoiceOptions { options, .. }) => options,

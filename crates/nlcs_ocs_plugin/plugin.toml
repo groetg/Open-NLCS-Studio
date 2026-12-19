@@ -1,7 +1,7 @@
 [plugin]
 id = "nl.groet.open_nlcs_studio"
 name = "Open NLCS Studio"
-version = "0.18.0"
+version = "0.18.1"
 description = "Teken volgens de Nederlandse CAD Standaard (NLCS) zonder laagnamen te hoeven kennen."
 author = "Guido Groet"
 license = "GPL-3.0-only"
