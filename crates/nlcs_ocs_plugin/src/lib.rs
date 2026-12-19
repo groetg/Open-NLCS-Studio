@@ -90,10 +90,10 @@ use acadrust::entities::{AttributeEntity, EntityCommon, Insert};
 use acadrust::objects::ObjectType;
 use acadrust::render::{compile as compile_scene, CompileOptions, DrawPath};
 use acadrust::types::Vector3;
+use nlcs_core::hatch::Arcering;
 use nlcs_core::layer_name::LayerName;
 use nlcs_core::object::ObjectTree;
 use nlcs_core::overrides::{effective_properties, GlobalOverrideStore};
-use nlcs_core::hatch::Arcering;
 use nlcs_core::snapshot::NlcsSnapshot;
 use nlcs_core::status::Status;
 use ocs_plugin_api::dialog::{
@@ -3239,10 +3239,7 @@ impl NlcsOpentoolPlugin {
 
     /// v0.21.0: recompute the NLCS patterns offered for the selected
     /// object's `aobject` and refresh the arcering list/label.
-    fn refresh_arcering_candidates_for_selected(
-        state: &mut PluginState,
-        host: &mut dyn HostApi,
-    ) {
+    fn refresh_arcering_candidates_for_selected(state: &mut PluginState, host: &mut dyn HostApi) {
         if let Some(obj) = Self::selected_object(state) {
             state.wizard.arcering_candidates =
                 arcering_candidates_for_aobject(&obj.aobject, &snapshot().arceringen);
@@ -3264,7 +3261,11 @@ impl NlcsOpentoolPlugin {
             state.wizard.arcering_index.min(count - 1)
         };
         state.wizard.arcering_index = selected_index;
-        let selected = state.wizard.arcering_candidates.get(selected_index).cloned();
+        let selected = state
+            .wizard
+            .arcering_candidates
+            .get(selected_index)
+            .cloned();
         let label = match selected.as_ref() {
             Some(a) if count > 1 => format!(
                 "Arcering {}/{}: {}",
@@ -4901,6 +4902,17 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                     return true;
                 };
                 let label = arcering_label(&pattern);
+                // Host commit d4ae5516 (issue #5263) accepts HPNAME through
+                // set_system_variable. Older hosts reject it; in that case
+                // HATCH still starts on the right layer and the user picks
+                // the shown pattern in the Hatch panel.
+                let preset_name = match host
+                    .set_system_variable("HPNAME", HostSettingValue::Text(pattern.arcering.clone()))
+                {
+                    Ok(HostSettingValue::Text(name)) => Some(name),
+                    Ok(_) => Some(pattern.arcering.clone()),
+                    Err(_) => None,
+                };
                 if Self::start_draw_command(
                     &mut state,
                     host,
@@ -4913,14 +4925,16 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                         .ok()
                         .or_else(|| Self::current_layer_name(host))
                         .unwrap_or_else(|| "0".to_string());
-                    Self::info(
-                        &mut state,
-                        host,
-                        &format!(
+                    let msg = match preset_name {
+                        Some(name) => format!(
+                            "NLCS arcering: HATCH gestart met patroon '{name}' op laag '{layer}' ({label})."
+                        ),
+                        None => format!(
                             "NLCS arcering: HATCH gestart voor '{label}' op laag '{layer}'. Kies patroon '{}' in het Hatch-paneel.",
                             pattern.arcering
                         ),
-                    );
+                    };
+                    Self::info(&mut state, host, &msg);
                 }
                 true
             }
@@ -5312,6 +5326,10 @@ mod tests {
         undo_groups: Vec<String>,
         /// Handles passed to `remove_entity` (rollback/cleanup).
         removed_handles: Vec<Handle>,
+        /// HPNAME values accepted by the simulated host (issue #5263).
+        hatch_presets: Vec<(String, String)>,
+        /// False by default: older hosts refuse HPNAME via set_system_variable.
+        accept_hatch_presets: bool,
     }
 
     impl Default for RecordingHost {
@@ -5331,6 +5349,8 @@ mod tests {
                 interactive: None,
                 undo_groups: Vec::new(),
                 removed_handles: Vec::new(),
+                hatch_presets: Vec::new(),
+                accept_hatch_presets: false,
             }
         }
     }
@@ -5364,6 +5384,20 @@ mod tests {
             } else {
                 None
             }
+        }
+        fn set_system_variable(
+            &mut self,
+            name: &str,
+            value: HostSettingValue,
+        ) -> Result<HostSettingValue, String> {
+            if self.accept_hatch_presets && name.eq_ignore_ascii_case("HPNAME") {
+                if let HostSettingValue::Text(pattern) = &value {
+                    self.hatch_presets.push((name.to_string(), pattern.clone()));
+                    return Ok(value);
+                }
+                return Err("HPNAME: wrong value type".to_string());
+            }
+            Err(format!("unsupported system variable {name:?}"))
         }
         fn execute_command(&mut self, cmd: &str) -> bool {
             self.executed_commands.push(cmd.to_string());
@@ -7643,8 +7677,7 @@ mod tests {
             let mut state = plugin.state.lock().unwrap();
             state.wizard.object_ids = vec![obj_id];
             state.wizard.object_index = 0;
-            state.wizard.variant_codes =
-                vec!["G".to_string(), "S".to_string(), "A".to_string()];
+            state.wizard.variant_codes = vec!["G".to_string(), "S".to_string(), "A".to_string()];
             state.wizard.variant_index = 2;
         }
 
@@ -7702,8 +7735,26 @@ mod tests {
         assert!(
             host.info_messages
                 .last()
-                .is_some_and(|m| m.contains("AVH-BENTONIET-SOD")),
-            "info messages: {:?}",
+                .is_some_and(|m| m.contains("AVH-BENTONIET-SOD") && m.contains("Hatch-paneel")),
+            "old host fallback: {:?}",
+            host.info_messages
+        );
+
+        // Host d4ae5516 / issue #5263: HPNAME is accepted and HATCH opens
+        // with the selected pattern, so no manual Hatch-panel hint remains.
+        host.accept_hatch_presets = true;
+        host.hatch_presets.clear();
+        plugin.dispatch(&mut host, CMD_ARCERING_START);
+        assert_eq!(
+            host.hatch_presets,
+            vec![("HPNAME".to_string(), "AVH-BENTONIET-SOD".to_string())]
+        );
+        assert!(
+            host.info_messages.last().is_some_and(|m| {
+                m.contains("HATCH gestart met patroon 'AVH-BENTONIET-SOD'")
+                    && !m.contains("Hatch-paneel")
+            }),
+            "new host message: {:?}",
             host.info_messages
         );
     }
