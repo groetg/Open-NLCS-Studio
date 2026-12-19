@@ -136,13 +136,17 @@ if [ -n "$STRAY_DIRS" ]; then
   echo "zojuist geïnstalleerde versie laden. Verwijder ze handmatig." >&2
 fi
 
-# NLCS-symbolen (blocks) en ruimte voor eigen symbolen (v0.10.0). De 3570
-# standaard-DWG's (193 MB) gaan naar de configmap van de plugin; de map
-# "eigen" is voor de gebruiker en wordt nooit overschreven of geleegd.
+# NLCS-symbolen (blocks) en ruimte voor eigen symbolen (v0.10.0). De
+# standaard-DWG's uit data/nlcs/symbolen/autocad gaan naar de configmap van
+# de plugin; de map "eigen" is voor de gebruiker en wordt nooit overschreven
+# of geleegd. De map "nlcs" wordt eerst geleegd: bij een NLCS-update (5.2
+# hernoemt VWA naar DWA) mogen oude, niet meer uitgegeven symbolen niet in de
+# bibliotheek blijven staan.
 SYMBOL_ROOT="$HOME/.config/open-nlcs-studio/symbolen"
 if [ -d "data/nlcs/symbolen/autocad" ]; then
   echo ""
   echo "NLCS-symbolen installeren naar $SYMBOL_ROOT/nlcs ..."
+  rm -rf "$SYMBOL_ROOT/nlcs"
   mkdir -p "$SYMBOL_ROOT/nlcs" "$SYMBOL_ROOT/eigen"
   cp -R "data/nlcs/symbolen/autocad/." "$SYMBOL_ROOT/nlcs/"
   if [ ! -f "$SYMBOL_ROOT/eigen/LEESMIJ.txt" ]; then

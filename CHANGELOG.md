@@ -24,8 +24,11 @@ In gewone taal, nieuwste bovenaan.
 - **34 echte hoofdgroepen** in de vinkjes van het tabblad Vakdisciplines:
   `ES`, `IS` en `SB` zijn nieuw in 5.2. Ook `Vakdisciplines`-standaard voor
   `SB` (SpoorBaan) is aangevuld.
-- De NLCS-symbolen in de bibliotheek gaan van 3.570 naar 5.909 DWG's; de
-  lijntypedefinities komen uit `NLCS-concept-5-2_linetypes.lin`.
+- De NLCS-symbolen in de bibliotheek gaan van 3.570 naar 5.910 DWG's; de
+  lijntypedefinities komen uit `NLCS-concept-5-2_linetypes.lin`. Het
+  installatiescript leegt de map `symbolen/nlcs` vóór het kopiëren, zodat oude
+  5.0.2-symbolen zoals `VWA` niet in de bibliotheek achterblijven; `eigen`
+  blijft onaangeroerd.
 
 ## v0.16.0 — zelf aanvinken welke hoofdgroepen bij een Vakdiscipline horen
 

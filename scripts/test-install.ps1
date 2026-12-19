@@ -144,9 +144,13 @@ $SymbolSource = "data\nlcs\symbolen\autocad"
 if (Test-Path $SymbolSource) {
     Write-Host ""
     Write-Host "NLCS-symbolen installeren naar $SymbolRoot\nlcs ..."
-    New-Item -ItemType Directory -Force -Path (Join-Path $SymbolRoot "nlcs") | Out-Null
+    $NlcsTarget = Join-Path $SymbolRoot "nlcs"
+    if (Test-Path $NlcsTarget) {
+        Remove-Item -Recurse -Force $NlcsTarget
+    }
+    New-Item -ItemType Directory -Force -Path $NlcsTarget | Out-Null
     New-Item -ItemType Directory -Force -Path (Join-Path $SymbolRoot "eigen") | Out-Null
-    Copy-Item -Recurse -Force (Join-Path $SymbolSource "*") (Join-Path $SymbolRoot "nlcs")
+    Copy-Item -Recurse -Force (Join-Path $SymbolSource "*") $NlcsTarget
     $Leesmij = Join-Path $SymbolRoot "eigen\LEESMIJ.txt"
     if (-not (Test-Path $Leesmij)) {
         @"
