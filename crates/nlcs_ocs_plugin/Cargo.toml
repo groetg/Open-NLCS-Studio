@@ -1,6 +1,6 @@
 [package]
 name = "nlcs_ocs_plugin"
-version = "0.16.0"
+version = "0.17.0"
 edition.workspace = true
 description = "Open NLCS Studio plugin for Open CAD Studio (ocs_plugin_api integration). GPL-3.0-only because it links ocs_plugin_api; see DEVELOPMENT_CONTEXT.md."
 license = "GPL-3.0-only"

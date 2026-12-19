@@ -84,7 +84,7 @@ mod tests {
     fn real_csv() -> String {
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../data/nlcs/tabellen/publicatie/5.02-statussen.csv"
+            "/../../data/nlcs/tabellen/statussen-5-2.csv"
         );
         std::fs::read_to_string(path).expect("5.02-statussen.csv must exist in the data submodule")
     }

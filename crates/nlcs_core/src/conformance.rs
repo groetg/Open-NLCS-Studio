@@ -143,7 +143,7 @@ mod tests {
     fn status_table() -> StatusTable {
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../data/nlcs/tabellen/publicatie/5.02-statussen.csv"
+            "/../../data/nlcs/tabellen/statussen-5-2.csv"
         );
         StatusTable::parse(&std::fs::read_to_string(path).unwrap()).unwrap()
     }
@@ -195,7 +195,7 @@ mod tests {
     fn al_csv() -> String {
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../data/nlcs/tabellen/publicatie/objectentabellen-verkort/5.02-Objectentabel-AL-Algemeen.csv"
+            "/../../data/nlcs/tabellen/objectentabellen/objecten-AL-5-2.csv"
         );
         std::fs::read_to_string(path).unwrap()
     }
@@ -203,7 +203,7 @@ mod tests {
     fn vh_csv() -> String {
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../data/nlcs/tabellen/publicatie/objectentabellen-verkort/5.02-Objectentabel-VH-verhardingen.csv"
+            "/../../data/nlcs/tabellen/objectentabellen/objecten-VH-5-2.csv"
         );
         std::fs::read_to_string(path).unwrap()
     }
@@ -211,7 +211,7 @@ mod tests {
     #[test]
     fn every_real_al_object_satisfies_the_x_xx_al_rule() {
         let objects = crate::object::parse_object_table(&al_csv()).unwrap();
-        assert_eq!(objects.len(), 33, "expected all 33 real AL objects");
+        assert_eq!(objects.len(), 32, "expected all 32 real AL objects");
         for obj in &objects {
             let issues = check_al_scope_rule(obj);
             assert!(

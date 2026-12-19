@@ -15,31 +15,70 @@
 //!   comma format. This is a genuine inconsistency in the published NLCS
 //!   5.02 data, not a modeling choice — see `DEVELOPMENT_CONTEXT.md`.
 
-/// Split one raw CSV line from an NLCS 5.02 export into its fields. Detects
-/// the semicolon-delimited unquoted variant (a line not starting with `"`)
-/// and falls back to that instead of assuming the quoted format everywhere.
+/// Split one raw CSV line from an NLCS export into its fields. The
+/// publication exists in three real formats:
+/// - 5.02 CSV's: each row wrapped once in an extra pair of quotes, with
+///   fields inside separated by `,""` (the original quoted format);
+/// - one 5.02 object table (WH-Waterhuishouding): plain
+///   semicolon-delimited, unquoted;
+/// - 5.2 CSV's: ordinary RFC 4180-style comma-separated CSV.
+///
+/// Legacy rows are recognised by their leading quote AND embedded doubled
+/// quotes; ordinary rows go through a small standard CSV field splitter.
 pub fn parse_row(line: &str) -> Vec<String> {
     let line = line.trim();
-    if !line.starts_with('"') {
+    if line.starts_with('"') && line.contains("\"\"") {
+        let modified = line.replace(",\"\"", "|||");
+        return modified
+            .split("|||")
+            .map(|part| {
+                let mut field = part.trim();
+                while field.len() > 1 && field.starts_with('"') && field.ends_with('"') {
+                    field = &field[1..field.len() - 1];
+                }
+                while let Some(stripped) = field.strip_prefix('"') {
+                    field = stripped;
+                }
+                while let Some(stripped) = field.strip_suffix('"') {
+                    field = stripped;
+                }
+                field.replace("\"\"", "\"")
+            })
+            .collect();
+    }
+    if !line.contains(',') && line.contains(';') {
         return line.split(';').map(str::to_string).collect();
     }
-    let modified = line.replace(",\"\"", "|||");
-    modified
-        .split("|||")
-        .map(|part| {
-            let mut field = part.trim();
-            while field.len() > 1 && field.starts_with('"') && field.ends_with('"') {
-                field = &field[1..field.len() - 1];
+    // Standard CSV (NLCS 5.2): fields separated by commas, quoted fields may
+    // contain commas and doubled quotes.
+    let mut fields = Vec::new();
+    let mut current = String::new();
+    let mut quoted = false;
+    let mut chars = line.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if quoted {
+            if ch == '"' {
+                if chars.peek() == Some(&'"') {
+                    chars.next();
+                    current.push('"');
+                } else {
+                    quoted = false;
+                }
+            } else {
+                current.push(ch);
             }
-            while let Some(stripped) = field.strip_prefix('"') {
-                field = stripped;
+        } else {
+            match ch {
+                '"' if current.is_empty() => quoted = true,
+                ',' => {
+                    fields.push(std::mem::take(&mut current));
+                }
+                _ => current.push(ch),
             }
-            while let Some(stripped) = field.strip_suffix('"') {
-                field = stripped;
-            }
-            field.replace("\"\"", "\"")
-        })
-        .collect()
+        }
+    }
+    fields.push(current);
+    fields
 }
 
 /// Parse a full CSV document (including its header row) into rows of fields.

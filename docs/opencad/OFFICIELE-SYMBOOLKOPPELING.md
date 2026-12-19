@@ -3,14 +3,19 @@
 Sinds v0.14.0 gebruikt de plugin de object→symboolrelatie uit de NLCS
 linked-data-publicatie. De gewone NLCS-CSV-tabellen bevatten die relatie niet:
 de objecttabel noemt alleen de varianten (`G`, `A`, `S`, `T`, `M`) en
-`5.02-symbolen.csv` noemt alleen symbolen. De linked-data-publicatie koppelt een
-object wel aan een symboolconcept; dat concept wordt via `rdfs:subClassOf`
+`symbolen-5-2.csv` noemt alleen de symbolen. De linked-data-publicatie koppelt
+een object wel aan een symboolconcept; dat concept wordt via `rdfs:subClassOf`
 uitgeklapt naar de losse symbool-DWG's.
 
 ## Bron
 
-- Publicatie: NLCS 5.0.2, via het openbare SPARQL-endpoint
+- Tot en met v0.16.0: NLCS 5.0.2 via het openbare SPARQL-endpoint
   `https://hub.laces.tech/digitalbuildingdata/nlcs/live/nlcs/versions/5_0_2/sparql`.
+- Sinds v0.17.0: NLCS 5.2 (acceptatiepublicatie `75920eba`, tag
+  `5-2-2-acceptance`). Het publieke SPARQL-endpoint voor 5.2 geeft nog
+  `Publication not found`; daarom komt de koppeling uit
+  `data/nlcs/code/nlcs/merged_publications-5-2-2.ttl` en de kolom `sobject`
+  in `data/nlcs/tabellen/objectentabellen/objecten-*-5-2.csv`.
 - Toelichting op de query's: <https://nl-digigo.github.io/NLCS/howtoquery/>
   (document "levend document", geraadpleegd 2026-12-18).
 - De query hieronder is de `query objects`-vorm: een object heeft een
@@ -43,35 +48,54 @@ WHERE {
 
 ## Verwerking
 
-Het script `tools/nlcs_object_symbolen.py` haalt de objectrelaties en de
-symboolhiërarchie op, klapt elk gekoppeld symboolconcept uit naar al zijn
+Het script `tools/nlcs_object_symbolen.py` leest de objectrelaties en de
+symboolhiërarchie, klapt elk gekoppeld symboolconcept uit naar al zijn
 onderliggende concepten en houdt alleen namen over die als DWG in
 `data/nlcs/symbolen/autocad` bestaan. Het resultaat staat in
 `crates/nlcs_ocs_plugin/data/object_symbolen.tsv` (kolommen `hoofdgroep`,
 `object`, `symbool`) en wordt met `include_str!` in de plugin meegecompileerd.
 De plugin doet tijdens gebruik geen netwerkverzoek.
 
-Tellingen voor 5.0.2:
+Tellingen voor 5.2:
 
-- 697 objecten met een linked-data-symboolrelatie;
-- 5.588 object/symboolparen na uitklappen;
-- 3.465 verschillende symbool-DWG's;
-- 676 van de 684 objecten met een `S`-variant hebben een officiële relatie.
-  De overige 8 vallen terug op naamkoppeling:
-  `VH 2362 KANTOPSLUITING_AMSTELBAND`, `VH 2526 SPECIAAL_SPORT`,
-  `GR 2887 BEPLANTING_CULTUUR_BOSPLANTSOEN`,
-  `GR 2897 BEPLANTING_NATUUR_BOSPLANTSOEN`, `OG 3023 GRENS`,
-  `IE 3413 MEUBILAIR_WEGMEUBILAIR_ZITBANK`, `KL 3427 ET_DVM` en
-  `AM 41 AS_PUNTNUMMER`.
-- De grootste groep is `VH OPENVERHARDING_TEGEL` met 310 symbolen. De officiële
+- 1.424 objecten met een `S`-variant en een officiële linked-data-relatie
+  (100% van de `S`-objecten; geen terugval op naamkoppeling nodig);
+- 78.850 object/symboolparen na uitklappen;
+- 5.903 verschillende symbool-DWG's;
+- de grootste groep is `VW VERKEERSTEKEN_BORD` met 1.105 symbolen. De officiële
   lijst wordt niet tot 50 afgekapt; de naamkoppeling als aanvulling wel.
+
+Tellingen voor de vorige publicatie (5.0.2): 697 objecten, 5.588 paren,
+3.465 DWG's; 676 van de 684 `S`-objecten hadden een officiële relatie en de
+overige 8 vielen terug op naamkoppeling.
+
+## Statusfilter
+
+De officiële relatie levert alle statusvarianten (`SRI-…-SO`, `B-SRI-…-SO`,
+`V-SRI-…-SO`). De plugin filtert die lijst daarna op de gekozen NLCS-status:
+zonder prefix hoort bij **Nieuw**, `B-` bij **Bestaand**, `V-` bij
+**Vervallen**, `T-` bij **Tijdelijk** en `R-` bij **Revisie**. Bestaat de
+statusvariant van een object niet, dan valt de plugin terug op de
+onvoorvoegde symbolen (bijvoorbeeld voor `DWA_RIOOLPUT_INSPECTIEPUT` bij
+Bestaand, want die familie heeft in 5.2 alleen `SRI-PUT_INSPECTIE-SO`,
+`SRI-PUT_INSPECTIE_01-SO` en de `V-`varianten).
 
 ## Bijwerken
 
-Vanuit de repo-root:
+Voor 5.2 (acceptance, offline via de merged TTL):
 
 ```sh
-python3 tools/nlcs_object_symbolen.py --version 5_0_2
+python3 tools/nlcs_object_symbolen.py \
+  --merged-ttl data/nlcs/code/nlcs/merged_publications-5-2-2.ttl \
+  --nlcs-symbolen data/nlcs/tabellen/symbolen-5-2.csv \
+  --objectentabellen data/nlcs/tabellen/objectentabellen
+```
+
+Zodra 5.2 live staat op het SPARQL-endpoint kan hetzelfde zonder lokale TTL:
+
+```sh
+python3 tools/nlcs_object_symbolen.py --version 5_2 \
+  --nlcs-symbolen data/nlcs/tabellen/symbolen-5-2.csv
 ```
 
 Daarna de tellingen in de test `official_linked_data_maps_symbols_the_name_matcher_cannot_find`

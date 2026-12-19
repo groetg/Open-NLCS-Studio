@@ -146,7 +146,7 @@ mod tests {
     fn disciplines() -> DisciplineTable {
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../data/nlcs/tabellen/publicatie/5.02_disciplines.csv"
+            "/../../data/nlcs/tabellen/disciplines-5-2.csv"
         );
         DisciplineTable::parse(&std::fs::read_to_string(path).unwrap()).unwrap()
     }
@@ -154,7 +154,7 @@ mod tests {
     fn hoofdgroepen() -> HoofdgroepTable {
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../data/nlcs/tabellen/publicatie/5.02_hoofdgroepen.csv"
+            "/../../data/nlcs/tabellen/hoofdgroepen-5-2.csv"
         );
         HoofdgroepTable::parse(&std::fs::read_to_string(path).unwrap()).unwrap()
     }

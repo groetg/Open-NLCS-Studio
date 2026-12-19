@@ -86,15 +86,15 @@
 //! fix this round: reopening the panel used to always reset the tree's
 //! scroll position to the top).
 
+use acadrust::entities::{AttributeEntity, EntityCommon, Insert};
+use acadrust::objects::ObjectType;
+use acadrust::render::{compile as compile_scene, CompileOptions, DrawPath};
+use acadrust::types::Vector3;
 use nlcs_core::layer_name::LayerName;
 use nlcs_core::object::ObjectTree;
 use nlcs_core::overrides::{effective_properties, GlobalOverrideStore};
 use nlcs_core::snapshot::NlcsSnapshot;
 use nlcs_core::status::Status;
-use acadrust::entities::{AttributeEntity, EntityCommon, Insert};
-use acadrust::objects::ObjectType;
-use acadrust::render::{compile as compile_scene, CompileOptions, DrawPath};
-use acadrust::types::Vector3;
 use ocs_plugin_api::dialog::{
     ButtonStyle, DialogControl, DialogValue, PanelDef, PanelStyle, SketchItem, TextStyle,
 };
@@ -337,16 +337,18 @@ fn discipline_codes() -> &'static [String] {
     })
 }
 
-/// Alles wat in het tabblad "Vakdisciplines" aan te vinken is: de 31 echte
-/// hoofdgroepen, in dezelfde volgorde als `hoofdgroep_codes()` (zonder de
-/// metarij `ZZ`). De namen staan hier als vaste tekst zodat `panel_def()`
-/// tijdens de init-handshake geen ingebedde NLCS-snapshot hoeft te parsen;
-/// een test controleert dat ze gelijk zijn aan `hoofdgroep_label_for`.
+/// Alles wat in het tabblad "Vakdisciplines" aan te vinken is: de 34 echte
+/// hoofdgroepen (van de 35 tabelrijen is `ZZ` de metarij), in dezelfde
+/// volgorde als `hoofdgroep_codes()` (zonder `ZZ`). De namen staan hier als
+/// vaste tekst zodat `panel_def()` tijdens de init-handshake geen ingebedde
+/// NLCS-snapshot hoeft te parsen; een test controleert dat ze gelijk zijn aan
+/// `hoofdgroep_label_for`.
 const HOOFDGROEP_CHECKBOXES: &[(&str, &str)] = &[
     ("AL", "ALgemeen"),
     ("AM", "Assen en Metrering"),
     ("BC", "BetonConstructies"),
     ("BV", "BermbeveiligingsVoorzieningen"),
+    ("ES", "Energievoorziening Spoor"),
     ("FC", "FunderingsConstructies"),
     ("FV", "FaunaVoorzieningen"),
     ("GC", "GrondkerendeConstructies"),
@@ -356,6 +358,7 @@ const HOOFDGROEP_CHECKBOXES: &[(&str, &str)] = &[
     ("HC", "HoutConstructies"),
     ("HU", "HUlpconstructies"),
     ("IE", "InrichtingsElementen"),
+    ("IS", "Installaties Spoor"),
     ("IV", "Installaties Vaarweg"),
     ("IW", "Installaties Weg"),
     ("KC", "KunststofConstructies"),
@@ -369,6 +372,7 @@ const HOOFDGROEP_CHECKBOXES: &[(&str, &str)] = &[
     ("OG", "OnderGrond"),
     ("OV", "Openbare Verlichting"),
     ("RI", "RIolering"),
+    ("SB", "SpoorBaan"),
     ("SC", "StaalConstructies"),
     ("VH", "VerHardingen"),
     ("VV", "Verkeersmaatregelen Vaarweg"),
@@ -394,15 +398,16 @@ const HOOFDGROEPEN_PER_DISCIPLINE: &[(&str, &[&str])] = &[
     (
         "XX",
         &[
-            "AL", "AM", "BC", "BV", "FC", "FV", "GC", "GK", "GR", "GW", "HC", "HU", "IE", "IV", "IW",
-            "KC", "KG", "KL", "KW", "MC", "MO", "MW", "OB", "OG", "OV", "RI", "SC", "VH", "VV", "VW",
-            "WH",
+            "AL", "AM", "BC", "BV", "ES", "FC", "FV", "GC", "GK", "GR", "GW", "HC", "HU", "IE",
+            "IS", "IV", "IW", "KC", "KG", "KL", "KW", "MC", "MO", "MW", "OB", "OG", "OV", "RI",
+            "SB", "SC", "VH", "VV", "VW", "WH",
         ],
     ),
     (
         "WE",
         &[
-            "AL", "VH", "VW", "KL", "RI", "GW", "GR", "IE", "OV", "IW", "BV", "FV", "KW", "GK", "AM",
+            "AL", "VH", "VW", "KL", "RI", "GW", "GR", "IE", "OV", "IW", "BV", "FV", "KW", "GK",
+            "AM",
         ],
     ),
     (
@@ -414,7 +419,8 @@ const HOOFDGROEPEN_PER_DISCIPLINE: &[(&str, &[&str])] = &[
     (
         "SB",
         &[
-            "AL", "AM", "KL", "KW", "OV", "BV", "GK", "GC", "GW", "IE", "GR", "VW",
+            "AL", "AM", "ES", "IS", "KL", "KW", "OV", "BV", "GK", "GC", "GW", "IE", "GR", "VW",
+            "SB",
         ],
     ),
     ("GV", &["AL", "GR", "IE", "GW", "BV", "FV", "WH", "VH"]),
@@ -422,25 +428,28 @@ const HOOFDGROEPEN_PER_DISCIPLINE: &[(&str, &[&str])] = &[
     (
         "PV",
         &[
-            "AL", "KG", "KL", "KW", "MO", "OB", "OG", "RI", "VH", "VV", "VW", "WH", "AM", "IW", "IV",
-            "OV", "BV", "FV", "GK", "GR", "GW", "IE",
+            "AL", "KG", "KL", "KW", "MO", "OB", "OG", "RI", "VH", "VV", "VW", "WH", "AM", "IW",
+            "IV", "OV", "BV", "FV", "GK", "GR", "GW", "IE",
         ],
     ),
     (
         "OI",
-        &["AL", "KL", "RI", "OG", "KG", "IE", "GW", "VH", "VW", "OV", "IW"],
+        &[
+            "AL", "KL", "RI", "OG", "KG", "IE", "GW", "VH", "VW", "OV", "IW",
+        ],
     ),
     (
         "CO",
         &[
-            "AL", "BC", "FC", "GC", "HC", "HU", "MC", "SC", "KC", "MW", "KW", "GK", "OB", "GW", "WH",
+            "AL", "BC", "FC", "GC", "HC", "HU", "MC", "SC", "KC", "MW", "KW", "GK", "OB", "GW",
+            "WH",
         ],
     ),
     (
         "ME",
         &[
-            "AL", "KG", "KL", "KW", "MO", "OB", "OG", "RI", "VH", "VV", "VW", "WH", "AM", "IW", "IV",
-            "OV", "BV", "FV", "GK", "GR", "GW", "IE", "BC", "FC",
+            "AL", "KG", "KL", "KW", "MO", "OB", "OG", "RI", "VH", "VV", "VW", "WH", "AM", "IW",
+            "IV", "OV", "BV", "FV", "GK", "GR", "GW", "IE", "BC", "FC",
         ],
     ),
 ];
@@ -542,8 +551,8 @@ fn toggle_visibility_override(
     hoofdgroep: &str,
     on: bool,
 ) {
-    let mut selected = effective_discipline_list(overrides, code)
-        .unwrap_or_else(all_hoofdgroep_codes);
+    let mut selected =
+        effective_discipline_list(overrides, code).unwrap_or_else(all_hoofdgroep_codes);
     if on {
         if !selected.iter().any(|item| item == hoofdgroep) {
             selected.push(hoofdgroep.to_string());
@@ -792,7 +801,11 @@ fn symbol_name_tokens(name: &str, is_symbol: bool) -> Vec<String> {
         if token.chars().all(|c| c.is_ascii_digit() || c == '.') {
             continue;
         }
-        if token.contains('X') && token.chars().all(|c| c.is_ascii_digit() || c == 'X' || c == '.') {
+        if token.contains('X')
+            && token
+                .chars()
+                .all(|c| c.is_ascii_digit() || c == 'X' || c == '.')
+        {
             continue;
         }
         if is_symbol {
@@ -881,9 +894,7 @@ fn official_symbol_map() -> &'static HashMap<String, HashMap<String, Vec<String>
 
 /// The official symbol names linked to `obj`, if the linked-data
 /// publication has a relation for it.
-fn official_symbol_names(
-    obj: &nlcs_core::object::NlcsObject,
-) -> Option<&'static [String]> {
+fn official_symbol_names(obj: &nlcs_core::object::NlcsObject) -> Option<&'static [String]> {
     official_symbol_map()
         .get(&obj.hoofdgroep)
         .and_then(|objects| objects.get(&obj.omschrijving))
@@ -979,8 +990,7 @@ fn symbol_candidates_for_object(
         } else {
             symbol_scores.iter().sum::<f32>() / symbol_scores.len() as f32
         };
-        let direction_b =
-            sym_tokens.len() <= core.len() && every_symbol && avg_symbol >= 0.7;
+        let direction_b = sym_tokens.len() <= core.len() && every_symbol && avg_symbol >= 0.7;
         if !direction_a && !direction_b {
             continue;
         }
@@ -991,9 +1001,18 @@ fn symbol_candidates_for_object(
         } else {
             (2, 0)
         };
-        let same_library = entry.name.to_uppercase().starts_with(&format!("{own_library}-"))
-            || entry.name.to_uppercase().starts_with(&format!("B-{own_library}-"))
-            || entry.name.to_uppercase().starts_with(&format!("V-{own_library}-"));
+        let same_library = entry
+            .name
+            .to_uppercase()
+            .starts_with(&format!("{own_library}-"))
+            || entry
+                .name
+                .to_uppercase()
+                .starts_with(&format!("B-{own_library}-"))
+            || entry
+                .name
+                .to_uppercase()
+                .starts_with(&format!("V-{own_library}-"));
         scored.push((
             !same_library,
             tier,
@@ -1027,6 +1046,70 @@ fn symbol_candidates_for_object(
         }
     }
     out
+}
+
+/// The status prefixes NLCS uses on symbol DWG names. Unprefixed symbols
+/// are the standard (Nieuw) symbols; the status-specific variants are only
+/// alternatives for that status. A status without its own prefix (T, R, X)
+/// falls back to the unprefixed symbol.
+fn symbol_status_prefix(name: &str) -> Option<&'static str> {
+    let upper = name.to_ascii_uppercase();
+    const PREFIXES: [&str; 4] = ["B-", "V-", "T-", "R-"];
+    PREFIXES
+        .iter()
+        .copied()
+        .find(|prefix| upper.starts_with(prefix))
+}
+
+fn prefix_for_status(status_code: &str) -> Option<&'static str> {
+    match status_code {
+        "B" => Some("B-"),
+        "V" => Some("V-"),
+        "T" => Some("T-"),
+        "R" => Some("R-"),
+        _ => None,
+    }
+}
+
+/// Keeps only the symbols belonging to the selected NLCS status:
+/// - B/V/T/R: the matching prefixed variants when they exist, otherwise
+///   fall back to the unprefixed (Nieuw) symbols;
+/// - N (and X/other): only the unprefixed symbols.
+/// This is applied after both the official linked-data relation and the
+/// name-matching fallback, so a status never shows another status's blocks.
+fn filter_symbol_candidates_by_status(
+    candidates: Vec<SymbolEntry>,
+    status_code: &str,
+) -> Vec<SymbolEntry> {
+    if let Some(prefix) = prefix_for_status(status_code) {
+        let specific: Vec<SymbolEntry> = candidates
+            .iter()
+            .filter(|entry| symbol_status_prefix(&entry.name) == Some(prefix))
+            .cloned()
+            .collect();
+        if !specific.is_empty() {
+            return specific;
+        }
+    }
+    candidates
+        .into_iter()
+        .filter(|entry| symbol_status_prefix(&entry.name).is_none())
+        .collect()
+}
+
+fn symbol_candidates_for_object_status(
+    obj: &nlcs_core::object::NlcsObject,
+    entries: &[SymbolEntry],
+    status_code: &str,
+) -> Vec<SymbolEntry> {
+    filter_symbol_candidates_by_status(symbol_candidates_for_object(obj, entries), status_code)
+}
+
+fn selected_status_code(state: &PluginState) -> &'static str {
+    STATUS_UI
+        .get(state.wizard.status_index)
+        .map(|(_, code)| *code)
+        .unwrap_or("N")
 }
 
 /// Converts a compiled CAD display list into a Sketch the panel can draw.
@@ -1092,9 +1175,7 @@ fn scene_to_symbol_sketch(
         if matches!(stroke.path, DrawPath::Infinite) || stroke.points.len() < 2 {
             continue;
         }
-        if items.len() >= MAX_SYMBOL_PREVIEW_ITEMS
-            || total_points >= MAX_SYMBOL_PREVIEW_POINTS
-        {
+        if items.len() >= MAX_SYMBOL_PREVIEW_ITEMS || total_points >= MAX_SYMBOL_PREVIEW_POINTS {
             break;
         }
         let points: Vec<[f32; 2]> = stroke
@@ -1332,6 +1413,15 @@ struct PluginState {
 /// of `host.document()` (`layers.contains`/`line_types.contains`) *before*
 /// calling the mutating `add_layer` — never from `add_layer`'s own return
 /// value, which cannot tell "already exists" and "invalid config" apart.
+/// Whether a (trimmed) linetype value can be used for a new layer: an
+/// empty value means "no custom NLCS linetype, use the drawing default"
+/// and is always available; any other value must already be in the drawing
+/// (or be loaded from the embedded `.lin` source first).
+fn linetype_value_is_available(value: &str, drawing_has: bool) -> bool {
+    let value = value.trim();
+    value.is_empty() || drawing_has
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LayerPlan {
     /// The layer is already in the document's layer table: skip `add_layer`
@@ -1398,8 +1488,7 @@ impl SymbolPlaceCommand {
         let Some(at) = self.placed.take() else {
             return CommandStep::Cancel;
         };
-        let mut insert =
-            Insert::new(self.block_name.clone(), at).with_uniform_scale(self.scale);
+        let mut insert = Insert::new(self.block_name.clone(), at).with_uniform_scale(self.scale);
         insert.common.layer = self.layer.clone();
         insert.common.color = Color::ByLayer;
         insert.common.line_weight = LineWeight::ByLayer;
@@ -1445,10 +1534,7 @@ impl InteractiveCommand for SymbolPlaceCommand {
                 } else {
                     format!("{} ({})", prompt.prompt.trim(), prompt.tag)
                 };
-                return format!(
-                    "{} [Enter = '{}']: ",
-                    label, prompt.default_value
-                );
+                return format!("{} [Enter = '{}']: ", label, prompt.default_value);
             }
         }
         format!(
@@ -1571,7 +1657,7 @@ impl NlcsOpentoolPlugin {
     /// included; the matching `NLCS.SHX` is not embedded here (the host needs
     /// it in its own font folder for the shapes to draw).
     fn nlcs_linetype_source() -> &'static str {
-        include_str!("../../../data/nlcs/lijntypes/autocad/NLCS-5.0.lin")
+        include_str!("../../../data/nlcs/lijntypes/NLCS-concept-5-2_linetypes.lin")
     }
 
     /// The `*NAME,description` blocks of a `.lin` source, split so a caller
@@ -2298,10 +2384,7 @@ impl NlcsOpentoolPlugin {
     /// Rebuilds the main tree and the Symbolen tree only when the edited
     /// discipline is also the active one; editing another discipline should
     /// not disturb the current selections.
-    fn refresh_views_after_visibility_change(
-        state: &mut PluginState,
-        host: &mut dyn HostApi,
-    ) {
+    fn refresh_views_after_visibility_change(state: &mut PluginState, host: &mut dyn HostApi) {
         let edited = {
             let last = discipline_codes().len().saturating_sub(1);
             discipline_code_at(state.wizard.visibility_discipline_index.min(last))
@@ -2358,26 +2441,16 @@ impl NlcsOpentoolPlugin {
             ("discipline", "change", Some(DialogValue::Choice { index, .. })) => {
                 state.wizard.discipline_index = index;
             }
-            (
-                "vakdiscipline_keuze",
-                "change",
-                Some(DialogValue::Choice { index, .. }),
-            ) => {
+            ("vakdiscipline_keuze", "change", Some(DialogValue::Choice { index, .. })) => {
                 state.wizard.visibility_discipline_index = index;
             }
             (id, action, Some(DialogValue::Bool(on)))
-                if id.starts_with("hg_")
-                    && (action == "change" || action == "toggle") =>
+                if id.starts_with("hg_") && (action == "change" || action == "toggle") =>
             {
                 let code = discipline_code_at(state.wizard.visibility_discipline_index);
                 let hg = id.strip_prefix("hg_").unwrap_or("");
                 if HOOFDGROEP_CHECKBOXES.iter().any(|(c, _)| *c == hg) {
-                    toggle_visibility_override(
-                        &mut state.vakdiscipline_overrides,
-                        code,
-                        hg,
-                        on,
-                    );
+                    toggle_visibility_override(&mut state.vakdiscipline_overrides, code, hg, on);
                 }
             }
             ("zoek", "change", Some(DialogValue::Text(text))) => {
@@ -2531,11 +2604,7 @@ impl NlcsOpentoolPlugin {
             .search(&needle)
             .into_iter()
             .filter(|o| {
-                discipline_allows_with(
-                    &state.vakdiscipline_overrides,
-                    discipline,
-                    &o.hoofdgroep,
-                )
+                discipline_allows_with(&state.vakdiscipline_overrides, discipline, &o.hoofdgroep)
             })
             .collect();
         hits.sort_by(|a, b| a.omschrijving.cmp(&b.omschrijving));
@@ -2862,20 +2931,20 @@ impl NlcsOpentoolPlugin {
     /// Renders the Symbolen tab's filtered object tree. All rows that are not
     /// hoofdgroepen are objects with an S variant; objects without one are
     /// absent because ListBox has no per-row grey/disabled state.
-    fn render_symbol_tree(
-        state: &mut PluginState,
-        host: &mut dyn HostApi,
-        focus_id: Option<&str>,
-    ) {
+    fn render_symbol_tree(state: &mut PluginState, host: &mut dyn HostApi, focus_id: Option<&str>) {
         let discipline = discipline_code_at(state.wizard.discipline_index);
         let allowed = effective_discipline_list(&state.vakdiscipline_overrides, discipline);
-        let rows = Self::flatten_symbol_tree_for(
-            &state.wizard.symbol_tree_expanded,
-            allowed.as_deref(),
-        );
+        let rows =
+            Self::flatten_symbol_tree_for(&state.wizard.symbol_tree_expanded, allowed.as_deref());
         state.wizard.symbol_tree_node_ids = rows.iter().map(|(id, _, _)| id.clone()).collect();
         let selected_index = focus_id
-            .and_then(|id| state.wizard.symbol_tree_node_ids.iter().position(|x| x == id))
+            .and_then(|id| {
+                state
+                    .wizard
+                    .symbol_tree_node_ids
+                    .iter()
+                    .position(|x| x == id)
+            })
             .unwrap_or(0);
         state.wizard.symbol_tree_index = selected_index;
         let options: Vec<String> = if rows.is_empty() {
@@ -2928,7 +2997,8 @@ impl NlcsOpentoolPlugin {
         host.update_panel(PANEL_ID, values);
         Self::recompute_variant_codes(state);
         let entries = collect_symbol_entries(&nlcs_symbols_dir(), &eigen_symbols_dir());
-        state.wizard.symbol_candidates = symbol_candidates_for_object(obj, &entries);
+        state.wizard.symbol_candidates =
+            symbol_candidates_for_object_status(obj, &entries, selected_status_code(state));
         state.wizard.symbol_candidate_index = 0;
         Self::update_panel_preview(state, host);
         Self::refresh_symbol_preview(state, host);
@@ -2957,10 +3027,7 @@ impl NlcsOpentoolPlugin {
     /// Block name for a directly inserted symbol: a stable prefix plus the
     /// DWG stem, reusing a block this plugin created before and only adding
     /// a counter when some unrelated block has that name.
-    fn direct_symbol_block_name(
-        doc: &ocs_plugin_api::host::Document,
-        path: &Path,
-    ) -> String {
+    fn direct_symbol_block_name(doc: &ocs_plugin_api::host::Document, path: &Path) -> String {
         let raw = path
             .file_stem()
             .and_then(|stem| stem.to_str())
@@ -2973,9 +3040,11 @@ impl NlcsOpentoolPlugin {
         };
         let base = format!("{NLCS_BLOCK_PREFIX}{stem}");
         let is_ours = |name: &str| {
-            doc.block_records
-                .get(name)
-                .is_some_and(|record| record.description.starts_with(NLCS_BLOCK_DESCRIPTION_PREFIX))
+            doc.block_records.get(name).is_some_and(|record| {
+                record
+                    .description
+                    .starts_with(NLCS_BLOCK_DESCRIPTION_PREFIX)
+            })
         };
         if doc.block_records.get(&base).is_none() || is_ours(&base) {
             return base;
@@ -3004,7 +3073,11 @@ impl NlcsOpentoolPlugin {
                 }
                 _ => None,
             })
-            .or_else(|| doc.block_records.get("*Model_Space").map(|record| record.handle))
+            .or_else(|| {
+                doc.block_records
+                    .get("*Model_Space")
+                    .map(|record| record.handle)
+            })
             .unwrap_or(Handle::NULL);
         if model_br.is_null() {
             return Vec::new();
@@ -3054,8 +3127,7 @@ impl NlcsOpentoolPlugin {
         let mut wires = Vec::new();
         let mut total_points = 0usize;
         for stroke in &scene.strokes {
-            if wires.len() >= MAX_SYMBOL_PLACE_WIRES || total_points >= MAX_SYMBOL_PLACE_POINTS
-            {
+            if wires.len() >= MAX_SYMBOL_PLACE_WIRES || total_points >= MAX_SYMBOL_PLACE_POINTS {
                 break;
             }
             let points: Vec<[f64; 3]> = stroke
@@ -3084,10 +3156,7 @@ impl NlcsOpentoolPlugin {
     /// unreadable files, nested INSERTs or entities the host refuses inside
     /// a block. NLCS's own symbol files contain none of those.
     fn prepare_direct_symbol(path: &Path, scale: f64) -> Option<DirectSymbolPlan> {
-        let doc = acadrust::DwgReader::from_file(path)
-            .ok()?
-            .read()
-            .ok()?;
+        let doc = acadrust::DwgReader::from_file(path).ok()?.read().ok()?;
         let mut entities = Self::model_space_entities(&doc);
         if entities.is_empty() {
             return None;
@@ -3385,7 +3454,8 @@ impl NlcsOpentoolPlugin {
         Self::render_symbol_tree(state, host, focus_id.as_deref());
         if let Some((_, obj)) = selected_symbol {
             let entries = collect_symbol_entries(&nlcs_symbols_dir(), &eigen_symbols_dir());
-            state.wizard.symbol_candidates = symbol_candidates_for_object(obj, &entries);
+            state.wizard.symbol_candidates =
+                symbol_candidates_for_object_status(obj, &entries, selected_status_code(state));
             state.wizard.symbol_candidate_index = 0;
         } else {
             state.wizard.symbol_candidates.clear();
@@ -3404,10 +3474,7 @@ impl NlcsOpentoolPlugin {
         state.wizard.tree_zoomed = false;
         let discipline = discipline_code_at(state.wizard.discipline_index);
         let allowed = effective_discipline_list(&state.vakdiscipline_overrides, discipline);
-        let rows = Self::flatten_tree_for(
-            &state.wizard.tree_expanded,
-            allowed.as_deref(),
-        );
+        let rows = Self::flatten_tree_for(&state.wizard.tree_expanded, allowed.as_deref());
         state.wizard.tree_node_ids = rows.iter().map(|(id, _, _)| id.clone()).collect();
         let selected_index = focus_id
             .and_then(|id| state.wizard.tree_node_ids.iter().position(|x| x == id))
@@ -3449,11 +3516,7 @@ impl NlcsOpentoolPlugin {
             return;
         };
         let discipline = discipline_code_at(state.wizard.discipline_index);
-        if !discipline_allows_with(
-            &state.vakdiscipline_overrides,
-            discipline,
-            &obj.hoofdgroep,
-        ) {
+        if !discipline_allows_with(&state.vakdiscipline_overrides, discipline, &obj.hoofdgroep) {
             Self::render_tree(state, host, None);
             return;
         }
@@ -3758,8 +3821,10 @@ impl NlcsOpentoolPlugin {
         // named a real linetype.
         let linetype_value = effective.lijntype.value.trim();
         let already_existed = host.document().layers.contains(&layer_name);
-        let mut linetype_available =
-            linetype_value.is_empty() || host.document().line_types.contains(linetype_value);
+        let mut linetype_available = linetype_value_is_available(
+            linetype_value,
+            host.document().line_types.contains(linetype_value),
+        );
         // v0.9.5: a missing NLCS linetype is loaded from the embedded
         // NLCS-5.0.lin instead of refusing the layer. Only the definitions
         // the drawing does not have yet are sent, because the host rejects a
@@ -3774,7 +3839,7 @@ impl NlcsOpentoolPlugin {
                         state,
                         host,
                         &format!(
-                            "NLCS laag kiezen: linetype '{}' kon niet uit NLCS-5.0.lin geladen worden: {e}",
+                            "NLCS laag kiezen: linetype '{}' kon niet uit NLCS-concept-5-2_linetypes.lin geladen worden: {e}",
                             linetype_value
                         ),
                     );
@@ -3789,7 +3854,7 @@ impl NlcsOpentoolPlugin {
                     state,
                     host,
                     &format!(
-                        "NLCS laag kiezen: linetype '{}' is niet geladen in deze tekening en staat niet in NLCS-5.0.lin; laag '{layer_name}' is niet aangemaakt.",
+                        "NLCS laag kiezen: linetype '{}' is niet geladen in deze tekening en staat niet in NLCS-concept-5-2_linetypes.lin; laag '{layer_name}' is niet aangemaakt.",
                         effective.lijntype.value
                     ),
                 );
@@ -4504,6 +4569,22 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 if panel_id == PANEL_ID {
                     let state = self.state.get_mut().unwrap();
                     Self::handle_panel_change(state, &control_id, &action, value);
+                    if control_id == "status" && action == "change" && state.wizard.active_tab == 2
+                    {
+                        let selected =
+                            Self::selected_object(state).filter(|o| object_has_symbol(o));
+                        if let Some(obj) = selected {
+                            let entries =
+                                collect_symbol_entries(&nlcs_symbols_dir(), &eigen_symbols_dir());
+                            state.wizard.symbol_candidates = symbol_candidates_for_object_status(
+                                obj,
+                                &entries,
+                                selected_status_code(state),
+                            );
+                            state.wizard.symbol_candidate_index = 0;
+                            Self::refresh_symbol_preview(state, host);
+                        }
+                    }
                     if control_id == "drawing_units" && action == "change" {
                         Self::apply_drawing_units(state, host);
                     }
@@ -4921,8 +5002,13 @@ mod tests {
                     erase_originals,
                     description,
                 } => {
-                    self.created_blocks
-                        .push((name, entities, base_point, erase_originals, description));
+                    self.created_blocks.push((
+                        name,
+                        entities,
+                        base_point,
+                        erase_originals,
+                        description,
+                    ));
                     Ok(Handle::from(0xB10C))
                 }
                 TableOperation::LinetypeLoad { definition } => {
@@ -5763,8 +5849,11 @@ mod tests {
             .iter()
             .map(|(code, _)| (*code).to_string())
             .collect();
-        assert_eq!(actual, expected, "checkbox list must match 31 real hoofdgroepen");
-        assert_eq!(actual.len(), 31);
+        assert_eq!(
+            actual, expected,
+            "checkbox list must match 34 real hoofdgroepen"
+        );
+        assert_eq!(actual.len(), 34);
         for (code, name) in HOOFDGROEP_CHECKBOXES {
             assert_eq!(
                 format!("{code} — {name}"),
@@ -5790,9 +5879,9 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(checkboxes.len(), 31, "the tab must show 31 tick boxes");
+        assert_eq!(checkboxes.len(), 34, "the tab must show 34 tick boxes");
         let unique: HashSet<&String> = checkboxes.iter().copied().collect();
-        assert_eq!(unique.len(), 31, "checkbox ids must be unique");
+        assert_eq!(unique.len(), 34, "checkbox ids must be unique");
         assert!(controls.iter().any(|control| matches!(
             control,
             DialogControl::Choice { id, .. } if id == "vakdiscipline_keuze"
@@ -5830,7 +5919,9 @@ mod tests {
         toggle_visibility_override(&mut overrides, "WE", "BC", true);
         assert!(discipline_allows_with(&overrides, "WE", "BC"));
         assert!(
-            overrides.get("WE").is_some_and(|list| list.contains(&"BC".to_string())),
+            overrides
+                .get("WE")
+                .is_some_and(|list| list.contains(&"BC".to_string())),
             "an explicit choice must be stored"
         );
         toggle_visibility_override(&mut overrides, "WE", "BC", false);
@@ -5860,10 +5951,7 @@ mod tests {
     #[test]
     fn vakdiscipline_store_roundtrip() {
         let mut overrides: HashMap<String, Vec<String>> = HashMap::new();
-        overrides.insert(
-            "WE".to_string(),
-            vec!["AL".to_string(), "BC".to_string()],
-        );
+        overrides.insert("WE".to_string(), vec!["AL".to_string(), "BC".to_string()]);
         overrides.insert(
             "XX".to_string(),
             vec!["AL".to_string(), "OG".to_string(), "VH".to_string()],
@@ -5876,11 +5964,7 @@ mod tests {
         );
         assert_eq!(
             parsed.get("XX"),
-            Some(&vec![
-                "AL".to_string(),
-                "OG".to_string(),
-                "VH".to_string()
-            ])
+            Some(&vec!["AL".to_string(), "OG".to_string(), "VH".to_string()])
         );
 
         let parsed_dirty = parse_vakdiscipline_overrides(
@@ -6354,17 +6438,16 @@ mod tests {
         assert_eq!(props.lijntype, "VH-GAZONBAND-SO");
     }
 
-    /// Ties the Bug 1 fix to the exact real-world object from the report:
-    /// `KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP`'s "Nieuw" linetype
-    /// really is blank in the real NLCS table — not a parsing gap, and not
-    /// a rare case either (84 real objects have this somewhere, 53 for
-    /// "Nieuw" alone — see `nlcs_core::database::tests::
+    /// Ties the Bug 1 fix to a real-world 5.2 object with a blank "Nieuw"
+    /// linetype: `AANKLEDING` (AL) has `lt_n`/`lt_t`/`lt_v` empty in the
+    /// real table — not a parsing gap (32 real AL objects have this; see
+    /// `nlcs_core::database::tests::
     /// eighty_four_real_objects_have_an_empty_linetype_for_some_status`).
     #[test]
-    fn kantopsluiting_trottoirband_op_de_kop_nieuw_has_an_empty_linetype() {
+    fn aankleding_nieuw_has_an_empty_linetype() {
         let obj = object_tree()
             .iter()
-            .find(|o| o.omschrijving == "KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP")
+            .find(|o| o.omschrijving == "AANKLEDING")
             .expect("fixture object must exist in the embedded NLCS snapshot");
         let status_entry = status_by_code("N").expect("status N must be known");
         let props = obj
@@ -6374,55 +6457,18 @@ mod tests {
         assert_eq!(props.lijntype, "");
     }
 
-    /// Regression test for the real reported bug: creating a layer for
-    /// `KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP`, status Nieuw, used
-    /// to fail with the nonsensical "linetype '' is niet geladen in deze
-    /// tekening" — an empty linetype was treated as a specific-but-missing
-    /// one instead of "no custom linetype, use the default". Goes through
-    /// the real `dispatch` path with a `RecordingHost` whose `line_types`
-    /// table is empty (the worst case: nothing loaded at all) to prove the
-    /// empty-linetype path no longer depends on any linetype being present.
+    /// Regression guard for the empty-linetype bug: a blank `lt_*` value
+    /// means "use the drawing's CAD default" and must never be treated as
+    /// a specific NLCS linetype that is missing from the drawing. Kept as
+    /// a pure helper so the rule stays testable even though 5.2's only
+    /// blank status rows are on AL objects, which the NLCS X-XX-AL rule
+    /// only allows to be created with status X (whose B-row is filled).
     #[test]
-    fn create_layer_succeeds_for_a_real_object_with_an_empty_linetype() {
-        let plugin = NlcsOpentoolPlugin::default();
-        let mut host = RecordingHost::default();
-        plugin.dispatch(&mut host, CMD_LAAG);
-
-        let obj_id = object_tree()
-            .iter()
-            .find(|o| o.omschrijving == "KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP")
-            .expect("fixture object must exist")
-            .id
-            .clone();
-        {
-            let mut state = plugin.state.lock().unwrap();
-            state.wizard.status_index = 0; // "Nieuw"
-                                           // No hoofdgroep to set manually since v0.5.0 — create_layer
-                                           // derives it from the object itself (this fixture is a real VH
-                                           // object). discipline_index is already seeded to "WE" by CMD_LAAG.
-            state.wizard.object_ids = vec![obj_id];
-            state.wizard.object_index = 0;
-            state.wizard.variant_codes = vec!["G".to_string()];
-            state.wizard.variant_index = 0;
-        }
-
-        NlcsOpentoolPlugin::create_layer(&mut plugin.state.lock().unwrap(), &mut host);
-
-        assert!(
-            !host
-                .error_messages
-                .iter()
-                .any(|m| m.contains("niet geladen")),
-            "an empty linetype must not be treated as a missing one; errors so far: {:?}",
-            host.error_messages
-        );
-        assert!(
-            host.info_messages
-                .iter()
-                .any(|m| m.contains("N-WE-VH-KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP-G")),
-            "the layer must actually be created; info messages so far: {:?}",
-            host.info_messages
-        );
+    fn empty_linetype_never_counts_as_missing() {
+        assert!(linetype_value_is_available("", false));
+        assert!(linetype_value_is_available("  ", false));
+        assert!(linetype_value_is_available("CONTINUOUS", true));
+        assert!(!linetype_value_is_available("ONBEKEND", false));
     }
 
     /// §5.1.1: a substatus typed into the new "Substatus" field must end up
@@ -7925,10 +7971,8 @@ mod tests {
     /// Annotatief (or 1:1) no extra `S <factor>` prompt is sent.
     #[test]
     fn inserting_uses_the_panel_scale_factor_and_skips_it_for_annotative() {
-        let path = std::env::temp_dir().join(format!(
-            "nlcs-symbol-scale-{}.dwg",
-            std::process::id()
-        ));
+        let path =
+            std::env::temp_dir().join(format!("nlcs-symbol-scale-{}.dwg", std::process::id()));
         std::fs::write(&path, b"x").unwrap();
         let plugin = NlcsOpentoolPlugin::default();
         let mut host = RecordingHost::default();
@@ -8139,7 +8183,10 @@ mod tests {
             .find(|o| o.hoofdgroep == "RI" && o.omschrijving == "DWA_AFSCHEIDER")
             .expect("DWA_AFSCHEIDER must exist");
         let candidates = symbol_candidates_for_object(afscheider, &entries);
-        assert_eq!(candidates[0].name, "SRI-AFSCHEIDER-SO", "got {candidates:?}");
+        assert_eq!(
+            candidates[0].name, "SRI-AFSCHEIDER-SO",
+            "got {candidates:?}"
+        );
     }
 
     /// v0.11.0: the preview converts real NLCS DWG geometry into Sketch marks
@@ -8150,7 +8197,10 @@ mod tests {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../data/nlcs/symbolen/autocad/SOG/SOG-BEBOUWING_ENTREE-SO.dwg");
         let items = render_symbol_preview(&path).expect("the NLCS symbol must parse");
-        assert!(!items.is_empty(), "a real symbol must produce preview marks");
+        assert!(
+            !items.is_empty(),
+            "a real symbol must produce preview marks"
+        );
         assert!(
             items.len() <= ocs_plugin_api::dialog::MAX_SKETCH_ITEMS,
             "preview exceeds the Sketch item limit"
@@ -8230,12 +8280,7 @@ mod tests {
         path
     }
 
-    fn select_real_symbol(
-        plugin: &NlcsOpentoolPlugin,
-        name: &str,
-        path: &Path,
-        scale_label: &str,
-    ) {
+    fn select_real_symbol(plugin: &NlcsOpentoolPlugin, name: &str, path: &Path, scale_label: &str) {
         let mut state = plugin.state.lock().unwrap();
         state.wizard.symbol_shown = vec![SymbolEntry {
             name: name.to_string(),
@@ -8448,7 +8493,8 @@ mod tests {
         assert!(insert
             .attributes
             .iter()
-            .all(|attribute| attribute.insertion_point.y > -1.0e9 && attribute.insertion_point.x.is_finite()));
+            .all(|attribute| attribute.insertion_point.y > -1.0e9
+                && attribute.insertion_point.x.is_finite()));
     }
 
     /// v0.12.0: the placement command transforms attribute positions and
@@ -8560,7 +8606,8 @@ mod tests {
     #[test]
     fn symbol_place_command_asks_attribute_value_before_commit() {
         let make_command = || {
-            let mut attribute = AttributeEntity::new("VERWIJZING".to_string(), "STANDAARD".to_string());
+            let mut attribute =
+                AttributeEntity::new("VERWIJZING".to_string(), "STANDAARD".to_string());
             attribute.common.layer = "0".to_string();
             attribute.common.color = Color::ByBlock;
             SymbolPlaceCommand {
@@ -8583,10 +8630,7 @@ mod tests {
         };
 
         let mut command = make_command();
-        assert!(matches!(
-            command.input_kind(),
-            InteractiveInputKind::Point
-        ));
+        assert!(matches!(command.input_kind(), InteractiveInputKind::Point));
         assert!(matches!(
             command.on_point([10.0, 20.0, 0.0]),
             CommandStep::NeedPoint
@@ -8624,26 +8668,34 @@ mod tests {
     }
 
     /// v0.14.0: the NLCS linked-data relation is authoritative for object →
-    /// symbol matching, even when the names do not resemble each other
-    /// (DWA_RIOOLPUT → SRI-PUT_INSPECTIE-SO). It expands symbol groups to
-    /// their leaf DWGs and covers every object the relation names.
+    /// symbol matching. In 5.2 the RI table's `sobject` concept
+    /// `DWA_RIOOLPUT_INSPECTIEPUT` expands to four INSPECTIE leaf DWGs
+    /// (including the new `_01` variant) and to nothing from the DWA family.
     #[test]
     fn official_linked_data_maps_symbols_the_name_matcher_cannot_find() {
         let entries = vec![
             fake_symbol("SRI-PUT_INSPECTIE-SO"),
+            fake_symbol("SRI-PUT_INSPECTIE_01-SO"),
+            fake_symbol("SRI-PUT_DWA-SO"),
             fake_symbol("V-SRI-PUT_INSPECTIE-SO"),
+            fake_symbol("V-SRI-PUT_INSPECTIE_01-SO"),
             fake_symbol("SRI-PUTNUMMER-SO"),
         ];
         let object = object_tree()
             .iter()
-            .find(|o| o.hoofdgroep == "RI" && o.omschrijving == "DWA_RIOOLPUT")
-            .expect("DWA_RIOOLPUT must exist");
+            .find(|o| o.hoofdgroep == "RI" && o.omschrijving == "DWA_RIOOLPUT_INSPECTIEPUT")
+            .expect("DWA_RIOOLPUT_INSPECTIEPUT must exist");
         let candidates = symbol_candidates_for_object(object, &entries);
         let names: Vec<&str> = candidates.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(
             names,
-            vec!["SRI-PUT_INSPECTIE-SO", "V-SRI-PUT_INSPECTIE-SO"],
-            "the official relation must supply both inspectieput variants"
+            vec![
+                "SRI-PUT_INSPECTIE-SO",
+                "SRI-PUT_INSPECTIE_01-SO",
+                "V-SRI-PUT_INSPECTIE-SO",
+                "V-SRI-PUT_INSPECTIE_01-SO",
+            ],
+            "the official 5.2 relation must supply the inspectieput leaves"
         );
 
         let dwa = object_tree()
@@ -8665,15 +8717,87 @@ mod tests {
             .flat_map(|objects| objects.values())
             .map(Vec::len)
             .sum();
-        assert_eq!(object_count, 697, "official mapping object count changed");
-        assert_eq!(pair_count, 5588, "official mapping symbol pair count changed");
+        assert_eq!(object_count, 1424, "official mapping object count changed");
+        assert_eq!(
+            pair_count, 78_850,
+            "official mapping symbol pair count changed"
+        );
         let mapped_symbol_objects = object_tree()
             .iter()
             .filter(|o| object_has_symbol(o) && official_symbol_names(o).is_some())
             .count();
         assert_eq!(
-            mapped_symbol_objects, 676,
-            "the 5.0.2 publication names 676 of the 684 S objects; the other 8 use name matching"
+            mapped_symbol_objects, 1424,
+            "the 5.2 publication names all 1424 S objects; none fall back to name matching"
+        );
+    }
+
+    #[test]
+    fn symbol_candidates_follow_the_selected_nlcs_status() {
+        let entries = vec![
+            fake_symbol("SRI-PUT_DWA-SO"),
+            fake_symbol("SRI-PUT_DWA_01-SO"),
+            fake_symbol("SRI-PUT_DWA_KUNSTSTOF-SO"),
+            fake_symbol("B-SRI-PUT_DWA-SO"),
+            fake_symbol("B-SRI-PUT_DWA_01-SO"),
+            fake_symbol("B-SRI-PUT_DWA_KUNSTSTOF-SO"),
+            fake_symbol("V-SRI-PUT_DWA-SO"),
+            fake_symbol("V-SRI-PUT_DWA_01-SO"),
+            fake_symbol("V-SRI-PUT_DWA_KUNSTSTOF-SO"),
+        ];
+        let dwa = object_tree()
+            .iter()
+            .find(|o| o.hoofdgroep == "RI" && o.omschrijving == "DWA_RIOOLPUT")
+            .expect("DWA_RIOOLPUT must exist");
+        let names_for = |status: &str| {
+            let mut names: Vec<String> = symbol_candidates_for_object_status(dwa, &entries, status)
+                .into_iter()
+                .map(|e| e.name)
+                .collect();
+            names.sort();
+            names
+        };
+        let generic = vec![
+            "SRI-PUT_DWA-SO",
+            "SRI-PUT_DWA_01-SO",
+            "SRI-PUT_DWA_KUNSTSTOF-SO",
+        ];
+        let b = vec![
+            "B-SRI-PUT_DWA-SO",
+            "B-SRI-PUT_DWA_01-SO",
+            "B-SRI-PUT_DWA_KUNSTSTOF-SO",
+        ];
+        let v = vec![
+            "V-SRI-PUT_DWA-SO",
+            "V-SRI-PUT_DWA_01-SO",
+            "V-SRI-PUT_DWA_KUNSTSTOF-SO",
+        ];
+        assert_eq!(names_for("N"), generic);
+        assert_eq!(names_for("B"), b);
+        assert_eq!(names_for("V"), v);
+        assert_eq!(names_for("T"), generic, "T has no T- symbol and falls back");
+        assert_eq!(names_for("R"), generic, "R has no R- symbol and falls back");
+        assert_eq!(names_for("X"), generic);
+
+        // The 5.2 inspectieput family has no B- variants: status B falls
+        // back to the generic symbols, not to the V- variants.
+        let inspectie = object_tree()
+            .iter()
+            .find(|o| o.hoofdgroep == "RI" && o.omschrijving == "DWA_RIOOLPUT_INSPECTIEPUT")
+            .expect("DWA_RIOOLPUT_INSPECTIEPUT must exist");
+        let entries = vec![
+            fake_symbol("SRI-PUT_INSPECTIE-SO"),
+            fake_symbol("SRI-PUT_INSPECTIE_01-SO"),
+            fake_symbol("V-SRI-PUT_INSPECTIE-SO"),
+            fake_symbol("V-SRI-PUT_INSPECTIE_01-SO"),
+        ];
+        let actual: Vec<String> = symbol_candidates_for_object_status(inspectie, &entries, "B")
+            .into_iter()
+            .map(|e| e.name)
+            .collect();
+        assert_eq!(
+            actual,
+            vec!["SRI-PUT_INSPECTIE-SO", "SRI-PUT_INSPECTIE_01-SO"]
         );
     }
 

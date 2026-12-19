@@ -2,6 +2,31 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## v0.17.0 — NLCS 5.2: statusfilter op symbolen en de 5.2-symboolkoppeling
+
+- **De plugin gebruikt nu de NLCS 5.2-data.** De submodule `data/nlcs` staat
+  op de acceptatiepublicatie `75920eba` (5.2.2-acceptance). Daarin zitten
+  4.602 objecten in 35 hoofdgroepen, 11 vakdisciplines en 5.909 symbolen
+  met de nieuwe namen `DWA` in plaats van `VWA`, plus `_01`-varianten.
+- **De officiële object→symboolkoppeling is volledig 5.2.** Alle 1.424 objecten
+  met een `S`-variant hebben een officiële relatie (78.850 paren naar 5.903
+  symbolen). De 5.2-publicatie is nog niet live op het SPARQL-endpoint; de
+  koppeling is daarom uit `code/nlcs/merged_publications-5-2-2.ttl` gehaald.
+  `DWA_RIOOLPUT_INSPECTIEPUT` hoort nu bij de INSPECTIE-familie
+  (`SRI-PUT_INSPECTIE-SO`, `SRI-PUT_INSPECTIE_01-SO` en de `V-`varianten),
+  `DWA_RIOOLPUT` bij de DWA-familie inclusief `KUNSTSTOF`.
+- **Het tabblad Symbolen filtert de symbolen op Status.** Status **Nieuw**
+  toont de onvoorvoegde symbolen; **Bestaand**, **Vervallen** en **Tijdelijk**
+  tonen alleen de bij die status horende `B-`/`V-`/`T-`symbolen, en vallen
+  terug op de onvoorvoegde symbolen als zo'n statusvariant niet bestaat
+  (bijvoorbeeld `Tijdelijk` of `Revisie`). Bij het wisselen van Status in het
+  paneel wordt de symbolenlijst direct bijgewerkt.
+- **34 echte hoofdgroepen** in de vinkjes van het tabblad Vakdisciplines:
+  `ES`, `IS` en `SB` zijn nieuw in 5.2. Ook `Vakdisciplines`-standaard voor
+  `SB` (SpoorBaan) is aangevuld.
+- De NLCS-symbolen in de bibliotheek gaan van 3.570 naar 5.909 DWG's; de
+  lijntypedefinities komen uit `NLCS-concept-5-2_linetypes.lin`.
+
 ## v0.16.0 — zelf aanvinken welke hoofdgroepen bij een Vakdiscipline horen
 
 - **Nieuw tabblad `Vakdisciplines`.** Kies een vakdiscipline, vink de 31

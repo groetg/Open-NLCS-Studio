@@ -31,5 +31,23 @@ fn main() {
     std::fs::write(format!("{out_dir}/nlcs_snapshot.json"), snapshot.to_json())
         .expect("writing the embedded NLCS snapshot must succeed");
 
-    println!("cargo:rerun-if-changed={nlcs_dir}/tabellen/publicatie");
+    let legacy = std::path::Path::new(&nlcs_dir)
+        .join("tabellen/publicatie")
+        .is_dir();
+    if legacy {
+        println!("cargo:rerun-if-changed={nlcs_dir}/tabellen/publicatie");
+    } else {
+        println!("cargo:rerun-if-changed={nlcs_dir}/tabellen/objectentabellen");
+        for file in [
+            "statussen-5-2.csv",
+            "disciplines-5-2.csv",
+            "hoofdgroepen-5-2.csv",
+            "sbibliotheken-5-2.csv",
+            "symbolen-5-2.csv",
+            "abibliotheken-5-2.csv",
+            "arceringen-5-2.csv",
+        ] {
+            println!("cargo:rerun-if-changed={nlcs_dir}/tabellen/{file}");
+        }
+    }
 }

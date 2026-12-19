@@ -4,14 +4,15 @@
 //! NLCS Studio frontend (the OCS plugin, `nlcs-zoek`, `nlcs_build_data`)
 //! should read from.
 //!
-//! Object table files are discovered by globbing
-//! `objectentabellen-verkort/5.02-Objectentabel-*.csv` rather than a
-//! hardcoded hoofdgroep→filename map — a hardcoded 30-filename-suffix list
-//! was tried early on and found to be missing "HC" (see
+//! Object table files are discovered by globbing the object tables in
+//! `tabellen/objectentabellen/objecten-*-5-2.csv` (or, for the older
+//! `tabellen/publicatie` layout, `objectentabellen-verkort/5.02-Objectentabel-*.csv`)
+//! rather than a hardcoded hoofdgroep→filename map — a hardcoded 30-filename
+//! suffix list was tried early on and found to be missing "HC" (see
 //! `DEVELOPMENT_CONTEXT.md`), which is exactly the class of bug globbing
-//! avoids. Object ids are verified globally unique across all 31 files
-//! (checked against the real data while writing this parser), so every
-//! file's objects can be merged into one `ObjectTree`.
+//! avoids. Object ids are verified globally unique across all files (checked
+//! against the real data while writing this parser), so every file's objects
+//! can be merged into one `ObjectTree`.
 
 use crate::discipline::{DisciplineTable, HoofdgroepTable};
 use crate::eigen::EigenSymbolTable;
@@ -46,14 +47,58 @@ fn read(path: &Path) -> Result<String, crate::NlcsError> {
 impl NlcsDatabase {
     /// `nlcs_root` is the NLCS submodule root (contains `tabellen/`, `symbolen/`, ...).
     pub fn load(nlcs_root: &Path) -> Result<Self, crate::NlcsError> {
-        let publicatie = nlcs_root.join("tabellen/publicatie");
+        let tabellen = nlcs_root.join("tabellen");
+        let legacy = tabellen.join("publicatie").is_dir();
+        let base = if legacy {
+            tabellen.join("publicatie")
+        } else {
+            tabellen.clone()
+        };
+        let objectentabellen_dir = if legacy {
+            base.join("objectentabellen-verkort")
+        } else {
+            base.join("objectentabellen")
+        };
+        let statussen_file = if legacy {
+            "5.02-statussen.csv".to_string()
+        } else {
+            "statussen-5-2.csv".to_string()
+        };
+        let disciplines_file = if legacy {
+            "5.02_disciplines.csv".to_string()
+        } else {
+            "disciplines-5-2.csv".to_string()
+        };
+        let hoofdgroepen_file = if legacy {
+            "5.02_hoofdgroepen.csv".to_string()
+        } else {
+            "hoofdgroepen-5-2.csv".to_string()
+        };
+        let sbibliotheken_file = if legacy {
+            "5.02-sbibliotheken.csv".to_string()
+        } else {
+            "sbibliotheken-5-2.csv".to_string()
+        };
+        let symbolen_file = if legacy {
+            "5.02-symbolen.csv".to_string()
+        } else {
+            "symbolen-5-2.csv".to_string()
+        };
+        let abibliotheken_file = if legacy {
+            "5.02-arceringsbibliotheken.csv".to_string()
+        } else {
+            "abibliotheken-5-2.csv".to_string()
+        };
+        let arceringen_file = if legacy {
+            "5.02_arceringen.csv".to_string()
+        } else {
+            "arceringen-5-2.csv".to_string()
+        };
 
-        let statussen = StatusTable::parse(&read(&publicatie.join("5.02-statussen.csv"))?)?;
-        let disciplines = DisciplineTable::parse(&read(&publicatie.join("5.02_disciplines.csv"))?)?;
-        let hoofdgroepen =
-            HoofdgroepTable::parse(&read(&publicatie.join("5.02_hoofdgroepen.csv"))?)?;
+        let statussen = StatusTable::parse(&read(&base.join(statussen_file))?)?;
+        let disciplines = DisciplineTable::parse(&read(&base.join(disciplines_file))?)?;
+        let hoofdgroepen = HoofdgroepTable::parse(&read(&base.join(hoofdgroepen_file))?)?;
 
-        let objectentabellen_dir = publicatie.join("objectentabellen-verkort");
         let mut all_objects = Vec::new();
         let mut entries: Vec<_> = std::fs::read_dir(&objectentabellen_dir)
             .map_err(|e| {
@@ -62,9 +107,13 @@ impl NlcsDatabase {
             .flatten()
             .map(|e| e.path())
             .filter(|p| {
-                p.file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| n.starts_with("5.02-Objectentabel-") && n.ends_with(".csv"))
+                p.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+                    if legacy {
+                        n.starts_with("5.02-Objectentabel-") && n.ends_with(".csv")
+                    } else {
+                        n.starts_with("objecten-") && n.ends_with("-5-2.csv")
+                    }
+                })
             })
             .collect();
         entries.sort();
@@ -74,18 +123,16 @@ impl NlcsDatabase {
         }
         let objecten = ObjectTree::from_objects(all_objects);
 
-        let sbibliotheken =
-            SbibliothekenTable::parse(&read(&publicatie.join("5.02-sbibliotheken.csv"))?)?;
-        let symbolen = SymbolTable::parse(&read(&publicatie.join("5.02-symbolen.csv"))?)?;
+        let sbibliotheken = SbibliothekenTable::parse(&read(&base.join(sbibliotheken_file))?)?;
+        let symbolen = SymbolTable::parse(&read(&base.join(symbolen_file))?)?;
         let symbolen_autocad_dir = nlcs_root.join("symbolen/autocad");
         let symbol_index = SymbolIndex::build(&symbolen, &symbolen_autocad_dir).map_err(|e| {
             crate::NlcsError::Io(symbolen_autocad_dir.display().to_string(), e.to_string())
         })?;
 
-        let arceringsbibliotheken = ArceringbibliothekenTable::parse(&read(
-            &publicatie.join("5.02-arceringsbibliotheken.csv"),
-        )?)?;
-        let arceringen = ArceringTable::parse(&read(&publicatie.join("5.02_arceringen.csv"))?)?;
+        let arceringsbibliotheken =
+            ArceringbibliothekenTable::parse(&read(&base.join(abibliotheken_file))?)?;
+        let arceringen = ArceringTable::parse(&read(&base.join(arceringen_file))?)?;
 
         // "eigen" data lives beside data/nlcs, never inside it (data/nlcs is
         // the upstream submodule). nlcs_root is .../data/nlcs, so its parent
@@ -133,12 +180,10 @@ mod tests {
     fn loads_the_whole_real_submodule() {
         let db = NlcsDatabase::load(&nlcs_root()).unwrap();
         assert_eq!(db.statussen.len(), 6);
-        assert_eq!(db.hoofdgroepen.len(), 32);
-        // 31 object table files merge without id collisions (verified against
-        // the real data: 3707 unique ids, 0 collisions). One file
-        // (WH-Waterhuishouding) uses a different, semicolon-delimited
-        // unquoted format than the other 30 — see csv.rs.
-        assert_eq!(db.objecten.len(), 3707);
+        assert_eq!(db.hoofdgroepen.len(), 35);
+        // 35 object table files (all hoofdgroepen) merge without id
+        // collisions: 4602 unique ids, 0 collisions.
+        assert_eq!(db.objecten.len(), 4602);
         assert!(db.symbolen.len() > 3000);
         assert!(db.symbol_index.indexed_symbol_count() > 0);
         assert!(!db.arceringen.is_empty());
@@ -182,24 +227,18 @@ mod tests {
                 any_empty += 1;
             }
         }
-        assert_eq!(any_empty, 84);
+        assert_eq!(any_empty, 32);
         // [bestaand, nieuw, tijdelijk, vervallen]
-        assert_eq!(per_status, [26, 53, 68, 61]);
+        assert_eq!(per_status, [0, 32, 32, 32]);
     }
 
     #[test]
     fn every_discovered_object_file_contributed_its_own_hoofdgroep() {
         let db = NlcsDatabase::load(&nlcs_root()).unwrap();
-        // HC (HoutConstructies) has a hoofdgroep-table entry but was
-        // confirmed (manually) to have no objectentabellen-verkort file in
-        // the submodule's current main-branch commit; every other hoofdgroep
-        // must have at least one object.
+        // Every one of the 35 hoofdgroepen has an object table in 5.2.
         let hoofdgroepen_met_objecten: std::collections::BTreeSet<_> =
             db.objecten.iter().map(|o| o.hoofdgroep.clone()).collect();
         for code in db.hoofdgroepen.codes() {
-            if code == "HC" {
-                continue;
-            }
             assert!(
                 hoofdgroepen_met_objecten.contains(code),
                 "hoofdgroep {code} has no objects loaded"

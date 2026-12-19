@@ -134,7 +134,7 @@ mod tests {
     fn disciplines_csv() -> String {
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../data/nlcs/tabellen/publicatie/5.02_disciplines.csv"
+            "/../../data/nlcs/tabellen/disciplines-5-2.csv"
         );
         std::fs::read_to_string(path).unwrap()
     }
@@ -142,7 +142,7 @@ mod tests {
     fn hoofdgroepen_csv() -> String {
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../data/nlcs/tabellen/publicatie/5.02_hoofdgroepen.csv"
+            "/../../data/nlcs/tabellen/hoofdgroepen-5-2.csv"
         );
         std::fs::read_to_string(path).unwrap()
     }
@@ -160,17 +160,15 @@ mod tests {
         // README.md lists these as the supported main groups; every one must
         // resolve against the real table.
         for code in [
-            "AL", "AM", "BC", "BV", "FC", "FV", "GC", "GK", "GR", "GW", "HU", "IE", "IV", "IW",
-            "KC", "KG", "KL", "KW", "MC", "MO", "MW", "OB", "OG", "OV", "RI", "SC", "VH", "VV",
-            "VW", "WH", "ZZ",
+            "AL", "AM", "BC", "BV", "ES", "FC", "FV", "GC", "GK", "GR", "GW", "HC", "HU", "IE", "IS",
+            "IV", "IW", "KC", "KG", "KL", "KW", "MC", "MO", "MW", "OB", "OG", "OV", "RI", "SB", "SC",
+            "VH", "VV", "VW", "WH", "ZZ",
         ] {
             assert!(table.get(code).is_some(), "missing hoofdgroep {code}");
         }
-        // The real 5.02 table has 32 hoofdgroepen, not the 31 README.md
-        // lists: "HC" (HoutConstructies) is present in the data but missing
-        // from the README. See docs/opencad/FASE0.md-style discrepancy note
-        // in DEVELOPMENT_CONTEXT.md.
-        assert_eq!(table.len(), 32);
+        // NLCS 5.2 has 35 hoofdgroepen (5.02 had 32: ES, IS and SB are new;
+        // HC is now included in the table as well).
+        assert_eq!(table.len(), 35);
         assert_eq!(table.get("HC").unwrap().naam, "HoutConstructies");
     }
 }

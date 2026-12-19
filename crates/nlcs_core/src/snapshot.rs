@@ -61,7 +61,7 @@ mod tests {
         assert_eq!(loaded.disciplines.len(), snapshot.disciplines.len());
         assert_eq!(loaded.hoofdgroepen.len(), snapshot.hoofdgroepen.len());
         assert_eq!(loaded.objecten.len(), snapshot.objecten.len());
-        assert_eq!(loaded.objecten.len(), 3707);
-        assert_eq!(loaded.disciplines.len(), 10);
+        assert_eq!(loaded.objecten.len(), 4602);
+        assert_eq!(loaded.disciplines.len(), 11);
     }
 }

@@ -126,7 +126,7 @@ mod tests {
     fn arceringen_csv() -> String {
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../data/nlcs/tabellen/publicatie/5.02_arceringen.csv"
+            "/../../data/nlcs/tabellen/arceringen-5-2.csv"
         );
         std::fs::read_to_string(path).unwrap()
     }
@@ -134,7 +134,7 @@ mod tests {
     fn arceringsbibliotheken_csv() -> String {
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../data/nlcs/tabellen/publicatie/5.02-arceringsbibliotheken.csv"
+            "/../../data/nlcs/tabellen/abibliotheken-5-2.csv"
         );
         std::fs::read_to_string(path).unwrap()
     }
@@ -142,7 +142,7 @@ mod tests {
     #[test]
     fn parses_aco_library() {
         let table = ArceringbibliothekenTable::parse(&arceringsbibliotheken_csv()).unwrap();
-        assert_eq!(table.get("ACO").unwrap().omschrijving, "Constructies");
+        assert_eq!(table.get("ACO").unwrap().omschrijving, "COnstructies");
     }
 
     #[test]

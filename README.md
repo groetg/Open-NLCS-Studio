@@ -55,15 +55,18 @@ bewuste positionering, geen claim dat ze nu al samenwerken.
   automatisch meesturen" kun je dat uitzetten.
 - **Symbolen (blocks)**: tabblad **Symbolen** met een gefilterde objectenboom
   (alleen objecten met een NLCS `S`-variant), een preview van het bijpassende
-  DWG-symbool en **Symbool invoegen** op de S-laag van dat object. De 3570
+  DWG-symbool en **Symbool invoegen** op de S-laag van dat object. De 5909
   standaard NLCS-symbolen en je eigen DWG's uit
   `~/.config/open-nlcs-studio/symbolen/eigen` staan in het tabblad
   **Bibliotheek**, met vrije zoeklijst en invoegen via `_-INSERTFILE`.
   Bij invoegen wordt de ingestelde schaal omgerekend als scale factor
   (`1000 / schaalnoemer`: `S 5` bij 1:200, `S 10` bij 1:100, `S 2` bij
-  1:500); bij Annotatief blijft de factor 1.
+  1:500); bij Annotatief blijft de factor 1. De symbolenlijst volgt de
+  gekozen **Status**: Nieuw toont de onvoorvoegde symbolen, Bestaand/
+  Vervallen/Tijdelijk de bijpassende `B-`/`V-`/`T-`varianten (met terugval
+  op de onvoorvoegde als die statusvariant ontbreekt).
 - **Vakdisciplines aanpassen**: op het tabblad **Vakdisciplines** kies je een
-  vakdiscipline en vink je de 31 hoofdgroepen aan of uit die je wilt zien voor
+  vakdiscipline en vink je de 34 hoofdgroepen aan of uit die je wilt zien voor
   de boom, het zoeken en de tab **Symbolen**. Knoppen **Alles aan** en
   **Standaard** helpen daarbij; je keuze wordt per vakdiscipline bewaard in
   `~/.config/open-nlcs-studio/vakdisciplines.txt` (Windows:
@@ -134,6 +137,7 @@ Zie `DEVELOPMENT_CONTEXT.md` voor de volledige technische beslissingenlog
 | `AM` | Assen en metrering |
 | `BC` | Betonconstructies |
 | `BV` | Bermbeveiliging |
+| `ES` | Energievoorziening Spoor |
 | `FC` | Funderingsconstructies |
 | `FV` | Faunavoorzieningen |
 | `GC` | Grondkerende constructies |
@@ -143,6 +147,7 @@ Zie `DEVELOPMENT_CONTEXT.md` voor de volledige technische beslissingenlog
 | `HC` | HoutConstructies |
 | `HU` | Hulpconstructies |
 | `IE` | Inrichtingselementen |
+| `IS` | Installaties Spoor |
 | `IV` | Installaties Vaarweg |
 | `IW` | Installaties Wegen |
 | `KC` | Kunststofconstructies |
@@ -156,6 +161,7 @@ Zie `DEVELOPMENT_CONTEXT.md` voor de volledige technische beslissingenlog
 | `OG` | Ondergrond |
 | `OV` | Openbare verlichting |
 | `RI` | Riolering |
+| `SB` | SpoorBaan |
 | `SC` | Staalconstructies |
 | `VH` | Verhardingen |
 | `VV` | Verkeersmaatregelen Vaarweg |
@@ -163,7 +169,7 @@ Zie `DEVELOPMENT_CONTEXT.md` voor de volledige technische beslissingenlog
 | `WH` | Waterhuishouding |
 | `ZZ` | Diversen (algemeen) |
 
-(Alle 32 hoofdgroepen uit de officiële NLCS-publicatie, rechtstreeks
+(Alle 35 hoofdgroepen uit de officiële NLCS 5.2-publicatie, rechtstreeks
 ingelezen — niet met de hand overgetypt.)
 
 ## Bijdragen

@@ -243,7 +243,7 @@ mod tests {
     fn symbolen_csv() -> String {
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../data/nlcs/tabellen/publicatie/5.02-symbolen.csv"
+            "/../../data/nlcs/tabellen/symbolen-5-2.csv"
         );
         std::fs::read_to_string(path).unwrap()
     }
@@ -251,7 +251,7 @@ mod tests {
     fn sbibliotheken_csv() -> String {
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../data/nlcs/tabellen/publicatie/5.02-sbibliotheken.csv"
+            "/../../data/nlcs/tabellen/sbibliotheken-5-2.csv"
         );
         std::fs::read_to_string(path).unwrap()
     }

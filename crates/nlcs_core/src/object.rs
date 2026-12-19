@@ -221,7 +221,7 @@ mod tests {
     fn vh_csv() -> String {
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../data/nlcs/tabellen/publicatie/objectentabellen-verkort/5.02-Objectentabel-VH-verhardingen.csv"
+            "/../../data/nlcs/tabellen/objectentabellen/objecten-VH-5-2.csv"
         );
         std::fs::read_to_string(path).unwrap()
     }
@@ -240,7 +240,7 @@ mod tests {
         assert_eq!(obj.eigenschappen.bestaand.lijntype, "CONTINUOUS");
         assert_eq!(obj.eigenschappen.nieuw.lijndikte, 0.35);
         // lt_v for this object is a named NLCS linetype, not "CONTINUOUS".
-        assert_eq!(obj.eigenschappen.vervallen.lijntype, "ZZ-HIDDEN-SO");
+        assert_eq!(obj.eigenschappen.vervallen.lijntype, "V-CONTINUOUS-SO");
         assert_eq!(obj.elementen, vec!["G", "S", "A"]);
     }
 
@@ -279,7 +279,7 @@ mod tests {
     fn zz_csv() -> String {
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../data/nlcs/tabellen/publicatie/objectentabellen-verkort/5.02-Objectentabel-ZZ-voorallehoofdgroepen.csv"
+            "/../../data/nlcs/tabellen/objectentabellen/objecten-ZZ-5-2.csv"
         );
         std::fs::read_to_string(path).unwrap()
     }
