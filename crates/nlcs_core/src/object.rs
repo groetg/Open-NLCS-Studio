@@ -51,6 +51,10 @@ pub struct NlcsObject {
     /// incorrect form of `A`. This field preserves the raw element string's
     /// parts verbatim.
     pub elementen: Vec<String>,
+    /// NLCS `aobject`: the arcering (hatch) object group this object
+    /// belongs to, e.g. `ACO-BETON` or `AGW-GROND_KLEI`. Empty when the
+    /// source table has no `aobject` column (5.02) or the cell is blank.
+    pub aobject: String,
 }
 
 fn parse_f64(s: &str) -> f64 {
@@ -91,6 +95,7 @@ pub fn parse_object_table(contents: &str) -> Result<Vec<NlcsObject>, crate::Nlcs
     let i_kl_v = col("kl_v")?;
     let i_lt_v = col("lt_v")?;
     let i_element = col("element")?;
+    let i_aobject = header.iter().position(|h| h == "aobject");
 
     let mut objects = Vec::with_capacity(rows.len());
     for row in rows {
@@ -138,6 +143,9 @@ pub fn parse_object_table(contents: &str) -> Result<Vec<NlcsObject>, crate::Nlcs
             } else {
                 element.split('/').map(str::to_string).collect()
             },
+            aobject: i_aobject
+                .and_then(|i| row.get(i).cloned())
+                .unwrap_or_default(),
         });
     }
     Ok(objects)

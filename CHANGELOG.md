@@ -2,6 +2,25 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## v0.21.0 — arcering kiezen bij een object
+
+- **Arcering-modus toont NLCS-patronen.** In de modus Arcering (▨) blijft het
+  paneel actief, net als bij Symbolen. Zodra je een object met element A kiest,
+  toont het paneel de arceringen die bij dat object horen: exacte `aobject`-
+  match eerst, anders de hele familie (bijvoorbeeld alle ACO-patronen bij
+  `ACO` of alle AGW-GROND-patronen bij `AGW-GROND`). De lijst toont de korte
+  Nederlandse naam met het volledige patroon erachter.
+- **Patronen installeren.** Het installatiescript kopieert de 393 NLCS-`.pat`-
+  bestanden naar de patterns-map van Open CAD Studio (`~/.config/OpenCADStudio/
+  patterns` op Linux, `%APPDATA%\OpenCADStudio\patterns` op Windows). Na de
+  installatie één keer Open CAD Studio herstarten; de host leest de patronen
+  bij het opstarten in.
+- **Start HATCH.** De knop Start HATCH maakt de arceringlaag actief en start
+  `HATCH`. De host-API laat nog niet toe dat de plugin het patroon vooraf
+  instelt; het paneel noemt daarom het te kiezen NLCS-patroon dat je in het
+  Hatch-paneel selecteert. Een kleine host-uitbreiding daarvoor is aangevraagd
+  in HakanSeven12/OpenCADStudio#5263.
+
 ## v0.20.2 — modusknoppen houden hun vaste plek
 
 - De normale en Primary-variant van elke modus staan nu direct naast elkaar

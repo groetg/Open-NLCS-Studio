@@ -254,6 +254,7 @@ mod tests {
                     vervallen: props(7, 0.25, "CONTINUOUS"),
                 },
                 elementen: vec![],
+                aobject: String::new(),
             }
         }
 

@@ -13,6 +13,7 @@
 //! included here.
 
 use crate::discipline::{Discipline, Hoofdgroep};
+use crate::hatch::Arcering;
 use crate::object::NlcsObject;
 use crate::status::Status;
 use crate::NlcsDatabase;
@@ -23,6 +24,9 @@ pub struct NlcsSnapshot {
     pub disciplines: Vec<Discipline>,
     pub hoofdgroepen: Vec<Hoofdgroep>,
     pub objecten: Vec<NlcsObject>,
+    /// NLCS hatch-pattern metadata for the Arcering picker (v0.21.0).
+    #[serde(default)]
+    pub arceringen: Vec<Arcering>,
 }
 
 impl NlcsSnapshot {
@@ -32,6 +36,7 @@ impl NlcsSnapshot {
             disciplines: db.disciplines.iter().cloned().collect(),
             hoofdgroepen: db.hoofdgroepen.iter().cloned().collect(),
             objecten: db.objecten.iter().cloned().collect(),
+            arceringen: db.arceringen.iter().cloned().collect(),
         }
     }
 
@@ -63,5 +68,6 @@ mod tests {
         assert_eq!(loaded.objecten.len(), snapshot.objecten.len());
         assert_eq!(loaded.objecten.len(), 4602);
         assert_eq!(loaded.disciplines.len(), 11);
+        assert_eq!(loaded.arceringen.len(), 393);
     }
 }

@@ -168,5 +168,21 @@ else
   echo "WAARSCHUWING: data/nlcs/symbolen/autocad ontbreekt; NLCS-symbolen niet gekopieerd." >&2
 fi
 
+# NLCS-arceringen (v0.21.0): Open CAD Studio leest .pat-bestanden bij het
+# opstarten uit zijn patterns-configmap (eenmalig, OnceLock). Kopieer de 393
+# NLCS-patronen daarheen; bestaande, niet-NLCS patronen van de gebruiker
+# blijven staan.
+PATTERN_DIR="$HOME/.config/OpenCADStudio/patterns"
+if [ -d "data/nlcs/arceringen" ]; then
+  echo ""
+  echo "NLCS-arceringen installeren naar $PATTERN_DIR ..."
+  mkdir -p "$PATTERN_DIR"
+  cp -R "data/nlcs/arceringen/." "$PATTERN_DIR/"
+  PATROON_AANTAL="$(find "$PATTERN_DIR" -maxdepth 1 -type f -name '*.pat' | wc -l | tr -d ' ')"
+  echo "Arceringen beschikbaar: $PATROON_AANTAL patronen in $PATTERN_DIR."
+else
+  echo "WAARSCHUWING: data/nlcs/arceringen ontbreekt; NLCS-arceringen niet gekopieerd." >&2
+fi
+
 echo ""
 echo "Klaar. Start Open CAD Studio opnieuw."
