@@ -2,6 +2,13 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## v0.20.2 — modusknoppen houden hun vaste plek
+
+- De normale en Primary-variant van elke modus staan nu direct naast elkaar
+  in de knoppenrij. Wordt een modus actief, dan wisselt alleen de knop op
+  die plek van stijl; de andere vijf en de volgorde blijven staan. Geometrie
+  springt daardoor niet meer naar het rechtereind als hij geselecteerd is.
+
 ## v0.20.1 — compacte knoppenrij boven de tabs, weer zichtbaar
 
 - **De zes modusknoppen staan nu in het NLCS-paneel**, direct boven de

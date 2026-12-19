@@ -2049,6 +2049,9 @@ impl NlcsOpentoolPlugin {
     /// old stretched ImageButton and sits outside the object-tree box.
     fn mode_row() -> DialogControl {
         let mut controls = Vec::with_capacity(12);
+        // Interleave each normal/active pair (v0.20.2). The host skips hidden
+        // controls, so the selected Primary button stays in its own slot
+        // instead of jumping to the right end of the row.
         for mode in DrawMode::ALL {
             controls.push(DialogControl::StyledButton {
                 id: mode.button_id().to_string(),
@@ -2058,8 +2061,6 @@ impl NlcsOpentoolPlugin {
                 align_h: Some(HorizontalAlign::Center),
                 width: Some(38.0),
             });
-        }
-        for mode in DrawMode::ALL {
             controls.push(DialogControl::StyledButton {
                 id: format!("{}_actief", mode.button_id()),
                 label: mode.glyph().to_string(),
@@ -5936,6 +5937,30 @@ mod tests {
             rows[1].len(),
             12,
             "six normal + six Primary mode buttons in one compact row"
+        );
+        assert_eq!(
+            rows[1]
+                .iter()
+                .filter_map(|c| match c {
+                    DialogControl::StyledButton { id, .. } => Some(id.as_str()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>(),
+            vec![
+                "teken_geometrie",
+                "teken_geometrie_actief",
+                "teken_symbolen",
+                "teken_symbolen_actief",
+                "teken_arcering",
+                "teken_arcering_actief",
+                "teken_vlakvulling",
+                "teken_vlakvulling_actief",
+                "teken_tekst",
+                "teken_tekst_actief",
+                "teken_maatvoering",
+                "teken_maatvoering_actief",
+            ],
+            "v0.20.2: each normal/active pair must stay in its mode slot"
         );
         assert_eq!(
             row_ids(rows[0]),
