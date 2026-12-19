@@ -2,6 +2,17 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## v0.21.1 — HATCH start direct met het gekozen NLCS-patroon
+
+- **Patroon vooraf instellen.** Open CAD Studio accepteert sinds commit
+  `d4ae5516` (issue #5263) `HPNAME` via `set_system_variable`. De knop Start
+  HATCH zet nu eerst `HPNAME` op het gekozen NLCS-patroon en start daarna
+  `HATCH`; het Hatch-paneel opent met dat patroon en de arcering krijgt het
+  meteen. De schaal en hoek blijven zoals ze in de sessie staan.
+- Op een oudere host, die `HPNAME` nog weigert, blijft de vorige werking
+  gelden: `HATCH` start op de juiste laag en de melding vraagt het getoonde
+  patroon in het Hatch-paneel te kiezen.
+
 ## v0.21.0 — arcering kiezen bij een object
 
 - **Arcering-modus toont NLCS-patronen.** In de modus Arcering (▨) blijft het
