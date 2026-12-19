@@ -47,18 +47,24 @@ bewuste positionering, geen claim dat ze nu al samenwerken.
   boomstructuur of via zoeken; één klik kiest het object. De bijpassende
   NLCS-laag wordt aangemaakt of actief gemaakt — met de juiste kleur,
   lijntype en lijndikte uit de officiële NLCS-tabellen.
-- **Tekenen vanaf het paneel**: knoppen voor Geometrie, Symbolen, Arcering,
-  Vlakvulling, Tekst en Maatvoering zetten de NLCS-laag klaar én starten het
-  bijbehorende tekencommando (`PLINE`, `INSERT`, `HATCH`, `TEXT`,
-  `DIMLINEAR`). Typ je zelf een tekencommando, dan maakt de plugin de laag
-  van het gekozen object automatisch aan en actief — met de schakelaar "Laag
+- **Eerst gereedschap, dan object**: zes modusknoppen (**Geometrie**,
+  **Symbolen**, **Arcering**, **Vlakvulling**, **Tekst**, **Maatvoering**)
+  staan boven de objectenboom, elk met een eigen kleurrijk icoon. Klik een
+  modus en daarna een passend object; dat zet de NLCS-laag klaar en start het
+  bijbehorende commando (`PLINE`, `INSERT`, `HATCH`, `TEXT`, `DIMLINEAR`).
+  Objecten die niet passen krijgen `⊘` vóór de naam en een klik daarop geeft
+  een melding zonder uitvoering. Object eerst kiezen en dan een modus klikken
+  werkt ook. Typ je zelf een tekencommando, dan maakt de plugin de laag van
+  het gekozen object automatisch aan en actief — met de schakelaar "Laag
   automatisch meesturen" kun je dat uitzetten.
-- **Symbolen (blocks)**: tabblad **Symbolen** met een gefilterde objectenboom
-  (alleen objecten met een NLCS `S`-variant), een preview van het bijpassende
-  DWG-symbool en **Symbool invoegen** op de S-laag van dat object. De 5910
-  standaard NLCS-symbolen en je eigen DWG's uit
-  `~/.config/open-nlcs-studio/symbolen/eigen` staan in het tabblad
+- **Symbolen (blocks)**: kies de modus **Symbolen** en een object met een
+  NLCS `S`-variant; de preview, **Volgende** en **Symbool invoegen**
+  verschijnen onder de boom. De 5910 standaard NLCS-symbolen en je eigen DWG's
+  uit `~/.config/open-nlcs-studio/symbolen/eigen` staan in het tabblad
   **Bibliotheek**, met vrije zoeklijst en invoegen via `_-INSERTFILE`.
+  Symbolen met `-D` in de naam zijn doorsnede-symbolen: ze verschijnen alleen
+  bij Elementcode **Doorsnede**, niet bij **Bovenaanzicht** of **Niet
+  zichtbaar** (NLCS 5.2 noemt dit `SD`, tegenover `S` in bovenaanzichten).
   Bij invoegen wordt de ingestelde schaal omgerekend als scale factor
   (`1000 / schaalnoemer`: `S 5` bij 1:200, `S 10` bij 1:100, `S 2` bij
   1:500); bij Annotatief blijft de factor 1. De symbolenlijst volgt de
@@ -67,7 +73,7 @@ bewuste positionering, geen claim dat ze nu al samenwerken.
   op de onvoorvoegde als die statusvariant ontbreekt).
 - **Vakdisciplines aanpassen**: op het tabblad **Vakdisciplines** kies je een
   vakdiscipline en vink je de 34 hoofdgroepen aan of uit die je wilt zien voor
-  de boom, het zoeken en de tab **Symbolen**. Knoppen **Alles aan** en
+  de boom, het zoeken en de Bibliotheek. Knoppen **Alles aan** en
   **Standaard** helpen daarbij; je keuze wordt per vakdiscipline bewaard in
   `~/.config/open-nlcs-studio/vakdisciplines.txt` (Windows:
   `%APPDATA%\Open-NLCS-Studio\vakdisciplines.txt`).

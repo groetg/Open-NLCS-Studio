@@ -101,6 +101,17 @@ onvoorvoegde symbolen (bijvoorbeeld voor `DWA_RIOOLPUT_INSPECTIEPUT` bij
 Bestaand, want die familie heeft in 5.2 alleen `SRI-PUT_INSPECTIE-SO`,
 `SRI-PUT_INSPECTIE_01-SO` en de `V-`varianten).
 
+## Doorsnede-symbolen
+
+Van de 5.910 symbolen eindigen 452 op `-D`, `-DMM` of `-SOD`; precies die 452
+hebben in `symbolen-5-2.csv` een `optie` met D. De plugin toont deze
+doorsnede-symbolen alleen bij **Doorsnede** (NLCS-elementcode `SD`), niet bij
+**Bovenaanzicht** (`S`) of **Niet zichtbaar** (`SN`). In Doorsnede staan ze
+bovenaan. Van de 1.424 objecten met symbolen hebben er 306 minstens één
+doorsnede-symbool; 163 hebben er uitsluitend zulke symbolen (bijvoorbeeld de
+`AM AS`-objecten met alleen `SAM-AS_GENERIEK-D`) en krijgen in Bovenaanzicht
+het markeringssymbool `⊘`.
+
 ## Bijwerken
 
 Voor 5.2 (acceptance, offline via de merged TTL):

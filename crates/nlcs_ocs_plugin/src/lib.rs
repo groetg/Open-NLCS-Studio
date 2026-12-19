@@ -95,9 +95,7 @@ use nlcs_core::object::ObjectTree;
 use nlcs_core::overrides::{effective_properties, GlobalOverrideStore};
 use nlcs_core::snapshot::NlcsSnapshot;
 use nlcs_core::status::Status;
-use ocs_plugin_api::dialog::{
-    ButtonStyle, DialogControl, DialogValue, PanelDef, PanelStyle, SketchItem, TextStyle,
-};
+use ocs_plugin_api::dialog::{DialogControl, DialogValue, PanelDef, PanelStyle, SketchItem};
 use ocs_plugin_api::host::document::types::{Color, LineWeight};
 use ocs_plugin_api::host::{
     BuiltinPlugin, CommandStep, EntityType, Handle, HostApi, HostNotification, HostSettingValue,
@@ -215,11 +213,124 @@ const STATUS_UI: [(&str, &str); 6] = [
 ///    unconditional append the user described, and reports a clear error
 ///    for a combination the real tables don't define (e.g. Doorsnede with
 ///    Maatvoering).
+// NLCS 5.2 documentation calls the element codes for views "Elementen voor
+// bovenaanzichten" (G/A/S/V/O) and "Elementen voor doorsnedes"
+// (GD/AD/SD); the code for a symbol in a doorsnede is SD. It never uses
+// "Dwarsaanzicht" or "Elementcode" — "Dwarsaanzicht" is InfraDesign
+// terminology, so this UI keeps the official NLCS word "Doorsnede".
 const WEERGAVE_UI: [(&str, &str); 3] = [
     ("Bovenaanzicht", ""),
     ("Doorsnede", "D"),
     ("Niet zichtbaar", "N"),
 ];
+
+/// The six drawing modes above the object tree. Choosing one first lets the
+/// tree show all visible objects and mark the ones that cannot contain that
+/// element (InfraDesign-style working). A mode is a one-shot action when an
+/// object is already selected; otherwise it stays active until the user
+/// picks a suitable object.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DrawMode {
+    Geometrie,
+    Symbolen,
+    Arcering,
+    Vlakvulling,
+    Tekst,
+    Maatvoering,
+}
+
+impl DrawMode {
+    fn label(self) -> &'static str {
+        match self {
+            DrawMode::Geometrie => "Geometrie",
+            DrawMode::Symbolen => "Symbolen",
+            DrawMode::Arcering => "Arcering",
+            DrawMode::Vlakvulling => "Vlakvulling",
+            DrawMode::Tekst => "Tekst",
+            DrawMode::Maatvoering => "Maatvoering",
+        }
+    }
+
+    fn button_id(self) -> &'static str {
+        match self {
+            DrawMode::Geometrie => "teken_geometrie",
+            DrawMode::Symbolen => "teken_symbolen",
+            DrawMode::Arcering => "teken_arcering",
+            DrawMode::Vlakvulling => "teken_vlakvulling",
+            DrawMode::Tekst => "teken_tekst",
+            DrawMode::Maatvoering => "teken_maatvoering",
+        }
+    }
+
+    fn command_id(self) -> &'static str {
+        match self {
+            DrawMode::Geometrie => CMD_TEKEN_GEOMETRIE,
+            DrawMode::Symbolen => CMD_TEKEN_SYMBOLEN,
+            DrawMode::Arcering => CMD_TEKEN_ARCERING,
+            DrawMode::Vlakvulling => CMD_TEKEN_VLAKVULLING,
+            DrawMode::Tekst => CMD_TEKEN_TEKST,
+            DrawMode::Maatvoering => CMD_TEKEN_MAATVOERING,
+        }
+    }
+
+    fn matches(self, code: &str) -> bool {
+        (self.matches_fn())(code)
+    }
+
+    fn matches_fn(self) -> fn(&str) -> bool {
+        fn geometrie(code: &str) -> bool {
+            code == "G"
+        }
+        fn symbolen(code: &str) -> bool {
+            code == "S"
+        }
+        fn arcering(code: &str) -> bool {
+            code == "A"
+        }
+        fn vlakvulling(code: &str) -> bool {
+            code == "V"
+        }
+        fn tekst(code: &str) -> bool {
+            code.starts_with('T')
+        }
+        fn maatvoering(code: &str) -> bool {
+            code == "M"
+        }
+        match self {
+            DrawMode::Geometrie => geometrie,
+            DrawMode::Symbolen => symbolen,
+            DrawMode::Arcering => arcering,
+            DrawMode::Vlakvulling => vlakvulling,
+            DrawMode::Tekst => tekst,
+            DrawMode::Maatvoering => maatvoering,
+        }
+    }
+
+    fn command(self) -> &'static str {
+        match self {
+            DrawMode::Geometrie => DRAW_CMD_GEOMETRIE,
+            DrawMode::Symbolen => DRAW_CMD_SYMBOLEN,
+            DrawMode::Arcering => DRAW_CMD_ARCERING,
+            DrawMode::Vlakvulling => DRAW_CMD_VLAKVULLING,
+            DrawMode::Tekst => DRAW_CMD_TEKST,
+            DrawMode::Maatvoering => DRAW_CMD_MAATVOERING,
+        }
+    }
+
+    /// Colorful panel icon; the ribbon icons themselves stay Groet Infra
+    /// green. The base SVGs are the same line drawings with #03C001.
+    fn icon_svg(self) -> String {
+        let (base, color) = match self {
+            DrawMode::Geometrie => (include_str!("../assets/icons/geometrie.svg"), "#03C001"),
+            DrawMode::Symbolen => (include_str!("../assets/icons/symbolen.svg"), "#1E88E5"),
+            DrawMode::Arcering => (include_str!("../assets/icons/arcering.svg"), "#F57C00"),
+            DrawMode::Vlakvulling => (include_str!("../assets/icons/vlakvulling.svg"), "#8E24AA"),
+            DrawMode::Tekst => (include_str!("../assets/icons/tekst.svg"), "#00897B"),
+            DrawMode::Maatvoering => (include_str!("../assets/icons/maatvoering.svg"), "#D32F2F"),
+        };
+        base.replace("#03C001", color)
+    }
+}
 
 /// §5.1.7 SCHAAL as a fixed dropdown (v0.7.0), verbatim from the user's own
 /// real list, exact order, Dutch thousand-separator dots kept as given —
@@ -788,6 +899,33 @@ fn object_has_symbol(obj: &nlcs_core::object::NlcsObject) -> bool {
     obj.elementen.iter().any(|e| e == "S")
 }
 
+/// True for the symbol variants that NLCS marks as `optie` containing D:
+/// names ending in `-D`, `-DMM` (doorsnede, mm) or `-SOD`. Checked against
+/// the official 5.2 symbol table: exactly these 472 names carry that option.
+fn symbol_is_cross_section(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    upper.ends_with("-D") || upper.ends_with("-DMM") || upper.ends_with("-SOD")
+}
+
+/// Whether the object can show a symbol in the selected weergave. The -D
+/// symbols are for Doorsnede only; in Bovenaanzicht/Niet zichtbaar an object
+/// whose only symbols are cross-section variants counts as having no symbol.
+fn object_has_symbol_in_weergave(
+    obj: &nlcs_core::object::NlcsObject,
+    weergave_index: usize,
+) -> bool {
+    if !object_has_symbol(obj) {
+        return false;
+    }
+    if weergave_index == 1 {
+        return true;
+    }
+    match official_symbol_names(obj) {
+        Some(names) => names.iter().any(|name| !symbol_is_cross_section(name)),
+        None => true,
+    }
+}
+
 /// Tokens used to compare an object name with a symbol file name. Numbers
 /// (sizes such as 130X150 / A0) and symbol status/suffix markers are dropped
 /// so that `BEBOUWING_ENTREE` still matches `SOG-BEBOUWING_ENTREE-SO`.
@@ -899,6 +1037,18 @@ fn official_symbol_names(obj: &nlcs_core::object::NlcsObject) -> Option<&'static
         .get(&obj.hoofdgroep)
         .and_then(|objects| objects.get(&obj.omschrijving))
         .map(Vec::as_slice)
+}
+
+fn object_supports_mode(
+    obj: &nlcs_core::object::NlcsObject,
+    mode: DrawMode,
+    weergave_index: usize,
+) -> bool {
+    if mode == DrawMode::Symbolen {
+        object_has_symbol_in_weergave(obj, weergave_index)
+    } else {
+        obj.elementen.iter().any(|code| mode.matches(code))
+    }
 }
 
 /// Finds symbol DWGs for an object. The official NLCS linked-data
@@ -1097,12 +1247,46 @@ fn filter_symbol_candidates_by_status(
         .collect()
 }
 
+fn filter_symbol_candidates_by_weergave(
+    candidates: Vec<SymbolEntry>,
+    weergave_index: usize,
+) -> Vec<SymbolEntry> {
+    if weergave_index == 1 {
+        candidates
+    } else {
+        candidates
+            .into_iter()
+            .filter(|entry| !symbol_is_cross_section(&entry.name))
+            .collect()
+    }
+}
+
+fn symbol_candidates_for_object_status_weergave(
+    obj: &nlcs_core::object::NlcsObject,
+    entries: &[SymbolEntry],
+    status_code: &str,
+    weergave_index: usize,
+) -> Vec<SymbolEntry> {
+    // Filter the view type first so a status-specific -D set does not hide
+    // the ordinary status fallback in Bovenaanzicht.
+    let view_filtered = filter_symbol_candidates_by_weergave(
+        symbol_candidates_for_object(obj, entries),
+        weergave_index,
+    );
+    let mut selected = filter_symbol_candidates_by_status(view_filtered, status_code);
+    if weergave_index == 1 {
+        selected.sort_by_key(|entry| !symbol_is_cross_section(&entry.name));
+    }
+    selected
+}
+
+#[cfg(test)]
 fn symbol_candidates_for_object_status(
     obj: &nlcs_core::object::NlcsObject,
     entries: &[SymbolEntry],
     status_code: &str,
 ) -> Vec<SymbolEntry> {
-    filter_symbol_candidates_by_status(symbol_candidates_for_object(obj, entries), status_code)
+    symbol_candidates_for_object_status_weergave(obj, entries, status_code, 0)
 }
 
 fn selected_status_code(state: &PluginState) -> &'static str {
@@ -1288,9 +1472,6 @@ struct WizardState {
     /// v0.11.0: separate expand state and rows for the filtered object tree
     /// in the Symbolen tab (only objects with an S variant; other objects
     /// are hidden because ListBox has no per-row disabled state).
-    symbol_tree_expanded: HashSet<String>,
-    symbol_tree_node_ids: Vec<String>,
-    symbol_tree_index: usize,
     /// Matching symbol DWGs for the object chosen in the Symbolen tree.
     symbol_candidates: Vec<SymbolEntry>,
     symbol_candidate_index: usize,
@@ -1350,8 +1531,13 @@ struct WizardState {
     /// row on screen. Any click on a row clears it and redraws the full
     /// tree (see `render_tree`).
     tree_zoomed: bool,
-    /// Which tab the host currently shows; 2 is Symbolen.
+    /// Which tab the host currently shows; 0 is NLCS-objecten, 1 Zoeken,
+    /// 2 Bibliotheek, 3 Vakdisciplines.
     active_tab: usize,
+    /// Active drawing mode above the object tree (v0.18.0). None means
+    /// normal browsing; a mode marks unsuitable objects with `⊘` and lets
+    /// a click on a suitable object run that mode.
+    active_mode: Option<DrawMode>,
     /// v0.16.0: which Vakdiscipline the "Vakdisciplines" tab is editing.
     /// Kept separate from `discipline_index` so the user can inspect or
     /// change another discipline without changing what the object tree uses.
@@ -1371,9 +1557,6 @@ impl Default for WizardState {
             symbol_search_text: String::new(),
             symbol_shown: Vec::new(),
             symbol_index: 0,
-            symbol_tree_expanded: HashSet::new(),
-            symbol_tree_node_ids: Vec::new(),
-            symbol_tree_index: 0,
             symbol_candidates: Vec::new(),
             symbol_candidate_index: 0,
             symbol_preview_path: None,
@@ -1390,6 +1573,7 @@ impl Default for WizardState {
             tree_index: 0,
             tree_zoomed: false,
             active_tab: 0,
+            active_mode: None,
             visibility_discipline_index: 0,
         }
     }
@@ -1750,24 +1934,32 @@ impl NlcsOpentoolPlugin {
         }
     }
 
-    /// True when the chosen object has at least one variant matching
-    /// `matches` (v0.9.1): the six teken-knoppen are enabled per button
-    /// only for the variant family the object actually has, so clicking
-    /// "Tekst" on an object without a T-variant is impossible instead of
-    /// producing an error after the click.
-    fn variant_available(state: &PluginState, matches: fn(&str) -> bool) -> bool {
-        Self::selected_object(state).is_some()
-            && state
-                .wizard
-                .variant_codes
-                .iter()
-                .any(|c| matches(c.as_str()))
+    fn selected_weergave_index(state: &PluginState) -> usize {
+        state.wizard.weergave_index.min(WEERGAVE_UI.len() - 1)
     }
 
-    /// Shows in the panel which layer the current choices will produce, and
-    /// enables each of the six teken-knoppen only while an object is chosen
-    /// AND it has a variant in that button's family (v0.9.0 enabled them all
-    /// for any object; v0.9.1 narrows this per button).
+    fn mode_status_text(state: &PluginState) -> String {
+        let Some(mode) = state.wizard.active_mode else {
+            return "Kies een modus of selecteer een object.".to_string();
+        };
+        if mode == DrawMode::Symbolen {
+            let weergave = WEERGAVE_UI
+                .get(Self::selected_weergave_index(state))
+                .map(|(label, _)| *label)
+                .unwrap_or("Bovenaanzicht");
+            format!("Modus: Symbolen ({weergave}) — ⊘ = geen symbool in deze weergave.")
+        } else {
+            format!(
+                "Modus: {} — ⊘ = kan geen {} bevatten.",
+                mode.label(),
+                mode.label().to_lowercase()
+            )
+        }
+    }
+
+    /// Shows which layer the current choices will produce, the active mode
+    /// and legend, and hides the symbol preview controls outside the
+    /// Symbolen mode.
     fn update_panel_preview(state: &mut PluginState, host: &mut dyn HostApi) {
         let text = match Self::compose_layer(state) {
             Ok(spec) => format!("Laag: {}", spec.layer_name),
@@ -1775,52 +1967,31 @@ impl NlcsOpentoolPlugin {
         };
         let mut values = HashMap::new();
         values.insert("resultaat".to_string(), DialogValue::Text(text));
-        let buttons: [(&str, fn(&str) -> bool); 6] = [
-            ("teken_geometrie", |c| c == "G"),
-            ("teken_symbolen", |c| c == "S"),
-            ("teken_arcering", |c| c == "A"),
-            ("teken_vlakvulling", |c| c == "V"),
-            ("teken_tekst", |c| c.starts_with('T')),
-            ("teken_maatvoering", |c| c == "M"),
-        ];
-        for (id, matches) in buttons {
-            let on = Self::variant_available(state, matches);
-            values.insert(id.to_string(), DialogValue::Enabled(on));
-            values.insert(format!("{id}:visible"), DialogValue::Visible(on));
-            values.insert(format!("{id}_uit:visible"), DialogValue::Visible(!on));
+        values.insert(
+            "modus_status".to_string(),
+            DialogValue::Text(Self::mode_status_text(state)),
+        );
+        let symbol_mode = state.wizard.active_mode == Some(DrawMode::Symbolen);
+        for id in [
+            "symbool_preview",
+            "symbool_keuze",
+            "symbool_volgende",
+            "symbool_object_invoegen",
+        ] {
+            values.insert(id.to_string(), DialogValue::Visible(symbol_mode));
         }
         host.update_panel(PANEL_ID, values);
     }
 
-    /// One teken-knop as a pair of controls (v0.9.2): a primary (accent)
-    /// `StyledButton` shown and enabled only when the chosen object has that
-    /// variant, and a plain `Button` with the same label shown otherwise.
-    /// The host offers no colour update for a control and draws a disabled
-    /// primary button in the accent colour too, so swapping two fixed
-    /// controls with `DialogValue::Visible` is the way to give available
-    /// buttons the selected-tab blue while unavailable ones stay grey and
-    /// unclickable.
-    fn teken_button(id: &str, label: &str, action: &str) -> DialogControl {
-        DialogControl::Column {
-            controls: vec![
-                DialogControl::StyledButton {
-                    id: id.to_string(),
-                    label: label.to_string(),
-                    style: ButtonStyle::Primary,
-                    action: Some(action.to_string()),
-                    align_h: None,
-                    width: None,
-                },
-                DialogControl::Button {
-                    id: format!("{id}_uit"),
-                    label: label.to_string(),
-                    action: None,
-                    align_h: None,
-                    width: None,
-                },
-            ],
-            align_h: None,
-            align_v: None,
+    /// One colorful mode button above the object tree (v0.18.0). Always
+    /// clickable: choosing a mode before selecting an object is the point.
+    fn mode_button(mode: DrawMode) -> DialogControl {
+        DialogControl::ImageButton {
+            id: mode.button_id().to_string(),
+            label: Some(mode.label().to_string()),
+            svg: mode.icon_svg(),
+            height: Some(24.0),
+            action: Some(mode.command_id().to_string()),
         }
     }
 
@@ -1941,13 +2112,35 @@ impl NlcsOpentoolPlugin {
             labels: vec![
                 "NLCS-objecten".to_string(),
                 "Zoeken".to_string(),
-                "Symbolen".to_string(),
                 "Bibliotheek".to_string(),
                 "Vakdisciplines".to_string(),
             ],
             pages: vec![
                 DialogControl::Column {
                     controls: vec![
+                        DialogControl::Row {
+                            controls: vec![
+                                Self::mode_button(DrawMode::Geometrie),
+                                Self::mode_button(DrawMode::Symbolen),
+                                Self::mode_button(DrawMode::Arcering),
+                            ],
+                            align_h: None,
+                            align_v: None,
+                        },
+                        DialogControl::Row {
+                            controls: vec![
+                                Self::mode_button(DrawMode::Vlakvulling),
+                                Self::mode_button(DrawMode::Tekst),
+                                Self::mode_button(DrawMode::Maatvoering),
+                            ],
+                            align_h: None,
+                            align_v: None,
+                        },
+                        DialogControl::Label {
+                            id: "modus_status".to_string(),
+                            text: "Kies een modus of selecteer een object.".to_string(),
+                            align_h: None,
+                        },
                         DialogControl::Label {
                             id: "boom_pad".to_string(),
                             text: "(kies een hoofdgroep)".to_string(),
@@ -1979,11 +2172,9 @@ impl NlcsOpentoolPlugin {
                             options: vec!["(laden...)".to_string()],
                             default_selected: vec![0],
                             multi_select: false,
-                            // v0.9.3: 380 high (was 260 in v0.9.0, 340 in v0.9.2) so more of
-                            // the tree fits on screen without scrolling the
-                            // panel itself; the freed Elementcode row pays for
-                            // the increase.
-                            height: Some(380.0),
+                            // v0.18.0: 300 high; the mode buttons and the
+                            // symbol preview live in this same page now.
+                            height: Some(300.0),
                         },
                         // "Kies dit object" (CMD_BOOM_KIES) is gone (v0.8.0):
                         // selecting ANY row that names a real object now picks it
@@ -1996,47 +2187,6 @@ impl NlcsOpentoolPlugin {
                         // variants, so having children still never disqualifies a
                         // row from being picked, same as the removed button never
                         // let it.
-                    ],
-                    align_h: None,
-                    align_v: None,
-                },
-                DialogControl::Column {
-                    controls: vec![
-                        DialogControl::Text {
-                            id: "zoek".to_string(),
-                            label: "Zoek object".to_string(),
-                            default: String::new(),
-                        },
-                        DialogControl::Button {
-                            id: "zoeken".to_string(),
-                            label: "Zoek".to_string(),
-                            action: Some(CMD_ZOEKEN.to_string()),
-                            align_h: None,
-                            width: None,
-                        },
-                    ],
-                    align_h: None,
-                    align_v: None,
-                },
-                // v0.11.0: InfraDesign-style symbol browser. Only objects whose
-                // NLCS element list contains S are in this tree; clicking an
-                // object shows a Sketch preview of the best matching DWG and
-                // the insert button puts it on that object's own S layer.
-                DialogControl::Column {
-                    controls: vec![
-                        DialogControl::Label {
-                            id: "symbool_boom_pad".to_string(),
-                            text: "(kies een hoofdgroep)".to_string(),
-                            align_h: None,
-                        },
-                        DialogControl::ListBox {
-                            id: "symbool_boom".to_string(),
-                            label: "Object met symbool".to_string(),
-                            options: vec!["(objecten laden...)".to_string()],
-                            default_selected: vec![0],
-                            multi_select: false,
-                            height: Some(240.0),
-                        },
                         DialogControl::Sketch {
                             id: "symbool_preview".to_string(),
                             width: SYMBOL_PREVIEW_WIDTH,
@@ -2067,6 +2217,24 @@ impl NlcsOpentoolPlugin {
                             ],
                             align_h: None,
                             align_v: None,
+                        },
+                    ],
+                    align_h: None,
+                    align_v: None,
+                },
+                DialogControl::Column {
+                    controls: vec![
+                        DialogControl::Text {
+                            id: "zoek".to_string(),
+                            label: "Zoek object".to_string(),
+                            default: String::new(),
+                        },
+                        DialogControl::Button {
+                            id: "zoeken".to_string(),
+                            label: "Zoek".to_string(),
+                            action: Some(CMD_ZOEKEN.to_string()),
+                            align_h: None,
+                            width: None,
                         },
                     ],
                     align_h: None,
@@ -2152,84 +2320,38 @@ impl NlcsOpentoolPlugin {
         // real NLCS variant is reachable only through the removed
         // button — `create_layer` itself is unchanged and still the
         // single function every one of those paths calls.
-        // "Direct tekenen" (Fase 3, v0.7.0): each button creates/activates
-        // the matching variant's layer on the currently selected object,
-        // then the user draws normally with OCS's own native commands
-        // (PLINE, CIRCLE, ...) landing on the already-current layer — see
-        // `Self::draw_trigger`. Grouped two rows of three (not six
-        // separate rows) purely to fit on one screen. Always visible
-        // (v0.9.2): no collapsible `Fields` bar, just a heading.
-        .with_control(DialogControl::StyledText {
-            text: "Tekenen direct vanuit een object".to_string(),
-            style: TextStyle::Heading,
-            align_h: None,
-        })
-        .with_control(DialogControl::Row {
-            controls: vec![
-                Self::teken_button("teken_geometrie", "Geometrie", CMD_TEKEN_GEOMETRIE),
-                Self::teken_button("teken_symbolen", "Symbolen", CMD_TEKEN_SYMBOLEN),
-                Self::teken_button("teken_arcering", "Arcering", CMD_TEKEN_ARCERING),
-            ],
-            align_h: None,
-            align_v: None,
-        })
-        .with_control(DialogControl::Row {
-            controls: vec![
-                Self::teken_button("teken_vlakvulling", "Vlakvulling", CMD_TEKEN_VLAKVULLING),
-                Self::teken_button("teken_tekst", "Tekst", CMD_TEKEN_TEKST),
-                Self::teken_button("teken_maatvoering", "Maatvoering", CMD_TEKEN_MAATVOERING),
-            ],
-            align_h: None,
-            align_v: None,
-        })
         .with_control(DialogControl::Label {
             id: "resultaat".to_string(),
             text: String::new(),
             align_h: None,
         })
-        // Six teken-knoppen open disabled (API 56, dialog.rs:1193-1203):
-        // they only make sense once an object is chosen; both the primary
-        // button and its grey stand-in start disabled, and
-        // `update_panel_preview` swaps their visibility per variant.
-        .with_disabled("teken_geometrie")
-        .with_disabled("teken_geometrie_uit")
-        .with_disabled("teken_symbolen")
-        .with_disabled("teken_symbolen_uit")
-        .with_disabled("teken_arcering")
-        .with_disabled("teken_arcering_uit")
-        .with_disabled("teken_vlakvulling")
-        .with_disabled("teken_vlakvulling_uit")
-        .with_disabled("teken_tekst")
-        .with_disabled("teken_tekst_uit")
-        .with_disabled("teken_maatvoering")
-        .with_disabled("teken_maatvoering_uit")
         .with_disabled("symbool_invoegen")
         .with_disabled("symbool_volgende")
         .with_disabled("symbool_object_invoegen")
         // Tooltips (API 59, dialog.rs:1209-1212) explain what a click does.
         .with_tooltip(
             "teken_geometrie",
-            "Maakt de NLCS-laag voor Geometrie aan en start PLINE.",
+            "Kies Geometrie; klik daarna een object dat geometrie kan bevatten.",
         )
         .with_tooltip(
             "teken_symbolen",
-            "Maakt de NLCS-laag voor Symbolen aan en start INSERT.",
+            "Kies Symbolen; klik daarna een object met een symbool.",
         )
         .with_tooltip(
             "teken_arcering",
-            "Maakt de NLCS-laag voor Arcering aan en start HATCH.",
+            "Kies Arcering; klik daarna een object dat arcering kan bevatten.",
         )
         .with_tooltip(
             "teken_vlakvulling",
-            "Maakt de NLCS-laag voor Vlakvulling aan en start HATCH.",
+            "Kies Vlakvulling; klik daarna een object dat vlakvulling kan bevatten.",
         )
         .with_tooltip(
             "teken_tekst",
-            "Maakt de NLCS-laag voor Tekst aan en start TEXT.",
+            "Kies Tekst; klik daarna een object dat tekst kan bevatten.",
         )
         .with_tooltip(
             "teken_maatvoering",
-            "Maakt de NLCS-laag voor Maatvoering aan en start DIMLINEAR.",
+            "Kies Maatvoering; klik daarna een object dat maatvoering kan bevatten.",
         )
         .with_tooltip(
             "object",
@@ -2246,7 +2368,7 @@ impl NlcsOpentoolPlugin {
         .with_placeholder("symbool_zoek", "naam van het symbool")
     }
 
-    /// The fifth tab (v0.16.0): choose a Vakdiscipline, then tick the
+    /// The fourth tab (v0.16.0; third from v0.18.0): choose a Vakdiscipline, then tick the
     /// hoofdgroepen that should be visible for it. Built only from the
     /// static `HOOFDGROEP_CHECKBOXES` table so `panel_def()` never parses
     /// the embedded NLCS snapshot during the host's init handshake. The
@@ -2398,7 +2520,10 @@ impl NlcsOpentoolPlugin {
         } else {
             Self::render_tree(state, host, None);
         }
-        Self::enter_symbol_tab(state, host);
+        if state.wizard.active_mode == Some(DrawMode::Symbolen) {
+            Self::refresh_symbol_candidates_for_selected(state, host);
+            Self::update_panel_preview(state, host);
+        }
     }
 
     /// Saves, refreshes the tab's own values, and updates the visible trees
@@ -2461,19 +2586,6 @@ impl NlcsOpentoolPlugin {
             }
             ("symbool_lijst", "change", Some(DialogValue::Choice { index, .. })) => {
                 state.wizard.symbol_index = index;
-            }
-            ("symbool_boom", "change", Some(DialogValue::Choice { index, .. })) => {
-                state.wizard.symbol_tree_index = index;
-                if let Some(id) = state.wizard.symbol_tree_node_ids.get(index).cloned() {
-                    if !Self::symbol_tree_children_ids(&id).is_empty()
-                        && !state.wizard.symbol_tree_expanded.remove(&id)
-                    {
-                        state.wizard.symbol_tree_expanded.insert(id);
-                    }
-                }
-            }
-            ("symbool_boom", "double_click", Some(DialogValue::Choice { index, .. })) => {
-                state.wizard.symbol_tree_index = index;
             }
             // Picking a DIFFERENT entry from "object" (e.g. a search
             // returned several hits and the first isn't the right one)
@@ -2800,18 +2912,66 @@ impl NlcsOpentoolPlugin {
         Self::flatten_tree_for(expanded, None)
     }
 
+    #[cfg(test)]
     fn flatten_tree_for(
         expanded: &HashSet<String>,
         allowed: Option<&[String]>,
+    ) -> Vec<(String, String, usize)> {
+        Self::flatten_tree_for_mode(expanded, allowed, None, 0)
+    }
+
+    fn flatten_tree_for_mode(
+        expanded: &HashSet<String>,
+        allowed: Option<&[String]>,
+        mode: Option<DrawMode>,
+        weergave_index: usize,
     ) -> Vec<(String, String, usize)> {
         let mut rows = Vec::new();
         for code in hoofdgroep_codes() {
             if allowed.is_some_and(|list| !list.contains(code)) {
                 continue;
             }
-            Self::push_tree_node(&mut rows, code, None, 0, expanded);
+            Self::push_tree_node(&mut rows, code, None, 0, expanded, mode, weergave_index);
         }
         rows
+    }
+
+    fn tree_subtree_supported(id: &str, mode: DrawMode, weergave_index: usize) -> bool {
+        if Self::is_hoofdgroep_id(id) {
+            return Self::tree_children_ids(id)
+                .iter()
+                .any(|child| Self::tree_subtree_supported(child, mode, weergave_index));
+        }
+        let Some(obj) = object_tree().get(id) else {
+            return false;
+        };
+        if object_supports_mode(obj, mode, weergave_index) {
+            return true;
+        }
+        Self::tree_children_ids(id)
+            .iter()
+            .any(|child| Self::tree_subtree_supported(child, mode, weergave_index))
+    }
+
+    /// `⊘` prefix for a row that cannot be used in the active mode: an
+    /// object that lacks the element, or a hoofdgroep with no usable object
+    /// anywhere below it. Empty when no mode is active or the row is usable.
+    fn tree_row_marker(id: &str, mode: Option<DrawMode>, weergave_index: usize) -> &'static str {
+        let Some(mode) = mode else {
+            return "";
+        };
+        let supported = if Self::is_hoofdgroep_id(id) {
+            Self::tree_subtree_supported(id, mode, weergave_index)
+        } else {
+            object_tree()
+                .get(id)
+                .is_some_and(|obj| object_supports_mode(obj, mode, weergave_index))
+        };
+        if supported {
+            ""
+        } else {
+            "\u{2298} "
+        }
     }
 
     fn push_tree_node(
@@ -2820,6 +2980,8 @@ impl NlcsOpentoolPlugin {
         parent_id: Option<&str>,
         depth: usize,
         expanded: &HashSet<String>,
+        mode: Option<DrawMode>,
+        weergave_index: usize,
     ) {
         let children = Self::tree_children_ids(id);
         let is_expanded = expanded.contains(id);
@@ -2831,176 +2993,47 @@ impl NlcsOpentoolPlugin {
             "\u{25B8} "
         };
         let indent = "  ".repeat(depth);
-        let label = format!("{indent}{marker}{}", Self::tree_node_label(id, parent_id));
+        let blocked = Self::tree_row_marker(id, mode, weergave_index);
+        let label = format!(
+            "{indent}{marker}{blocked}{}",
+            Self::tree_node_label(id, parent_id)
+        );
         rows.push((id.to_string(), label, depth));
         if is_expanded {
             for child_id in children {
-                Self::push_tree_node(rows, &child_id, Some(id), depth + 1, expanded);
+                Self::push_tree_node(
+                    rows,
+                    &child_id,
+                    Some(id),
+                    depth + 1,
+                    expanded,
+                    mode,
+                    weergave_index,
+                );
             }
         }
-    }
-
-    /// True when an object or one of its descendants has an S variant. Used
-    /// for the filtered Symbolen tree: an ancestor without S of its own stays
-    /// visible only to lead down to a symbol object.
-    fn symbol_subtree_has(id: &str) -> bool {
-        let Some(obj) = object_tree().get(id) else {
-            return false;
-        };
-        if object_has_symbol(obj) {
-            return true;
-        }
-        Self::tree_children_ids(id)
-            .iter()
-            .any(|child| Self::symbol_subtree_has(child))
-    }
-
-    fn symbol_hoofdgroep_has(code: &str) -> bool {
-        object_tree()
-            .roots()
-            .into_iter()
-            .filter(|o| o.hoofdgroep == code)
-            .any(|o| Self::symbol_subtree_has(&o.id))
-    }
-
-    /// Children in the filtered Symbolen tree: same hierarchy as the normal
-    /// tree, but branches with no S object anywhere below them are left out.
-    fn symbol_tree_children_ids(id: &str) -> Vec<String> {
-        if Self::is_hoofdgroep_id(id) {
-            let mut roots: Vec<_> = object_tree()
-                .roots()
-                .into_iter()
-                .filter(|o| o.hoofdgroep == id && Self::symbol_subtree_has(&o.id))
-                .collect();
-            roots.sort_by(|a, b| a.omschrijving.cmp(&b.omschrijving));
-            roots.into_iter().map(|o| o.id.clone()).collect()
-        } else {
-            let mut children: Vec<_> = object_tree()
-                .children_of(id)
-                .into_iter()
-                .filter(|o| Self::symbol_subtree_has(&o.id))
-                .collect();
-            children.sort_by(|a, b| a.omschrijving.cmp(&b.omschrijving));
-            children.into_iter().map(|o| o.id.clone()).collect()
-        }
-    }
-
-    fn flatten_symbol_tree_for(
-        expanded: &HashSet<String>,
-        allowed: Option<&[String]>,
-    ) -> Vec<(String, String, usize)> {
-        let mut rows = Vec::new();
-        for code in hoofdgroep_codes() {
-            if allowed.is_some_and(|list| !list.contains(&code)) {
-                continue;
-            }
-            if !Self::symbol_hoofdgroep_has(&code) {
-                continue;
-            }
-            Self::push_symbol_node(&mut rows, &code, None, 0, expanded);
-        }
-        rows
-    }
-
-    fn push_symbol_node(
-        rows: &mut Vec<(String, String, usize)>,
-        id: &str,
-        parent_id: Option<&str>,
-        depth: usize,
-        expanded: &HashSet<String>,
-    ) {
-        let children = Self::symbol_tree_children_ids(id);
-        let is_expanded = expanded.contains(id);
-        let marker = if children.is_empty() {
-            "  "
-        } else if is_expanded {
-            "\u{25BE} "
-        } else {
-            "\u{25B8} "
-        };
-        let indent = "  ".repeat(depth);
-        let label = format!("{indent}{marker}{}", Self::tree_node_label(id, parent_id));
-        rows.push((id.to_string(), label, depth));
-        if is_expanded {
-            for child_id in children {
-                Self::push_symbol_node(rows, &child_id, Some(id), depth + 1, expanded);
-            }
-        }
-    }
-
-    /// Renders the Symbolen tab's filtered object tree. All rows that are not
-    /// hoofdgroepen are objects with an S variant; objects without one are
-    /// absent because ListBox has no per-row grey/disabled state.
-    fn render_symbol_tree(state: &mut PluginState, host: &mut dyn HostApi, focus_id: Option<&str>) {
-        let discipline = discipline_code_at(state.wizard.discipline_index);
-        let allowed = effective_discipline_list(&state.vakdiscipline_overrides, discipline);
-        let rows =
-            Self::flatten_symbol_tree_for(&state.wizard.symbol_tree_expanded, allowed.as_deref());
-        state.wizard.symbol_tree_node_ids = rows.iter().map(|(id, _, _)| id.clone()).collect();
-        let selected_index = focus_id
-            .and_then(|id| {
-                state
-                    .wizard
-                    .symbol_tree_node_ids
-                    .iter()
-                    .position(|x| x == id)
-            })
-            .unwrap_or(0);
-        state.wizard.symbol_tree_index = selected_index;
-        let options: Vec<String> = if rows.is_empty() {
-            vec!["(geen objecten met symbolen)".to_string()]
-        } else {
-            rows.into_iter().map(|(_, label, _)| label).collect()
-        };
-        let breadcrumb = state
-            .wizard
-            .symbol_tree_node_ids
-            .get(selected_index)
-            .map(|id| Self::tree_node_breadcrumb(id))
-            .unwrap_or_else(|| "(geen symboolobjecten in deze vakdiscipline)".to_string());
-        let mut values = HashMap::new();
-        values.insert(
-            "symbool_boom".to_string(),
-            DialogValue::ChoiceOptions {
-                options,
-                selected_index,
-            },
-        );
-        values.insert(
-            "symbool_boom_pad".to_string(),
-            DialogValue::Text(breadcrumb),
-        );
-        host.update_panel(PANEL_ID, values);
     }
 
     /// Picks an object from the Symbolen tree, recomputes its candidates and
     /// refreshes the Sketch preview. The object also becomes the panel's
     /// current object, so the existing S-layer rules apply unchanged.
-    fn choose_symbol_object(state: &mut PluginState, host: &mut dyn HostApi, id: &str) {
-        let Some(obj) = object_tree().get(id) else {
-            return;
-        };
-        if !object_has_symbol(obj) {
-            return;
+    /// Recomputes the symbol candidates for the currently selected object
+    /// using both the NLCS status and the selected weergave (the -D
+    /// symbols only exist in Doorsnede).
+    fn refresh_symbol_candidates_for_selected(state: &mut PluginState, host: &mut dyn HostApi) {
+        if let Some(obj) = Self::selected_object(state) {
+            let entries = collect_symbol_entries(&nlcs_symbols_dir(), &eigen_symbols_dir());
+            state.wizard.symbol_candidates = symbol_candidates_for_object_status_weergave(
+                obj,
+                &entries,
+                selected_status_code(state),
+                Self::selected_weergave_index(state),
+            );
+            state.wizard.symbol_candidate_index = 0;
+        } else {
+            state.wizard.symbol_candidates.clear();
+            state.wizard.symbol_candidate_index = 0;
         }
-        state.wizard.object_ids = vec![obj.id.clone()];
-        state.wizard.object_index = 0;
-        let label = format!("{} ({}) — {}", obj.omschrijving, obj.hoofdgroep, obj.id);
-        let mut values = HashMap::new();
-        values.insert(
-            "object".to_string(),
-            DialogValue::ChoiceOptions {
-                options: vec![label],
-                selected_index: 0,
-            },
-        );
-        host.update_panel(PANEL_ID, values);
-        Self::recompute_variant_codes(state);
-        let entries = collect_symbol_entries(&nlcs_symbols_dir(), &eigen_symbols_dir());
-        state.wizard.symbol_candidates =
-            symbol_candidates_for_object_status(obj, &entries, selected_status_code(state));
-        state.wizard.symbol_candidate_index = 0;
-        Self::update_panel_preview(state, host);
         Self::refresh_symbol_preview(state, host);
     }
 
@@ -3403,9 +3436,14 @@ impl NlcsOpentoolPlugin {
                 (format!("{prefix}{}", entry.label()), true)
             }
             None => (
-                if Self::selected_object(state).is_some() {
-                    "Geen symbool gevonden bij dit object; kies er een in de tab Bibliotheek."
-                        .to_string()
+                if let Some(obj) = Self::selected_object(state) {
+                    if object_has_symbol(obj) && Self::selected_weergave_index(state) != 1 {
+                        "Geen symbool in deze weergave: dit object heeft alleen doorsnede-symbolen. Kies Doorsnede."
+                            .to_string()
+                    } else {
+                        "Geen symbool gevonden bij dit object; kies er een in de tab Bibliotheek."
+                            .to_string()
+                    }
                 } else {
                     "Kies een object in de boom.".to_string()
                 },
@@ -3443,27 +3481,6 @@ impl NlcsOpentoolPlugin {
         host.update_panel(PANEL_ID, values);
     }
 
-    /// Refreshes the filtered tree and candidate list for whatever object is
-    /// currently selected. Called when the Symbolen tab is opened and when
-    /// the panel opens.
-    fn enter_symbol_tab(state: &mut PluginState, host: &mut dyn HostApi) {
-        let selected_symbol = Self::selected_object(state)
-            .filter(|o| object_has_symbol(o))
-            .map(|o| (o.id.clone(), o));
-        let focus_id = selected_symbol.as_ref().map(|(id, _)| id.clone());
-        Self::render_symbol_tree(state, host, focus_id.as_deref());
-        if let Some((_, obj)) = selected_symbol {
-            let entries = collect_symbol_entries(&nlcs_symbols_dir(), &eigen_symbols_dir());
-            state.wizard.symbol_candidates =
-                symbol_candidates_for_object_status(obj, &entries, selected_status_code(state));
-            state.wizard.symbol_candidate_index = 0;
-        } else {
-            state.wizard.symbol_candidates.clear();
-            state.wizard.symbol_candidate_index = 0;
-        }
-        Self::refresh_symbol_preview(state, host);
-    }
-
     /// Re-renders the "boom" ListBox (the full flattened tree for the
     /// current `tree_expanded` set) and the "boom_pad" breadcrumb. When
     /// `focus_id` names a row still present after the rebuild (e.g. the
@@ -3474,7 +3491,12 @@ impl NlcsOpentoolPlugin {
         state.wizard.tree_zoomed = false;
         let discipline = discipline_code_at(state.wizard.discipline_index);
         let allowed = effective_discipline_list(&state.vakdiscipline_overrides, discipline);
-        let rows = Self::flatten_tree_for(&state.wizard.tree_expanded, allowed.as_deref());
+        let rows = Self::flatten_tree_for_mode(
+            &state.wizard.tree_expanded,
+            allowed.as_deref(),
+            state.wizard.active_mode,
+            Self::selected_weergave_index(state),
+        );
         state.wizard.tree_node_ids = rows.iter().map(|(id, _, _)| id.clone()).collect();
         let selected_index = focus_id
             .and_then(|id| state.wizard.tree_node_ids.iter().position(|x| x == id))
@@ -3545,8 +3567,13 @@ impl NlcsOpentoolPlugin {
                 "\u{25BE} "
             };
             let indent = "  ".repeat(*depth);
+            let blocked = Self::tree_row_marker(
+                id,
+                state.wizard.active_mode,
+                Self::selected_weergave_index(state),
+            );
             options.push(format!(
-                "{indent}{marker}{}",
+                "{indent}{marker}{blocked}{}",
                 Self::tree_node_label(id, parent)
             ));
             node_ids.push(id.clone());
@@ -3988,6 +4015,81 @@ impl NlcsOpentoolPlugin {
         Self::create_layer(state, host)
     }
 
+    /// One click on a mode button (v0.18.0): activate the mode and either
+    /// act on an already selected suitable object, or wait until the user
+    /// picks one in the tree. Symbols always stay in their own preview flow.
+    fn activate_draw_mode(state: &mut PluginState, host: &mut dyn HostApi, mode: DrawMode) {
+        state.wizard.active_mode = Some(mode);
+        let weergave = Self::selected_weergave_index(state);
+        let selected_supports =
+            Self::selected_object(state).map(|obj| object_supports_mode(obj, mode, weergave));
+        match selected_supports {
+            Some(true) if mode == DrawMode::Symbolen => {}
+            Some(true) => {
+                let _ = Self::start_draw_command(
+                    state,
+                    host,
+                    mode.label(),
+                    mode.matches_fn(),
+                    mode.command(),
+                );
+                state.wizard.active_mode = None;
+            }
+            Some(false) => {
+                Self::error(
+                    state,
+                    host,
+                    &format!(
+                        "NLCS laag kiezen: dit object heeft geen {}-variant beschikbaar in deze weergave.",
+                        mode.label()
+                    ),
+                );
+            }
+            None => {}
+        }
+        if mode == DrawMode::Symbolen {
+            Self::refresh_symbol_candidates_for_selected(state, host);
+        }
+        let focus_id = Self::selected_object(state).map(|obj| obj.id.clone());
+        Self::render_tree(state, host, focus_id.as_deref());
+        Self::update_panel_preview(state, host);
+    }
+
+    /// Applies the active mode to the object just picked from the tree.
+    fn apply_active_mode_after_tree_pick(state: &mut PluginState, host: &mut dyn HostApi) {
+        let Some(mode) = state.wizard.active_mode else {
+            return;
+        };
+        let Some(obj) = Self::selected_object(state) else {
+            return;
+        };
+        let weergave = Self::selected_weergave_index(state);
+        if !object_supports_mode(obj, mode, weergave) {
+            Self::error(
+                state,
+                host,
+                &format!(
+                    "NLCS laag kiezen: dit object kan geen {} bevatten in deze weergave.",
+                    mode.label()
+                ),
+            );
+            return;
+        }
+        if mode == DrawMode::Symbolen {
+            Self::refresh_symbol_candidates_for_selected(state, host);
+        } else {
+            let _ = Self::start_draw_command(
+                state,
+                host,
+                mode.label(),
+                mode.matches_fn(),
+                mode.command(),
+            );
+            state.wizard.active_mode = None;
+        }
+        Self::update_panel_preview(state, host);
+    }
+
     /// One click on a "direct tekenen" button (v0.9.0, review point 1):
     /// create/activate the layer, then start the matching native command
     /// through `HostApi::execute_command` (host.rs:2525-2538). The command
@@ -4000,12 +4102,13 @@ impl NlcsOpentoolPlugin {
         label: &str,
         matches: fn(&str) -> bool,
         command: &str,
-    ) {
+    ) -> bool {
         if !Self::draw_trigger(state, host, label, matches) {
-            return;
+            return false;
         }
         if host.execute_command(command) {
             state.wizard.self_started_command = Some(command.to_string());
+            true
         } else {
             Self::error(
                 state,
@@ -4014,6 +4117,7 @@ impl NlcsOpentoolPlugin {
                     "NLCS laag kiezen: de laag is klaar, maar het tekencommando '{command}' kon niet worden gestart. Start het zelf (bijv. {command})."
                 ),
             );
+            false
         }
     }
 
@@ -4318,8 +4422,9 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 // Populate the Bibliotheek tab (v0.10.0) — also rescans the
                 // eigen folder so files added while the app is open appear.
                 Self::refresh_symbols(&mut state, host, "");
-                // v0.11.0: fill the filtered Symbolen tree and its preview.
-                Self::enter_symbol_tab(&mut state, host);
+                if state.wizard.active_mode == Some(DrawMode::Symbolen) {
+                    Self::refresh_symbol_candidates_for_selected(&mut state, host);
+                }
                 // v0.8.0: same "stale dropdown" principle as the
                 // discipline fix above, applied to the tree — CMD_LAAG
                 // fires again every time the panel is reopened (including
@@ -4371,62 +4476,38 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 true
             }
             CMD_TEKEN_GEOMETRIE => {
-                Self::start_draw_command(
+                Self::activate_draw_mode(
                     &mut self.state.lock().unwrap(),
                     host,
-                    "Geometrie",
-                    |c| c == "G",
-                    DRAW_CMD_GEOMETRIE,
+                    DrawMode::Geometrie,
                 );
                 true
             }
             CMD_TEKEN_SYMBOLEN => {
-                Self::start_draw_command(
-                    &mut self.state.lock().unwrap(),
-                    host,
-                    "Symbolen",
-                    |c| c == "S",
-                    DRAW_CMD_SYMBOLEN,
-                );
+                Self::activate_draw_mode(&mut self.state.lock().unwrap(), host, DrawMode::Symbolen);
                 true
             }
             CMD_TEKEN_ARCERING => {
-                Self::start_draw_command(
-                    &mut self.state.lock().unwrap(),
-                    host,
-                    "Arcering",
-                    |c| c == "A",
-                    DRAW_CMD_ARCERING,
-                );
+                Self::activate_draw_mode(&mut self.state.lock().unwrap(), host, DrawMode::Arcering);
                 true
             }
             CMD_TEKEN_VLAKVULLING => {
-                Self::start_draw_command(
+                Self::activate_draw_mode(
                     &mut self.state.lock().unwrap(),
                     host,
-                    "Vlakvulling",
-                    |c| c == "V",
-                    DRAW_CMD_VLAKVULLING,
+                    DrawMode::Vlakvulling,
                 );
                 true
             }
             CMD_TEKEN_TEKST => {
-                Self::start_draw_command(
-                    &mut self.state.lock().unwrap(),
-                    host,
-                    "Tekst",
-                    |c| c.starts_with('T'),
-                    DRAW_CMD_TEKST,
-                );
+                Self::activate_draw_mode(&mut self.state.lock().unwrap(), host, DrawMode::Tekst);
                 true
             }
             CMD_TEKEN_MAATVOERING => {
-                Self::start_draw_command(
+                Self::activate_draw_mode(
                     &mut self.state.lock().unwrap(),
                     host,
-                    "Maatvoering",
-                    |c| c == "M",
-                    DRAW_CMD_MAATVOERING,
+                    DrawMode::Maatvoering,
                 );
                 true
             }
@@ -4569,21 +4650,11 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 if panel_id == PANEL_ID {
                     let state = self.state.get_mut().unwrap();
                     Self::handle_panel_change(state, &control_id, &action, value);
-                    if control_id == "status" && action == "change" && state.wizard.active_tab == 2
+                    if control_id == "status"
+                        && action == "change"
+                        && state.wizard.active_mode == Some(DrawMode::Symbolen)
                     {
-                        let selected =
-                            Self::selected_object(state).filter(|o| object_has_symbol(o));
-                        if let Some(obj) = selected {
-                            let entries =
-                                collect_symbol_entries(&nlcs_symbols_dir(), &eigen_symbols_dir());
-                            state.wizard.symbol_candidates = symbol_candidates_for_object_status(
-                                obj,
-                                &entries,
-                                selected_status_code(state),
-                            );
-                            state.wizard.symbol_candidate_index = 0;
-                            Self::refresh_symbol_preview(state, host);
-                        }
+                        Self::refresh_symbol_candidates_for_selected(state, host);
                     }
                     if control_id == "drawing_units" && action == "change" {
                         Self::apply_drawing_units(state, host);
@@ -4634,6 +4705,7 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                         if let Some(id) = &focus_id {
                             if !Self::is_hoofdgroep_id(id) {
                                 Self::pick_object_from_tree(state, host, id);
+                                Self::apply_active_mode_after_tree_pick(state, host);
                             }
                         }
                         // v0.9.4: a row selected far enough down that the
@@ -4665,8 +4737,22 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                             .filter(|id| Self::tree_children_ids(id).is_empty());
                         if let Some(id) = leaf_id {
                             Self::pick_object_from_tree(state, host, &id);
-                            Self::create_layer(state, host);
+                            if state.wizard.active_mode.is_none() {
+                                Self::create_layer(state, host);
+                            } else {
+                                Self::apply_active_mode_after_tree_pick(state, host);
+                            }
                         }
+                    } else if control_id == "weergave" && action == "change" {
+                        if state.wizard.active_mode == Some(DrawMode::Symbolen) {
+                            Self::refresh_symbol_candidates_for_selected(state, host);
+                        }
+                        if Self::selected_object(state).is_some() {
+                            Self::render_tree_zoomed(state, host);
+                        } else {
+                            Self::render_tree(state, host, None);
+                        }
+                        Self::update_panel_preview(state, host);
                     } else if control_id == "discipline" && action == "change" {
                         // v0.9.4: the discipline filter changes which
                         // hoofdgroepen the tree shows — redraw it right away
@@ -4677,23 +4763,6 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                         } else {
                             Self::render_tree(state, host, None);
                         }
-                        Self::enter_symbol_tab(state, host);
-                    } else if control_id == "symbool_boom" && action == "change" {
-                        let focus_id = state
-                            .wizard
-                            .symbol_tree_node_ids
-                            .get(state.wizard.symbol_tree_index)
-                            .cloned();
-                        if let Some(id) = &focus_id {
-                            if !Self::is_hoofdgroep_id(id) {
-                                Self::choose_symbol_object(state, host, id);
-                            } else {
-                                state.wizard.symbol_candidates.clear();
-                                state.wizard.symbol_candidate_index = 0;
-                                Self::refresh_symbol_preview(state, host);
-                            }
-                        }
-                        Self::render_symbol_tree(state, host, focus_id.as_deref());
                     } else if control_id == "tabs" && action == "change" {
                         // v0.9.1: returning to "NLCS-objecten" with an object
                         // chosen shows only the path to it, so the chosen
@@ -4708,10 +4777,7 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                                 .cloned();
                             Self::render_tree(state, host, focus_id.as_deref());
                         }
-                        if state.wizard.active_tab == 2 {
-                            Self::enter_symbol_tab(state, host);
-                        }
-                        if state.wizard.active_tab == 4 {
+                        if state.wizard.active_tab == 3 {
                             state.wizard.visibility_discipline_index =
                                 state.wizard.discipline_index;
                             let values = Self::vakdiscipline_full_values(state);
@@ -5659,7 +5725,11 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(rows.len(), 3, "expected the top row plus two button rows");
+        assert_eq!(
+            rows.len(),
+            1,
+            "v0.18.0: the mode buttons moved into the first tab; only the top row stays outside"
+        );
         assert_eq!(
             row_ids(rows[0]),
             vec!["status", "substatus", "weergave", "schaal"],
@@ -5693,32 +5763,57 @@ mod tests {
             &vec![
                 "NLCS-objecten".to_string(),
                 "Zoeken".to_string(),
-                "Symbolen".to_string(),
                 "Bibliotheek".to_string(),
                 "Vakdisciplines".to_string()
             ]
         );
         assert!(
+            pages.len() == 4,
+            "v0.18.0: the separate Symbolen tab is gone, got {} pages",
+            pages.len()
+        );
+        for (mode, id) in [
+            ("Geometrie", "teken_geometrie"),
+            ("Symbolen", "teken_symbolen"),
+            ("Arcering", "teken_arcering"),
+            ("Vlakvulling", "teken_vlakvulling"),
+            ("Tekst", "teken_tekst"),
+            ("Maatvoering", "teken_maatvoering"),
+        ] {
+            assert!(
+                matches!(
+                    find_control(std::slice::from_ref(&pages[0]), id),
+                    Some(DialogControl::ImageButton { label: Some(l), svg, action: Some(a), .. })
+                        if l == mode && !svg.is_empty() && a.starts_with("NLCS_TEKEN_")
+                ),
+                "the first tab must hold the {mode} mode ImageButton"
+            );
+        }
+        assert!(
             find_control(std::slice::from_ref(&pages[0]), "boom").is_some(),
             "the first tab must hold the tree ListBox directly"
+        );
+        assert!(
+            find_control(std::slice::from_ref(&pages[0]), "symbool_preview").is_some()
+                && find_control(std::slice::from_ref(&pages[0]), "symbool_keuze").is_some()
+                && find_control(std::slice::from_ref(&pages[0]), "symbool_volgende").is_some()
+                && find_control(std::slice::from_ref(&pages[0]), "symbool_object_invoegen")
+                    .is_some(),
+            "the symbol preview controls must live under the object tree"
         );
         assert!(
             find_control(std::slice::from_ref(&pages[1]), "zoek").is_some(),
             "the second tab must hold the search box directly"
         );
         assert!(
-            find_control(std::slice::from_ref(&pages[2]), "symbool_boom").is_some(),
-            "the third tab must hold the filtered symbol object tree"
+            find_control(std::slice::from_ref(&pages[2]), "symbool_lijst").is_some(),
+            "the third tab must hold the free symbol library list"
         );
         assert!(
-            find_control(std::slice::from_ref(&pages[3]), "symbool_lijst").is_some(),
-            "the fourth tab must hold the free symbol library list"
-        );
-        assert!(
-            find_control(std::slice::from_ref(&pages[4]), "vakdiscipline_keuze").is_some()
-                && find_control(std::slice::from_ref(&pages[4]), "hg_AL").is_some()
-                && find_control(std::slice::from_ref(&pages[4]), "vakdiscipline_alles").is_some(),
-            "the fifth tab must hold the Vakdisciplines settings"
+            find_control(std::slice::from_ref(&pages[3]), "vakdiscipline_keuze").is_some()
+                && find_control(std::slice::from_ref(&pages[3]), "hg_AL").is_some()
+                && find_control(std::slice::from_ref(&pages[3]), "vakdiscipline_alles").is_some(),
+            "the fourth tab must hold the Vakdisciplines settings"
         );
         assert!(
             find_control(&panel.controls, "groep_boom").is_none()
@@ -5730,9 +5825,10 @@ mod tests {
         else {
             panic!("expected the boom ListBox");
         };
-        assert!(
-            height.is_some_and(|h| h > 340.0),
-            "the tree ListBox must be taller than the v0.9.2 340, got {height:?}"
+        assert_eq!(
+            *height,
+            Some(300.0),
+            "v0.18.0: the tree ListBox leaves room for the mode buttons and symbol preview"
         );
     }
 
@@ -5869,8 +5965,8 @@ mod tests {
         else {
             panic!("expected tabs");
         };
-        let DialogControl::Column { controls, .. } = &pages[4] else {
-            panic!("the fifth tab must be a Column");
+        let DialogControl::Column { controls, .. } = &pages[3] else {
+            panic!("the fourth tab must be a Column");
         };
         let checkboxes: Vec<&String> = controls
             .iter()
@@ -6115,12 +6211,13 @@ mod tests {
         assert!(!state.vakdiscipline_overrides.contains_key("XX"));
     }
 
-    /// v0.9.2: every teken-knop is a pair — a primary StyledButton with the
-    /// command action and a plain disabled Button `_uit` with the same label
-    /// — both opening disabled; the object choice is still searchable.
+    /// v0.18.0: every mode is a colorful ImageButton above the tree and is
+    /// always clickable (the mode-first workflow); the object choice is
+    /// still searchable.
     #[test]
-    fn teken_buttons_are_primary_and_uit_pairs_and_object_choice_is_searchable() {
+    fn mode_buttons_are_colorful_image_buttons_and_object_choice_is_searchable() {
         let panel = NlcsOpentoolPlugin::panel_def();
+        let mut colors = HashSet::new();
         for id in [
             "teken_geometrie",
             "teken_symbolen",
@@ -6130,33 +6227,37 @@ mod tests {
             "teken_maatvoering",
         ] {
             assert!(
-                panel.disabled.iter().any(|d| d == id),
-                "{id} must open disabled, disabled = {:?}",
-                panel.disabled
+                !panel.disabled.iter().any(|d| d == id),
+                "{id} must stay clickable without an object"
             );
             assert!(
-                panel.disabled.iter().any(|d| d == &format!("{id}_uit")),
-                "{id}_uit must open disabled too"
+                !panel.disabled.iter().any(|d| d == &format!("{id}_uit")),
+                "the old _uit stand-in must be gone"
             );
             assert!(
                 matches!(
                     find_control(&panel.controls, id),
-                    Some(DialogControl::StyledButton {
-                        style: ButtonStyle::Primary,
+                    Some(DialogControl::ImageButton {
+                        label: Some(_),
+                        svg,
                         action: Some(_),
+                        height: Some(_),
                         ..
-                    })
+                    }) if svg.contains("#") && svg.contains("<svg")
                 ),
-                "{id} must be a primary StyledButton with an action"
+                "{id} must be a colorful ImageButton with inline SVG"
             );
-            assert!(
-                matches!(
-                    find_control(&panel.controls, &format!("{id}_uit")),
-                    Some(DialogControl::Button { action: None, .. })
-                ),
-                "{id}_uit must be a plain disabled stand-in button"
-            );
+            if let Some(DialogControl::ImageButton { svg, .. }) = find_control(&panel.controls, id)
+            {
+                if let Some(rest) = svg.split("#").nth(2) {
+                    colors.insert(rest.chars().take(6).collect::<String>());
+                }
+            }
         }
+        assert!(
+            colors.len() > 1,
+            "the six mode buttons must not all share one color: {colors:?}"
+        );
         assert!(
             panel.searchable.iter().any(|s| s == "object"),
             "the object choice must be searchable"
@@ -7295,13 +7396,24 @@ mod tests {
             "got {:?}",
             host.last_value("resultaat")
         );
-        for id in BUTTONS {
+        assert!(
+            matches!(host.last_value("modus_status"), Some(DialogValue::Text(t)) if t.contains("Kies een modus")),
+            "got {:?}",
+            host.last_value("modus_status")
+        );
+        for id in [
+            "symbool_preview",
+            "symbool_keuze",
+            "symbool_volgende",
+            "symbool_object_invoegen",
+        ] {
             assert!(
-                matches!(host.last_value(id), Some(DialogValue::Enabled(false))),
-                "{id} must be disabled without an object, got {:?}",
+                matches!(host.last_value(id), Some(DialogValue::Visible(false))),
+                "{id} must be hidden outside the Symbolen mode, got {:?}",
                 host.last_value(id)
             );
         }
+        let _ = BUTTONS;
 
         let mut host = RecordingHost::default();
         let obj_id = object_tree()
@@ -7327,49 +7439,17 @@ mod tests {
             "got {:?}",
             host.last_value("resultaat")
         );
-        // v0.9.1/v0.9.2: only the button for a variant this object actually
-        // has is enabled and visible (its variant list is just "G" here);
-        // the other families show their grey stand-in button.
-        assert!(matches!(
-            host.last_value("teken_geometrie"),
-            Some(DialogValue::Enabled(true))
-        ));
-        assert!(matches!(
-            host.last_value("teken_geometrie:visible"),
-            Some(DialogValue::Visible(true))
-        ));
-        assert!(matches!(
-            host.last_value("teken_geometrie_uit:visible"),
-            Some(DialogValue::Visible(false))
-        ));
-        for id in [
-            "teken_symbolen",
-            "teken_arcering",
-            "teken_vlakvulling",
-            "teken_tekst",
-            "teken_maatvoering",
-        ] {
-            assert!(
-                matches!(host.last_value(id), Some(DialogValue::Enabled(false))),
-                "{id} must stay disabled for an object with only a G variant, got {:?}",
-                host.last_value(id)
-            );
-            assert!(
-                matches!(
-                    host.last_value(&format!("{id}:visible")),
-                    Some(DialogValue::Visible(false))
-                ),
-                "{id} must be hidden in favour of its stand-in, got {:?}",
-                host.last_value(&format!("{id}:visible"))
-            );
-            assert!(
-                matches!(
-                    host.last_value(&format!("{id}_uit:visible")),
-                    Some(DialogValue::Visible(true))
-                ),
-                "{id}_uit must show when the variant is missing"
-            );
-        }
+        // v0.18.0: the mode buttons are always available; the preview
+        // shows the active-mode instruction instead of toggling buttons.
+        assert!(
+            host.last_value("teken_geometrie").is_none(),
+            "mode buttons must not be toggled by the preview"
+        );
+        assert!(
+            matches!(host.last_value("modus_status"), Some(DialogValue::Text(t)) if t.contains("Kies een modus")),
+            "got {:?}",
+            host.last_value("modus_status")
+        );
     }
 
     /// v0.9.1: switching back to the "NLCS-objecten" tab with a chosen
@@ -7856,21 +7936,21 @@ mod tests {
             "no real object needed the full-name fallback as of this NLCS data version"
         );
     }
-    /// v0.11.0: the Symbolen tab holds a filtered object tree and a Sketch
-    /// preview, while the old search/list/insert moved to Bibliotheek; the
-    /// relevant buttons start disabled.
+    /// v0.18.0: the symbol preview lives under the object tree and the old
+    /// separate Symbolen tab is gone; the library tab keeps its search,
+    /// list and insert controls.
     #[test]
-    fn panel_has_a_symbol_object_tree_preview_and_a_library_tab() {
+    fn panel_has_symbol_preview_under_the_tree_and_a_library_tab() {
         let panel = NlcsOpentoolPlugin::panel_def();
-        assert!(find_control(&panel.controls, "symbool_boom").is_some());
-        assert!(find_control(&panel.controls, "symbool_boom_pad").is_some());
+        assert!(find_control(&panel.controls, "symbool_boom").is_none());
+        assert!(find_control(&panel.controls, "symbool_boom_pad").is_none());
         assert!(
             matches!(
                 find_control(&panel.controls, "symbool_preview"),
                 Some(DialogControl::Sketch { width, height, .. })
                     if *width == SYMBOL_PREVIEW_WIDTH && *height == SYMBOL_PREVIEW_HEIGHT
             ),
-            "the Symbolen tab must hold the Sketch preview"
+            "the main tab must hold the Sketch preview under the tree"
         );
         assert!(find_control(&panel.controls, "symbool_keuze").is_some());
         assert!(find_control(&panel.controls, "symbool_volgende").is_some());
@@ -8078,47 +8158,210 @@ mod tests {
         assert!(!object_has_symbol(geometry_only));
     }
 
-    /// v0.11.0: the filtered tree keeps only branches that lead to an S
-    /// object; a hoofdgroep with no S object anywhere is omitted.
+    /// v0.18.0: -D suffix symbols belong to Doorsnede and are filtered out
+    /// in Bovenaanzicht/Niet zichtbaar; objects whose only symbols are -D
+    /// count as having no symbol in those views.
     #[test]
-    fn symbol_tree_only_shows_branches_with_symbol_objects() {
-        let rows = NlcsOpentoolPlugin::flatten_symbol_tree_for(&HashSet::new(), None);
-        assert!(
-            rows.iter().any(|(id, _, _)| id == "OG"),
-            "OG has S objects and must be a root row"
+    fn d_suffix_symbols_only_show_in_doorsnede() {
+        assert!(symbol_is_cross_section("SRI-PUT_DWA_KUNSTSTOF-SO-D"));
+        assert!(symbol_is_cross_section(
+            "SAL-AANKLEDING_AUTO1_ZIJAANZICHT-D"
+        ));
+        assert!(symbol_is_cross_section(
+            "SAL-AANKLEDING_AUTO1_ZIJAANZICHT-DMM"
+        ));
+        assert!(symbol_is_cross_section("SAM-AS_GENERIEK-SOD"));
+        assert!(!symbol_is_cross_section("SRI-PUT_DWA_KUNSTSTOF-SO"));
+        assert!(!symbol_is_cross_section("SAL-AANKELDING_D"));
+
+        let entries = vec![
+            fake_symbol("SAL-AANKLEDING_AUTO1_BOVENAANZICHT"),
+            fake_symbol("SAL-AANKLEDING_AUTO1_VOORAANZICHT-D"),
+            fake_symbol("SAM-AS_GENERIEK-D"),
+        ];
+        let boven = filter_symbol_candidates_by_weergave(entries.clone(), 0);
+        assert_eq!(
+            boven.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(),
+            vec!["SAL-AANKLEDING_AUTO1_BOVENAANZICHT"]
         );
-        let without_symbol = hoofdgroep_codes()
-            .into_iter()
-            .find(|code| !NlcsOpentoolPlugin::symbol_hoofdgroep_has(code));
-        if let Some(code) = without_symbol {
-            assert!(!rows.iter().any(|(id, _, _)| id.as_str() == code.as_str()));
-        }
-        let target_id = object_tree()
+        let onzichtbaar = filter_symbol_candidates_by_weergave(entries.clone(), 2);
+        assert_eq!(onzichtbaar.len(), 1);
+        let door = filter_symbol_candidates_by_weergave(entries, 1);
+        assert_eq!(door.len(), 3);
+
+        let only_d = object_tree()
             .iter()
-            .find(|o| o.omschrijving == "BEBOUWING_ENTREE" && o.hoofdgroep == "OG")
-            .unwrap()
+            .find(|obj| {
+                object_has_symbol(obj)
+                    && official_symbol_names(obj).is_some_and(|names| {
+                        !names.is_empty() && names.iter().all(|name| symbol_is_cross_section(name))
+                    })
+            })
+            .expect("at least one object has only -D symbols");
+        assert!(!object_has_symbol_in_weergave(only_d, 0));
+        assert!(!object_has_symbol_in_weergave(only_d, 2));
+        assert!(object_has_symbol_in_weergave(only_d, 1));
+
+        let mixed = object_tree()
+            .iter()
+            .find(|obj| {
+                object_has_symbol(obj)
+                    && official_symbol_names(obj).is_some_and(|names| {
+                        names.iter().any(|n| symbol_is_cross_section(n))
+                            && names.iter().any(|n| !symbol_is_cross_section(n))
+                    })
+            })
+            .expect("at least one object mixes -D and regular symbols");
+        assert!(object_has_symbol_in_weergave(mixed, 0));
+        assert!(object_has_symbol_in_weergave(mixed, 1));
+    }
+
+    /// v0.18.0: the -D filter also runs on real assembled symbol candidates,
+    /// and in Doorsnede the cross-section variant is ranked before the
+    /// regular one.
+    #[test]
+    fn symbol_candidates_hide_d_variants_outside_doorsnede() {
+        let entries = collect_symbol_entries(&nlcs_symbols_dir(), &eigen_symbols_dir());
+        let obj = object_tree()
+            .iter()
+            .find(|o| o.omschrijving == "SPOOR_DWARSLIGGER_MONOBLOK_HOUT")
+            .expect("fixture object with a mixed D/regular symbol pair");
+        let all = symbol_candidates_for_object(obj, &entries);
+        assert!(
+            all.iter().any(|e| symbol_is_cross_section(&e.name))
+                && all.iter().any(|e| !symbol_is_cross_section(&e.name)),
+            "expected both regular and -D candidates, got {:?}",
+            all.iter().map(|e| &e.name).collect::<Vec<_>>()
+        );
+        let boven = symbol_candidates_for_object_status_weergave(obj, &entries, "N", 0);
+        assert!(!boven.is_empty());
+        assert!(
+            boven.iter().all(|e| !symbol_is_cross_section(&e.name)),
+            "Bovenaanzicht must hide -D symbols: {:?}",
+            boven.iter().map(|e| &e.name).collect::<Vec<_>>()
+        );
+        let door = symbol_candidates_for_object_status_weergave(obj, &entries, "N", 1);
+        assert!(
+            door.iter().any(|e| symbol_is_cross_section(&e.name)),
+            "Doorsnede must offer the -D symbol: {:?}",
+            door.iter().map(|e| &e.name).collect::<Vec<_>>()
+        );
+        assert!(
+            symbol_is_cross_section(&door[0].name),
+            "Doorsnede should rank -D symbols first, got {:?}",
+            door.iter().map(|e| &e.name).collect::<Vec<_>>()
+        );
+    }
+
+    /// v0.18.0: mode first, then a tree click on a suitable object starts
+    /// the mode's action immediately (and clears the mode).
+    #[test]
+    fn mode_then_tree_pick_creates_the_layer_and_starts_the_command() {
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+        plugin.dispatch(&mut host, CMD_TEKEN_GEOMETRIE);
+        let obj_id = object_tree()
+            .iter()
+            .find(|o| o.omschrijving == "GESLOTENVERHARDING_BENTONIET")
+            .expect("fixture object must exist")
             .id
             .clone();
-        let mut expanded = HashSet::new();
-        expanded.insert("OG".to_string());
-        let allowed = vec!["OG".to_string()];
-        let mut found = false;
-        for _ in 0..12 {
-            let og_rows = NlcsOpentoolPlugin::flatten_symbol_tree_for(&expanded, Some(&allowed));
-            assert!(og_rows.iter().any(|(id, _, _)| id == "OG"));
-            if og_rows.iter().any(|(id, _, _)| id == &target_id) {
-                found = true;
-                break;
-            }
-            for (id, _, _) in &og_rows {
-                if !NlcsOpentoolPlugin::is_hoofdgroep_id(id) {
-                    expanded.insert(id.clone());
-                }
-            }
+        {
+            let mut state = plugin.state.lock().unwrap();
+            state.wizard.status_index = 0;
+            state.wizard.tree_node_ids = vec![obj_id];
+            state.wizard.tree_index = 0;
+        }
+        plugin.on_notification_with_host(
+            &mut host,
+            None,
+            HostNotification::PanelAction {
+                panel_id: PANEL_ID.to_string(),
+                control_id: "boom".to_string(),
+                action: "change".to_string(),
+                value: Some(DialogValue::Choice {
+                    index: 0,
+                    text: String::new(),
+                }),
+            },
+        );
+        assert_eq!(
+            plugin.state.lock().unwrap().wizard.active_mode,
+            None,
+            "the mode is one-shot once a suitable object is picked"
+        );
+        assert!(
+            host.executed_commands.iter().any(|c| c == "PLINE"),
+            "expected PLINE after the tree pick, got {:?}",
+            host.executed_commands
+        );
+        assert!(
+            host.info_messages
+                .iter()
+                .any(|m| m.contains("N-WE-VH-GESLOTENVERHARDING_BENTONIET-G")),
+            "info messages: {:?}",
+            host.info_messages
+        );
+    }
+
+    /// v0.18.0: choosing a mode first keeps the whole tree visible and
+    /// marks unsuitable objects/branches with the ⊘ prefix.
+    #[test]
+    fn active_mode_marks_unsuitable_tree_rows_with_a_blocked_sign() {
+        let g_obj = object_tree()
+            .iter()
+            .find(|o| o.elementen.iter().any(|c| c == "G"))
+            .unwrap();
+        let no_g_obj = object_tree()
+            .iter()
+            .find(|o| !o.elementen.iter().any(|c| c == "G"))
+            .unwrap();
+        assert_eq!(
+            NlcsOpentoolPlugin::tree_row_marker(&g_obj.id, Some(DrawMode::Geometrie), 0),
+            ""
+        );
+        assert_eq!(
+            NlcsOpentoolPlugin::tree_row_marker(&no_g_obj.id, Some(DrawMode::Geometrie), 0),
+            "\u{2298} "
+        );
+        assert_eq!(
+            NlcsOpentoolPlugin::tree_row_marker(&no_g_obj.id, None, 0),
+            ""
+        );
+
+        let plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_TEKEN_GEOMETRIE);
+        {
+            let state = plugin.state.lock().unwrap();
+            assert_eq!(state.wizard.active_mode, Some(DrawMode::Geometrie));
         }
         assert!(
-            found,
-            "BEBOUWING_ENTREE must be reachable in the filtered OG branch"
+            matches!(host.last_value("modus_status"), Some(DialogValue::Text(t)) if t.contains("Modus: Geometrie")),
+            "got {:?}",
+            host.last_value("modus_status")
+        );
+        let options = match host.last_value("boom") {
+            Some(DialogValue::ChoiceOptions { options, .. }) => options,
+            other => panic!("expected tree options, got {other:?}"),
+        };
+        assert!(
+            options.iter().any(|row| row.contains("OG")),
+            "the active mode must still show the full tree"
+        );
+        let mut expanded: HashSet<String> = hoofdgroep_codes().into_iter().cloned().collect();
+        expanded.extend(object_tree().iter().map(|o| o.id.clone()));
+        let rows = NlcsOpentoolPlugin::flatten_tree_for_mode(
+            &expanded,
+            Some(std::slice::from_ref(&no_g_obj.hoofdgroep)),
+            Some(DrawMode::Geometrie),
+            0,
+        );
+        assert!(
+            rows.iter()
+                .any(|(id, label, _)| id == &no_g_obj.id && label.contains("\u{2298}")),
+            "the unsuitable object must carry the blocked sign"
         );
     }
 

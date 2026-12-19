@@ -2,6 +2,36 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## v0.18.0 — eerst gereedschap kiezen, en `-D`-symbolen alleen bij Doorsnede
+
+- **Zes modusknoppen boven de objectenboom**, in twee rijen van drie:
+  Geometrie, Symbolen, Arcering, Vlakvulling, Tekst en Maatvoering. Elke knop
+  heeft een eigen kleurrijk icoon; de lintknoppen en de Geometrie-knop zijn
+  Groet Infra-groen (`#03C001`). Je kunt nu eerst een gereedschap aanklikken
+  en daarna een passend object in de boom kiezen — zoals in InfraDesign.
+- **Niet-passende objecten herkenbaar.** Zodra een modus actief is, blijft de
+  hele boom zichtbaar; objecten die dat element niet kunnen bevatten (en
+  hoofdgroepen zonder enig passend object eronder) krijgen het teken `⊘` en
+  een legendaregel boven de boom. Een klik erop geeft een melding zonder iets
+  uit te voeren; een klik op een passend object zet direct de NLCS-laag klaar
+  en start het tekencommando. Bij **Symbolen** verschijnen de preview,
+  **Volgende** en **Symbool invoegen** onder de boom. Het oude tabblad
+  **Symbolen** is vervallen; **Zoeken**, **Bibliotheek** en **Vakdisciplines**
+  blijven. Object eerst kiezen en dan een modusknoppen klikken werkt nog
+  steeds.
+- **`-D`-symbolen horen alleen bij Doorsnede.** Van de 5.910 symbolen hebben
+  452 de `-D`-suffix (NLCS `optie` met D). Die varianten worden in
+  **Bovenaanzicht** en **Niet zichtbaar** niet meer getoond; in **Doorsnede**
+  staan ze bovenaan. Een object waarvan alle symbolen `-D` zijn (163 objecten,
+  zoals de `AS`-objecten met alleen `SAM-AS_GENERIEK-D`) telt buiten Doorsnede
+  als object zonder symbool en krijgt dus `⊘` in de Symbolen-modus.
+- **Officiële benaming.** In de NLCS-documentatie heet het elementcode-concept
+  `ELEMENT`, met `S` voor symbolen in bovenaanzichten (`G`/`A`/`S`) en `SD` voor
+  symbool in doorsnedes (`GD`/`AD`/`SD`). De termen "Elementcode" en
+  "Dwarsaanzicht" komen in de NLCS-documentatie niet voor; NLCS gebruikt
+  "doorsnede". De plugin houdt daarom de UI-term **Doorsnede** aan; het
+  InfraDesign-woord "Dwarsaanzicht" is niet overgenomen.
+
 ## v0.17.1 — zeven extra symboolkoppelingen uit InfraDesign
 
 - **Alle 5.910 symbolen in de bibliotheek zijn nu aan een object gekoppeld.**
