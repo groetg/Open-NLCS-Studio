@@ -171,5 +171,21 @@ wordt bijwerken van de plugin opnieuw gevuld; zet daar niets eigens in.
     Write-Warning "data\nlcs\symbolen\autocad ontbreekt; NLCS-symbolen niet gekopieerd."
 }
 
+# NLCS-arceringen (v0.21.0): Open CAD Studio leest .pat-bestanden bij het
+# opstarten uit zijn patterns-configmap (eenmalig). Kopieer de 393 NLCS-
+# patronen daarheen; bestaande, niet-NLCS patronen blijven staan.
+$PatternDir = Join-Path $env:APPDATA "OpenCADStudio\patterns"
+$PatternSource = "data\nlcs\arceringen"
+if (Test-Path $PatternSource) {
+    Write-Host ""
+    Write-Host "NLCS-arceringen installeren naar $PatternDir ..."
+    New-Item -ItemType Directory -Force -Path $PatternDir | Out-Null
+    Copy-Item -Recurse -Force (Join-Path $PatternSource "*") $PatternDir
+    $PatroonAantal = @(Get-ChildItem -Path $PatternDir -Filter *.pat -File).Count
+    Write-Host "Arceringen beschikbaar: $PatroonAantal patronen in $PatternDir."
+} else {
+    Write-Warning "data\nlcs\arceringen ontbreekt; NLCS-arceringen niet gekopieerd."
+}
+
 Write-Host ""
 Write-Host "Klaar. Start Open CAD Studio opnieuw."

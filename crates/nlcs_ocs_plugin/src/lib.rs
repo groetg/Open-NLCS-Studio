@@ -93,6 +93,7 @@ use acadrust::types::Vector3;
 use nlcs_core::layer_name::LayerName;
 use nlcs_core::object::ObjectTree;
 use nlcs_core::overrides::{effective_properties, GlobalOverrideStore};
+use nlcs_core::hatch::Arcering;
 use nlcs_core::snapshot::NlcsSnapshot;
 use nlcs_core::status::Status;
 use ocs_plugin_api::dialog::{
@@ -150,6 +151,10 @@ const CMD_SYMBOOL_INVOEGEN: &str = "NLCS_SYMBOOL_INVOEGEN";
 /// symbols and insert the chosen one on the object's own S layer.
 const CMD_SYMBOOL_VOLGENDE: &str = "NLCS_SYMBOOL_VOLGENDE";
 const CMD_SYMBOOL_OBJECT_INVOEGEN: &str = "NLCS_SYMBOOL_OBJECT_INVOEGEN";
+/// v0.21.0: start HATCH for the selected Arcering pattern. The pattern
+/// itself still has to be picked in the Hatch panel until the host offers
+/// a way for plugins to preset HATCH/HPNAME.
+const CMD_ARCERING_START: &str = "NLCS_ARCERING";
 const MAX_SYMBOL_RESULTS: usize = 200;
 /// Size of the Sketch preview control (logical pixels) and its inner margin.
 const SYMBOL_PREVIEW_WIDTH: f32 = 320.0;
@@ -1295,6 +1300,61 @@ fn filter_symbol_candidates_by_weergave(
     }
 }
 
+/// Display label for one NLCS arcering: short Dutch name plus the full
+/// pattern name the host's `.pat` catalog uses.
+fn arcering_label(a: &Arcering) -> String {
+    let short = a.vrkl_kort.trim();
+    if short.is_empty() {
+        a.arcering.clone()
+    } else {
+        format!("{short} — {}", a.arcering)
+    }
+}
+
+/// NLCS patterns belonging to an object's `aobject` group. Exact matches
+/// on `searchterm`, full pattern name or short name win; otherwise the
+/// group is a family such as `ACO` or `AGW-GROND` and every pattern whose
+/// name starts with `GROUP-` or `GROUP_` is offered (v0.21.0).
+fn arcering_candidates_for_aobject(aobject: &str, rows: &[Arcering]) -> Vec<Arcering> {
+    let key = aobject.trim().to_uppercase();
+    if key.is_empty() {
+        return Vec::new();
+    }
+    let exact: Vec<Arcering> = rows
+        .iter()
+        .filter(|a| {
+            a.searchterm.trim().eq_ignore_ascii_case(&key)
+                || a.arcering.trim().eq_ignore_ascii_case(&key)
+                || a.vrkl_kort.trim().eq_ignore_ascii_case(&key)
+        })
+        .cloned()
+        .collect();
+    let mut found = if exact.is_empty() {
+        let dash = format!("{key}-");
+        let under = format!("{key}_");
+        rows.iter()
+            .filter(|a| {
+                let st = a.searchterm.trim().to_uppercase();
+                let ar = a.arcering.trim().to_uppercase();
+                st.starts_with(&dash)
+                    || st.starts_with(&under)
+                    || ar.starts_with(&dash)
+                    || ar.starts_with(&under)
+            })
+            .cloned()
+            .collect()
+    } else {
+        exact
+    };
+    found.sort_by_key(|a| {
+        (
+            a.vrkl_kort.trim().to_lowercase(),
+            a.arcering.trim().to_lowercase(),
+        )
+    });
+    found
+}
+
 fn symbol_candidates_for_object_status_weergave(
     obj: &nlcs_core::object::NlcsObject,
     entries: &[SymbolEntry],
@@ -1513,6 +1573,10 @@ struct WizardState {
     /// reopening the panel) does not re-parse its DWG.
     symbol_preview_path: Option<PathBuf>,
     symbol_preview_items: Vec<SketchItem>,
+    /// v0.21.0: NLCS patterns matching the selected object's `aobject`,
+    /// shown while the Arcering mode is active.
+    arcering_candidates: Vec<Arcering>,
+    arcering_index: usize,
     /// Object ids parallel to the "object" Choice's current options.
     object_ids: Vec<String>,
     object_index: usize,
@@ -1606,6 +1670,8 @@ impl Default for WizardState {
             symbol_candidate_index: 0,
             symbol_preview_path: None,
             symbol_preview_items: Vec::new(),
+            arcering_candidates: Vec::new(),
+            arcering_index: 0,
             object_ids: Vec::new(),
             object_index: 0,
             variant_codes: Vec::new(),
@@ -2040,6 +2106,10 @@ impl NlcsOpentoolPlugin {
         ] {
             values.insert(id.to_string(), DialogValue::Visible(symbol_mode));
         }
+        let arcering_mode = state.wizard.active_mode == Some(DrawMode::Arcering);
+        for id in ["arcering_info", "arcering_lijst", "arcering_start"] {
+            values.insert(id.to_string(), DialogValue::Visible(arcering_mode));
+        }
         host.update_panel(PANEL_ID, values);
     }
 
@@ -2293,6 +2363,28 @@ impl NlcsOpentoolPlugin {
                             align_h: None,
                             align_v: None,
                         },
+                        // v0.21.0: NLCS hatch patterns for the selected object.
+                        // Visible only while the Arcering mode is active.
+                        DialogControl::Label {
+                            id: "arcering_info".to_string(),
+                            text: "Kies een object in de boom.".to_string(),
+                            align_h: None,
+                        },
+                        DialogControl::ListBox {
+                            id: "arcering_lijst".to_string(),
+                            label: "Arcering".to_string(),
+                            options: vec!["(kies eerst een object)".to_string()],
+                            default_selected: vec![0],
+                            multi_select: false,
+                            height: Some(160.0),
+                        },
+                        DialogControl::Button {
+                            id: "arcering_start".to_string(),
+                            label: "Start HATCH".to_string(),
+                            action: Some(CMD_ARCERING_START.to_string()),
+                            align_h: None,
+                            width: None,
+                        },
                     ],
                     align_h: None,
                     align_v: None,
@@ -2403,6 +2495,7 @@ impl NlcsOpentoolPlugin {
         .with_disabled("symbool_invoegen")
         .with_disabled("symbool_volgende")
         .with_disabled("symbool_object_invoegen")
+        .with_disabled("arcering_start")
         // Tooltips (API 59, dialog.rs:1209-1212) explain what a click does.
         .with_tooltip(
             "object",
@@ -2411,6 +2504,10 @@ impl NlcsOpentoolPlugin {
         .with_tooltip(
             "symbool_invoegen",
             "Voegt het gekozen symbool in op de actieve laag (start _-INSERTFILE).",
+        )
+        .with_tooltip(
+            "arcering_start",
+            "Start HATCH op de NLCS-arceringlaag; kies het getoonde patroon in het Hatch-paneel.",
         )
         // Doorzoekbare keuzelijst (API 60, dialog.rs:1213-1216).
         .with_searchable("object")
@@ -2649,6 +2746,9 @@ impl NlcsOpentoolPlugin {
             }
             ("symbool_lijst", "change", Some(DialogValue::Choice { index, .. })) => {
                 state.wizard.symbol_index = index;
+            }
+            ("arcering_lijst", "change", Some(DialogValue::Choice { index, .. })) => {
+                state.wizard.arcering_index = index;
             }
             // Picking a DIFFERENT entry from "object" (e.g. a search
             // returned several hits and the first isn't the right one)
@@ -3135,6 +3235,80 @@ impl NlcsOpentoolPlugin {
             state.wizard.symbol_candidate_index = 0;
         }
         Self::refresh_symbol_preview(state, host);
+    }
+
+    /// v0.21.0: recompute the NLCS patterns offered for the selected
+    /// object's `aobject` and refresh the arcering list/label.
+    fn refresh_arcering_candidates_for_selected(
+        state: &mut PluginState,
+        host: &mut dyn HostApi,
+    ) {
+        if let Some(obj) = Self::selected_object(state) {
+            state.wizard.arcering_candidates =
+                arcering_candidates_for_aobject(&obj.aobject, &snapshot().arceringen);
+            state.wizard.arcering_index = 0;
+        } else {
+            state.wizard.arcering_candidates.clear();
+            state.wizard.arcering_index = 0;
+        }
+        Self::refresh_arcering_preview(state, host);
+    }
+
+    /// Sends the arcering label, list options and button state for the
+    /// currently active Arcering mode.
+    fn refresh_arcering_preview(state: &mut PluginState, host: &mut dyn HostApi) {
+        let count = state.wizard.arcering_candidates.len();
+        let selected_index = if count == 0 {
+            0
+        } else {
+            state.wizard.arcering_index.min(count - 1)
+        };
+        state.wizard.arcering_index = selected_index;
+        let selected = state.wizard.arcering_candidates.get(selected_index).cloned();
+        let label = match selected.as_ref() {
+            Some(a) if count > 1 => format!(
+                "Arcering {}/{}: {}",
+                selected_index + 1,
+                count,
+                arcering_label(a)
+            ),
+            Some(a) => format!("Arcering: {}", arcering_label(a)),
+            None => {
+                if let Some(obj) = Self::selected_object(state) {
+                    format!(
+                        "Geen NLCS-arcering gevonden voor '{}' (aobject '{}').",
+                        obj.omschrijving,
+                        obj.aobject.trim()
+                    )
+                } else {
+                    "Kies een object in de boom.".to_string()
+                }
+            }
+        };
+        let options: Vec<String> = if count == 0 {
+            vec!["(geen arceringen gevonden)".to_string()]
+        } else {
+            state
+                .wizard
+                .arcering_candidates
+                .iter()
+                .map(arcering_label)
+                .collect()
+        };
+        let mut values = HashMap::new();
+        values.insert(
+            "arcering_lijst".to_string(),
+            DialogValue::ChoiceOptions {
+                options,
+                selected_index,
+            },
+        );
+        values.insert("arcering_info".to_string(), DialogValue::Text(label));
+        values.insert(
+            "arcering_start".to_string(),
+            DialogValue::Enabled(selected.is_some()),
+        );
+        host.update_panel(PANEL_ID, values);
     }
 
     /// v0.11.1: scale factor for block insertion from the panel's Schaal
@@ -4205,7 +4379,7 @@ impl NlcsOpentoolPlugin {
             selected_supports = Some(true);
         }
         match selected_supports {
-            Some(true) if mode == DrawMode::Symbolen => {
+            Some(true) if matches!(mode, DrawMode::Symbolen | DrawMode::Arcering) => {
                 let id = Self::selected_object(state).map(|obj| obj.id.clone());
                 if let Some(id) = id {
                     Self::remember_last_object_for_mode(state, mode, &id);
@@ -4241,6 +4415,8 @@ impl NlcsOpentoolPlugin {
         }
         if mode == DrawMode::Symbolen {
             Self::refresh_symbol_candidates_for_selected(state, host);
+        } else if mode == DrawMode::Arcering {
+            Self::refresh_arcering_candidates_for_selected(state, host);
         }
         let focus_id = Self::selected_object(state).map(|obj| obj.id.clone());
         Self::render_tree(state, host, focus_id.as_deref());
@@ -4271,6 +4447,8 @@ impl NlcsOpentoolPlugin {
         Self::remember_last_object_for_mode(state, mode, &obj.id);
         if mode == DrawMode::Symbolen {
             Self::refresh_symbol_candidates_for_selected(state, host);
+        } else if mode == DrawMode::Arcering {
+            Self::refresh_arcering_candidates_for_selected(state, host);
         } else {
             let _ = Self::start_draw_command(
                 state,
@@ -4618,6 +4796,8 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 Self::refresh_symbols(&mut state, host, "");
                 if state.wizard.active_mode == Some(DrawMode::Symbolen) {
                     Self::refresh_symbol_candidates_for_selected(&mut state, host);
+                } else if state.wizard.active_mode == Some(DrawMode::Arcering) {
+                    Self::refresh_arcering_candidates_for_selected(&mut state, host);
                 }
                 // v0.8.0: same "stale dropdown" principle as the
                 // discipline fix above, applied to the tree — CMD_LAAG
@@ -4703,6 +4883,45 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                     host,
                     DrawMode::Maatvoering,
                 );
+                true
+            }
+            CMD_ARCERING_START => {
+                let mut state = self.state.lock().unwrap();
+                let selected = state
+                    .wizard
+                    .arcering_candidates
+                    .get(state.wizard.arcering_index)
+                    .cloned();
+                let Some(pattern) = selected else {
+                    Self::error(
+                        &mut state,
+                        host,
+                        "NLCS arcering: kies eerst een object met een passende arcering.",
+                    );
+                    return true;
+                };
+                let label = arcering_label(&pattern);
+                if Self::start_draw_command(
+                    &mut state,
+                    host,
+                    "Arcering",
+                    |c| c == "A",
+                    DRAW_CMD_ARCERING,
+                ) {
+                    let layer = Self::compose_layer(&state)
+                        .map(|spec| spec.layer_name)
+                        .ok()
+                        .or_else(|| Self::current_layer_name(host))
+                        .unwrap_or_else(|| "0".to_string());
+                    Self::info(
+                        &mut state,
+                        host,
+                        &format!(
+                            "NLCS arcering: HATCH gestart voor '{label}' op laag '{layer}'. Kies patroon '{}' in het Hatch-paneel.",
+                            pattern.arcering
+                        ),
+                    );
+                }
                 true
             }
             CMD_SYMBOOL_ZOEKEN => {
@@ -4849,6 +5068,9 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                         && state.wizard.active_mode == Some(DrawMode::Symbolen)
                     {
                         Self::refresh_symbol_candidates_for_selected(state, host);
+                    }
+                    if control_id == "arcering_lijst" && action == "change" {
+                        Self::refresh_arcering_preview(state, host);
                     }
                     if control_id == "drawing_units" && action == "change" {
                         Self::apply_drawing_units(state, host);
@@ -7376,6 +7598,114 @@ mod tests {
             host.error_messages
         );
         assert!(host.info_messages.is_empty());
+    }
+
+    /// v0.21.0: NLCS pattern lookup uses exact `aobject` matches first and
+    /// falls back to the group prefix for broad families such as `ACO`.
+    #[test]
+    fn arcering_candidates_match_object_group_and_family() {
+        let rows = &snapshot().arceringen;
+        assert_eq!(rows.len(), 393);
+        let bentoniet = arcering_candidates_for_aobject("AVH-BENTONIET", rows);
+        assert_eq!(
+            bentoniet
+                .iter()
+                .map(|a| a.arcering.as_str())
+                .collect::<Vec<_>>(),
+            vec!["AVH-BENTONIET-SO", "AVH-BENTONIET-SOD"]
+        );
+        let aco = arcering_candidates_for_aobject("ACO", rows);
+        assert!(aco.len() >= 30, "ACO family: {}", aco.len());
+        assert!(aco.iter().all(|a| a.arcering.starts_with("ACO-")));
+        let obj = object_tree()
+            .iter()
+            .find(|o| o.omschrijving == "GESLOTENVERHARDING_BENTONIET")
+            .expect("fixture object");
+        assert_eq!(obj.aobject, "AVH-BENTONIET");
+    }
+
+    /// v0.21.0: Arcering mode stays active like Symbolen and shows the
+    /// object's NLCS patterns. Start HATCH uses the selected one and tells
+    /// the user which pattern to pick in the Hatch panel (the host cannot
+    /// pre-select HPNAME yet).
+    #[test]
+    fn arcering_mode_shows_patterns_and_starts_hatch_with_choice() {
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+
+        let obj = object_tree()
+            .iter()
+            .find(|o| o.omschrijving == "GESLOTENVERHARDING_BENTONIET")
+            .expect("fixture object");
+        let obj_id = obj.id.clone();
+        {
+            let mut state = plugin.state.lock().unwrap();
+            state.wizard.object_ids = vec![obj_id];
+            state.wizard.object_index = 0;
+            state.wizard.variant_codes =
+                vec!["G".to_string(), "S".to_string(), "A".to_string()];
+            state.wizard.variant_index = 2;
+        }
+
+        plugin.dispatch(&mut host, CMD_TEKEN_ARCERING);
+        assert_eq!(
+            plugin.state.lock().unwrap().wizard.active_mode,
+            Some(DrawMode::Arcering),
+            "Arcering must stay active so the pattern list can be used"
+        );
+        assert!(host.executed_commands.is_empty());
+        let options = host
+            .panel_updates
+            .iter()
+            .rev()
+            .filter_map(|(_, values)| values.get("arcering_lijst"))
+            .find_map(|value| match value {
+                DialogValue::ChoiceOptions { options, .. } => Some(options),
+                _ => None,
+            })
+            .expect("expected arcering_lijst options");
+        assert_eq!(options.len(), 2);
+        assert!(options[0].contains("AVH-BENTONIET-SO"));
+
+        plugin.dispatch(&mut host, CMD_ARCERING_START);
+        assert_eq!(host.executed_commands, vec!["HATCH".to_string()]);
+        assert!(
+            host.info_messages
+                .iter()
+                .any(|m| m.contains("AVH-BENTONIET-SO") && m.contains("Hatch-paneel")),
+            "info messages: {:?}",
+            host.info_messages
+        );
+
+        // Selecting the second pattern switches the start command to SOD.
+        plugin.dispatch(&mut host, CMD_LAAG);
+        plugin.on_notification_with_host(
+            &mut host,
+            None,
+            HostNotification::PanelAction {
+                panel_id: PANEL_ID.to_string(),
+                control_id: "arcering_lijst".to_string(),
+                action: "change".to_string(),
+                value: Some(DialogValue::Choice {
+                    index: 1,
+                    text: String::new(),
+                }),
+            },
+        );
+        let Some(DialogValue::Text(label)) = host.last_value("arcering_info") else {
+            panic!("expected updated arcering_info");
+        };
+        assert!(label.contains("AVH-BENTONIET-SOD"), "label: {label}");
+        host.executed_commands.clear();
+        plugin.dispatch(&mut host, CMD_ARCERING_START);
+        assert!(
+            host.info_messages
+                .last()
+                .is_some_and(|m| m.contains("AVH-BENTONIET-SOD")),
+            "info messages: {:?}",
+            host.info_messages
+        );
     }
 
     /// Spot-checks `variant_family_for_native_command` against the exact

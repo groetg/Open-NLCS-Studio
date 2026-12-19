@@ -56,9 +56,15 @@ impl ArceringbibliothekenTable {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Arcering {
     pub id: String,
+    /// NLCS search term / object group for this pattern, e.g. "ACO-BETON".
+    #[serde(default)]
+    pub searchterm: String,
+    /// Short Dutch pattern name shown in the UI, e.g. "ballast01".
+    #[serde(default)]
+    pub vrkl_kort: String,
     /// Library code, e.g. "ACO", "AGR".
     pub abibliotheek: String,
     /// Full pattern name, e.g. "ACO-BALLAST_01-SODMM" — this is the `.pat`
@@ -88,6 +94,8 @@ impl ArceringTable {
         let i_arcering = col("arcering")?;
         let i_optie = col("optie")?;
         let i_schaal = col("schaal")?;
+        let i_searchterm = header.iter().position(|h| h == "searchterm");
+        let i_vrkl_kort = header.iter().position(|h| h == "vrkl_kort");
 
         let mut out = Vec::with_capacity(rows.len());
         for row in rows {
@@ -97,6 +105,12 @@ impl ArceringTable {
             }
             out.push(Arcering {
                 id,
+                searchterm: i_searchterm
+                    .and_then(|i| row.get(i).cloned())
+                    .unwrap_or_default(),
+                vrkl_kort: i_vrkl_kort
+                    .and_then(|i| row.get(i).cloned())
+                    .unwrap_or_default(),
                 abibliotheek: row.get(i_abibliotheek).cloned().unwrap_or_default(),
                 arcering: row.get(i_arcering).cloned().unwrap_or_default(),
                 optie: row.get(i_optie).cloned().unwrap_or_default(),
