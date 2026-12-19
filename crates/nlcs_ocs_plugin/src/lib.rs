@@ -260,6 +260,30 @@ impl DrawMode {
         }
     }
 
+    /// Index into `WizardState::last_object_by_mode`.
+    fn index(self) -> usize {
+        match self {
+            DrawMode::Geometrie => 0,
+            DrawMode::Symbolen => 1,
+            DrawMode::Arcering => 2,
+            DrawMode::Vlakvulling => 3,
+            DrawMode::Tekst => 4,
+            DrawMode::Maatvoering => 5,
+        }
+    }
+
+    /// Hover text for the compact icon-only rail (v0.19.0).
+    fn tooltip(self) -> &'static str {
+        match self {
+            DrawMode::Geometrie => "Geometrie — objecten met element G",
+            DrawMode::Symbolen => "Symbolen — objecten met element S",
+            DrawMode::Arcering => "Arcering — objecten met element A",
+            DrawMode::Vlakvulling => "Vlakvulling — objecten met element V",
+            DrawMode::Tekst => "Tekst — objecten met element T",
+            DrawMode::Maatvoering => "Maatvoering — objecten met element M",
+        }
+    }
+
     fn button_id(self) -> &'static str {
         match self {
             DrawMode::Geometrie => "teken_geometrie",
@@ -1568,6 +1592,12 @@ struct WizardState {
     /// Unsuitable objects are hidden by default (v0.18.2) and marked with
     /// a trailing `(n.v.t.)` when `show_unsupported` is on.
     active_mode: Option<DrawMode>,
+    /// v0.19.0: the last object chosen in each mode, indexed by
+    /// `DrawMode::index()` (None = not chosen yet in this plugin session).
+    /// Clicking a mode when the current selection cannot use it restores
+    /// that object so the same layer can be repeated without hunting in
+    /// the tree again.
+    last_object_by_mode: Vec<Option<String>>,
     /// When an active mode hides unsuitable rows, this checkbox shows the
     /// whole tree instead, with `(n.v.t.)` after rows that cannot be used
     /// in that mode. Default false (hybrid v0.18.2).
@@ -1608,6 +1638,7 @@ impl Default for WizardState {
             tree_zoomed: false,
             active_tab: 0,
             active_mode: None,
+            last_object_by_mode: vec![None; DrawMode::ALL.len()],
             show_unsupported: false,
             visibility_discipline_index: 0,
         }
@@ -2031,17 +2062,18 @@ impl NlcsOpentoolPlugin {
         host.update_panel(PANEL_ID, values);
     }
 
-    /// One colorful mode button above the object tree (v0.18.0). Always
+    /// One colorful mode button in the compact left rail (v0.19.0). Always
     /// clickable: choosing a mode before selecting an object is the point.
-    /// Two fixed ImageButtons per mode (`id` and `id_actief`) swap via
-    /// `DialogValue::Visible` because ImageButton has no selected style
-    /// (v0.18.1).
+    /// Icon-only with a tooltip so the rail stays narrow; the tree sits to
+    /// its right. Two fixed ImageButtons per mode (`id` and `id_actief`)
+    /// swap via `DialogValue::Visible` because ImageButton has no selected
+    /// style (v0.18.1).
     fn mode_button(mode: DrawMode) -> DialogControl {
         let button = |id: String, svg: String| DialogControl::ImageButton {
             id,
-            label: Some(mode.label().to_string()),
+            label: None,
             svg,
-            height: Some(24.0),
+            height: Some(22.0),
             action: Some(mode.command_id().to_string()),
         };
         DialogControl::Column {
@@ -2178,19 +2210,17 @@ impl NlcsOpentoolPlugin {
                 "Vakdisciplines".to_string(),
             ],
             pages: vec![
-                DialogControl::Column {
+                // v0.19.0: compacte icoonkolom links, objectenboom en de
+                // rest van de pagina rechts. De zes modusknoppen staan onder
+                // elkaar in plaats van in twee brede rijen boven de boom; de
+                // boom krijgt de ruimte ernaast.
+                DialogControl::Row {
                     controls: vec![
-                        DialogControl::Row {
+                        DialogControl::Column {
                             controls: vec![
                                 Self::mode_button(DrawMode::Geometrie),
                                 Self::mode_button(DrawMode::Symbolen),
                                 Self::mode_button(DrawMode::Arcering),
-                            ],
-                            align_h: None,
-                            align_v: None,
-                        },
-                        DialogControl::Row {
-                            controls: vec![
                                 Self::mode_button(DrawMode::Vlakvulling),
                                 Self::mode_button(DrawMode::Tekst),
                                 Self::mode_button(DrawMode::Maatvoering),
@@ -2198,88 +2228,94 @@ impl NlcsOpentoolPlugin {
                             align_h: None,
                             align_v: None,
                         },
-                        DialogControl::Label {
-                            id: "modus_status".to_string(),
-                            text: "Kies een modus of selecteer een object.".to_string(),
-                            align_h: None,
-                        },
-                        DialogControl::Checkbox {
-                            id: "toon_niet_passend".to_string(),
-                            label: "Toon objecten met (n.v.t.)".to_string(),
-                            default: false,
-                        },
-                        DialogControl::Label {
-                            id: "boom_pad".to_string(),
-                            text: "(kies een hoofdgroep)".to_string(),
-                            align_h: None,
-                        },
-                        // No native tree/outline widget exists in this dialog
-                        // API (checked against the pinned host API version —
-                        // see DEVELOPMENT_CONTEXT.md). `ListBox` is the closest
-                        // list primitive. Its "change"/"double_click" events
-                        // exist as distinct actions (checked explicitly after a
-                        // user asked for double-click-to-expand); since v0.4.0
-                        // (API v66, `on_notification_with_host`) selecting a
-                        // row both toggles its expand state AND redraws the
-                        // tree in the same handler — see `handle_panel_change`
-                        // and `on_notification_with_host`. A real multi-level
-                        // expand/collapse tree is still built on top of this
-                        // single `ListBox`, though: it is re-rendered as one
-                        // FLATTENED, indented list (`Self::flatten_tree`)
-                        // covering every expanded branch at once — not a
-                        // single level at a time. Expand state
-                        // (`WizardState::tree_expanded`) persists per-node
-                        // independently, so expanding one branch never
-                        // collapses another, matching the InfraDesign NLCS
-                        // object browser a real user referenced as what they
-                        // expect (see DEVELOPMENT_CONTEXT.md).
-                        DialogControl::ListBox {
-                            id: "boom".to_string(),
-                            label: "Object".to_string(),
-                            options: vec!["(laden...)".to_string()],
-                            default_selected: vec![0],
-                            multi_select: false,
-                            // v0.18.0: 300 high; the mode buttons and the
-                            // symbol preview live in this same page now.
-                            height: Some(300.0),
-                        },
-                        // "Kies dit object" (CMD_BOOM_KIES) is gone (v0.8.0):
-                        // selecting ANY row that names a real object now picks it
-                        // immediately, on the same single click that used to only
-                        // toggle expand/collapse — "als ik hem selecteer, vind ik
-                        // al dat ik die kies" — see `on_notification_with_host`'s
-                        // "boom"/"change" handling. Real NLCS rows like
-                        // "KANTOPSLUITING_OPSLUITBAND" are both a complete,
-                        // drawable object and the parent of more specific size
-                        // variants, so having children still never disqualifies a
-                        // row from being picked, same as the removed button never
-                        // let it.
-                        DialogControl::Sketch {
-                            id: "symbool_preview".to_string(),
-                            width: SYMBOL_PREVIEW_WIDTH,
-                            height: SYMBOL_PREVIEW_HEIGHT,
-                            items: Vec::new(),
-                        },
-                        DialogControl::Label {
-                            id: "symbool_keuze".to_string(),
-                            text: "Kies een object in de boom.".to_string(),
-                            align_h: None,
-                        },
-                        DialogControl::Row {
+                        DialogControl::Column {
                             controls: vec![
-                                DialogControl::Button {
-                                    id: "symbool_volgende".to_string(),
-                                    label: "Volgende".to_string(),
-                                    action: Some(CMD_SYMBOOL_VOLGENDE.to_string()),
+                                DialogControl::Label {
+                                    id: "modus_status".to_string(),
+                                    text: "Kies een modus of selecteer een object.".to_string(),
                                     align_h: None,
-                                    width: None,
                                 },
-                                DialogControl::Button {
-                                    id: "symbool_object_invoegen".to_string(),
-                                    label: "Symbool invoegen".to_string(),
-                                    action: Some(CMD_SYMBOOL_OBJECT_INVOEGEN.to_string()),
+                                DialogControl::Checkbox {
+                                    id: "toon_niet_passend".to_string(),
+                                    label: "Toon objecten met (n.v.t.)".to_string(),
+                                    default: false,
+                                },
+                                DialogControl::Label {
+                                    id: "boom_pad".to_string(),
+                                    text: "(kies een hoofdgroep)".to_string(),
                                     align_h: None,
-                                    width: None,
+                                },
+                                // No native tree/outline widget exists in this dialog
+                                // API (checked against the pinned host API version —
+                                // see DEVELOPMENT_CONTEXT.md). `ListBox` is the closest
+                                // list primitive. Its "change"/"double_click" events
+                                // exist as distinct actions (checked explicitly after a
+                                // user asked for double-click-to-expand); since v0.4.0
+                                // (API v66, `on_notification_with_host`) selecting a
+                                // row both toggles its expand state AND redraws the
+                                // tree in the same handler — see `handle_panel_change`
+                                // and `on_notification_with_host`. A real multi-level
+                                // expand/collapse tree is still built on top of this
+                                // single `ListBox`, though: it is re-rendered as one
+                                // FLATTENED, indented list (`Self::flatten_tree`)
+                                // covering every expanded branch at once — not a
+                                // single level at a time. Expand state
+                                // (`WizardState::tree_expanded`) persists per-node
+                                // independently, so expanding one branch never
+                                // collapses another, matching the InfraDesign NLCS
+                                // object browser a real user referenced as what they
+                                // expect (see DEVELOPMENT_CONTEXT.md).
+                                DialogControl::ListBox {
+                                    id: "boom".to_string(),
+                                    label: "Object".to_string(),
+                                    options: vec!["(laden...)".to_string()],
+                                    default_selected: vec![0],
+                                    multi_select: false,
+                                    // v0.18.0: 300 high; the mode buttons and the
+                                    // symbol preview live in this same page now.
+                                    height: Some(300.0),
+                                },
+                                // "Kies dit object" (CMD_BOOM_KIES) is gone (v0.8.0):
+                                // selecting ANY row that names a real object now picks it
+                                // immediately, on the same single click that used to only
+                                // toggle expand/collapse — "als ik hem selecteer, vind ik
+                                // al dat ik die kies" — see `on_notification_with_host`'s
+                                // "boom"/"change" handling. Real NLCS rows like
+                                // "KANTOPSLUITING_OPSLUITBAND" are both a complete,
+                                // drawable object and the parent of more specific size
+                                // variants, so having children still never disqualifies a
+                                // row from being picked, same as the removed button never
+                                // let it.
+                                DialogControl::Sketch {
+                                    id: "symbool_preview".to_string(),
+                                    width: SYMBOL_PREVIEW_WIDTH,
+                                    height: SYMBOL_PREVIEW_HEIGHT,
+                                    items: Vec::new(),
+                                },
+                                DialogControl::Label {
+                                    id: "symbool_keuze".to_string(),
+                                    text: "Kies een object in de boom.".to_string(),
+                                    align_h: None,
+                                },
+                                DialogControl::Row {
+                                    controls: vec![
+                                        DialogControl::Button {
+                                            id: "symbool_volgende".to_string(),
+                                            label: "Volgende".to_string(),
+                                            action: Some(CMD_SYMBOOL_VOLGENDE.to_string()),
+                                            align_h: None,
+                                            width: None,
+                                        },
+                                        DialogControl::Button {
+                                            id: "symbool_object_invoegen".to_string(),
+                                            label: "Symbool invoegen".to_string(),
+                                            action: Some(CMD_SYMBOOL_OBJECT_INVOEGEN.to_string()),
+                                            align_h: None,
+                                            width: None,
+                                        },
+                                    ],
+                                    align_h: None,
+                                    align_v: None,
                                 },
                             ],
                             align_h: None,
@@ -2396,30 +2432,18 @@ impl NlcsOpentoolPlugin {
         .with_disabled("symbool_volgende")
         .with_disabled("symbool_object_invoegen")
         // Tooltips (API 59, dialog.rs:1209-1212) explain what a click does.
-        .with_tooltip(
-            "teken_geometrie",
-            "Kies Geometrie; klik daarna een object dat geometrie kan bevatten.",
-        )
-        .with_tooltip(
-            "teken_symbolen",
-            "Kies Symbolen; klik daarna een object met een symbool.",
-        )
-        .with_tooltip(
-            "teken_arcering",
-            "Kies Arcering; klik daarna een object dat arcering kan bevatten.",
-        )
-        .with_tooltip(
-            "teken_vlakvulling",
-            "Kies Vlakvulling; klik daarna een object dat vlakvulling kan bevatten.",
-        )
-        .with_tooltip(
-            "teken_tekst",
-            "Kies Tekst; klik daarna een object dat tekst kan bevatten.",
-        )
-        .with_tooltip(
-            "teken_maatvoering",
-            "Kies Maatvoering; klik daarna een object dat maatvoering kan bevatten.",
-        )
+        .with_tooltip("teken_geometrie", DrawMode::Geometrie.tooltip())
+        .with_tooltip("teken_geometrie_actief", DrawMode::Geometrie.tooltip())
+        .with_tooltip("teken_symbolen", DrawMode::Symbolen.tooltip())
+        .with_tooltip("teken_symbolen_actief", DrawMode::Symbolen.tooltip())
+        .with_tooltip("teken_arcering", DrawMode::Arcering.tooltip())
+        .with_tooltip("teken_arcering_actief", DrawMode::Arcering.tooltip())
+        .with_tooltip("teken_vlakvulling", DrawMode::Vlakvulling.tooltip())
+        .with_tooltip("teken_vlakvulling_actief", DrawMode::Vlakvulling.tooltip())
+        .with_tooltip("teken_tekst", DrawMode::Tekst.tooltip())
+        .with_tooltip("teken_tekst_actief", DrawMode::Tekst.tooltip())
+        .with_tooltip("teken_maatvoering", DrawMode::Maatvoering.tooltip())
+        .with_tooltip("teken_maatvoering_actief", DrawMode::Maatvoering.tooltip())
         .with_tooltip(
             "object",
             "Gekozen NLCS-object; typ om de lijst te filteren.",
@@ -3708,6 +3732,75 @@ impl NlcsOpentoolPlugin {
         host.update_panel(PANEL_ID, values);
     }
 
+    /// Remember which object was last chosen in `mode` (v0.19.0). Kept in
+    /// the plugin's in-memory state, not on disk; the next click on the
+    /// mode's button can restore it if the current selection cannot use
+    /// that mode.
+    fn remember_last_object_for_mode(state: &mut PluginState, mode: DrawMode, id: &str) {
+        if let Some(slot) = state.wizard.last_object_by_mode.get_mut(mode.index()) {
+            *slot = Some(id.to_string());
+        }
+    }
+
+    /// Select `obj` in the same shape a tree pick/search produces (v0.19.0
+    /// helper for restoring a mode's last object without an info line).
+    fn select_object_for_restore(
+        state: &mut PluginState,
+        host: &mut dyn HostApi,
+        obj: &'static nlcs_core::object::NlcsObject,
+    ) {
+        state.wizard.object_ids = vec![obj.id.clone()];
+        state.wizard.object_index = 0;
+        let label = format!("{} ({}) — {}", obj.omschrijving, obj.hoofdgroep, obj.id);
+        let mut values = HashMap::new();
+        values.insert(
+            "object".to_string(),
+            DialogValue::ChoiceOptions {
+                options: vec![label],
+                selected_index: 0,
+            },
+        );
+        host.update_panel(PANEL_ID, values);
+        Self::recompute_variant_codes(state);
+        state.wizard.tree_expanded.insert(obj.hoofdgroep.clone());
+        let mut parent_id = obj.kind_van.clone();
+        while let Some(pid) = parent_id {
+            state.wizard.tree_expanded.insert(pid.clone());
+            parent_id = object_tree().get(&pid).and_then(|o| o.kind_van.clone());
+        }
+    }
+
+    /// Restore the last object chosen in `mode` when it still exists, is
+    /// allowed by the current discipline and supports `mode` in the current
+    /// weergave. Returns whether it became the selected object.
+    fn restore_last_object_for_mode(
+        state: &mut PluginState,
+        host: &mut dyn HostApi,
+        mode: DrawMode,
+    ) -> bool {
+        let Some(id) = state
+            .wizard
+            .last_object_by_mode
+            .get(mode.index())
+            .cloned()
+            .flatten()
+        else {
+            return false;
+        };
+        let Some(obj) = object_tree().get(&id) else {
+            return false;
+        };
+        let discipline = discipline_code_at(state.wizard.discipline_index);
+        if !discipline_allows_with(&state.vakdiscipline_overrides, discipline, &obj.hoofdgroep) {
+            return false;
+        }
+        if !object_supports_mode(obj, mode, Self::selected_weergave_index(state)) {
+            return false;
+        }
+        Self::select_object_for_restore(state, host, obj);
+        true
+    }
+
     /// Converge a tree-picked object onto the exact same state the "Zoek
     /// object" search path produces: one-entry `object_ids`, the "object"
     /// Choice updated to match, and the variant dropdown refreshed —
@@ -4130,18 +4223,36 @@ impl NlcsOpentoolPlugin {
     fn activate_draw_mode(state: &mut PluginState, host: &mut dyn HostApi, mode: DrawMode) {
         state.wizard.active_mode = Some(mode);
         let weergave = Self::selected_weergave_index(state);
-        let selected_supports =
+        let mut selected_supports =
             Self::selected_object(state).map(|obj| object_supports_mode(obj, mode, weergave));
+        // v0.19.0: if the current object cannot use this mode (or none is
+        // selected), fall back to the object last chosen in this mode.
+        if !matches!(selected_supports, Some(true))
+            && Self::restore_last_object_for_mode(state, host, mode)
+        {
+            selected_supports = Some(true);
+        }
         match selected_supports {
-            Some(true) if mode == DrawMode::Symbolen => {}
+            Some(true) if mode == DrawMode::Symbolen => {
+                let id = Self::selected_object(state).map(|obj| obj.id.clone());
+                if let Some(id) = id {
+                    Self::remember_last_object_for_mode(state, mode, &id);
+                }
+            }
             Some(true) => {
-                let _ = Self::start_draw_command(
+                let started = Self::start_draw_command(
                     state,
                     host,
                     mode.label(),
                     mode.matches_fn(),
                     mode.command(),
                 );
+                if started {
+                    let id = Self::selected_object(state).map(|obj| obj.id.clone());
+                    if let Some(id) = id {
+                        Self::remember_last_object_for_mode(state, mode, &id);
+                    }
+                }
                 state.wizard.active_mode = None;
             }
             Some(false) => {
@@ -4184,6 +4295,8 @@ impl NlcsOpentoolPlugin {
             );
             return;
         }
+        // The tree pick is the user's freshest choice for this mode.
+        Self::remember_last_object_for_mode(state, mode, &obj.id);
         if mode == DrawMode::Symbolen {
             Self::refresh_symbol_candidates_for_selected(state, host);
         } else {
@@ -5901,15 +6014,68 @@ mod tests {
             assert!(
                 matches!(
                     find_control(std::slice::from_ref(&pages[0]), id),
-                    Some(DialogControl::ImageButton { label: Some(l), svg, action: Some(a), .. })
-                        if l == mode && !svg.is_empty() && a.starts_with("NLCS_TEKEN_")
+                    Some(DialogControl::ImageButton { label: None, svg, action: Some(a), .. })
+                        if !svg.is_empty() && a.starts_with("NLCS_TEKEN_")
                 ),
-                "the first tab must hold the {mode} mode ImageButton"
+                "the first tab must hold the compact {mode} mode ImageButton"
+            );
+            assert!(
+                panel
+                    .tooltips
+                    .get(id)
+                    .is_some_and(|tip| tip.starts_with(mode)),
+                "the icon-only {mode} button needs a tooltip, got {:?}",
+                panel.tooltips.get(id)
             );
         }
         assert!(
             find_control(std::slice::from_ref(&pages[0]), "boom").is_some(),
             "the first tab must hold the tree ListBox directly"
+        );
+        let DialogControl::Row { controls, .. } = &pages[0] else {
+            panic!("v0.19.0: the first tab must be a row with the mode rail and the tree");
+        };
+        assert_eq!(
+            controls.len(),
+            2,
+            "the first tab must be a two-column row: mode rail left, tree right"
+        );
+        let DialogControl::Column {
+            controls: rail_controls,
+            ..
+        } = &controls[0]
+        else {
+            panic!("the left side of the first tab must be the mode column");
+        };
+        assert_eq!(
+            rail_controls.len(),
+            6,
+            "six mode buttons stacked vertically"
+        );
+        for (_, id) in [
+            ("Geometrie", "teken_geometrie"),
+            ("Symbolen", "teken_symbolen"),
+            ("Arcering", "teken_arcering"),
+            ("Vlakvulling", "teken_vlakvulling"),
+            ("Tekst", "teken_tekst"),
+            ("Maatvoering", "teken_maatvoering"),
+        ] {
+            assert!(
+                find_control(rail_controls, id).is_some(),
+                "{id} must sit in the left rail"
+            );
+            assert!(
+                find_control(std::slice::from_ref(&controls[1]), id).is_none(),
+                "{id} must not be in the right-hand column"
+            );
+        }
+        assert!(
+            find_control(rail_controls, "boom").is_none(),
+            "the tree must sit to the right of the rail, not inside it"
+        );
+        assert!(
+            find_control(std::slice::from_ref(&controls[1]), "boom").is_some(),
+            "the right-hand column must hold the object tree"
         );
         assert!(
             find_control(std::slice::from_ref(&pages[0]), "symbool_preview").is_some()
@@ -6356,14 +6522,18 @@ mod tests {
                 matches!(
                     find_control(&panel.controls, id),
                     Some(DialogControl::ImageButton {
-                        label: Some(_),
+                        label: None,
                         svg,
                         action: Some(_),
                         height: Some(_),
                         ..
                     }) if svg.contains("#") && svg.contains("<svg")
                 ),
-                "{id} must be a colorful ImageButton with inline SVG"
+                "{id} must be a compact colorful ImageButton with inline SVG"
+            );
+            assert!(
+                panel.tooltips.contains_key(id),
+                "{id} must carry its name in a tooltip (icon-only rail)"
             );
             if let Some(DialogControl::ImageButton { svg, .. }) = find_control(&panel.controls, id)
             {
@@ -6376,13 +6546,17 @@ mod tests {
                 matches!(
                     find_control(&panel.controls, &active_id),
                     Some(DialogControl::ImageButton {
-                        label: Some(_),
+                        label: None,
                         svg,
                         action: Some(_),
                         ..
                     }) if svg.contains("#3EA6FF") && svg.contains("#FFFFFF")
                 ),
                 "{active_id} must be the blue selected variant"
+            );
+            assert!(
+                panel.tooltips.contains_key(&active_id),
+                "{active_id} needs the same tooltip as its normal button"
             );
         }
         assert!(
@@ -8417,7 +8591,7 @@ mod tests {
         {
             let mut state = plugin.state.lock().unwrap();
             state.wizard.status_index = 0;
-            state.wizard.tree_node_ids = vec![obj_id];
+            state.wizard.tree_node_ids = vec![obj_id.clone()];
             state.wizard.tree_index = 0;
         }
         plugin.on_notification_with_host(
@@ -8450,6 +8624,103 @@ mod tests {
             "info messages: {:?}",
             host.info_messages
         );
+        assert_eq!(
+            plugin.state.lock().unwrap().wizard.last_object_by_mode[DrawMode::Geometrie.index()],
+            Some(obj_id),
+            "v0.19.0: a tree pick must be remembered as the last object for that mode"
+        );
+    }
+
+    /// v0.19.0: each mode remembers its own last object; clicking a mode
+    /// whose current selection cannot use it restores that object and runs
+    /// the normal layer/draw flow.
+    #[test]
+    fn clicking_a_mode_restores_the_object_last_chosen_in_that_mode() {
+        let plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+        let g_only = object_tree()
+            .iter()
+            .find(|o| o.elementen == vec!["G".to_string()])
+            .expect("a G-only object must exist");
+        let no_g = object_tree()
+            .iter()
+            .find(|o| !o.elementen.iter().any(|c| c == "G"))
+            .expect("an object without G must exist");
+        {
+            let mut state = plugin.state.lock().unwrap();
+            NlcsOpentoolPlugin::remember_last_object_for_mode(
+                &mut state,
+                DrawMode::Geometrie,
+                &g_only.id,
+            );
+            NlcsOpentoolPlugin::remember_last_object_for_mode(
+                &mut state,
+                DrawMode::Symbolen,
+                "symbolen-herinnerd",
+            );
+            assert_eq!(
+                state.wizard.last_object_by_mode[DrawMode::Geometrie.index()].as_deref(),
+                Some(g_only.id.as_str())
+            );
+            assert_eq!(
+                state.wizard.last_object_by_mode[DrawMode::Symbolen.index()].as_deref(),
+                Some("symbolen-herinnerd"),
+                "modes must keep separate memory slots"
+            );
+            state.wizard.object_ids = vec![no_g.id.clone()];
+            state.wizard.object_index = 0;
+            NlcsOpentoolPlugin::recompute_variant_codes(&mut state);
+        }
+        plugin.dispatch(&mut host, CMD_TEKEN_GEOMETRIE);
+        let state = plugin.state.lock().unwrap();
+        assert_eq!(
+            state.wizard.object_ids,
+            vec![g_only.id.clone()],
+            "the current incompatible object must be replaced by the mode's last object"
+        );
+        assert!(
+            state.wizard.active_mode.is_none(),
+            "a restored geometry object draws immediately, like a normal tree pick"
+        );
+        drop(state);
+        assert!(
+            host.executed_commands.iter().any(|c| c == "PLINE"),
+            "expected PLINE for the restored object, got {:?}",
+            host.executed_commands
+        );
+        assert!(
+            host.info_messages
+                .iter()
+                .any(|m| m.contains(g_only.omschrijving.as_str())),
+            "expected the restored object's layer in the info messages: {:?}",
+            host.info_messages
+        );
+    }
+
+    /// v0.19.0: a restored object in Symbolen keeps the mode active so the
+    /// symbol preview/candidates are shown rather than starting a command.
+    #[test]
+    fn clicking_symbolen_restores_the_last_symbol_object_and_stays_active() {
+        let plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+        let obj = object_tree()
+            .iter()
+            .find(|o| o.omschrijving == "GESLOTENVERHARDING_BENTONIET")
+            .expect("fixture object must exist");
+        {
+            let mut state = plugin.state.lock().unwrap();
+            NlcsOpentoolPlugin::remember_last_object_for_mode(
+                &mut state,
+                DrawMode::Symbolen,
+                &obj.id,
+            );
+        }
+        plugin.dispatch(&mut host, CMD_TEKEN_SYMBOLEN);
+        let state = plugin.state.lock().unwrap();
+        assert_eq!(state.wizard.object_ids, vec![obj.id.clone()]);
+        assert_eq!(state.wizard.active_mode, Some(DrawMode::Symbolen));
     }
 
     /// v0.18.2: choosing a mode first hides unsuitable rows by default;

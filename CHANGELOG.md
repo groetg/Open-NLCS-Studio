@@ -2,6 +2,29 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## v0.19.0 — compacte icoonkolom en onthoudt het laatst gekozen object per modus
+
+- **Zes modusknoppen onder elkaar links.** Geometrie, Symbolen, Arcering,
+  Vlakvulling, Tekst en Maatvoering staan nu in een smalle verticale kolom
+  naast de objectenboom in plaats van in twee brede rijen erboven. De knoppen
+  zijn icoon-only met hover-uitleg (bijvoorbeeld "Geometrie — objecten met
+  element G"); de actieve knop licht nog steeds blauw op. De boom staat rechts
+  van de kolom en houdt dezelfde hoogte.
+- **Elke modus onthoudt zijn laatst gekozen object.** Kies je een object in
+  Geometrie, dan wordt dat object voor Geometrie bewaard. Klik je later op
+  Geometrie terwijl het huidige object niet past of er nog geen selectie is,
+  dan herstelt de plugin dat laatste object en gaat verder met de normale
+  laag- en tekenstap (`PLINE`, `HATCH`, `TEXT`, `DIMLINEAR`). Bij Symbolen
+  blijft de modus actief en verschijnen de kandidaten en de preview. Elke
+  modus heeft een eigen plek; object eerst kiezen en dan de modus klikken
+  werkt nog steeds en werkt de herinnering bij.
+- De herinnering geldt zolang Open CAD Studio draait (plugin-sessie). Ze wordt
+  niet per tekening opgeslagen en verdwijnt bij een herstart.
+- De echte InfraCAD-variant — per onderdeel een uitklapmenu met de boom erin —
+  vraagt een paneel-API met een popup aan een knop; die is gevraagd in
+  HakanSeven12/OpenCADStudio#5262 en kan pas worden gebouwd als de host die
+  biedt.
+
 ## v0.18.2 — alleen passende objecten, en `(n.v.t.)` achter de rest
 
 - **Standaard alleen passende objecten.** Zodra een modus actief is, toont de
