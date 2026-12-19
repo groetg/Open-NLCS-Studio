@@ -272,40 +272,6 @@ impl DrawMode {
         }
     }
 
-    /// Hover text for the compact icon-only rail (v0.19.0).
-    fn tooltip(self) -> &'static str {
-        match self {
-            DrawMode::Geometrie => "Geometrie — objecten met element G",
-            DrawMode::Symbolen => "Symbolen — objecten met element S",
-            DrawMode::Arcering => "Arcering — objecten met element A",
-            DrawMode::Vlakvulling => "Vlakvulling — objecten met element V",
-            DrawMode::Tekst => "Tekst — objecten met element T",
-            DrawMode::Maatvoering => "Maatvoering — objecten met element M",
-        }
-    }
-
-    fn button_id(self) -> &'static str {
-        match self {
-            DrawMode::Geometrie => "teken_geometrie",
-            DrawMode::Symbolen => "teken_symbolen",
-            DrawMode::Arcering => "teken_arcering",
-            DrawMode::Vlakvulling => "teken_vlakvulling",
-            DrawMode::Tekst => "teken_tekst",
-            DrawMode::Maatvoering => "teken_maatvoering",
-        }
-    }
-
-    fn command_id(self) -> &'static str {
-        match self {
-            DrawMode::Geometrie => CMD_TEKEN_GEOMETRIE,
-            DrawMode::Symbolen => CMD_TEKEN_SYMBOLEN,
-            DrawMode::Arcering => CMD_TEKEN_ARCERING,
-            DrawMode::Vlakvulling => CMD_TEKEN_VLAKVULLING,
-            DrawMode::Tekst => CMD_TEKEN_TEKST,
-            DrawMode::Maatvoering => CMD_TEKEN_MAATVOERING,
-        }
-    }
-
     fn matches(self, code: &str) -> bool {
         (self.matches_fn())(code)
     }
@@ -348,40 +314,6 @@ impl DrawMode {
             DrawMode::Tekst => DRAW_CMD_TEKST,
             DrawMode::Maatvoering => DRAW_CMD_MAATVOERING,
         }
-    }
-
-    /// Colorful panel icon; the ribbon icons themselves stay Groet Infra
-    /// green. The base SVGs are the same line drawings with #03C001.
-    fn icon_svg(self) -> String {
-        let (base, color) = self.icon_source();
-        base.replace("#03C001", color)
-    }
-
-    fn icon_source(self) -> (&'static str, &'static str) {
-        match self {
-            DrawMode::Geometrie => (include_str!("../assets/icons/geometrie.svg"), "#03C001"),
-            DrawMode::Symbolen => (include_str!("../assets/icons/symbolen.svg"), "#1E88E5"),
-            DrawMode::Arcering => (include_str!("../assets/icons/arcering.svg"), "#F57C00"),
-            DrawMode::Vlakvulling => (include_str!("../assets/icons/vlakvulling.svg"), "#8E24AA"),
-            DrawMode::Tekst => (include_str!("../assets/icons/tekst.svg"), "#00897B"),
-            DrawMode::Maatvoering => (include_str!("../assets/icons/maatvoering.svg"), "#D32F2F"),
-        }
-    }
-
-    /// Selected variant of the mode icon: the host has no selected style
-    /// for ImageButton, so the active mode shows a blue accent tile with a
-    /// white glyph, swapped in by `update_panel_preview` via a paired
-    /// `_actief` control.
-    fn icon_svg_selected(self) -> String {
-        let (base, _) = self.icon_source();
-        let inner = base
-            .split_once('>')
-            .and_then(|(_, rest)| rest.rsplit_once("</svg>"))
-            .map(|(inner, _)| inner.replace("#03C001", "#FFFFFF"))
-            .unwrap_or_default();
-        format!(
-            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24"><rect x="0.5" y="0.5" width="23" height="23" rx="5" fill="#3EA6FF"/><g transform="translate(3 3) scale(0.75)" fill="none" stroke="#FFFFFF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">{inner}</g></svg>"##
-        )
     }
 }
 
@@ -2038,14 +1970,6 @@ impl NlcsOpentoolPlugin {
             "modus_status".to_string(),
             DialogValue::Text(Self::mode_status_text(state)),
         );
-        for mode in DrawMode::ALL {
-            let active = state.wizard.active_mode == Some(mode);
-            values.insert(mode.button_id().to_string(), DialogValue::Visible(!active));
-            values.insert(
-                format!("{}_actief", mode.button_id()),
-                DialogValue::Visible(active),
-            );
-        }
         values.insert(
             "toon_niet_passend".to_string(),
             DialogValue::Visible(state.wizard.active_mode.is_some()),
@@ -2060,33 +1984,6 @@ impl NlcsOpentoolPlugin {
             values.insert(id.to_string(), DialogValue::Visible(symbol_mode));
         }
         host.update_panel(PANEL_ID, values);
-    }
-
-    /// One colorful mode button in the compact left rail (v0.19.0). Always
-    /// clickable: choosing a mode before selecting an object is the point.
-    /// Icon-only with a tooltip so the rail stays narrow; the tree sits to
-    /// its right. Two fixed ImageButtons per mode (`id` and `id_actief`)
-    /// swap via `DialogValue::Visible` because ImageButton has no selected
-    /// style (v0.18.1).
-    fn mode_button(mode: DrawMode) -> DialogControl {
-        let button = |id: String, svg: String| DialogControl::ImageButton {
-            id,
-            label: None,
-            svg,
-            height: Some(22.0),
-            action: Some(mode.command_id().to_string()),
-        };
-        DialogControl::Column {
-            controls: vec![
-                button(mode.button_id().to_string(), mode.icon_svg()),
-                button(
-                    format!("{}_actief", mode.button_id()),
-                    mode.icon_svg_selected(),
-                ),
-            ],
-            align_h: None,
-            align_v: None,
-        }
     }
 
     fn panel_def() -> PanelDef {
@@ -2210,112 +2107,94 @@ impl NlcsOpentoolPlugin {
                 "Vakdisciplines".to_string(),
             ],
             pages: vec![
-                // v0.19.0: compacte icoonkolom links, objectenboom en de
-                // rest van de pagina rechts. De zes modusknoppen staan onder
-                // elkaar in plaats van in twee brede rijen boven de boom; de
-                // boom krijgt de ruimte ernaast.
-                DialogControl::Row {
+                // v0.20.0: de zes modusknoppen wonen in de lintgroep
+                // "Tekenen" (buiten dit paneel); het paneel houdt de boom
+                // over de volle breedte en de statusregel toont de actieve
+                // modus. Zo zijn de iconen niet breed uitgerekt.
+                DialogControl::Column {
                     controls: vec![
-                        DialogControl::Column {
-                            controls: vec![
-                                Self::mode_button(DrawMode::Geometrie),
-                                Self::mode_button(DrawMode::Symbolen),
-                                Self::mode_button(DrawMode::Arcering),
-                                Self::mode_button(DrawMode::Vlakvulling),
-                                Self::mode_button(DrawMode::Tekst),
-                                Self::mode_button(DrawMode::Maatvoering),
-                            ],
+                        DialogControl::Label {
+                            id: "modus_status".to_string(),
+                            text: "Kies een modus of selecteer een object.".to_string(),
                             align_h: None,
-                            align_v: None,
                         },
-                        DialogControl::Column {
+                        DialogControl::Checkbox {
+                            id: "toon_niet_passend".to_string(),
+                            label: "Toon objecten met (n.v.t.)".to_string(),
+                            default: false,
+                        },
+                        DialogControl::Label {
+                            id: "boom_pad".to_string(),
+                            text: "(kies een hoofdgroep)".to_string(),
+                            align_h: None,
+                        },
+                        // No native tree/outline widget exists in this dialog
+                        // API (checked against the pinned host API version —
+                        // see DEVELOPMENT_CONTEXT.md). `ListBox` is the closest
+                        // list primitive. Its "change"/"double_click" events
+                        // exist as distinct actions (checked explicitly after a
+                        // user asked for double-click-to-expand); since v0.4.0
+                        // (API v66, `on_notification_with_host`) selecting a
+                        // row both toggles its expand state AND redraws the
+                        // tree in the same handler — see `handle_panel_change`
+                        // and `on_notification_with_host`. A real multi-level
+                        // expand/collapse tree is still built on top of this
+                        // single `ListBox`, though: it is re-rendered as one
+                        // FLATTENED, indented list (`Self::flatten_tree`)
+                        // covering every expanded branch at once — not a
+                        // single level at a time. Expand state
+                        // (`WizardState::tree_expanded`) persists per-node
+                        // independently, so expanding one branch never
+                        // collapses another, matching the InfraDesign NLCS
+                        // object browser a real user referenced as what they
+                        // expect (see DEVELOPMENT_CONTEXT.md).
+                        DialogControl::ListBox {
+                            id: "boom".to_string(),
+                            label: "Object".to_string(),
+                            options: vec!["(laden...)".to_string()],
+                            default_selected: vec![0],
+                            multi_select: false,
+                            // v0.18.0: 300 high; the mode buttons and the
+                            // symbol preview live in this same page now.
+                            height: Some(300.0),
+                        },
+                        // "Kies dit object" (CMD_BOOM_KIES) is gone (v0.8.0):
+                        // selecting ANY row that names a real object now picks it
+                        // immediately, on the same single click that used to only
+                        // toggle expand/collapse — "als ik hem selecteer, vind ik
+                        // al dat ik die kies" — see `on_notification_with_host`'s
+                        // "boom"/"change" handling. Real NLCS rows like
+                        // "KANTOPSLUITING_OPSLUITBAND" are both a complete,
+                        // drawable object and the parent of more specific size
+                        // variants, so having children still never disqualifies a
+                        // row from being picked, same as the removed button never
+                        // let it.
+                        DialogControl::Sketch {
+                            id: "symbool_preview".to_string(),
+                            width: SYMBOL_PREVIEW_WIDTH,
+                            height: SYMBOL_PREVIEW_HEIGHT,
+                            items: Vec::new(),
+                        },
+                        DialogControl::Label {
+                            id: "symbool_keuze".to_string(),
+                            text: "Kies een object in de boom.".to_string(),
+                            align_h: None,
+                        },
+                        DialogControl::Row {
                             controls: vec![
-                                DialogControl::Label {
-                                    id: "modus_status".to_string(),
-                                    text: "Kies een modus of selecteer een object.".to_string(),
+                                DialogControl::Button {
+                                    id: "symbool_volgende".to_string(),
+                                    label: "Volgende".to_string(),
+                                    action: Some(CMD_SYMBOOL_VOLGENDE.to_string()),
                                     align_h: None,
+                                    width: None,
                                 },
-                                DialogControl::Checkbox {
-                                    id: "toon_niet_passend".to_string(),
-                                    label: "Toon objecten met (n.v.t.)".to_string(),
-                                    default: false,
-                                },
-                                DialogControl::Label {
-                                    id: "boom_pad".to_string(),
-                                    text: "(kies een hoofdgroep)".to_string(),
+                                DialogControl::Button {
+                                    id: "symbool_object_invoegen".to_string(),
+                                    label: "Symbool invoegen".to_string(),
+                                    action: Some(CMD_SYMBOOL_OBJECT_INVOEGEN.to_string()),
                                     align_h: None,
-                                },
-                                // No native tree/outline widget exists in this dialog
-                                // API (checked against the pinned host API version —
-                                // see DEVELOPMENT_CONTEXT.md). `ListBox` is the closest
-                                // list primitive. Its "change"/"double_click" events
-                                // exist as distinct actions (checked explicitly after a
-                                // user asked for double-click-to-expand); since v0.4.0
-                                // (API v66, `on_notification_with_host`) selecting a
-                                // row both toggles its expand state AND redraws the
-                                // tree in the same handler — see `handle_panel_change`
-                                // and `on_notification_with_host`. A real multi-level
-                                // expand/collapse tree is still built on top of this
-                                // single `ListBox`, though: it is re-rendered as one
-                                // FLATTENED, indented list (`Self::flatten_tree`)
-                                // covering every expanded branch at once — not a
-                                // single level at a time. Expand state
-                                // (`WizardState::tree_expanded`) persists per-node
-                                // independently, so expanding one branch never
-                                // collapses another, matching the InfraDesign NLCS
-                                // object browser a real user referenced as what they
-                                // expect (see DEVELOPMENT_CONTEXT.md).
-                                DialogControl::ListBox {
-                                    id: "boom".to_string(),
-                                    label: "Object".to_string(),
-                                    options: vec!["(laden...)".to_string()],
-                                    default_selected: vec![0],
-                                    multi_select: false,
-                                    // v0.18.0: 300 high; the mode buttons and the
-                                    // symbol preview live in this same page now.
-                                    height: Some(300.0),
-                                },
-                                // "Kies dit object" (CMD_BOOM_KIES) is gone (v0.8.0):
-                                // selecting ANY row that names a real object now picks it
-                                // immediately, on the same single click that used to only
-                                // toggle expand/collapse — "als ik hem selecteer, vind ik
-                                // al dat ik die kies" — see `on_notification_with_host`'s
-                                // "boom"/"change" handling. Real NLCS rows like
-                                // "KANTOPSLUITING_OPSLUITBAND" are both a complete,
-                                // drawable object and the parent of more specific size
-                                // variants, so having children still never disqualifies a
-                                // row from being picked, same as the removed button never
-                                // let it.
-                                DialogControl::Sketch {
-                                    id: "symbool_preview".to_string(),
-                                    width: SYMBOL_PREVIEW_WIDTH,
-                                    height: SYMBOL_PREVIEW_HEIGHT,
-                                    items: Vec::new(),
-                                },
-                                DialogControl::Label {
-                                    id: "symbool_keuze".to_string(),
-                                    text: "Kies een object in de boom.".to_string(),
-                                    align_h: None,
-                                },
-                                DialogControl::Row {
-                                    controls: vec![
-                                        DialogControl::Button {
-                                            id: "symbool_volgende".to_string(),
-                                            label: "Volgende".to_string(),
-                                            action: Some(CMD_SYMBOOL_VOLGENDE.to_string()),
-                                            align_h: None,
-                                            width: None,
-                                        },
-                                        DialogControl::Button {
-                                            id: "symbool_object_invoegen".to_string(),
-                                            label: "Symbool invoegen".to_string(),
-                                            action: Some(CMD_SYMBOOL_OBJECT_INVOEGEN.to_string()),
-                                            align_h: None,
-                                            width: None,
-                                        },
-                                    ],
-                                    align_h: None,
-                                    align_v: None,
+                                    width: None,
                                 },
                             ],
                             align_h: None,
@@ -2432,18 +2311,6 @@ impl NlcsOpentoolPlugin {
         .with_disabled("symbool_volgende")
         .with_disabled("symbool_object_invoegen")
         // Tooltips (API 59, dialog.rs:1209-1212) explain what a click does.
-        .with_tooltip("teken_geometrie", DrawMode::Geometrie.tooltip())
-        .with_tooltip("teken_geometrie_actief", DrawMode::Geometrie.tooltip())
-        .with_tooltip("teken_symbolen", DrawMode::Symbolen.tooltip())
-        .with_tooltip("teken_symbolen_actief", DrawMode::Symbolen.tooltip())
-        .with_tooltip("teken_arcering", DrawMode::Arcering.tooltip())
-        .with_tooltip("teken_arcering_actief", DrawMode::Arcering.tooltip())
-        .with_tooltip("teken_vlakvulling", DrawMode::Vlakvulling.tooltip())
-        .with_tooltip("teken_vlakvulling_actief", DrawMode::Vlakvulling.tooltip())
-        .with_tooltip("teken_tekst", DrawMode::Tekst.tooltip())
-        .with_tooltip("teken_tekst_actief", DrawMode::Tekst.tooltip())
-        .with_tooltip("teken_maatvoering", DrawMode::Maatvoering.tooltip())
-        .with_tooltip("teken_maatvoering_actief", DrawMode::Maatvoering.tooltip())
         .with_tooltip(
             "object",
             "Gekozen NLCS-object; typ om de lijst te filteren.",
@@ -3943,7 +3810,7 @@ impl NlcsOpentoolPlugin {
         };
         let variant = variant.as_deref();
 
-        // Schaal (§5.1.7): a fixed dropdown now (v0.7.0), only meaningful
+        // Schaal (§5.1.6/§5.1.7): a fixed dropdown, only meaningful
         // attached to a variant — the spec only ever shows SCHAAL
         // following an ELEMENT, never standing alone.
         let Some((_, schaal)) = SCHAAL_UI.get(state.wizard.schaal_index) else {
@@ -3955,14 +3822,14 @@ impl NlcsOpentoolPlugin {
                     .to_string(),
             );
         }
-        // v0.9.5: NLCS schrijft de SCHAAL alleen voor bij arcering (A),
-        // symbool (S), tekst (T), maatvoering (M) en bepaalde lijntypen —
-        // nooit bij gewone geometrie (G). Zo komt er geen "-200" meer achter
-        // een geometrie-laag zoals InfraDesign ook niet doet.
-        let schaal = match variant {
-            Some(v) if matches!(v.chars().next(), Some('A' | 'S' | 'T' | 'M')) => *schaal,
-            _ => None,
-        };
+        // v0.20.0: NLCS §5.1.6/§5.1.7 zegt dat de SCHAAL optioneel aan
+        // A/S/T/M mag worden toegevoegd als er sprake is van schaal-
+        // afhankelijke of schaalonafhankelijke weergave. Wij laten het
+        // optionele schaalsegment voortaan weg (de gebruiker wil geen
+        // "-200" achter een symboollaag). De Schaal-keuzelijst blijft wel
+        // de symboolinvoegfactor bepalen.
+        let _ = schaal;
+        let schaal: Option<&str> = None;
 
         let layer = LayerName::build(
             status_code,
@@ -6003,55 +5870,6 @@ mod tests {
             "v0.18.0: the separate Symbolen tab is gone, got {} pages",
             pages.len()
         );
-        for (mode, id) in [
-            ("Geometrie", "teken_geometrie"),
-            ("Symbolen", "teken_symbolen"),
-            ("Arcering", "teken_arcering"),
-            ("Vlakvulling", "teken_vlakvulling"),
-            ("Tekst", "teken_tekst"),
-            ("Maatvoering", "teken_maatvoering"),
-        ] {
-            assert!(
-                matches!(
-                    find_control(std::slice::from_ref(&pages[0]), id),
-                    Some(DialogControl::ImageButton { label: None, svg, action: Some(a), .. })
-                        if !svg.is_empty() && a.starts_with("NLCS_TEKEN_")
-                ),
-                "the first tab must hold the compact {mode} mode ImageButton"
-            );
-            assert!(
-                panel
-                    .tooltips
-                    .get(id)
-                    .is_some_and(|tip| tip.starts_with(mode)),
-                "the icon-only {mode} button needs a tooltip, got {:?}",
-                panel.tooltips.get(id)
-            );
-        }
-        assert!(
-            find_control(std::slice::from_ref(&pages[0]), "boom").is_some(),
-            "the first tab must hold the tree ListBox directly"
-        );
-        let DialogControl::Row { controls, .. } = &pages[0] else {
-            panic!("v0.19.0: the first tab must be a row with the mode rail and the tree");
-        };
-        assert_eq!(
-            controls.len(),
-            2,
-            "the first tab must be a two-column row: mode rail left, tree right"
-        );
-        let DialogControl::Column {
-            controls: rail_controls,
-            ..
-        } = &controls[0]
-        else {
-            panic!("the left side of the first tab must be the mode column");
-        };
-        assert_eq!(
-            rail_controls.len(),
-            6,
-            "six mode buttons stacked vertically"
-        );
         for (_, id) in [
             ("Geometrie", "teken_geometrie"),
             ("Symbolen", "teken_symbolen"),
@@ -6061,21 +5879,30 @@ mod tests {
             ("Maatvoering", "teken_maatvoering"),
         ] {
             assert!(
-                find_control(rail_controls, id).is_some(),
-                "{id} must sit in the left rail"
+                find_control(&panel.controls, id).is_none(),
+                "{id} must live in the ribbon, not in the tree panel"
             );
             assert!(
-                find_control(std::slice::from_ref(&controls[1]), id).is_none(),
-                "{id} must not be in the right-hand column"
+                !panel.tooltips.contains_key(id),
+                "{id} must not leave a stale panel tooltip"
             );
         }
+        let DialogControl::Column {
+            controls: first_tab,
+            ..
+        } = &pages[0]
+        else {
+            panic!("v0.20.0: the first tab must be a plain full-width column");
+        };
         assert!(
-            find_control(rail_controls, "boom").is_none(),
-            "the tree must sit to the right of the rail, not inside it"
+            find_control(first_tab, "boom").is_some(),
+            "the first tab must hold the tree ListBox"
         );
         assert!(
-            find_control(std::slice::from_ref(&controls[1]), "boom").is_some(),
-            "the right-hand column must hold the object tree"
+            !first_tab
+                .iter()
+                .any(|c| matches!(c, DialogControl::ImageButton { .. })),
+            "no mode icon button may remain at the top of the tree tab"
         );
         assert!(
             find_control(std::slice::from_ref(&pages[0]), "symbool_preview").is_some()
@@ -6497,11 +6324,12 @@ mod tests {
 
     /// v0.18.0: every mode is a colorful ImageButton above the tree and is
     /// always clickable (the mode-first workflow); the object choice is
-    /// still searchable.
+    /// v0.20.0: the six mode buttons are the existing colorful ribbon tools
+    /// in the "Tekenen" group, outside the panel. The tree panel itself has
+    /// no mode rail, so the tree uses the full width.
     #[test]
-    fn mode_buttons_are_colorful_image_buttons_and_object_choice_is_searchable() {
+    fn mode_tools_are_colorful_ribbon_buttons_outside_the_panel() {
         let panel = NlcsOpentoolPlugin::panel_def();
-        let mut colors = HashSet::new();
         for id in [
             "teken_geometrie",
             "teken_symbolen",
@@ -6511,58 +6339,48 @@ mod tests {
             "teken_maatvoering",
         ] {
             assert!(
-                !panel.disabled.iter().any(|d| d == id),
-                "{id} must stay clickable without an object"
-            );
-            assert!(
-                !panel.disabled.iter().any(|d| d == &format!("{id}_uit")),
-                "the old _uit stand-in must be gone"
-            );
-            assert!(
-                matches!(
-                    find_control(&panel.controls, id),
-                    Some(DialogControl::ImageButton {
-                        label: None,
-                        svg,
-                        action: Some(_),
-                        height: Some(_),
-                        ..
-                    }) if svg.contains("#") && svg.contains("<svg")
-                ),
-                "{id} must be a compact colorful ImageButton with inline SVG"
-            );
-            assert!(
-                panel.tooltips.contains_key(id),
-                "{id} must carry its name in a tooltip (icon-only rail)"
-            );
-            if let Some(DialogControl::ImageButton { svg, .. }) = find_control(&panel.controls, id)
-            {
-                if let Some(rest) = svg.split("#").nth(2) {
-                    colors.insert(rest.chars().take(6).collect::<String>());
-                }
-            }
-            let active_id = format!("{id}_actief");
-            assert!(
-                matches!(
-                    find_control(&panel.controls, &active_id),
-                    Some(DialogControl::ImageButton {
-                        label: None,
-                        svg,
-                        action: Some(_),
-                        ..
-                    }) if svg.contains("#3EA6FF") && svg.contains("#FFFFFF")
-                ),
-                "{active_id} must be the blue selected variant"
-            );
-            assert!(
-                panel.tooltips.contains_key(&active_id),
-                "{active_id} needs the same tooltip as its normal button"
+                find_control(&panel.controls, id).is_none(),
+                "{id} must not be in the panel (ribbon only)"
             );
         }
-        assert!(
-            colors.len() > 1,
-            "the six mode buttons must not all share one color: {colors:?}"
-        );
+        let module = NlcsModule;
+        let groups = module.ribbon_groups();
+        let tools = groups
+            .iter()
+            .find(|g| g.title == "Tekenen")
+            .expect("ribbon group Tekenen must exist")
+            .tools
+            .as_slice();
+        let expected: [(&str, &str); 6] = [
+            ("Geometrie", "NLCS_TEKEN_GEOMETRIE"),
+            ("Symbolen", "NLCS_TEKEN_SYMBOLEN"),
+            ("Arcering", "NLCS_TEKEN_ARCERING"),
+            ("Vlakvulling", "NLCS_TEKEN_VLAKVULLING"),
+            ("Tekst", "NLCS_TEKEN_TEKST"),
+            ("Maatvoering", "NLCS_TEKEN_MAATVOERING"),
+        ];
+        assert_eq!(tools.len(), 6, "six mode tools in the ribbon");
+        for (label, command) in expected {
+            let found = tools.iter().find_map(|item| match item {
+                RibbonItem::LargeTool(tool) if tool.label == label => Some(tool),
+                _ => None,
+            });
+            let Some(tool) = found else {
+                panic!("ribbon tool {label} is missing");
+            };
+            assert_eq!(tool.id, command);
+            match tool.icon {
+                IconKind::Svg(bytes) => {
+                    let svg = std::str::from_utf8(bytes).expect("ribbon icon must be UTF-8");
+                    assert!(svg.contains("<svg"), "{label} needs an SVG icon");
+                    assert!(
+                        svg.contains("#03C001"),
+                        "{label} must use the Groet Infra green ribbon icon"
+                    );
+                }
+                _ => panic!("{label} must have an inline SVG icon"),
+            }
+        }
         assert!(
             panel.searchable.iter().any(|s| s == "object"),
             "the object choice must be searchable"
@@ -6952,11 +6770,11 @@ mod tests {
         );
     }
 
-    /// §5.1.7: a schaal chosen from the fixed "Schaal" dropdown ends up
-    /// chained after the variant for A/S/T/M variants (where the standard
-    /// allows a SCHAAL) — here a Symbool variant.
+    /// v0.20.0: NLCS §5.1.6/§5.1.7 makes SCHAAL optional for A/S/T/M.
+    /// The plugin now leaves the optional scale segment out of the layer
+    /// name, so a Symbool layer stays `...-S` instead of `...-S-200`.
     #[test]
-    fn create_layer_with_a_schaal_chains_it_after_the_variant() {
+    fn create_layer_omits_the_optional_schaal_segment() {
         let plugin = NlcsOpentoolPlugin::default();
         let mut host = RecordingHost::default();
         plugin.dispatch(&mut host, CMD_LAAG);
@@ -6986,8 +6804,16 @@ mod tests {
         assert!(
             host.info_messages
                 .iter()
-                .any(|m| m.contains("N-WE-VH-KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP-S-200")),
-            "the schaal must be chained after the variant; info messages so far: {:?}",
+                .any(|m| m.contains("N-WE-VH-KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP-S")),
+            "the S layer must be created without the optional schaal; info messages so far: {:?}",
+            host.info_messages
+        );
+        assert!(
+            !host
+                .info_messages
+                .iter()
+                .any(|m| m.contains("-OP DE KOP-S-200")),
+            "no -200 may be appended to the symbol layer: {:?}",
             host.info_messages
         );
     }
@@ -7575,14 +7401,8 @@ mod tests {
 
         assert_eq!(host.executed_commands, vec!["PLINE".to_string()]);
         assert!(
-            matches!(
-                host.last_value("teken_geometrie"),
-                Some(DialogValue::Visible(true))
-            ) && matches!(
-                host.last_value("teken_geometrie_actief"),
-                Some(DialogValue::Visible(false))
-            ),
-            "the selected state clears after the one-shot mode ran"
+            host.last_value("teken_geometrie").is_none(),
+            "v0.20.0: mode buttons are ribbon-only; no panel Visible updates"
         );
         let info_before = host.info_messages.len();
 
@@ -7692,14 +7512,6 @@ mod tests {
     /// teken-knoppen are enabled only once an object is chosen.
     #[test]
     fn panel_preview_shows_the_layer_name_and_enables_the_teken_buttons() {
-        const BUTTONS: [&str; 6] = [
-            "teken_geometrie",
-            "teken_symbolen",
-            "teken_arcering",
-            "teken_vlakvulling",
-            "teken_tekst",
-            "teken_maatvoering",
-        ];
         let plugin = NlcsOpentoolPlugin::default();
         let mut host = RecordingHost::default();
         {
@@ -7728,8 +7540,6 @@ mod tests {
                 host.last_value(id)
             );
         }
-        let _ = BUTTONS;
-
         let mut host = RecordingHost::default();
         let obj_id = object_tree()
             .iter()
@@ -7754,17 +7564,11 @@ mod tests {
             "got {:?}",
             host.last_value("resultaat")
         );
-        // v0.18.0: the mode buttons are always available; the preview
-        // shows the active-mode instruction instead of toggling buttons.
+        // v0.20.0: the mode buttons are in the ribbon, so the preview
+        // must not send Visible updates for panel controls that no longer exist.
         assert!(
-            matches!(
-                host.last_value("teken_geometrie"),
-                Some(DialogValue::Visible(true))
-            ) && matches!(
-                host.last_value("teken_geometrie_actief"),
-                Some(DialogValue::Visible(false))
-            ),
-            "without an active mode the normal button shows and the selected one is hidden"
+            host.last_value("teken_geometrie").is_none(),
+            "no panel mode button updates may be sent"
         );
         assert!(
             matches!(host.last_value("modus_status"), Some(DialogValue::Text(t)) if t.contains("Kies een modus")),
@@ -8770,14 +8574,8 @@ mod tests {
             host.last_value("modus_status")
         );
         assert!(
-            matches!(
-                host.last_value("teken_geometrie"),
-                Some(DialogValue::Visible(false))
-            ) && matches!(
-                host.last_value("teken_geometrie_actief"),
-                Some(DialogValue::Visible(true))
-            ),
-            "the active mode must swap to the blue selected ImageButton"
+            host.last_value("teken_geometrie").is_none(),
+            "v0.20.0: no panel mode button Visible swap; the mode is shown in modus_status"
         );
         assert!(
             matches!(
@@ -8983,8 +8781,8 @@ mod tests {
         assert!(
             host.info_messages
                 .iter()
-                .any(|m| m.contains("N-WE-OG-BEBOUWING_ENTREE-S-200")),
-            "the S layer must be created before inserting; info: {:?}",
+                .any(|m| m.contains("N-WE-OG-BEBOUWING_ENTREE-S")),
+            "the S layer must be created before inserting (without optional schaal); info: {:?}",
             host.info_messages
         );
         let _ = std::fs::remove_file(&path);
@@ -9294,13 +9092,13 @@ mod tests {
         );
         let mut command = host.interactive.take().expect("interactive placement");
         let insert = insert_from_command(command.as_mut(), [0.0, 0.0, 0.0]);
-        assert_eq!(insert.common.layer, "N-WE-OG-BEBOUWING_ENTREE-S-200");
+        assert_eq!(insert.common.layer, "N-WE-OG-BEBOUWING_ENTREE-S");
         assert_eq!(insert.x_scale(), 5.0);
         assert!(
             host.info_messages
                 .iter()
-                .any(|m| m.contains("N-WE-OG-BEBOUWING_ENTREE-S-200")),
-            "the S layer must be reported: {:?}",
+                .any(|m| m.contains("N-WE-OG-BEBOUWING_ENTREE-S")),
+            "the S layer must be reported without optional schaal: {:?}",
             host.info_messages
         );
     }
