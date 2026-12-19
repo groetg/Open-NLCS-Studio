@@ -47,14 +47,15 @@ bewuste positionering, geen claim dat ze nu al samenwerken.
   boomstructuur of via zoeken; één klik kiest het object. De bijpassende
   NLCS-laag wordt aangemaakt of actief gemaakt — met de juiste kleur,
   lijntype en lijndikte uit de officiële NLCS-tabellen.
-- **Eerst gereedschap, dan object**: zes modusknoppen (**Geometrie**,
+- **Eerst gereedschap, dan object**: de zes modusknoppen (**Geometrie**,
   **Symbolen**, **Arcering**, **Vlakvulling**, **Tekst**, **Maatvoering**)
-  staan onder elkaar in een smalle icoonkolom links van de objectenboom, elk
-  met een eigen kleurrijk icoon en hover-uitleg. De gekozen modus licht blauw
-  op. Elke modus onthoudt het laatst gekozen object; klik je de modus opnieuw
-  terwijl het huidige object niet past, dan pakt de plugin dat laatste object
-  en start het commando. De boom staat rechts van de kolom. Klik een modus en
-  daarna een passend object; dat zet de NLCS-laag klaar en start het
+  staan in de lintgroep **Tekenen**, buiten het NLCS-paneel, elk met een
+  groen icoon en naam. Het paneel houdt de volle breedte voor de
+  objectenboom en de statusregel boven de boom noemt de actieve modus. Elke
+  modus onthoudt het laatst gekozen object; klik je de modus opnieuw terwijl
+  het huidige object niet past, dan pakt de plugin dat laatste object en
+  start het commando. Klik een modus en een passend object; dat zet de
+  NLCS-laag klaar en start het
   bijbehorende commando (`PLINE`, `INSERT`, `HATCH`, `TEXT`, `DIMLINEAR`).
   Objecten die niet passen zijn standaard verborgen. Zet het vinkje "Toon
   objecten met (n.v.t.)" aan om de volledige boom te zien; niet-passende
@@ -73,7 +74,9 @@ bewuste positionering, geen claim dat ze nu al samenwerken.
   zichtbaar** (NLCS 5.2 noemt dit `SD`, tegenover `S` in bovenaanzichten).
   Bij invoegen wordt de ingestelde schaal omgerekend als scale factor
   (`1000 / schaalnoemer`: `S 5` bij 1:200, `S 10` bij 1:100, `S 2` bij
-  1:500); bij Annotatief blijft de factor 1. De symbolenlijst volgt de
+  1:500); bij Annotatief blijft de factor 1. De schaal komt niet in de
+  laagnaam: een symboollaag eindigt op `-S` (NLCS §5.1.6/§5.1.7 maakt het
+  schaalsegment optioneel). De symbolenlijst volgt de
   gekozen **Status**: Nieuw toont de onvoorvoegde symbolen, Bestaand/
   Vervallen/Tijdelijk de bijpassende `B-`/`V-`/`T-`varianten (met terugval
   op de onvoorvoegde als die statusvariant ontbreekt).

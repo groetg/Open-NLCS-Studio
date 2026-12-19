@@ -2,6 +2,24 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## v0.20.0 — modusknoppen naar het lint, geen `-200` meer op de laagnaam
+
+- **Modusknoppen uit het NLCS-paneel.** De zes knoppen (Geometrie, Symbolen,
+  Arcering, Vlakvulling, Tekst, Maatvoering) stonden in een icoonkolom naast
+  de boom, maar de host rekt `ImageButton`s uit tot de volle kolombreedte.
+  Ze staan nu alleen nog in de lintgroep **Tekenen** — buiten het
+  NLCS-boomvak — als groene icoonknoppen met naam. Het paneel houdt de
+  volle breedte voor de objectenboom. De actieve modus staat in de
+  statusregel boven de boom. De per-modus herinnering van het laatst
+  gekozen object blijft werken.
+- **Geen schaalsegment meer in de laagnaam.** NLCS §5.1.6/§5.1.7 noemt
+  SCHAAL optioneel en alleen voor schaalafhankelijke of
+  schaalonafhankelijke weergave na `A`, `S`, `T` of `M`. De plugin laat dat
+  optionele stuk nu weg: een symboollaag heet bijvoorbeeld
+  `N-WE-OG-BEBOUWING_ENTREE-S` in plaats van `...-S-200`. Arcering, Tekst
+  en Maatvoering krijgen ook geen `-200` meer. De Schaal-keuzelijst blijft
+  wel de schaalfactor voor symboolinvoeging bepalen (`S 5` bij 1:200).
+
 ## v0.19.0 — compacte icoonkolom en onthoudt het laatst gekozen object per modus
 
 - **Zes modusknoppen onder elkaar links.** Geometrie, Symbolen, Arcering,
