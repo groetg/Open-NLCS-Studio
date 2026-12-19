@@ -2,6 +2,27 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## v0.22.0 — Tekst en Maatvoering starten ook zonder gekozen object
+
+- **Tekst zonder vooraf gekozen object.** Een klik op de modusknop Tekst (T)
+  kiest automatisch de algemene tekstmarkering `(T2.5)` uit de objectenboom en
+  start `TEXT` op de bijbehorende NLCS-laag met status Nieuw. Had je eerder al
+  een tekstobject gekozen (bijvoorbeeld `(T1.8)` of `(T5.0)`), dan gebruikt de
+  plugin dat object weer. Zo kun je ook teksten plaatsen voordat je iets in de
+  boom hebt aangeklikt.
+- **Teksthoogte volgt de schaal.** Bij het starten van `TEXT` zet de plugin
+  `TEXTSIZE` op de NLCS-hoogte van het gekozen tekstobject, omgerekend naar de
+  tekeningeenheid en de gekozen schaal. Voorbeeld: `(T2.5)` bij 1:200 en
+  tekeningeenheid meters wordt 0,5; bij millimeters 500. Bij Annotatief blijft
+  de bestaande `TEXTSIZE` staan.
+- **Maatvoering zonder vooraf gekozen object.** Een klik op de modusknop
+  Maatvoering (↔) kiest automatisch de algemene maatvoeringsmarkering `(M)` en
+  start `DIMLINEAR` op de bijbehorende NLCS-laag. Een eerder gekozen
+  maatvoeringsobject wordt weer gebruikt.
+- **Nog niet in deze stap:** een NLCS-tekststijl met het NLCS-font aanmaken en
+  kiezen, en een NLCS-maatvoeringsstijl met de juiste schaal. De stijlen zijn
+  nog niet in de NLCS-dataset aanwezig; dat is een eigen vervolgstap.
+
 ## v0.21.1 — HATCH start direct met het gekozen NLCS-patroon
 
 - **Patroon vooraf instellen.** Open CAD Studio accepteert sinds commit

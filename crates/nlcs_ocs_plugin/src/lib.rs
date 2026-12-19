@@ -321,8 +321,8 @@ impl DrawMode {
             DrawMode::Symbolen => "Symbolen — objecten met element S",
             DrawMode::Arcering => "Arcering — objecten met element A",
             DrawMode::Vlakvulling => "Vlakvulling — objecten met element V",
-            DrawMode::Tekst => "Tekst — objecten met element T",
-            DrawMode::Maatvoering => "Maatvoering — objecten met element M",
+            DrawMode::Tekst => "Tekst — objecten met element T (zonder keuze: (T2.5))",
+            DrawMode::Maatvoering => "Maatvoering — objecten met element M (zonder keuze: (M))",
         }
     }
 
@@ -3948,6 +3948,63 @@ impl NlcsOpentoolPlugin {
         true
     }
 
+    /// v0.22.0: the generic marker object used when Tekst or Maatvoering is
+    /// clicked without (or with an incompatible) tree selection.
+    fn default_object_for_mode(mode: DrawMode) -> Option<&'static nlcs_core::object::NlcsObject> {
+        match mode {
+            DrawMode::Tekst => object_tree()
+                .iter()
+                .find(|o| o.omschrijving == "(T2.5)" && o.hoofdgroep == "ZZ")
+                .or_else(|| {
+                    object_tree()
+                        .iter()
+                        .find(|o| o.omschrijving.starts_with("(T"))
+                }),
+            DrawMode::Maatvoering => object_tree()
+                .iter()
+                .find(|o| o.omschrijving == "(M)" && o.hoofdgroep == "ZZ"),
+            _ => None,
+        }
+    }
+
+    /// Text height in drawing units for an NLCS text marker such as
+    /// `(T2.5)`: its paper height in mm × the scale denominator, divided by
+    /// 1000 for meter drawings. `None` for Annotatief or non-text objects.
+    fn text_height_for_object(
+        obj: &nlcs_core::object::NlcsObject,
+        scale_index: usize,
+        units_code: i16,
+    ) -> Option<f64> {
+        let inner = obj.omschrijving.strip_prefix("(T")?.strip_suffix(')')?;
+        let height_mm: f64 = inner.parse().ok()?;
+        let (_, scale) = SCHAAL_UI.get(scale_index)?;
+        let denominator: f64 = (*scale)?.parse().ok()?;
+        let height = match units_code {
+            4 => height_mm * denominator,
+            6 => height_mm / 1000.0 * denominator,
+            _ => return None,
+        };
+        (height.is_finite() && height > 0.0).then_some(height)
+    }
+
+    /// v0.22.0: set the host's TEXTSIZE to the NLCS text height before TEXT
+    /// starts, so the chosen scale and drawing units determine the height.
+    /// The host accepts SETVAR TEXTSIZE through its command dispatcher;
+    /// set_system_variable does not support TEXTSIZE (API 66).
+    fn preset_text_height(state: &PluginState, host: &mut dyn HostApi) {
+        let Some(obj) = Self::selected_object(state) else {
+            return;
+        };
+        let Some((_, units_code)) = UNITS_UI.get(state.wizard.drawing_units_index) else {
+            return;
+        };
+        if let Some(height) =
+            Self::text_height_for_object(obj, state.wizard.schaal_index, *units_code)
+        {
+            let _ = host.execute_command(&format!("SETVAR TEXTSIZE {height}"));
+        }
+    }
+
     /// Converge a tree-picked object onto the exact same state the "Zoek
     /// object" search path produces: one-entry `object_ids`, the "object"
     /// Choice updated to match, and the variant dropdown refreshed —
@@ -4379,6 +4436,17 @@ impl NlcsOpentoolPlugin {
         {
             selected_supports = Some(true);
         }
+        // v0.22.0: Tekst en Maatvoering work without a tree selection by
+        // using the generic NLCS marker object: (T2.5) for text height
+        // 2.5 mm (most common annotation height) and (M) for dimensions.
+        // Users who picked another T/M object earlier are served by
+        // restore_last_object_for_mode above instead.
+        if !matches!(selected_supports, Some(true)) {
+            if let Some(obj) = Self::default_object_for_mode(mode) {
+                Self::select_object_for_restore(state, host, obj);
+                selected_supports = Some(true);
+            }
+        }
         match selected_supports {
             Some(true) if matches!(mode, DrawMode::Symbolen | DrawMode::Arcering) => {
                 let id = Self::selected_object(state).map(|obj| obj.id.clone());
@@ -4387,6 +4455,9 @@ impl NlcsOpentoolPlugin {
                 }
             }
             Some(true) => {
+                if mode == DrawMode::Tekst {
+                    Self::preset_text_height(state, host);
+                }
                 let started = Self::start_draw_command(
                     state,
                     host,
@@ -4451,6 +4522,9 @@ impl NlcsOpentoolPlugin {
         } else if mode == DrawMode::Arcering {
             Self::refresh_arcering_candidates_for_selected(state, host);
         } else {
+            if mode == DrawMode::Tekst {
+                Self::preset_text_height(state, host);
+            }
             let _ = Self::start_draw_command(
                 state,
                 host,
@@ -7756,6 +7830,80 @@ mod tests {
             }),
             "new host message: {:?}",
             host.info_messages
+        );
+    }
+
+    /// v0.22.0: Tekst and Maatvoering work without a tree selection by using
+    /// (T2.5) and (M); TEXT gets the scaled NLCS text height via SETVAR.
+    #[test]
+    fn tekst_en_maatvoering_starten_zonder_object_met_standaardmarkering() {
+        let plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+        plugin.dispatch(&mut host, CMD_TEKEN_TEKST);
+        assert_eq!(
+            host.executed_commands,
+            vec!["SETVAR TEXTSIZE 0.5".to_string(), "TEXT".to_string()]
+        );
+        {
+            let state = plugin.state.lock().unwrap();
+            assert_eq!(state.wizard.active_mode, None);
+            assert_eq!(
+                NlcsOpentoolPlugin::selected_object(&state).map(|o| o.omschrijving.as_str()),
+                Some("(T2.5)")
+            );
+        }
+        assert!(
+            host.info_messages.iter().any(|m| m.contains("(T2.5)")),
+            "info messages: {:?}",
+            host.info_messages
+        );
+
+        host.executed_commands.clear();
+        host.info_messages.clear();
+        plugin.dispatch(&mut host, CMD_TEKEN_MAATVOERING);
+        assert_eq!(host.executed_commands, vec!["DIMLINEAR".to_string()]);
+        {
+            let state = plugin.state.lock().unwrap();
+            assert_eq!(state.wizard.active_mode, None);
+            assert_eq!(
+                NlcsOpentoolPlugin::selected_object(&state).map(|o| o.omschrijving.as_str()),
+                Some("(M)")
+            );
+        }
+        assert!(
+            host.info_messages.iter().any(|m| m.contains("(M)")),
+            "info messages: {:?}",
+            host.info_messages
+        );
+    }
+
+    /// v0.22.0: text height follows the Schaal dropdown and Drawing units.
+    #[test]
+    fn teksthoogte_volgt_schaal_en_eenheid() {
+        let obj = object_tree()
+            .iter()
+            .find(|o| o.omschrijving == "(T2.5)")
+            .expect("(T2.5) fixture");
+        let index_200 = SCHAAL_UI
+            .iter()
+            .position(|(label, _)| *label == "1:200")
+            .expect("1:200 in SCHAAL_UI");
+        assert_eq!(
+            NlcsOpentoolPlugin::text_height_for_object(obj, index_200, 6),
+            Some(0.5)
+        );
+        assert_eq!(
+            NlcsOpentoolPlugin::text_height_for_object(obj, index_200, 4),
+            Some(500.0)
+        );
+        let index_annotatief = SCHAAL_UI
+            .iter()
+            .position(|(label, _)| *label == "Annotatief")
+            .expect("Annotatief in SCHAAL_UI");
+        assert_eq!(
+            NlcsOpentoolPlugin::text_height_for_object(obj, index_annotatief, 6),
+            None
         );
     }
 
