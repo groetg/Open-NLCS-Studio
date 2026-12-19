@@ -53,7 +53,9 @@ bewuste positionering, geen claim dat ze nu al samenwerken.
   modus licht blauw op. Klik een modus en daarna een passend object; dat zet
   de NLCS-laag klaar en start het
   bijbehorende commando (`PLINE`, `INSERT`, `HATCH`, `TEXT`, `DIMLINEAR`).
-  Objecten die niet passen krijgen `⊘` vóór de naam en een klik daarop geeft
+  Objecten die niet passen zijn standaard verborgen. Zet het vinkje "Toon
+  objecten met (n.v.t.)" aan om de volledige boom te zien; niet-passende
+  objecten krijgen dan `(n.v.t.)` achter de naam. Een klik op zo'n object geeft
   een melding zonder uitvoering. Object eerst kiezen en dan een modus klikken
   werkt ook. Typ je zelf een tekencommando, dan maakt de plugin de laag van
   het gekozen object automatisch aan en actief — met de schakelaar "Laag

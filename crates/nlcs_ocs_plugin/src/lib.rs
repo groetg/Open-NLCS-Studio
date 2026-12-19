@@ -1564,9 +1564,14 @@ struct WizardState {
     /// 2 Bibliotheek, 3 Vakdisciplines.
     active_tab: usize,
     /// Active drawing mode above the object tree (v0.18.0). None means
-    /// normal browsing; a mode marks unsuitable objects with `⊘` and lets
-    /// a click on a suitable object run that mode.
+    /// normal browsing; a mode lets a click on a suitable object run it.
+    /// Unsuitable objects are hidden by default (v0.18.2) and marked with
+    /// a trailing `(n.v.t.)` when `show_unsupported` is on.
     active_mode: Option<DrawMode>,
+    /// When an active mode hides unsuitable rows, this checkbox shows the
+    /// whole tree instead, with `(n.v.t.)` after rows that cannot be used
+    /// in that mode. Default false (hybrid v0.18.2).
+    show_unsupported: bool,
     /// v0.16.0: which Vakdiscipline the "Vakdisciplines" tab is editing.
     /// Kept separate from `discipline_index` so the user can inspect or
     /// change another discipline without changing what the object tree uses.
@@ -1603,6 +1608,7 @@ impl Default for WizardState {
             tree_zoomed: false,
             active_tab: 0,
             active_mode: None,
+            show_unsupported: false,
             visibility_discipline_index: 0,
         }
     }
@@ -1971,18 +1977,19 @@ impl NlcsOpentoolPlugin {
         let Some(mode) = state.wizard.active_mode else {
             return "Kies een modus of selecteer een object.".to_string();
         };
+        let suffix = if state.wizard.show_unsupported {
+            "(n.v.t.) = niet van toepassing."
+        } else {
+            "niet-passende objecten zijn verborgen."
+        };
         if mode == DrawMode::Symbolen {
             let weergave = WEERGAVE_UI
                 .get(Self::selected_weergave_index(state))
                 .map(|(label, _)| *label)
                 .unwrap_or("Bovenaanzicht");
-            format!("Modus: Symbolen ({weergave}) — ⊘ = geen symbool in deze weergave.")
+            format!("Modus: Symbolen ({weergave}) — {suffix}")
         } else {
-            format!(
-                "Modus: {} — ⊘ = kan geen {} bevatten.",
-                mode.label(),
-                mode.label().to_lowercase()
-            )
+            format!("Modus: {} — {suffix}", mode.label())
         }
     }
 
@@ -2008,6 +2015,10 @@ impl NlcsOpentoolPlugin {
                 DialogValue::Visible(active),
             );
         }
+        values.insert(
+            "toon_niet_passend".to_string(),
+            DialogValue::Visible(state.wizard.active_mode.is_some()),
+        );
         let symbol_mode = state.wizard.active_mode == Some(DrawMode::Symbolen);
         for id in [
             "symbool_preview",
@@ -2191,6 +2202,11 @@ impl NlcsOpentoolPlugin {
                             id: "modus_status".to_string(),
                             text: "Kies een modus of selecteer een object.".to_string(),
                             align_h: None,
+                        },
+                        DialogControl::Checkbox {
+                            id: "toon_niet_passend".to_string(),
+                            label: "Toon objecten met (n.v.t.)".to_string(),
+                            default: false,
                         },
                         DialogControl::Label {
                             id: "boom_pad".to_string(),
@@ -2673,6 +2689,9 @@ impl NlcsOpentoolPlugin {
             ("auto_layer", "change", Some(DialogValue::Bool(on))) => {
                 state.wizard.auto_layer = on;
             }
+            ("toon_niet_passend", "change", Some(DialogValue::Bool(on))) => {
+                state.wizard.show_unsupported = on;
+            }
             // Toggles a branch's expand state the instant it's selected.
             // `on_notification_with_host` (v0.4.0+) also redraws the tree
             // right after calling this, for the same "change" notification
@@ -2968,7 +2987,7 @@ impl NlcsOpentoolPlugin {
         expanded: &HashSet<String>,
         allowed: Option<&[String]>,
     ) -> Vec<(String, String, usize)> {
-        Self::flatten_tree_for_mode(expanded, allowed, None, 0)
+        Self::flatten_tree_for_mode(expanded, allowed, None, 0, true)
     }
 
     fn flatten_tree_for_mode(
@@ -2976,15 +2995,43 @@ impl NlcsOpentoolPlugin {
         allowed: Option<&[String]>,
         mode: Option<DrawMode>,
         weergave_index: usize,
+        show_unsupported: bool,
     ) -> Vec<(String, String, usize)> {
         let mut rows = Vec::new();
         for code in hoofdgroep_codes() {
             if allowed.is_some_and(|list| !list.contains(code)) {
                 continue;
             }
-            Self::push_tree_node(&mut rows, code, None, 0, expanded, mode, weergave_index);
+            if Self::tree_row_visible(code, mode, weergave_index, show_unsupported) {
+                Self::push_tree_node(
+                    &mut rows,
+                    code,
+                    None,
+                    0,
+                    expanded,
+                    mode,
+                    weergave_index,
+                    show_unsupported,
+                );
+            }
         }
         rows
+    }
+
+    /// In an active mode without the checkbox only rows that can be used or
+    /// lead to a usable descendant remain in the tree (v0.18.2).
+    fn tree_row_visible(
+        id: &str,
+        mode: Option<DrawMode>,
+        weergave_index: usize,
+        show_unsupported: bool,
+    ) -> bool {
+        match mode {
+            Some(mode) if !show_unsupported => {
+                Self::tree_subtree_supported(id, mode, weergave_index)
+            }
+            _ => true,
+        }
     }
 
     fn tree_subtree_supported(id: &str, mode: DrawMode, weergave_index: usize) -> bool {
@@ -3004,10 +3051,12 @@ impl NlcsOpentoolPlugin {
             .any(|child| Self::tree_subtree_supported(child, mode, weergave_index))
     }
 
-    /// `⊘` prefix for a row that cannot be used in the active mode: an
-    /// object that lacks the element, or a hoofdgroep with no usable object
-    /// anywhere below it. Empty when no mode is active or the row is usable.
-    fn tree_row_marker(id: &str, mode: Option<DrawMode>, weergave_index: usize) -> &'static str {
+    /// Trailing ` (n.v.t.)` for a row that cannot be used in the active
+    /// mode: an object that lacks the element, or a hoofdgroep with no
+    /// usable object anywhere below it. Empty when no mode is active or the
+    /// row is usable. (v0.18.2 replaces the `⊘` prefix; the host API still
+    /// has no per-row text colour.)
+    fn tree_row_suffix(id: &str, mode: Option<DrawMode>, weergave_index: usize) -> &'static str {
         let Some(mode) = mode else {
             return "";
         };
@@ -3021,7 +3070,7 @@ impl NlcsOpentoolPlugin {
         if supported {
             ""
         } else {
-            "\u{2298} "
+            " (n.v.t.)"
         }
     }
 
@@ -3033,6 +3082,7 @@ impl NlcsOpentoolPlugin {
         expanded: &HashSet<String>,
         mode: Option<DrawMode>,
         weergave_index: usize,
+        show_unsupported: bool,
     ) {
         let children = Self::tree_children_ids(id);
         let is_expanded = expanded.contains(id);
@@ -3044,23 +3094,26 @@ impl NlcsOpentoolPlugin {
             "\u{25B8} "
         };
         let indent = "  ".repeat(depth);
-        let blocked = Self::tree_row_marker(id, mode, weergave_index);
+        let suffix = Self::tree_row_suffix(id, mode, weergave_index);
         let label = format!(
-            "{indent}{marker}{blocked}{}",
+            "{indent}{marker}{}{suffix}",
             Self::tree_node_label(id, parent_id)
         );
         rows.push((id.to_string(), label, depth));
         if is_expanded {
             for child_id in children {
-                Self::push_tree_node(
-                    rows,
-                    &child_id,
-                    Some(id),
-                    depth + 1,
-                    expanded,
-                    mode,
-                    weergave_index,
-                );
+                if Self::tree_row_visible(&child_id, mode, weergave_index, show_unsupported) {
+                    Self::push_tree_node(
+                        rows,
+                        &child_id,
+                        Some(id),
+                        depth + 1,
+                        expanded,
+                        mode,
+                        weergave_index,
+                        show_unsupported,
+                    );
+                }
             }
         }
     }
@@ -3547,6 +3600,7 @@ impl NlcsOpentoolPlugin {
             allowed.as_deref(),
             state.wizard.active_mode,
             Self::selected_weergave_index(state),
+            state.wizard.show_unsupported,
         );
         state.wizard.tree_node_ids = rows.iter().map(|(id, _, _)| id.clone()).collect();
         let selected_index = focus_id
@@ -3554,7 +3608,11 @@ impl NlcsOpentoolPlugin {
             .unwrap_or(0);
         state.wizard.tree_index = selected_index;
         let options: Vec<String> = if rows.is_empty() {
-            vec!["(leeg)".to_string()]
+            if state.wizard.active_mode.is_some() && !state.wizard.show_unsupported {
+                vec!["(geen passende objecten)".to_string()]
+            } else {
+                vec!["(leeg)".to_string()]
+            }
         } else {
             rows.into_iter().map(|(_, label, _)| label).collect()
         };
@@ -3618,13 +3676,13 @@ impl NlcsOpentoolPlugin {
                 "\u{25BE} "
             };
             let indent = "  ".repeat(*depth);
-            let blocked = Self::tree_row_marker(
+            let suffix = Self::tree_row_suffix(
                 id,
                 state.wizard.active_mode,
                 Self::selected_weergave_index(state),
             );
             options.push(format!(
-                "{indent}{marker}{blocked}{}",
+                "{indent}{marker}{}{suffix}",
                 Self::tree_node_label(id, parent)
             ));
             node_ids.push(id.clone());
@@ -4709,6 +4767,15 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                     }
                     if control_id == "drawing_units" && action == "change" {
                         Self::apply_drawing_units(state, host);
+                    }
+                    if control_id == "toon_niet_passend" && action == "change" {
+                        let focus = state
+                            .wizard
+                            .tree_node_ids
+                            .get(state.wizard.tree_index)
+                            .cloned();
+                        Self::render_tree(state, host, focus.as_deref());
+                        Self::update_panel_preview(state, host);
                     }
                     if control_id == "vakdiscipline_keuze" && action == "change" {
                         let values = Self::vakdiscipline_full_values(state);
@@ -8385,10 +8452,18 @@ mod tests {
         );
     }
 
-    /// v0.18.0: choosing a mode first keeps the whole tree visible and
-    /// marks unsuitable objects/branches with the ⊘ prefix.
+    /// v0.18.2: choosing a mode first hides unsuitable rows by default;
+    /// the checkbox brings them back with a trailing `(n.v.t.)`.
     #[test]
-    fn active_mode_marks_unsuitable_tree_rows_with_a_blocked_sign() {
+    fn active_mode_hides_unsuitable_rows_and_marks_them_when_checkbox_is_on() {
+        let panel = NlcsOpentoolPlugin::panel_def();
+        assert!(
+            matches!(
+                find_control(&panel.controls, "toon_niet_passend"),
+                Some(DialogControl::Checkbox { default: false, .. })
+            ),
+            "the hybrid tree must have an off-by-default checkbox"
+        );
         let g_obj = object_tree()
             .iter()
             .find(|o| o.elementen.iter().any(|c| c == "G"))
@@ -8398,27 +8473,28 @@ mod tests {
             .find(|o| !o.elementen.iter().any(|c| c == "G"))
             .unwrap();
         assert_eq!(
-            NlcsOpentoolPlugin::tree_row_marker(&g_obj.id, Some(DrawMode::Geometrie), 0),
+            NlcsOpentoolPlugin::tree_row_suffix(&g_obj.id, Some(DrawMode::Geometrie), 0),
             ""
         );
         assert_eq!(
-            NlcsOpentoolPlugin::tree_row_marker(&no_g_obj.id, Some(DrawMode::Geometrie), 0),
-            "\u{2298} "
+            NlcsOpentoolPlugin::tree_row_suffix(&no_g_obj.id, Some(DrawMode::Geometrie), 0),
+            " (n.v.t.)"
         );
         assert_eq!(
-            NlcsOpentoolPlugin::tree_row_marker(&no_g_obj.id, None, 0),
+            NlcsOpentoolPlugin::tree_row_suffix(&no_g_obj.id, None, 0),
             ""
         );
 
-        let plugin = NlcsOpentoolPlugin::default();
+        let mut plugin = NlcsOpentoolPlugin::default();
         let mut host = RecordingHost::default();
         plugin.dispatch(&mut host, CMD_TEKEN_GEOMETRIE);
         {
             let state = plugin.state.lock().unwrap();
             assert_eq!(state.wizard.active_mode, Some(DrawMode::Geometrie));
+            assert!(!state.wizard.show_unsupported);
         }
         assert!(
-            matches!(host.last_value("modus_status"), Some(DialogValue::Text(t)) if t.contains("Modus: Geometrie")),
+            matches!(host.last_value("modus_status"), Some(DialogValue::Text(t)) if t.contains("Modus: Geometrie") && t.contains("verborgen")),
             "got {:?}",
             host.last_value("modus_status")
         );
@@ -8432,26 +8508,64 @@ mod tests {
             ),
             "the active mode must swap to the blue selected ImageButton"
         );
+        assert!(
+            matches!(
+                host.last_value("toon_niet_passend"),
+                Some(DialogValue::Visible(true))
+            ),
+            "the checkbox is offered in an active mode"
+        );
         let options = match host.last_value("boom") {
             Some(DialogValue::ChoiceOptions { options, .. }) => options,
             other => panic!("expected tree options, got {other:?}"),
         };
         assert!(
             options.iter().any(|row| row.contains("OG")),
-            "the active mode must still show the full tree"
+            "the active mode must still show suitable branches"
         );
         let mut expanded: HashSet<String> = hoofdgroep_codes().into_iter().cloned().collect();
         expanded.extend(object_tree().iter().map(|o| o.id.clone()));
-        let rows = NlcsOpentoolPlugin::flatten_tree_for_mode(
+        let allowed = std::slice::from_ref(&no_g_obj.hoofdgroep);
+        let hidden = NlcsOpentoolPlugin::flatten_tree_for_mode(
             &expanded,
-            Some(std::slice::from_ref(&no_g_obj.hoofdgroep)),
+            Some(allowed),
             Some(DrawMode::Geometrie),
             0,
+            false,
         );
         assert!(
-            rows.iter()
-                .any(|(id, label, _)| id == &no_g_obj.id && label.contains("\u{2298}")),
-            "the unsuitable object must carry the blocked sign"
+            !hidden.iter().any(|(id, _, _)| id == &no_g_obj.id),
+            "an unsuitable object is hidden by default"
+        );
+        let shown = NlcsOpentoolPlugin::flatten_tree_for_mode(
+            &expanded,
+            Some(allowed),
+            Some(DrawMode::Geometrie),
+            0,
+            true,
+        );
+        assert!(
+            shown
+                .iter()
+                .any(|(id, label, _)| id == &no_g_obj.id && label.ends_with(" (n.v.t.)")),
+            "the checkbox shows it with (n.v.t.) at the end"
+        );
+
+        plugin.on_notification_with_host(
+            &mut host,
+            None,
+            HostNotification::PanelAction {
+                panel_id: PANEL_ID.to_string(),
+                control_id: "toon_niet_passend".to_string(),
+                action: "change".to_string(),
+                value: Some(DialogValue::Bool(true)),
+            },
+        );
+        assert!(plugin.state.lock().unwrap().wizard.show_unsupported);
+        assert!(
+            matches!(host.last_value("modus_status"), Some(DialogValue::Text(t)) if t.contains("(n.v.t.)")),
+            "turning the checkbox on explains the suffix: {:?}",
+            host.last_value("modus_status")
         );
     }
 

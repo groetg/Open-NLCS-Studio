@@ -2,6 +2,25 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## v0.18.2 — alleen passende objecten, en `(n.v.t.)` achter de rest
+
+- **Standaard alleen passende objecten.** Zodra een modus actief is, toont de
+  objectenboom alleen objecten die dat element kunnen bevatten, plus de
+  bovenliggende rijen die naar zo'n object leiden. Hoofdgroepen zonder passend
+  object verdwijnen; zijn er helemaal geen passende objecten, dan staat er
+  `(geen passende objecten)`.
+- **Vinkje "Toon objecten met (n.v.t.)".** Zet je dit aan, dan verschijnt de
+  volledige boom weer. Objecten en hoofdgroepen die niet passen krijgen dan
+  `(n.v.t.)` achter de naam in plaats van `⊘` ervoor. De statusregel boven de
+  boom past zich aan de stand van het vinkje aan; een klik op een object met
+  `(n.v.t.)` geeft nog steeds een melding zonder uitvoering.
+- Open CAD Studio 2026.51 kan ListBox-regels nog niet afzonderlijk uitgrijzen
+  (gevraagd in HakanSeven12/OpenCADStudio#5257). Zodra dat kan, wordt
+  uitgrijzen de standaardweergave en blijft het vinkje bestaan om de rest al
+  dan niet te tonen.
+- **Vlakvulling:** in de NLCS 5.2-objectentabellen heeft geen enkel object
+  elementcode `V` (vlakvulling). Die modus toont daarom geen passende objecten.
+
 ## v0.18.1 — actieve modusknoop blauw gemarkeerd
 
 - Klik je een modusknop (bijvoorbeeld **Symbolen**), dan wisselt die knop naar

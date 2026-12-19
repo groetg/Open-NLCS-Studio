@@ -109,8 +109,9 @@ doorsnede-symbolen alleen bij **Doorsnede** (NLCS-elementcode `SD`), niet bij
 **Bovenaanzicht** (`S`) of **Niet zichtbaar** (`SN`). In Doorsnede staan ze
 bovenaan. Van de 1.424 objecten met symbolen hebben er 306 minstens één
 doorsnede-symbool; 163 hebben er uitsluitend zulke symbolen (bijvoorbeeld de
-`AM AS`-objecten met alleen `SAM-AS_GENERIEK-D`) en krijgen in Bovenaanzicht
-het markeringssymbool `⊘`.
+`AM AS`-objecten met alleen `SAM-AS_GENERIEK-D`); in Bovenaanzicht zijn ze in
+de Symbolen-modus standaard verborgen en krijgen ze met het vinkje **Toon
+objecten met (n.v.t.)** de toevoeging `(n.v.t.)`.
 
 ## Bijwerken
 
