@@ -24,7 +24,7 @@ Niet aanpassen zonder dat terug te koppelen.
 
 Ik ben civiel ontwerper in de Nederlandse weg- en waterbouw (stedenbouwkundig
 ontwerp). De NLCS is in dat vak de norm om tekeningen volgens af te leveren,
-maar de bestaande tools om dat te doen (InfraCAD, ViaNLCS en vergelijkbare
+maar de commerciële tools om dat te doen (InfraCAD en vergelijkbare
 BricsCAD/AutoCAD-plugins) zitten achter een duur jaarabonnement en worden
 daarbij nauwelijks onderhouden — en geen van alle draait native op Linux.
 Dat laatste was voor mij de directe aanleiding: ik wilde niet voor één
