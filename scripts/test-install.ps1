@@ -187,5 +187,20 @@ if (Test-Path $PatternSource) {
     Write-Warning "data\nlcs\arceringen ontbreekt; NLCS-arceringen niet gekopieerd."
 }
 
+# NLCS-lettertypen (v0.23.0): de maatvoeringsstijl NLCS-ISO gebruikt
+# NLCS-ISO.ttf uit de fonts-configmap van Open CAD Studio.
+$FontDir = Join-Path $env:APPDATA "OpenCADStudio\fonts"
+$FontSource = "data\nlcs\font"
+if (Test-Path $FontSource) {
+    Write-Host ""
+    Write-Host "NLCS-lettertypen installeren naar $FontDir ..."
+    New-Item -ItemType Directory -Force -Path $FontDir | Out-Null
+    Get-ChildItem -Path $FontSource -File | Where-Object { $_.Extension -in ".ttf", ".shx" } | Copy-Item -Destination $FontDir -Force
+    $FontAantal = @(Get-ChildItem -Path $FontDir -File | Where-Object { $_.Extension -in ".ttf", ".shx" }).Count
+    Write-Host "Lettertypen beschikbaar: $FontAantal in $FontDir."
+} else {
+    Write-Warning "data\nlcs\font ontbreekt; NLCS-lettertypen niet gekopieerd."
+}
+
 Write-Host ""
 Write-Host "Klaar. Start Open CAD Studio opnieuw."

@@ -2,6 +2,42 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## v0.23.0 — Maatvoering: niet direct starten en met NLCS-stijlen
+
+- **De Maatvoering-knop start niets meer vanzelf.** Een klik op de modusknop
+  Maatvoering (↔) opent alleen de modus, kiest zo nodig het algemene
+  maatvoeringsobject `(M)` en toont de NLCS-maatvoeringsstijlen. Er wordt nog
+  geen laag aangemaakt en nog geen `DIMLINEAR` gestart. Dat gebeurt pas bij
+  een klik op **Start DIMLINEAR**, nadat je status, discipline, schaal en
+  stijl hebt gekozen.
+- **Objecten waarop je maatvoering mag zetten.** Volgens NLCS §3.5.1a mag
+  elk object dat als geometrie, arcering of symbool wordt getekend met
+  maatvoering worden verduidelijkt. De modus Maatvoering toont daarom voortaan
+  al die gewone objecten in de boom; eerder bleef alleen de verborgen
+  algemene markering `(M)` over en was de boom leeg. De maatvoering krijgt
+  nog steeds de generieke NLCS-maatvoeringlaag, bijvoorbeeld
+  `N-WE-ZZ-(M)-M`.
+- **Maatvoeren op een andere laag.** Met **Laag automatisch meesturen** uit
+  laat Start DIMLINEAR de huidige laag in de tekening staan; de gekozen
+  NLCS-maatvoeringsstijl wordt wel ingesteld en `DIMLINEAR` start. Met het
+  vinkje aan wordt de NLCS-maatvoeringlaag volgens de gekozen status,
+  discipline en schaal aangemaakt en actief gemaakt.
+- **NLCS-maatvoeringsstijlen.** De lijst toont per schaal en tekeningeenheid
+  acht stijlen: `PIJL`, `SCHRAP`, `BOL`, `OPENBOL` in teksthoogte `T25` en
+  `T18` (bestaand). De namen volgen NLCS §4.5.12, bijvoorbeeld
+  `NLCS-M200-T25-PIJL`, `NLCS-MM20-T18-SCHRAP` of
+  `NLCS-ANNOTATIEF-T25-OPENBOL`. Bij Start maakt de plugin de gekozen stijl
+  aan (met `NLCS-ISO` als tekststijl en `NLCS-ISO.ttf`) en maakt die actief.
+- **Afmetingen volgens NLCS.** Pijl 2,5 mm, schrap 2 mm, bol 1 mm, maatlijn en
+  hulplijnen 2 mm doorgetrokken, tekst 1 mm boven de maatlijn; hoogte 2,5 mm
+  of 1,8 mm, omgerekend naar de tekeningeenheid en schaal. Lineaire maten
+  krijgen 2 decimalen bij meters en 0 bij millimeters.
+- **Lettertypen installeren.** De installatiescripts kopiëren `NLCS-ISO.ttf`
+  en de NLCS-`.shx`-bestanden naar de fonts-map van Open CAD Studio. Daarna
+  één keer Open CAD Studio herstarten.
+- **Tekst ongewijzigd.** De knop Tekst werkt zoals in v0.22.0: zonder keuze
+  `(T2.5)` en direct `TEXT` met de geschaalde `TEXTSIZE`.
+
 ## v0.22.0 — Tekst en Maatvoering starten ook zonder gekozen object
 
 - **Tekst zonder vooraf gekozen object.** Een klik op de modusknop Tekst (T)

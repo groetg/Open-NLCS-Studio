@@ -101,8 +101,10 @@ use ocs_plugin_api::dialog::{
 };
 use ocs_plugin_api::host::document::types::{Color, LineWeight};
 use ocs_plugin_api::host::{
+    document::entities::{Circle, Line, LwPolyline, LwVertex},
     BuiltinPlugin, CommandStep, EntityType, Handle, HostApi, HostNotification, HostSettingValue,
     InteractiveCommand, InteractiveInputKind, LayerConfig, PreviewWire, TableOperation,
+    TableStyleKind, TextStyleConfig,
 };
 use ocs_plugin_api::manifest::{ApiVersion, PluginManifest};
 use ocs_plugin_api::ribbon::{CadModule, IconKind, ModuleEvent, RibbonGroup, RibbonItem, ToolDef};
@@ -155,6 +157,11 @@ const CMD_SYMBOOL_OBJECT_INVOEGEN: &str = "NLCS_SYMBOOL_OBJECT_INVOEGEN";
 /// itself still has to be picked in the Hatch panel until the host offers
 /// a way for plugins to preset HATCH/HPNAME.
 const CMD_ARCERING_START: &str = "NLCS_ARCERING";
+/// v0.23.0: start DIMLINEAR for the chosen NLCS dimension style. The
+/// Maatvoering button itself only opens the mode and its style list, so the
+/// user can adjust layer/status/scale or switch off automatic layer steering
+/// before anything is created or started.
+const CMD_MAATVOERING_START: &str = "NLCS_MAATVOERING_START";
 const MAX_SYMBOL_RESULTS: usize = 200;
 /// Size of the Sketch preview control (logical pixels) and its inner margin.
 const SYMBOL_PREVIEW_WIDTH: f32 = 320.0;
@@ -322,7 +329,9 @@ impl DrawMode {
             DrawMode::Arcering => "Arcering — objecten met element A",
             DrawMode::Vlakvulling => "Vlakvulling — objecten met element V",
             DrawMode::Tekst => "Tekst — objecten met element T (zonder keuze: (T2.5))",
-            DrawMode::Maatvoering => "Maatvoering — objecten met element M (zonder keuze: (M))",
+            DrawMode::Maatvoering => {
+                "Maatvoering — kies een object, een NLCS-stijl en start DIMLINEAR"
+            }
         }
     }
 
@@ -1085,6 +1094,19 @@ fn object_supports_mode(
 ) -> bool {
     if mode == DrawMode::Symbolen {
         object_has_symbol_in_weergave(obj, weergave_index)
+    } else if mode == DrawMode::Maatvoering {
+        // NLCS §3.5.1a: every object represented by geometry, hatching or
+        // symbols may be clarified with dimensioning. The object tables
+        // only carry the generic ZZ marker `(M)`; real objects have no
+        // per-object M variant. So show every real object as dimensionable
+        // and keep `(M)` itself usable for the layer/fallback path.
+        if obj.hoofdgroep == "ZZ" {
+            obj.elementen.iter().any(|code| code == "M")
+        } else {
+            obj.elementen
+                .iter()
+                .any(|code| matches!(code.as_str(), "G" | "A" | "S" | "M"))
+        }
     } else {
         obj.elementen.iter().any(|code| mode.matches(code))
     }
@@ -1355,6 +1377,172 @@ fn arcering_candidates_for_aobject(aobject: &str, rows: &[Arcering]) -> Vec<Arce
     found
 }
 
+/// The NLCS text style used by dimensions (§4.6.1/§4.6.7, NLCS-ISO). The
+/// installer puts NLCS-ISO.ttf in Open CAD Studio's fonts folder; the host
+/// resolves it by this file name.
+const NLCS_ISO_TEXT_STYLE: &str = "NLCS-ISO";
+const NLCS_ISO_FONT: &str = "NLCS-ISO.ttf";
+
+/// NLCS §4.5.12 dimensions symbols: pijl (closed filled arrow), schrap
+/// (oblique tick), bol (filled dot) and openbol (open dot).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MaatvoeringSymbool {
+    Pijl,
+    Schrap,
+    Bol,
+    OpenBol,
+}
+
+impl MaatvoeringSymbool {
+    fn code(self) -> &'static str {
+        match self {
+            MaatvoeringSymbool::Pijl => "PIJL",
+            MaatvoeringSymbool::Schrap => "SCHRAP",
+            MaatvoeringSymbool::Bol => "BOL",
+            MaatvoeringSymbool::OpenBol => "OPENBOL",
+        }
+    }
+
+    /// Arrow size in paper millimetres. The host's `_Dot` geometry has a
+    /// 0.5×DIMASZ dot diameter, hence 2.0 mm gives the NLCS 1 mm dot; the
+    /// `_DotBlank` circle is 1×DIMASZ, so it uses 1.0 mm.
+    fn arrow_size_mm(self) -> f64 {
+        match self {
+            MaatvoeringSymbool::Pijl => 2.5,
+            MaatvoeringSymbool::Schrap => 2.0,
+            MaatvoeringSymbool::Bol => 2.0,
+            MaatvoeringSymbool::OpenBol => 1.0,
+        }
+    }
+
+    /// Standard arrowhead block name; `None` is the closed filled arrow
+    /// (the host's null handle).
+    fn arrow_block(self) -> Option<&'static str> {
+        match self {
+            MaatvoeringSymbool::Pijl => None,
+            MaatvoeringSymbool::Schrap => Some("_Oblique"),
+            MaatvoeringSymbool::Bol => Some("_Dot"),
+            MaatvoeringSymbool::OpenBol => Some("_DotBlank"),
+        }
+    }
+}
+
+/// One generated NLCS dimension style for the current scale/unit choice.
+#[derive(Debug, Clone, PartialEq)]
+struct MaatvoeringStijl {
+    name: String,
+    symbool: MaatvoeringSymbool,
+    text_height_mm: f64,
+    units_code: i16,
+    annotative: bool,
+    denominator: Option<f64>,
+}
+
+impl MaatvoeringStijl {
+    /// Builds the host's `DimStyleCreate`/`DimStyleModify` JSON. Sizes are
+    /// converted from paper millimetres to drawing units and multiplied by
+    /// the scale for non-annotative styles. DIMSCALE itself stays 1.0
+    /// because the conversion is already in the values, which keeps meter
+    /// and millimeter drawings consistent (1:200 m: 2.5 mm text = 0.5
+    /// drawing units; 1:200 mm: 500 drawing units).
+    fn properties_json(&self, arrow_block: Option<Handle>) -> String {
+        let unit_to_drawing = if self.units_code == 6 { 0.001 } else { 1.0 };
+        let scale = if self.annotative {
+            1.0
+        } else {
+            self.denominator.unwrap_or(1.0)
+        };
+        let factor = unit_to_drawing * scale;
+        let mm = |value: f64| value * factor;
+        let dimdec = if self.units_code == 6 { 2 } else { 0 };
+        let dimtsz = match self.symbool {
+            MaatvoeringSymbool::Schrap => mm(2.0),
+            _ => 0.0,
+        };
+        let properties = serde_json::json!({
+            "dimtxsty": NLCS_ISO_TEXT_STYLE,
+            "dimscale": 1.0,
+            "dimlfac": 1.0,
+            "annotative": self.annotative,
+            "dimtxt": mm(self.text_height_mm),
+            "dimasz": mm(self.symbool.arrow_size_mm()),
+            "dimtsz": dimtsz,
+            // The host's DimStyle::new defaults dimsah to true; with that on
+            // it reads dimblk1/dimblk2 and ignores dimblk. The renderer also
+            // resolves the arrow by block handle, not by name, so pass the
+            // real block handle. Handle::NULL is closed filled (pijl).
+            "dimsah": false,
+            "dimblk": arrow_block.map(|handle| handle.value()).unwrap_or(0),
+            "dimblk_name": self.symbool.arrow_block().unwrap_or(""),
+            "dimdle": mm(2.0),
+            "dimexe": mm(2.0),
+            "dimexo": mm(2.0),
+            "dimgap": mm(1.0),
+            "dimdli": mm(3.75),
+            "dimtad": 1,
+            "dimjust": 0,
+            "dimtih": false,
+            "dimtoh": false,
+            "dimlunit": 2,
+            "dimdec": dimdec,
+            "dimdsep": 46,
+            "dimzin": 8,
+            "dimaunit": 0,
+            "dimadec": 0,
+            "dimazin": 0
+        });
+        properties.to_string()
+    }
+}
+
+/// Generates the NLCS §4.5.12 styles for one scale and drawing-unit choice:
+/// both standard text heights (2.5 mm and 1.8 mm for BESTAAND) and the four
+/// dimension symbols. Names follow the standard, e.g.
+/// `NLCS-M200-T25-PIJL`, `NLCS-MM20-T18-SCHRAP` or
+/// `NLCS-ANNOTATIEF-T25-OPENBOL`.
+fn maatvoering_stijlen(units_code: i16, schaal_index: usize) -> Vec<MaatvoeringStijl> {
+    let Some((_, scale_value)) = SCHAAL_UI.get(schaal_index) else {
+        return Vec::new();
+    };
+    let annotative = scale_value.is_none();
+    let denominator = scale_value.and_then(|value| value.parse::<f64>().ok());
+    if !annotative && !denominator.is_some_and(|value| value.is_finite() && value > 0.0) {
+        return Vec::new();
+    }
+    let scale_label = match scale_value {
+        Some(value) => (*value).to_string(),
+        None => "ANNOTATIEF".to_string(),
+    };
+    let unit_prefix = if annotative {
+        "NLCS-ANNOTATIEF".to_string()
+    } else if units_code == 6 {
+        format!("NLCS-M{scale_label}")
+    } else {
+        format!("NLCS-MM{scale_label}")
+    };
+    let heights = [("T25", 2.5), ("T18", 1.8)];
+    let symbols = [
+        MaatvoeringSymbool::Pijl,
+        MaatvoeringSymbool::Schrap,
+        MaatvoeringSymbool::Bol,
+        MaatvoeringSymbool::OpenBol,
+    ];
+    let mut styles = Vec::with_capacity(heights.len() * symbols.len());
+    for (height_code, text_height_mm) in heights {
+        for symbool in symbols {
+            styles.push(MaatvoeringStijl {
+                name: format!("{unit_prefix}-{height_code}-{}", symbool.code()),
+                symbool,
+                text_height_mm,
+                units_code,
+                annotative,
+                denominator,
+            });
+        }
+    }
+    styles
+}
+
 fn symbol_candidates_for_object_status_weergave(
     obj: &nlcs_core::object::NlcsObject,
     entries: &[SymbolEntry],
@@ -1577,6 +1765,10 @@ struct WizardState {
     /// shown while the Arcering mode is active.
     arcering_candidates: Vec<Arcering>,
     arcering_index: usize,
+    /// v0.23.0: generated NLCS dimension styles for the current scale and
+    /// drawing units, shown while the Maatvoering mode is active.
+    maatvoering_candidates: Vec<MaatvoeringStijl>,
+    maatvoering_index: usize,
     /// Object ids parallel to the "object" Choice's current options.
     object_ids: Vec<String>,
     object_index: usize,
@@ -1672,6 +1864,8 @@ impl Default for WizardState {
             symbol_preview_items: Vec::new(),
             arcering_candidates: Vec::new(),
             arcering_index: 0,
+            maatvoering_candidates: Vec::new(),
+            maatvoering_index: 0,
             object_ids: Vec::new(),
             object_index: 0,
             variant_codes: Vec::new(),
@@ -2066,6 +2260,10 @@ impl NlcsOpentoolPlugin {
                 .map(|(label, _)| *label)
                 .unwrap_or("Bovenaanzicht");
             format!("Modus: Symbolen ({weergave}) — {suffix}")
+        } else if mode == DrawMode::Maatvoering {
+            format!(
+                "Modus: Maatvoering — kies een object, een NLCS-stijl en start DIMLINEAR; {suffix}"
+            )
         } else {
             format!("Modus: {} — {suffix}", mode.label())
         }
@@ -2109,6 +2307,10 @@ impl NlcsOpentoolPlugin {
         let arcering_mode = state.wizard.active_mode == Some(DrawMode::Arcering);
         for id in ["arcering_info", "arcering_lijst", "arcering_start"] {
             values.insert(id.to_string(), DialogValue::Visible(arcering_mode));
+        }
+        let maatvoering_mode = state.wizard.active_mode == Some(DrawMode::Maatvoering);
+        for id in ["maatvoering_info", "maatvoering_lijst", "maatvoering_start"] {
+            values.insert(id.to_string(), DialogValue::Visible(maatvoering_mode));
         }
         host.update_panel(PANEL_ID, values);
     }
@@ -2385,6 +2587,28 @@ impl NlcsOpentoolPlugin {
                             align_h: None,
                             width: None,
                         },
+                        // v0.23.0: NLCS dimension styles and explicit start.
+                        // Visible only while the Maatvoering mode is active.
+                        DialogControl::Label {
+                            id: "maatvoering_info".to_string(),
+                            text: "Kies een NLCS-maatvoeringsstijl.".to_string(),
+                            align_h: None,
+                        },
+                        DialogControl::ListBox {
+                            id: "maatvoering_lijst".to_string(),
+                            label: "Maatvoeringsstijl".to_string(),
+                            options: vec!["(laden...)".to_string()],
+                            default_selected: vec![0],
+                            multi_select: false,
+                            height: Some(160.0),
+                        },
+                        DialogControl::Button {
+                            id: "maatvoering_start".to_string(),
+                            label: "Start DIMLINEAR".to_string(),
+                            action: Some(CMD_MAATVOERING_START.to_string()),
+                            align_h: None,
+                            width: None,
+                        },
                     ],
                     align_h: None,
                     align_v: None,
@@ -2496,6 +2720,7 @@ impl NlcsOpentoolPlugin {
         .with_disabled("symbool_volgende")
         .with_disabled("symbool_object_invoegen")
         .with_disabled("arcering_start")
+        .with_disabled("maatvoering_start")
         // Tooltips (API 59, dialog.rs:1209-1212) explain what a click does.
         .with_tooltip(
             "object",
@@ -2508,6 +2733,10 @@ impl NlcsOpentoolPlugin {
         .with_tooltip(
             "arcering_start",
             "Start HATCH op de NLCS-arceringlaag; kies het getoonde patroon in het Hatch-paneel.",
+        )
+        .with_tooltip(
+            "maatvoering_start",
+            "Maakt de NLCS-maatvoeringsstijl actief en start DIMLINEAR; met Laag automatisch meesturen uit blijft de huidige laag staan.",
         )
         // Doorzoekbare keuzelijst (API 60, dialog.rs:1213-1216).
         .with_searchable("object")
@@ -2749,6 +2978,9 @@ impl NlcsOpentoolPlugin {
             }
             ("arcering_lijst", "change", Some(DialogValue::Choice { index, .. })) => {
                 state.wizard.arcering_index = index;
+            }
+            ("maatvoering_lijst", "change", Some(DialogValue::Choice { index, .. })) => {
+                state.wizard.maatvoering_index = index;
             }
             // Picking a DIFFERENT entry from "object" (e.g. a search
             // returned several hits and the first isn't the right one)
@@ -3310,6 +3542,215 @@ impl NlcsOpentoolPlugin {
             DialogValue::Enabled(selected.is_some()),
         );
         host.update_panel(PANEL_ID, values);
+    }
+
+    /// v0.23.0: recompute the NLCS dimension styles for the current scale
+    /// and drawing units, and refresh the list/label/button in the panel.
+    fn refresh_maatvoering_preview(state: &mut PluginState, host: &mut dyn HostApi) {
+        let units_code = UNITS_UI
+            .get(state.wizard.drawing_units_index)
+            .map(|(_, code)| *code)
+            .unwrap_or(6);
+        let previous_name = state
+            .wizard
+            .maatvoering_candidates
+            .get(state.wizard.maatvoering_index)
+            .map(|style| style.name.clone());
+        state.wizard.maatvoering_candidates =
+            maatvoering_stijlen(units_code, state.wizard.schaal_index);
+        state.wizard.maatvoering_index = previous_name
+            .and_then(|name| {
+                state
+                    .wizard
+                    .maatvoering_candidates
+                    .iter()
+                    .position(|style| style.name == name)
+            })
+            .unwrap_or(0);
+        let selected_index = state
+            .wizard
+            .maatvoering_index
+            .min(state.wizard.maatvoering_candidates.len().saturating_sub(1));
+        state.wizard.maatvoering_index = selected_index;
+        let selected = state.wizard.maatvoering_candidates.get(selected_index);
+        let options: Vec<String> = if state.wizard.maatvoering_candidates.is_empty() {
+            vec!["(geen stijlen beschikbaar)".to_string()]
+        } else {
+            state
+                .wizard
+                .maatvoering_candidates
+                .iter()
+                .map(|style| style.name.clone())
+                .collect()
+        };
+        let label = match selected {
+            Some(style) => format!("Maatvoeringsstijl: {}", style.name),
+            None => "Kies een geldige schaal.".to_string(),
+        };
+        let mut values = HashMap::new();
+        values.insert(
+            "maatvoering_lijst".to_string(),
+            DialogValue::ChoiceOptions {
+                options,
+                selected_index: if selected.is_some() {
+                    selected_index
+                } else {
+                    0
+                },
+            },
+        );
+        values.insert("maatvoering_info".to_string(), DialogValue::Text(label));
+        values.insert(
+            "maatvoering_start".to_string(),
+            DialogValue::Enabled(selected.is_some()),
+        );
+        host.update_panel(PANEL_ID, values);
+    }
+
+    /// Creates the NLCS-ISO text style once per drawing when it is missing.
+    /// The host reports "already exists" as an error, which is fine here.
+    fn ensure_nlcs_iso_text_style(host: &mut dyn HostApi) -> Result<(), String> {
+        let config = TextStyleConfig {
+            name: NLCS_ISO_TEXT_STYLE.to_string(),
+            height: Some(0.0),
+            width_factor: Some(1.0),
+            oblique_angle: Some(0.0),
+            font_file: Some(String::new()),
+            big_font_file: None,
+            true_type_font: Some(NLCS_ISO_FONT.to_string()),
+            backward: Some(false),
+            upside_down: Some(false),
+            vertical: Some(false),
+            annotative: Some(false),
+        };
+        match host.table_operation(TableOperation::TextStyleCreate { config }) {
+            Ok(_) => Ok(()),
+            Err(err) if err.to_ascii_lowercase().contains("already exists") => Ok(()),
+            Err(err) => Err(format!(
+                "tekststijl '{NLCS_ISO_TEXT_STYLE}' kon niet worden aangemaakt: {err}"
+            )),
+        }
+    }
+
+    /// Ensures a standard arrowhead block (`_Dot`, `_DotBlank`, `_Oblique`)
+    /// exists and returns its handle. The host draws standard arrowheads by
+    /// block handle, and `DimStyleCreate` only accepts managed handles
+    /// indirectly, so the plugin defines the block with the same unit
+    /// geometry the host's arrowheads module uses and passes its handle in
+    /// the style JSON.
+    fn ensure_arrow_block(host: &mut dyn HostApi, name: &str) -> Result<Handle, String> {
+        if let Some(record) = host.document().block_records.get(name) {
+            return Ok(record.handle);
+        }
+        let line = |x1: f64, y1: f64, x2: f64, y2: f64| {
+            EntityType::Line(Line::from_points(
+                Vector3::new(x1, y1, 0.0),
+                Vector3::new(x2, y2, 0.0),
+            ))
+        };
+        let mut entities = match name {
+            "_Dot" => {
+                let mut dot = LwPolyline::new();
+                for x in [-0.25, 0.25] {
+                    let mut vertex = LwVertex::from_coords(x, 0.0);
+                    vertex.bulge = 1.0;
+                    dot.vertices.push(vertex);
+                }
+                dot.is_closed = true;
+                dot.constant_width = 0.5;
+                vec![EntityType::LwPolyline(dot), line(-0.5, 0.0, -1.0, 0.0)]
+            }
+            "_DotBlank" => vec![
+                EntityType::Circle(Circle::from_center_radius(Vector3::new(0.0, 0.0, 0.0), 0.5)),
+                line(-0.5, 0.0, -1.0, 0.0),
+            ],
+            "_Oblique" => vec![line(-0.5, -0.5, 0.5, 0.5)],
+            other => return Err(format!("onbekend NLCS-pijlpuntblok '{other}'")),
+        };
+        for entity in &mut entities {
+            let is_polyline = matches!(entity, EntityType::LwPolyline(_));
+            let common = entity.common_mut();
+            common.color = Color::ByBlock;
+            common.linetype = "ByBlock".to_string();
+            if !is_polyline {
+                common.line_weight = LineWeight::ByBlock;
+            }
+        }
+        host.begin_undo_group(&format!("NLCS pijlpunt {name}"));
+        let expected = entities.len();
+        let handles = host.add_entities(entities);
+        if handles.len() != expected || handles.iter().any(|handle| handle.is_null()) {
+            for handle in handles {
+                if !handle.is_null() {
+                    let _ = host.remove_entity(handle);
+                }
+            }
+            host.end_undo_group();
+            return Err(format!("pijlpuntblok '{name}' kon niet worden aangemaakt"));
+        }
+        let created = host.table_operation(TableOperation::BlockCreate {
+            name: name.to_string(),
+            entities: handles.clone(),
+            base_point: [0.0, 0.0, 0.0],
+            erase_originals: true,
+            description: Some(format!("NLCS maatvoeringspijlpunt {name}")),
+        });
+        match created {
+            Ok(handle) => {
+                host.end_undo_group();
+                Ok(handle)
+            }
+            Err(err) => {
+                for handle in handles {
+                    if !handle.is_null() {
+                        let _ = host.remove_entity(handle);
+                    }
+                }
+                host.end_undo_group();
+                Err(format!(
+                    "pijlpuntblok '{name}' kon niet worden aangemaakt: {err}"
+                ))
+            }
+        }
+    }
+
+    /// Creates the chosen NLCS dimension style if needed and makes it the
+    /// current dimension style. The text style must exist before the host
+    /// validates `dimtxsty`.
+    fn ensure_nlcs_maatvoering_stijl(
+        stijl: &MaatvoeringStijl,
+        host: &mut dyn HostApi,
+    ) -> Result<(), String> {
+        Self::ensure_nlcs_iso_text_style(host)?;
+        let arrow_block = match stijl.symbool.arrow_block() {
+            Some(name) => Some(Self::ensure_arrow_block(host, name)?),
+            None => None,
+        };
+        match host.table_operation(TableOperation::DimStyleCreate {
+            name: stijl.name.clone(),
+            copy_from: None,
+            properties: stijl.properties_json(arrow_block),
+        }) {
+            Ok(_) => {}
+            Err(err) if err.to_ascii_lowercase().contains("already exists") => {}
+            Err(err) => {
+                return Err(format!(
+                    "maatvoeringsstijl '{}' kon niet worden aangemaakt: {err}",
+                    stijl.name
+                ))
+            }
+        }
+        host.table_operation(TableOperation::StyleSetCurrent {
+            kind: TableStyleKind::Dim,
+            name: stijl.name.clone(),
+        })
+        .map(|_| ())
+        .map_err(|err| {
+            format!(
+                "maatvoeringsstijl '{}' kon niet actief worden gemaakt: {err}",
+                stijl.name
+            )
+        })
     }
 
     /// v0.11.1: scale factor for block insertion from the panel's Schaal
@@ -4047,9 +4488,21 @@ impl NlcsOpentoolPlugin {
         };
         let status_code = *status_code;
         let status_label = *status_label;
-        let Some(obj) = Self::selected_object(state) else {
+        let Some(mut obj) = Self::selected_object(state) else {
             return Err("NLCS laag kiezen: eerst een object zoeken en kiezen.".to_string());
         };
+        // A real object selected in Maatvoering mode is the object being
+        // dimensioned; the dimension layer itself is the generic NLCS
+        // Maatvoering layer from the ZZ table (`(M)`), not an object layer.
+        let mut forced_variant: Option<String> = None;
+        if state.wizard.active_mode == Some(DrawMode::Maatvoering)
+            && !obj.elementen.iter().any(|code| code == "M")
+        {
+            if let Some(marker) = Self::default_object_for_mode(DrawMode::Maatvoering) {
+                obj = marker;
+                forced_variant = Some("M".to_string());
+            }
+        }
         // Hoofdgroep comes from the selected object itself, never from a
         // manually-set dropdown (fixed in v0.5.0): "Zoek object" deliberately
         // searches across every hoofdgroep, so a dropdown value could
@@ -4080,12 +4533,14 @@ impl NlcsOpentoolPlugin {
                     .to_string(),
             );
         }
-        let variant = state
-            .wizard
-            .variant_codes
-            .get(state.wizard.variant_index)
-            .cloned()
-            .unwrap_or_default();
+        let variant = forced_variant.unwrap_or_else(|| {
+            state
+                .wizard
+                .variant_codes
+                .get(state.wizard.variant_index)
+                .cloned()
+                .unwrap_or_default()
+        });
         let variant = if variant.is_empty() {
             None
         } else {
@@ -4448,7 +4903,12 @@ impl NlcsOpentoolPlugin {
             }
         }
         match selected_supports {
-            Some(true) if matches!(mode, DrawMode::Symbolen | DrawMode::Arcering) => {
+            Some(true)
+                if matches!(
+                    mode,
+                    DrawMode::Symbolen | DrawMode::Arcering | DrawMode::Maatvoering
+                ) =>
+            {
                 let id = Self::selected_object(state).map(|obj| obj.id.clone());
                 if let Some(id) = id {
                     Self::remember_last_object_for_mode(state, mode, &id);
@@ -4489,6 +4949,8 @@ impl NlcsOpentoolPlugin {
             Self::refresh_symbol_candidates_for_selected(state, host);
         } else if mode == DrawMode::Arcering {
             Self::refresh_arcering_candidates_for_selected(state, host);
+        } else if mode == DrawMode::Maatvoering {
+            Self::refresh_maatvoering_preview(state, host);
         }
         let focus_id = Self::selected_object(state).map(|obj| obj.id.clone());
         Self::render_tree(state, host, focus_id.as_deref());
@@ -4521,6 +4983,11 @@ impl NlcsOpentoolPlugin {
             Self::refresh_symbol_candidates_for_selected(state, host);
         } else if mode == DrawMode::Arcering {
             Self::refresh_arcering_candidates_for_selected(state, host);
+        } else if mode == DrawMode::Maatvoering {
+            // v0.23.0: Maatvoering stays active and waits for the explicit
+            // Start DIMLINEAR button, so the user can still choose the
+            // layer/status/scale and NLCS style first.
+            Self::refresh_maatvoering_preview(state, host);
         } else {
             if mode == DrawMode::Tekst {
                 Self::preset_text_height(state, host);
@@ -4873,6 +5340,8 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                     Self::refresh_symbol_candidates_for_selected(&mut state, host);
                 } else if state.wizard.active_mode == Some(DrawMode::Arcering) {
                     Self::refresh_arcering_candidates_for_selected(&mut state, host);
+                } else if state.wizard.active_mode == Some(DrawMode::Maatvoering) {
+                    Self::refresh_maatvoering_preview(&mut state, host);
                 }
                 // v0.8.0: same "stale dropdown" principle as the
                 // discipline fix above, applied to the tree — CMD_LAAG
@@ -5009,6 +5478,94 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                         ),
                     };
                     Self::info(&mut state, host, &msg);
+                }
+                true
+            }
+            CMD_MAATVOERING_START => {
+                let mut state = self.state.lock().unwrap();
+                let selected_style = state
+                    .wizard
+                    .maatvoering_candidates
+                    .get(state.wizard.maatvoering_index)
+                    .cloned();
+                let Some(style) = selected_style else {
+                    Self::error(
+                        &mut state,
+                        host,
+                        "NLCS maatvoering: kies eerst een NLCS-maatvoeringsstijl.",
+                    );
+                    return true;
+                };
+                let Some(obj) = Self::selected_object(&state) else {
+                    Self::error(
+                        &mut state,
+                        host,
+                        "NLCS maatvoering: kies eerst het object (M).",
+                    );
+                    return true;
+                };
+                let weergave = Self::selected_weergave_index(&state);
+                if !object_supports_mode(obj, DrawMode::Maatvoering, weergave) {
+                    Self::error(
+                        &mut state,
+                        host,
+                        "NLCS maatvoering: dit object mag niet worden bemaat in deze weergave.",
+                    );
+                    return true;
+                }
+                if let Err(err) = Self::ensure_nlcs_maatvoering_stijl(&style, host) {
+                    Self::error(&mut state, host, &format!("NLCS maatvoering: {err}"));
+                    return true;
+                }
+                let layer_ready = if state.wizard.auto_layer {
+                    // create_layer uses compose_layer, which swaps a real
+                    // dimensioned object for the generic ZZ (M) marker so
+                    // the resulting layer is the NLCS Maatvoering layer.
+                    Self::create_layer(&mut state, host)
+                } else {
+                    true
+                };
+                let started = if layer_ready && host.execute_command(DRAW_CMD_MAATVOERING) {
+                    state.wizard.self_started_command = Some(DRAW_CMD_MAATVOERING.to_string());
+                    true
+                } else if !layer_ready {
+                    false
+                } else {
+                    Self::error(
+                        &mut state,
+                        host,
+                        "NLCS maatvoering: het tekencommando 'DIMLINEAR' kon niet worden gestart.",
+                    );
+                    false
+                };
+                if started {
+                    let id = Self::selected_object(&state).map(|obj| obj.id.clone());
+                    if let Some(id) = id {
+                        Self::remember_last_object_for_mode(&mut state, DrawMode::Maatvoering, &id);
+                    }
+                    let layer = if state.wizard.auto_layer {
+                        Self::compose_layer(&state)
+                            .map(|spec| spec.layer_name)
+                            .ok()
+                            .or_else(|| Self::current_layer_name(host))
+                    } else {
+                        Self::current_layer_name(host)
+                    }
+                    .filter(|name| !name.trim().is_empty())
+                    .unwrap_or_else(|| "0".to_string());
+                    let laagsoort = if state.wizard.auto_layer {
+                        "op laag"
+                    } else {
+                        "op de huidige laag"
+                    };
+                    Self::info(
+                        &mut state,
+                        host,
+                        &format!(
+                            "NLCS maatvoering: DIMLINEAR gestart met stijl '{}' {laagsoort} '{}'.",
+                            style.name, layer
+                        ),
+                    );
                 }
                 true
             }
@@ -5160,8 +5717,17 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                     if control_id == "arcering_lijst" && action == "change" {
                         Self::refresh_arcering_preview(state, host);
                     }
+                    if control_id == "maatvoering_lijst" && action == "change" {
+                        Self::refresh_maatvoering_preview(state, host);
+                    }
                     if control_id == "drawing_units" && action == "change" {
                         Self::apply_drawing_units(state, host);
+                    }
+                    if state.wizard.active_mode == Some(DrawMode::Maatvoering)
+                        && action == "change"
+                        && matches!(control_id.as_str(), "status" | "schaal" | "drawing_units")
+                    {
+                        Self::refresh_maatvoering_preview(state, host);
                     }
                     if control_id == "toon_niet_passend" && action == "change" {
                         let focus = state
@@ -5404,6 +5970,16 @@ mod tests {
         hatch_presets: Vec<(String, String)>,
         /// False by default: older hosts refuse HPNAME via set_system_variable.
         accept_hatch_presets: bool,
+        /// v0.23.0: NLCS dimension-style creation calls, in order:
+        /// (name, properties JSON).
+        created_dim_styles: Vec<(String, String)>,
+        /// v0.23.0: true_type_font of every TextStyleCreate call.
+        created_text_styles: Vec<(String, Option<String>)>,
+        /// v0.23.0: style name made current through StyleSetCurrent, split
+        /// by kind (true = dimension, false = text).
+        current_styles: Vec<(bool, String)>,
+        /// Layers passed to add_layer, in order.
+        added_layers: Vec<String>,
     }
 
     impl Default for RecordingHost {
@@ -5425,6 +6001,10 @@ mod tests {
                 removed_handles: Vec::new(),
                 hatch_presets: Vec::new(),
                 accept_hatch_presets: false,
+                created_dim_styles: Vec::new(),
+                created_text_styles: Vec::new(),
+                current_styles: Vec::new(),
+                added_layers: Vec::new(),
             }
         }
     }
@@ -5585,6 +6165,7 @@ mod tests {
                     return None;
                 }
             }
+            self.added_layers.push(config.name);
             Some(ocs_plugin_api::host::Handle::NULL)
         }
 
@@ -5615,6 +6196,24 @@ mod tests {
                         self.linetypes_loaded.push(name);
                     }
                     Ok(ocs_plugin_api::host::Handle::NULL)
+                }
+                TableOperation::TextStyleCreate { config } => {
+                    self.created_text_styles
+                        .push((config.name, config.true_type_font));
+                    Ok(Handle::from(0x7E57))
+                }
+                TableOperation::DimStyleCreate {
+                    name, properties, ..
+                } => {
+                    self.created_dim_styles.push((name, properties));
+                    Ok(Handle::from(0xD1A))
+                }
+                TableOperation::StyleSetCurrent { kind, name } => {
+                    match kind {
+                        TableStyleKind::Dim => self.current_styles.push((true, name)),
+                        TableStyleKind::Text => self.current_styles.push((false, name)),
+                    }
+                    Ok(Handle::NULL)
                 }
                 _ => Err("not supported by RecordingHost".to_string()),
             }
@@ -7833,10 +8432,10 @@ mod tests {
         );
     }
 
-    /// v0.22.0: Tekst and Maatvoering work without a tree selection by using
-    /// (T2.5) and (M); TEXT gets the scaled NLCS text height via SETVAR.
+    /// v0.22.0: Tekst works without a tree selection by using (T2.5);
+    /// TEXT gets the scaled NLCS text height via SETVAR.
     #[test]
-    fn tekst_en_maatvoering_starten_zonder_object_met_standaardmarkering() {
+    fn tekst_start_zonder_object_met_standaardmarkering() {
         let plugin = NlcsOpentoolPlugin::default();
         let mut host = RecordingHost::default();
         plugin.dispatch(&mut host, CMD_LAAG);
@@ -7858,24 +8457,350 @@ mod tests {
             "info messages: {:?}",
             host.info_messages
         );
+    }
 
-        host.executed_commands.clear();
-        host.info_messages.clear();
+    /// v0.23.0: clicking Maatvoering must only open the mode and its NLCS
+    /// style list — no layer, no DIMLINEAR. Start DIMLINEAR then creates the
+    /// NLCS-ISO text style, the chosen NLCS dimension style, makes it
+    /// current and starts DIMLINEAR.
+    /// Every ordinary object (G/A/S representation) may be dimensioned per
+    /// NLCS §3.5.1a, so Maatvoering mode shows them in the tree instead of
+    /// filtering down to the one hidden ZZ marker `(M)`. Starting with a real
+    /// object selects the generic NLCS Maatvoering layer (`_ZZ_(M)-M`).
+    #[test]
+    fn maatvoering_toont_objecten_en_start_de_nlcs_m_laag() {
+        let plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+
+        let bebouwing = object_tree()
+            .iter()
+            .find(|o| o.omschrijving == "BEBOUWING" && o.hoofdgroep == "OG")
+            .expect("BEBOUWING fixture");
+        assert!(object_supports_mode(bebouwing, DrawMode::Maatvoering, 0));
+        let marker = object_tree()
+            .iter()
+            .find(|o| o.omschrijving == "(M)" && o.hoofdgroep == "ZZ")
+            .expect("(M) marker");
+        assert!(object_supports_mode(marker, DrawMode::Maatvoering, 0));
+        let text_marker = object_tree()
+            .iter()
+            .find(|o| o.omschrijving == "(T2.5)" && o.hoofdgroep == "ZZ")
+            .expect("(T2.5) marker");
+        assert!(!object_supports_mode(text_marker, DrawMode::Maatvoering, 0));
+
+        host.panel_updates.clear();
         plugin.dispatch(&mut host, CMD_TEKEN_MAATVOERING);
+        let options = host
+            .panel_updates
+            .iter()
+            .rev()
+            .filter_map(|(_, values)| values.get("boom"))
+            .find_map(|value| match value {
+                DialogValue::ChoiceOptions { options, .. } => Some(options),
+                _ => None,
+            })
+            .expect("boom options");
+        assert!(!options.is_empty());
+        assert!(!options.iter().any(|o| o.contains("geen passende objecten")));
+        assert!(
+            NlcsOpentoolPlugin::tree_row_suffix("OG", Some(DrawMode::Maatvoering), 0).is_empty()
+        );
+
+        {
+            let mut state = plugin.state.lock().unwrap();
+            NlcsOpentoolPlugin::select_object_for_restore(&mut state, &mut host, bebouwing);
+            NlcsOpentoolPlugin::refresh_maatvoering_preview(&mut state, &mut host);
+        }
+        host.executed_commands.clear();
+        host.added_layers.clear();
+        host.created_dim_styles.clear();
+        host.created_text_styles.clear();
+        plugin.dispatch(&mut host, CMD_MAATVOERING_START);
         assert_eq!(host.executed_commands, vec!["DIMLINEAR".to_string()]);
+        let layer = host.added_layers.last().expect("mediumlayer aangemaakt");
+        assert_eq!(layer, "N-WE-ZZ-(M)-M");
         {
             let state = plugin.state.lock().unwrap();
-            assert_eq!(state.wizard.active_mode, None);
+            assert_eq!(
+                NlcsOpentoolPlugin::selected_object(&state).map(|o| o.omschrijving.as_str()),
+                Some("BEBOUWING")
+            );
+        }
+    }
+
+    #[test]
+    fn maatvoering_klikt_niet_meteen_maar_start_met_nlcs_stijl() {
+        let plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+        host.executed_commands.clear();
+        host.info_messages.clear();
+        host.added_layers.clear();
+
+        plugin.dispatch(&mut host, CMD_TEKEN_MAATVOERING);
+        assert!(host.executed_commands.is_empty());
+        assert!(host.added_layers.is_empty());
+        assert!(host.created_dim_styles.is_empty());
+        {
+            let state = plugin.state.lock().unwrap();
+            assert_eq!(state.wizard.active_mode, Some(DrawMode::Maatvoering));
             assert_eq!(
                 NlcsOpentoolPlugin::selected_object(&state).map(|o| o.omschrijving.as_str()),
                 Some("(M)")
             );
+            assert_eq!(state.wizard.maatvoering_candidates.len(), 8);
+            assert_eq!(
+                state.wizard.maatvoering_candidates[0].name,
+                "NLCS-M200-T25-PIJL"
+            );
         }
+        let options = host
+            .panel_updates
+            .iter()
+            .rev()
+            .filter_map(|(_, values)| values.get("maatvoering_lijst"))
+            .find_map(|value| match value {
+                DialogValue::ChoiceOptions { options, .. } => Some(options),
+                _ => None,
+            })
+            .expect("expected maatvoering_lijst options");
+        assert!(options.iter().any(|name| name == "NLCS-M200-T18-OPENBOL"));
+        assert!(host.panel_updates.iter().any(|(_, values)| matches!(
+            values.get("maatvoering_start"),
+            Some(DialogValue::Enabled(true))
+        )));
+
+        plugin.dispatch(&mut host, CMD_MAATVOERING_START);
+        assert_eq!(host.executed_commands, vec!["DIMLINEAR".to_string()]);
         assert!(
-            host.info_messages.iter().any(|m| m.contains("(M)")),
-            "info messages: {:?}",
-            host.info_messages
+            host.created_text_styles
+                .iter()
+                .any(|(name, font)| name == "NLCS-ISO" && font.as_deref() == Some("NLCS-ISO.ttf")),
+            "text styles: {:?}",
+            host.created_text_styles
         );
+        let (name, properties) = host
+            .created_dim_styles
+            .last()
+            .expect("dimension style must be created");
+        assert_eq!(name, "NLCS-M200-T25-PIJL");
+        let json: serde_json::Value = serde_json::from_str(properties).expect("valid JSON");
+        assert_eq!(json["dimtxsty"], "NLCS-ISO");
+        assert_eq!(json["dimtxt"].as_f64(), Some(0.5));
+        assert_eq!(json["dimasz"].as_f64(), Some(0.5));
+        assert_eq!(json["dimdle"].as_f64(), Some(0.4));
+        assert_eq!(json["dimexe"].as_f64(), Some(0.4));
+        assert_eq!(json["dimgap"].as_f64(), Some(0.2));
+        assert_eq!(json["dimdec"], 2);
+        assert!(
+            host.current_styles
+                .contains(&(true, "NLCS-M200-T25-PIJL".to_string())),
+            "current styles: {:?}",
+            host.current_styles
+        );
+        assert!(host.info_messages.iter().any(|msg| msg
+            .contains("NLCS maatvoering: DIMLINEAR gestart met stijl 'NLCS-M200-T25-PIJL'")));
+        {
+            let state = plugin.state.lock().unwrap();
+            assert_eq!(state.wizard.active_mode, Some(DrawMode::Maatvoering));
+        }
+    }
+
+    /// v0.23.0: a non-default arrow style defines its standard arrowhead
+    /// block (`_Dot`, `_DotBlank`, `_Oblique`) and passes that block's handle
+    /// in the style JSON; the renderer resolves DIMBLK by handle, not name.
+    #[test]
+    fn maatvoering_start_maakt_pijlpuntblokken_aan() {
+        let plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+        plugin.dispatch(&mut host, CMD_TEKEN_MAATVOERING);
+        for (style_name, block_name, expected_entities) in [
+            ("NLCS-M200-T25-BOL", "_Dot", 2),
+            ("NLCS-M200-T25-OPENBOL", "_DotBlank", 2),
+            ("NLCS-M200-T25-SCHRAP", "_Oblique", 1),
+        ] {
+            let index = {
+                let mut state = plugin.state.lock().unwrap();
+                let index = state
+                    .wizard
+                    .maatvoering_candidates
+                    .iter()
+                    .position(|style| style.name == style_name)
+                    .expect("style in list");
+                state.wizard.maatvoering_index = index;
+                index
+            };
+            assert!(index < 8);
+            plugin.dispatch(&mut host, CMD_MAATVOERING_START);
+            let (name, entities, base_point, erase, _) =
+                host.created_blocks.last().expect("arrow block created");
+            assert_eq!(name, block_name);
+            assert_eq!(entities.len(), expected_entities);
+            assert_eq!(*base_point, [0.0, 0.0, 0.0]);
+            assert!(*erase);
+            let (style_name_created, properties) =
+                host.created_dim_styles.last().expect("dim style created");
+            assert_eq!(style_name_created, style_name);
+            let json: serde_json::Value = serde_json::from_str(properties).expect("valid JSON");
+            assert_eq!(json["dimsah"], false);
+            assert_eq!(json["dimblk"], 0xB10C);
+            assert_eq!(json["dimblk_name"], block_name);
+        }
+    }
+
+    /// v0.23.0: with "Laag automatisch meesturen" off, Start DIMLINEAR keeps
+    /// the current layer untouched (so another layer can be dimensioned).
+    #[test]
+    fn maatvoering_met_automatische_laag_uit_laat_huidige_laag_staan() {
+        let plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+        plugin.dispatch(&mut host, CMD_TEKEN_MAATVOERING);
+        {
+            let mut state = plugin.state.lock().unwrap();
+            NlcsOpentoolPlugin::handle_panel_change(
+                &mut state,
+                "auto_layer",
+                "change",
+                Some(DialogValue::Bool(false)),
+            );
+        }
+        host.executed_commands.clear();
+        host.added_layers.clear();
+        host.current_layer = Some("MijnLaag".to_string());
+
+        plugin.dispatch(&mut host, CMD_MAATVOERING_START);
+        assert_eq!(host.executed_commands, vec!["DIMLINEAR".to_string()]);
+        assert!(
+            host.added_layers.is_empty(),
+            "no layer may be created with automatic layer off: {:?}",
+            host.added_layers
+        );
+        assert!(host
+            .created_dim_styles
+            .iter()
+            .any(|(name, _)| name == "NLCS-M200-T25-PIJL"));
+        assert!(host
+            .info_messages
+            .iter()
+            .any(|msg| msg.contains("huidige laag") && msg.contains("MijnLaag")));
+    }
+
+    /// v0.23.0: NLCS style names and the paper-mm to drawing-unit conversion
+    /// follow the unit and scale choices (meters, millimeters, annotative).
+    #[test]
+    fn nlcs_maatvoeringsstijlen_volgen_eenheid_schaal_en_symbool() {
+        let index_200 = SCHAAL_UI
+            .iter()
+            .position(|(label, _)| *label == "1:200")
+            .expect("1:200 in SCHAAL_UI");
+        let index_20 = SCHAAL_UI
+            .iter()
+            .position(|(label, _)| *label == "1:20")
+            .expect("1:20 in SCHAAL_UI");
+        let index_annotatief = SCHAAL_UI
+            .iter()
+            .position(|(label, _)| *label == "Annotatief")
+            .expect("Annotatief in SCHAAL_UI");
+
+        let meters = maatvoering_stijlen(6, index_200);
+        assert_eq!(meters[0].name, "NLCS-M200-T25-PIJL");
+        assert_eq!(meters[0].symbool, MaatvoeringSymbool::Pijl);
+        let json: serde_json::Value =
+            serde_json::from_str(&meters[0].properties_json(None)).expect("JSON");
+        assert_eq!(json["dimtxt"].as_f64(), Some(0.5));
+        assert_eq!(json["dimasz"].as_f64(), Some(0.5));
+        assert_eq!(json["dimdle"].as_f64(), Some(0.4));
+        assert_eq!(json["dimexe"].as_f64(), Some(0.4));
+        assert_eq!(json["dimdec"], 2);
+        assert_eq!(json["annotative"], false);
+        assert_eq!(json["dimsah"], false);
+        assert_eq!(json["dimblk"], 0);
+        assert_eq!(json["dimblk_name"], "");
+
+        let mm = maatvoering_stijlen(4, index_20);
+        assert_eq!(mm[0].name, "NLCS-MM20-T25-PIJL");
+        let schrap = mm
+            .iter()
+            .find(|style| style.name == "NLCS-MM20-T18-SCHRAP")
+            .expect("T18 SCHRAP style");
+        let json: serde_json::Value =
+            serde_json::from_str(&schrap.properties_json(Some(Handle::from(0xABC)))).expect("JSON");
+        assert_eq!(json["dimtxt"].as_f64(), Some(36.0));
+        assert_eq!(json["dimasz"].as_f64(), Some(40.0));
+        assert_eq!(json["dimtsz"].as_f64(), Some(40.0));
+        assert_eq!(json["dimdle"].as_f64(), Some(40.0));
+        assert_eq!(json["dimsah"], false);
+        assert_eq!(json["dimblk"], 0xABC);
+        assert_eq!(json["dimblk_name"], "_Oblique");
+        assert_eq!(json["dimdec"], 0);
+
+        let bol = meters
+            .iter()
+            .find(|style| style.name == "NLCS-M200-T25-BOL")
+            .expect("BOL style");
+        let json: serde_json::Value =
+            serde_json::from_str(&bol.properties_json(None)).expect("JSON");
+        assert_eq!(json["dimblk_name"], "_Dot");
+        assert_eq!(json["dimasz"].as_f64(), Some(0.4));
+        assert_eq!(json["dimtsz"].as_f64(), Some(0.0));
+        let openbol = meters
+            .iter()
+            .find(|style| style.name == "NLCS-M200-T25-OPENBOL")
+            .expect("OPENBOL style");
+        let json: serde_json::Value =
+            serde_json::from_str(&openbol.properties_json(None)).expect("JSON");
+        assert_eq!(json["dimblk_name"], "_DotBlank");
+        assert_eq!(json["dimasz"].as_f64(), Some(0.2));
+        assert_eq!(json["dimtsz"].as_f64(), Some(0.0));
+
+        let annotatief = maatvoering_stijlen(6, index_annotatief);
+        assert_eq!(annotatief[0].name, "NLCS-ANNOTATIEF-T25-PIJL");
+        let json: serde_json::Value =
+            serde_json::from_str(&annotatief[0].properties_json(None)).expect("JSON");
+        assert_eq!(json["annotative"], true);
+        assert_eq!(json["dimtxt"].as_f64(), Some(0.0025));
+        assert_eq!(json["dimasz"].as_f64(), Some(0.0025));
+    }
+
+    /// v0.23.0: changing the scale while Maatvoering is active regenerates
+    /// the shown style list.
+    #[test]
+    fn maatvoering_lijst_volgt_schaalwijziging() {
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+        plugin.dispatch(&mut host, CMD_TEKEN_MAATVOERING);
+        let index_500 = SCHAAL_UI
+            .iter()
+            .position(|(label, _)| *label == "1:500")
+            .expect("1:500 in SCHAAL_UI");
+        plugin.on_notification_with_host(
+            &mut host,
+            None,
+            HostNotification::PanelAction {
+                panel_id: PANEL_ID.to_string(),
+                control_id: "schaal".to_string(),
+                action: "change".to_string(),
+                value: Some(DialogValue::Choice {
+                    index: index_500,
+                    text: String::new(),
+                }),
+            },
+        );
+        let options = host
+            .panel_updates
+            .iter()
+            .rev()
+            .filter_map(|(_, values)| values.get("maatvoering_lijst"))
+            .find_map(|value| match value {
+                DialogValue::ChoiceOptions { options, .. } => Some(options),
+                _ => None,
+            })
+            .expect("expected maatvoering_lijst options");
+        assert_eq!(options[0], "NLCS-M500-T25-PIJL");
     }
 
     /// v0.22.0: text height follows the Schaal dropdown and Drawing units.

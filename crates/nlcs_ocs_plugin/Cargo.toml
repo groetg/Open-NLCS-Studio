@@ -1,6 +1,6 @@
 [package]
 name = "nlcs_ocs_plugin"
-version = "0.22.0"
+version = "0.23.0"
 edition.workspace = true
 description = "Open NLCS Studio plugin for Open CAD Studio (ocs_plugin_api integration). GPL-3.0-only because it links ocs_plugin_api; see DEVELOPMENT_CONTEXT.md."
 license = "GPL-3.0-only"
@@ -32,6 +32,7 @@ ocs_plugin_api = { git = "https://github.com/HakanSeven12/OpenCADStudio", rev = 
 acadrust = { git = "https://github.com/hakanaktt/acadrust.git", rev = "5dc5c6c06044574681f76afb4304b209883e667b", features = [
     "render",
 ] }
+serde_json = "1"
 
 [build-dependencies]
 nlcs_core = { path = "../nlcs_core" }

@@ -184,5 +184,23 @@ else
   echo "WAARSCHUWING: data/nlcs/arceringen ontbreekt; NLCS-arceringen niet gekopieerd." >&2
 fi
 
+# NLCS-lettertypen (v0.23.0): de maatvoeringsstijl NLCS-ISO gebruikt
+# NLCS-ISO.ttf uit de fonts-configmap van Open CAD Studio. Kopieer de
+# NLCS-ttf/shx-bestanden daarheen; bestaande bestanden met andere namen
+# blijven staan.
+FONT_DIR="$HOME/.config/OpenCADStudio/fonts"
+if [ -d "data/nlcs/font" ]; then
+  echo ""
+  echo "NLCS-lettertypen installeren naar $FONT_DIR ..."
+  mkdir -p "$FONT_DIR"
+  for ext in ttf shx; do
+    find "data/nlcs/font" -maxdepth 1 -type f -iname "*.$ext" -exec cp -f {} "$FONT_DIR/" \;
+  done
+  FONT_AANTAL="$(find "$FONT_DIR" -maxdepth 1 -type f \( -iname '*.ttf' -o -iname '*.shx' \) | wc -l | tr -d ' ')"
+  echo "Lettertypen beschikbaar: $FONT_AANTAL in $FONT_DIR."
+else
+  echo "WAARSCHUWING: data/nlcs/font ontbreekt; NLCS-lettertypen niet gekopieerd." >&2
+fi
+
 echo ""
 echo "Klaar. Start Open CAD Studio opnieuw."
