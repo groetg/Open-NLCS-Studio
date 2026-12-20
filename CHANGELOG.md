@@ -2,6 +2,27 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## v0.24.5 — Teksthoogtes en tekststijl zoals InfraDesign
+
+- **Tekst werkt nu als Maatvoering:** de knop Tekst opent de modus met de vijf
+  teksthoogtes van InfraDesign: 1,8 mm (bijschrift bestaand, peilmaat,
+  schaal), 2,5 mm (bijschrift nieuw, peilmaat, schaal), 3,5 mm
+  (NAP-aanduiding), 5,0 mm (onderschrift, titel, geografie) en 7,0 mm
+  (speciale doeleinden). Standaard staat 2,5 mm; Start TEXT start pas na
+  het kiezen van een object.
+- **Objectgebonden tekstlaag:** het gekozen object krijgt de tekst op zijn
+  eigen NLCS-laag met het bijbehorende T-element, bijvoorbeeld
+  `N-WE-VH-MATERIAALGRENS-T25` of `...-T35`. De generieke ZZ `(T...)`-
+  markering levert alleen de laag- en stijleigenschappen. Zonder gekozen
+  object is Start TEXT geblokkeerd, dus er komt geen algemene
+  `N-WE-ZZ-(T2.5)-T25`-laag meer.
+- **Uitgebreide NLCS-tekststijl:** de plugin maakt en activeert stijlen als
+  `NLCS-ISO-M200-T25` (dus met schaal en hoogte in de naam, zoals
+  InfraDesign): `-T18`, `-T25`, `-T35`, `-T50` of `-T70`; voor mm-tekeningen
+  `NLCS-ISO-MM200-...` en voor Annotatief `NLCS-ISO-ANNOTATIEF-...`. De
+  stijl krijgt de vaste, naar tekeneenheden omgerekende hoogte; `TEXTSIZE`
+  wordt voor de zekerheid meegezet.
+
 ## v0.24.4 — Maatvoeringslaag op het gekozen object
 
 - **Laagnaam volgens InfraDesign:** bij maatvoering in een gekozen object

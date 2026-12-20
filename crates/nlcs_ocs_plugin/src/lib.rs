@@ -162,6 +162,9 @@ const CMD_ARCERING_START: &str = "NLCS_ARCERING";
 /// user can adjust layer/status/scale or switch off automatic layer steering
 /// before anything is created or started.
 const CMD_MAATVOERING_START: &str = "NLCS_MAATVOERING_START";
+/// v0.24.5: start TEXT for the chosen NLCS text style. The Tekst button
+/// itself only opens the mode and its height/style choices.
+const CMD_TEKST_START: &str = "NLCS_TEKST_START";
 const MAX_SYMBOL_RESULTS: usize = 200;
 /// Size of the Sketch preview control (logical pixels) and its inner margin.
 const SYMBOL_PREVIEW_WIDTH: f32 = 320.0;
@@ -328,7 +331,7 @@ impl DrawMode {
             DrawMode::Symbolen => "Symbolen — objecten met element S",
             DrawMode::Arcering => "Arcering — objecten met element A",
             DrawMode::Vlakvulling => "Vlakvulling — objecten met element V",
-            DrawMode::Tekst => "Tekst — objecten met element T (zonder keuze: (T2.5))",
+            DrawMode::Tekst => "Tekst — kies een object, teksthoogte en start TEXT",
             DrawMode::Maatvoering => {
                 "Maatvoering — kies een object, een NLCS-stijl en start DIMLINEAR"
             }
@@ -1107,6 +1110,18 @@ fn object_supports_mode(
                 .iter()
                 .any(|code| matches!(code.as_str(), "G" | "A" | "S" | "M"))
         }
+    } else if mode == DrawMode::Tekst {
+        // Same InfraDesign/§3.5.1a idea for text: choose the object the
+        // text belongs to (it gets an object-bound text layer), not the
+        // generic ZZ `(T...)` marker. The marker stays available as the
+        // style-properties source/fallback.
+        if obj.hoofdgroep == "ZZ" {
+            obj.elementen.iter().any(|code| code.starts_with('T'))
+        } else {
+            obj.elementen
+                .iter()
+                .any(|code| matches!(code.as_str(), "G" | "A" | "S" | "T"))
+        }
     } else {
         obj.elementen.iter().any(|code| mode.matches(code))
     }
@@ -1513,6 +1528,116 @@ impl MaatvoeringStijl {
     }
 }
 
+/// NLCS text height choices as InfraDesign shows them for 'Tekst'. The
+/// descriptions are the usage hints from InfraDesign; 3,0 mm is not in
+/// that list (it remains available for maatvoeringstijlen).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct TekstHoogteOptie {
+    label: &'static str,
+    code: &'static str,
+    height_mm: f64,
+    /// The generic ZZ marker row for this height (supplies T-element
+    /// layer properties and the element code when placed behind an object).
+    marker: &'static str,
+}
+
+const TEKST_HOOGTE_OPTIES: [TekstHoogteOptie; 5] = [
+    TekstHoogteOptie {
+        label: "1,8 mm (bijschrift bestaand, peilmaat, schaal)",
+        code: "T18",
+        height_mm: 1.8,
+        marker: "(T1.8)",
+    },
+    TekstHoogteOptie {
+        label: "2,5 mm (bijschrift nieuw, peilmaat, schaal)",
+        code: "T25",
+        height_mm: 2.5,
+        marker: "(T2.5)",
+    },
+    TekstHoogteOptie {
+        label: "3,5 mm (NAP-aanduiding)",
+        code: "T35",
+        height_mm: 3.5,
+        marker: "(T3.5)",
+    },
+    TekstHoogteOptie {
+        label: "5,0 mm (onderschrift, titel, geografie)",
+        code: "T50",
+        height_mm: 5.0,
+        marker: "(T5.0)",
+    },
+    TekstHoogteOptie {
+        label: "7,0 mm (speciale doeleinden)",
+        code: "T70",
+        height_mm: 7.0,
+        marker: "(T7.0)",
+    },
+];
+
+const TEKST_HOOGTE_DEFAULT_INDEX: usize = 1;
+
+/// One generated NLCS text style, e.g. `NLCS-ISO-M200-T25` (InfraDesign
+/// includes the scale and text height in the style name).
+#[derive(Debug, Clone, PartialEq)]
+struct TekstStijl {
+    name: String,
+    height_mm: f64,
+    units_code: i16,
+    annotative: bool,
+    denominator: Option<f64>,
+}
+
+impl TekstStijl {
+    /// Text height in drawing units: paper mm × unit factor (0.001 for
+    /// meter drawings) × scale denominator; annotative styles keep only
+    /// the unit factor, like the generated dimension styles.
+    fn height_units(&self) -> f64 {
+        let unit_to_drawing = if self.units_code == 6 { 0.001 } else { 1.0 };
+        let scale = if self.annotative {
+            1.0
+        } else {
+            self.denominator.unwrap_or(1.0)
+        };
+        self.height_mm * unit_to_drawing * scale
+    }
+}
+
+/// Shared scale/unit style-name prefix, e.g. `M200`, `MM200` or
+/// `ANNOTATIEF` (the 1:200 meter case yields the InfraDesign text style
+/// name `NLCS-ISO-M200-T25`).
+fn schaal_prefix(units_code: i16, schaal_index: usize) -> Option<(String, bool, Option<f64>)> {
+    let (_, scale_value) = SCHAAL_UI.get(schaal_index)?;
+    let annotative = scale_value.is_none();
+    let denominator = scale_value.and_then(|value| value.parse::<f64>().ok());
+    if !annotative && !denominator.is_some_and(|value| value.is_finite() && value > 0.0) {
+        return None;
+    }
+    let prefix = if annotative {
+        "ANNOTATIEF".to_string()
+    } else if units_code == 6 {
+        format!("M{}", scale_value.unwrap_or(""))
+    } else {
+        format!("MM{}", scale_value.unwrap_or(""))
+    };
+    Some((prefix, annotative, denominator))
+}
+
+fn tekst_stijl_voor(
+    units_code: i16,
+    schaal_index: usize,
+    hoogte_index: usize,
+) -> Option<TekstStijl> {
+    let optie = TEKST_HOOGTE_OPTIES.get(hoogte_index)?;
+    let (prefix, annotative, denominator) = schaal_prefix(units_code, schaal_index)?;
+    Some(TekstStijl {
+        name: format!("NLCS-ISO-{prefix}-{}", optie.code),
+        height_mm: optie.height_mm,
+        units_code,
+        annotative,
+        denominator,
+    })
+}
+
 /// Generates the NLCS §4.5.12 styles for one scale and drawing-unit choice:
 /// both standard text heights (2.5 mm and 1.8 mm for BESTAAND) and the four
 /// dimension symbols. Names follow the standard, e.g.
@@ -1813,6 +1938,8 @@ struct WizardState {
     /// style list is no longer a tall ListBox (one label row shows the name).
     maatvoering_hoogte_index: usize,
     maatvoering_symbool_index: usize,
+    /// v0.24.5: chosen InfraDesign text height (index in TEKST_HOOGTE_OPTIES).
+    tekst_hoogte_index: usize,
     /// v0.24.0: options of the chosen NLCS dimension style (InfraDesign:
     /// cursief, maskeren achtergrond, decimalen lengte- en hoekmaat).
     maatvoering_cursief: bool,
@@ -1918,6 +2045,7 @@ impl Default for WizardState {
             maatvoering_index: 0,
             maatvoering_hoogte_index: 0,
             maatvoering_symbool_index: 0,
+            tekst_hoogte_index: TEKST_HOOGTE_DEFAULT_INDEX,
             maatvoering_cursief: false,
             maatvoering_maskeren: false,
             maatvoering_lengtedecimalen: 2,
@@ -2320,6 +2448,8 @@ impl NlcsOpentoolPlugin {
             format!(
                 "Modus: Maatvoering — kies een object, een NLCS-stijl en start DIMLINEAR; {suffix}"
             )
+        } else if mode == DrawMode::Tekst {
+            format!("Modus: Tekst — kies een object, een teksthoogte en start TEXT; {suffix}")
         } else {
             format!("Modus: {} — {suffix}", mode.label())
         }
@@ -2363,6 +2493,10 @@ impl NlcsOpentoolPlugin {
         let arcering_mode = state.wizard.active_mode == Some(DrawMode::Arcering);
         for id in ["arcering_info", "arcering_lijst", "arcering_start"] {
             values.insert(id.to_string(), DialogValue::Visible(arcering_mode));
+        }
+        let tekst_mode = state.wizard.active_mode == Some(DrawMode::Tekst);
+        for id in ["tekst_info", "tekst_hoogte", "tekst_start"] {
+            values.insert(id.to_string(), DialogValue::Visible(tekst_mode));
         }
         let maatvoering_mode = state.wizard.active_mode == Some(DrawMode::Maatvoering);
         for id in [
@@ -2738,6 +2872,29 @@ impl NlcsOpentoolPlugin {
                             align_h: None,
                             width: None,
                         },
+                        // v0.24.5: InfraDesign text heights and explicit
+                        // start, visible only while the Tekst mode is active.
+                        DialogControl::Label {
+                            id: "tekst_info".to_string(),
+                            text: "Kies een NLCS-teksthoogte.".to_string(),
+                            align_h: None,
+                        },
+                        DialogControl::Choice {
+                            id: "tekst_hoogte".to_string(),
+                            label: "Teksthoogte".to_string(),
+                            options: TEKST_HOOGTE_OPTIES
+                                .iter()
+                                .map(|optie| optie.label.to_string())
+                                .collect(),
+                            default_index: TEKST_HOOGTE_DEFAULT_INDEX,
+                        },
+                        DialogControl::Button {
+                            id: "tekst_start".to_string(),
+                            label: "Start TEXT".to_string(),
+                            action: Some(CMD_TEKST_START.to_string()),
+                            align_h: None,
+                            width: None,
+                        },
                     ],
                     align_h: None,
                     align_v: None,
@@ -2850,6 +3007,7 @@ impl NlcsOpentoolPlugin {
         .with_disabled("symbool_object_invoegen")
         .with_disabled("arcering_start")
         .with_disabled("maatvoering_start")
+        .with_disabled("tekst_start")
         // Tooltips (API 59, dialog.rs:1209-1212) explain what a click does.
         .with_tooltip(
             "object",
@@ -2866,6 +3024,14 @@ impl NlcsOpentoolPlugin {
         .with_tooltip(
             "maatvoering_start",
             "Maakt de NLCS-maatvoeringsstijl actief en start DIMLINEAR; met Laag automatisch meesturen uit blijft de huidige laag staan.",
+        )
+        .with_tooltip(
+            "tekst_hoogte",
+            "NLCS-teksthoogte: 1,8 / 2,5 / 3,5 / 5,0 / 7,0 mm met het bijbehorende gebruik.",
+        )
+        .with_tooltip(
+            "tekst_start",
+            "Maakt de NLCS-tekststijl (bijv. NLCS-ISO-M200-T25) actief en start TEXT op de laag van het gekozen object.",
         )
         // Doorzoekbare keuzelijst (API 60, dialog.rs:1213-1216).
         .with_searchable("object")
@@ -3125,6 +3291,9 @@ impl NlcsOpentoolPlugin {
             }
             ("maatvoering_hoekdecimalen", "change", Some(DialogValue::Choice { index, .. })) => {
                 state.wizard.maatvoering_hoekdecimalen = index.clamp(0, 4) as i16;
+            }
+            ("tekst_hoogte", "change", Some(DialogValue::Choice { index, .. })) => {
+                state.wizard.tekst_hoogte_index = index.clamp(0, TEKST_HOOGTE_OPTIES.len() - 1);
             }
             // Picking a DIFFERENT entry from "object" (e.g. a search
             // returned several hits and the first isn't the right one)
@@ -3766,6 +3935,122 @@ impl NlcsOpentoolPlugin {
             ),
         );
         host.update_panel(PANEL_ID, values);
+    }
+
+    /// v0.24.5: refresh the InfraDesign text height choices and the
+    /// generated style name/button while the Tekst mode is active.
+    fn refresh_tekst_preview(state: &mut PluginState, host: &mut dyn HostApi) {
+        state.wizard.tekst_hoogte_index = state
+            .wizard
+            .tekst_hoogte_index
+            .min(TEKST_HOOGTE_OPTIES.len() - 1);
+        let options: Vec<String> = TEKST_HOOGTE_OPTIES
+            .iter()
+            .map(|optie| optie.label.to_string())
+            .collect();
+        let stijl = Self::current_tekst_stijl(state);
+        let mut values = HashMap::new();
+        values.insert(
+            "tekst_hoogte".to_string(),
+            DialogValue::ChoiceOptions {
+                options,
+                selected_index: state.wizard.tekst_hoogte_index,
+            },
+        );
+        values.insert(
+            "tekst_info".to_string(),
+            DialogValue::Text(match &stijl {
+                Some(stijl) => format!("Tekststijl: {}", stijl.name),
+                None => "Kies een geldige schaal.".to_string(),
+            }),
+        );
+        let has_real_object =
+            Self::selected_object(state).is_some_and(|obj| obj.hoofdgroep != "ZZ");
+        values.insert(
+            "tekst_start".to_string(),
+            DialogValue::Enabled(
+                stijl.is_some()
+                    && Self::selected_object(state).is_some()
+                    && (!state.wizard.auto_layer || has_real_object),
+            ),
+        );
+        host.update_panel(PANEL_ID, values);
+    }
+
+    /// The generated NLCS text style for the current height/scale/unit
+    /// choices, e.g. `NLCS-ISO-M200-T25`.
+    fn current_tekst_stijl(state: &PluginState) -> Option<TekstStijl> {
+        let units_code = UNITS_UI
+            .get(state.wizard.drawing_units_index)
+            .map(|(_, code)| *code)
+            .unwrap_or(6);
+        tekst_stijl_voor(
+            units_code,
+            state.wizard.schaal_index,
+            state.wizard.tekst_hoogte_index,
+        )
+    }
+
+    /// Creates or updates an NLCS text style like `NLCS-ISO-M200-T25` and
+    /// makes it current. Unlike the dimension helper's NLCS-ISO style, this
+    /// style carries the fixed paper height converted to drawing units, so
+    /// native TEXT skips its height prompt and uses the chosen NLCS height.
+    fn ensure_nlcs_tekststijl(stijl: &TekstStijl, host: &mut dyn HostApi) -> Result<(), String> {
+        let config = TextStyleConfig {
+            name: stijl.name.clone(),
+            height: Some(stijl.height_units()),
+            width_factor: Some(1.0),
+            oblique_angle: Some(0.0),
+            font_file: Some(String::new()),
+            big_font_file: None,
+            true_type_font: Some(NLCS_ISO_FONT.to_string()),
+            backward: Some(false),
+            upside_down: Some(false),
+            vertical: Some(false),
+            annotative: Some(stijl.annotative),
+        };
+        match host.table_operation(TableOperation::TextStyleCreate {
+            config: config.clone(),
+        }) {
+            Ok(_) => {}
+            Err(err) if err.to_ascii_lowercase().contains("already exists") => {
+                host.table_operation(TableOperation::TextStyleModify { config })
+                    .map_err(|err| {
+                        format!(
+                            "tekststijl '{}' kon niet worden bijgewerkt: {err}",
+                            stijl.name
+                        )
+                    })?;
+            }
+            Err(err) => {
+                return Err(format!(
+                    "tekststijl '{}' kon niet worden aangemaakt: {err}",
+                    stijl.name
+                ))
+            }
+        }
+        host.table_operation(TableOperation::StyleSetCurrent {
+            kind: TableStyleKind::Text,
+            name: stijl.name.clone(),
+        })
+        .map(|_| ())
+        .map_err(|err| {
+            format!(
+                "tekststijl '{}' kon niet actief worden gemaakt: {err}",
+                stijl.name
+            )
+        })
+    }
+
+    /// Makes the chosen NLCS text style current immediately when Tekst mode
+    /// opens or the height/scale/unit changes, so native TEXT uses it too.
+    fn apply_selected_tekst_stijl(state: &mut PluginState, host: &mut dyn HostApi) {
+        let Some(stijl) = Self::current_tekst_stijl(state) else {
+            return;
+        };
+        if let Err(err) = Self::ensure_nlcs_tekststijl(&stijl, host) {
+            Self::error(state, host, &format!("NLCS tekst: {err}"));
+        }
     }
 
     /// Creates or updates the NLCS-ISO text style (upright or oblique).
@@ -4614,41 +4899,17 @@ impl NlcsOpentoolPlugin {
         }
     }
 
-    /// Text height in drawing units for an NLCS text marker such as
-    /// `(T2.5)`: its paper height in mm × the scale denominator, divided by
-    /// 1000 for meter drawings. `None` for Annotatief or non-text objects.
-    fn text_height_for_object(
-        obj: &nlcs_core::object::NlcsObject,
-        scale_index: usize,
-        units_code: i16,
-    ) -> Option<f64> {
-        let inner = obj.omschrijving.strip_prefix("(T")?.strip_suffix(')')?;
-        let height_mm: f64 = inner.parse().ok()?;
-        let (_, scale) = SCHAAL_UI.get(scale_index)?;
-        let denominator: f64 = (*scale)?.parse().ok()?;
-        let height = match units_code {
-            4 => height_mm * denominator,
-            6 => height_mm / 1000.0 * denominator,
-            _ => return None,
-        };
-        (height.is_finite() && height > 0.0).then_some(height)
-    }
-
-    /// v0.22.0: set the host's TEXTSIZE to the NLCS text height before TEXT
-    /// starts, so the chosen scale and drawing units determine the height.
-    /// The host accepts SETVAR TEXTSIZE through its command dispatcher;
+    /// v0.24.5: set TEXTSIZE to the chosen NLCS text style's scaled height
+    /// before TEXT starts. The generated fixed-height style already controls
+    /// the height; this keeps the drawing variable consistent too. The host
+    /// accepts SETVAR TEXTSIZE through its command dispatcher;
     /// set_system_variable does not support TEXTSIZE (API 66).
     fn preset_text_height(state: &PluginState, host: &mut dyn HostApi) {
-        let Some(obj) = Self::selected_object(state) else {
-            return;
-        };
-        let Some((_, units_code)) = UNITS_UI.get(state.wizard.drawing_units_index) else {
-            return;
-        };
-        if let Some(height) =
-            Self::text_height_for_object(obj, state.wizard.schaal_index, *units_code)
-        {
-            let _ = host.execute_command(&format!("SETVAR TEXTSIZE {height}"));
+        if let Some(stijl) = Self::current_tekst_stijl(state) {
+            let height = stijl.height_units();
+            if height.is_finite() && height > 0.0 {
+                let _ = host.execute_command(&format!("SETVAR TEXTSIZE {height}"));
+            }
         }
     }
 
@@ -4697,22 +4958,45 @@ impl NlcsOpentoolPlugin {
         let Some(mut obj) = Self::selected_object(state) else {
             return Err("NLCS laag kiezen: eerst een object zoeken en kiezen.".to_string());
         };
-        // A real object selected in Maatvoering mode is the object being
-        // dimensioned. InfraDesign puts that dimension on the object-bound
-        // NLCS maatvoeringslaag: the object's own laag with element `M`
-        // (e.g. N-WE-VH-MATERIAALGRENS-M). The generic ZZ `(M)` marker only
-        // supplies the M element's layer properties (NLCS §5.1.4f forbids
-        // ZZ as a placed hoofdgroep).
+        // A real object selected in Maatvoering/Tekst mode is the object
+        // being annotated. InfraDesign puts the annotation on the
+        // object-bound NLCS layer: the object's own laag with element `M`
+        // (Maatvoering, e.g. N-WE-VH-MATERIAALGRENS-M) or `T25` (Tekst,
+        // e.g. N-WE-VH-MATERIAALGRENS-T25). The generic ZZ marker only
+        // supplies the element's layer properties (NLCS §5.1.4f forbids ZZ
+        // as a placed hoofdgroep).
         let mut forced_variant: Option<String> = None;
         let mut layer_naam: Option<(String, String)> = None;
-        if state.wizard.active_mode == Some(DrawMode::Maatvoering)
-            && !obj.elementen.iter().any(|code| code == "M")
-        {
-            layer_naam = Some((obj.hoofdgroep.clone(), obj.omschrijving.clone()));
-            if let Some(marker) = Self::default_object_for_mode(DrawMode::Maatvoering) {
-                obj = marker;
-                forced_variant = Some("M".to_string());
+        match state.wizard.active_mode {
+            Some(DrawMode::Maatvoering) if !obj.elementen.iter().any(|code| code == "M") => {
+                layer_naam = Some((obj.hoofdgroep.clone(), obj.omschrijving.clone()));
+                if let Some(marker) = Self::default_object_for_mode(DrawMode::Maatvoering) {
+                    obj = marker;
+                    forced_variant = Some("M".to_string());
+                }
             }
+            Some(DrawMode::Tekst) => {
+                if obj.hoofdgroep != "ZZ" {
+                    layer_naam = Some((obj.hoofdgroep.clone(), obj.omschrijving.clone()));
+                }
+                let optie = TEKST_HOOGTE_OPTIES
+                    .get(
+                        state
+                            .wizard
+                            .tekst_hoogte_index
+                            .min(TEKST_HOOGTE_OPTIES.len() - 1),
+                    )
+                    .copied()
+                    .unwrap_or(TEKST_HOOGTE_OPTIES[TEKST_HOOGTE_DEFAULT_INDEX]);
+                if let Some(marker) = object_tree()
+                    .iter()
+                    .find(|o| o.hoofdgroep == "ZZ" && o.omschrijving == optie.marker)
+                {
+                    obj = marker;
+                    forced_variant = Some(optie.code.to_string());
+                }
+            }
+            _ => {}
         }
         // Hoofdgroep comes from the selected object itself, never from a
         // manually-set dropdown (fixed in v0.5.0): "Zoek object" deliberately
@@ -5111,7 +5395,23 @@ impl NlcsOpentoolPlugin {
         // Users who picked another T/M object earlier are served by
         // restore_last_object_for_mode above instead.
         if !matches!(selected_supports, Some(true)) {
-            if let Some(obj) = Self::default_object_for_mode(mode) {
+            let fallback = if mode == DrawMode::Tekst {
+                TEKST_HOOGTE_OPTIES
+                    .get(
+                        state
+                            .wizard
+                            .tekst_hoogte_index
+                            .min(TEKST_HOOGTE_OPTIES.len() - 1),
+                    )
+                    .and_then(|optie| {
+                        object_tree()
+                            .iter()
+                            .find(|o| o.hoofdgroep == "ZZ" && o.omschrijving == optie.marker)
+                    })
+            } else {
+                Self::default_object_for_mode(mode)
+            };
+            if let Some(obj) = fallback {
                 Self::select_object_for_restore(state, host, obj);
                 selected_supports = Some(true);
             }
@@ -5120,7 +5420,10 @@ impl NlcsOpentoolPlugin {
             Some(true)
                 if matches!(
                     mode,
-                    DrawMode::Symbolen | DrawMode::Arcering | DrawMode::Maatvoering
+                    DrawMode::Symbolen
+                        | DrawMode::Arcering
+                        | DrawMode::Maatvoering
+                        | DrawMode::Tekst
                 ) =>
             {
                 let id = Self::selected_object(state).map(|obj| obj.id.clone());
@@ -5129,9 +5432,6 @@ impl NlcsOpentoolPlugin {
                 }
             }
             Some(true) => {
-                if mode == DrawMode::Tekst {
-                    Self::preset_text_height(state, host);
-                }
                 let started = Self::start_draw_command(
                     state,
                     host,
@@ -5166,6 +5466,9 @@ impl NlcsOpentoolPlugin {
         } else if mode == DrawMode::Maatvoering {
             Self::refresh_maatvoering_preview(state, host);
             Self::apply_selected_maatvoering_style(state, host);
+        } else if mode == DrawMode::Tekst {
+            Self::refresh_tekst_preview(state, host);
+            Self::apply_selected_tekst_stijl(state, host);
         }
         let focus_id = Self::selected_object(state).map(|obj| obj.id.clone());
         Self::render_tree(state, host, focus_id.as_deref());
@@ -5203,10 +5506,12 @@ impl NlcsOpentoolPlugin {
             // Start DIMLINEAR button, so the user can still choose the
             // layer/status/scale and NLCS style first.
             Self::refresh_maatvoering_preview(state, host);
+        } else if mode == DrawMode::Tekst {
+            // v0.24.5: like Maatvoering, Tekst stays active and waits for
+            // Start TEXT after the user picked the object and height.
+            Self::refresh_tekst_preview(state, host);
+            Self::apply_selected_tekst_stijl(state, host);
         } else {
-            if mode == DrawMode::Tekst {
-                Self::preset_text_height(state, host);
-            }
             let _ = Self::start_draw_command(
                 state,
                 host,
@@ -5557,6 +5862,8 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                     Self::refresh_arcering_candidates_for_selected(&mut state, host);
                 } else if state.wizard.active_mode == Some(DrawMode::Maatvoering) {
                     Self::refresh_maatvoering_preview(&mut state, host);
+                } else if state.wizard.active_mode == Some(DrawMode::Tekst) {
+                    Self::refresh_tekst_preview(&mut state, host);
                 }
                 // v0.8.0: same "stale dropdown" principle as the
                 // discipline fix above, applied to the tree — CMD_LAAG
@@ -5792,6 +6099,100 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 }
                 true
             }
+            CMD_TEKST_START => {
+                let mut state = self.state.lock().unwrap();
+                let Some(stijl) = Self::current_tekst_stijl(&state) else {
+                    Self::error(
+                        &mut state,
+                        host,
+                        "NLCS tekst: kies eerst een geldige teksthoogte.",
+                    );
+                    return true;
+                };
+                let Some(obj) = Self::selected_object(&state) else {
+                    Self::error(
+                        &mut state,
+                        host,
+                        "NLCS tekst: kies eerst het object waar de tekst bij hoort.",
+                    );
+                    return true;
+                };
+                let weergave = Self::selected_weergave_index(&state);
+                if !object_supports_mode(obj, DrawMode::Tekst, weergave) {
+                    Self::error(
+                        &mut state,
+                        host,
+                        "NLCS tekst: dit object mag geen tekst krijgen in deze weergave.",
+                    );
+                    return true;
+                }
+                if state.wizard.auto_layer && obj.hoofdgroep == "ZZ" {
+                    Self::error(
+                        &mut state,
+                        host,
+                        "NLCS tekst: kies eerst een object in de boom; de tekst komt op de laag van dat object.",
+                    );
+                    return true;
+                }
+                if let Err(err) = Self::ensure_nlcs_tekststijl(&stijl, host) {
+                    Self::error(&mut state, host, &format!("NLCS tekst: {err}"));
+                    return true;
+                }
+                let layer_ready = if state.wizard.auto_layer {
+                    // create_layer uses compose_layer, which swaps a real
+                    // object for the chosen ZZ (T...) marker and the layer
+                    // name's T element, e.g. N-WE-VH-MATERIAALGRENS-T25.
+                    Self::create_layer(&mut state, host)
+                } else {
+                    true
+                };
+                let started = if layer_ready {
+                    Self::preset_text_height(&state, host);
+                    if host.execute_command(DRAW_CMD_TEKST) {
+                        state.wizard.self_started_command = Some(DRAW_CMD_TEKST.to_string());
+                        true
+                    } else {
+                        Self::error(
+                            &mut state,
+                            host,
+                            "NLCS tekst: het tekencommando 'TEXT' kon niet worden gestart.",
+                        );
+                        false
+                    }
+                } else {
+                    false
+                };
+                if started {
+                    let id = Self::selected_object(&state).map(|obj| obj.id.clone());
+                    if let Some(id) = id {
+                        Self::remember_last_object_for_mode(&mut state, DrawMode::Tekst, &id);
+                    }
+                    let layer = if state.wizard.auto_layer {
+                        Self::compose_layer(&state)
+                            .map(|spec| spec.layer_name)
+                            .ok()
+                            .or_else(|| Self::current_layer_name(host))
+                    } else {
+                        Self::current_layer_name(host)
+                    }
+                    .filter(|name| !name.trim().is_empty())
+                    .unwrap_or_else(|| "0".to_string());
+                    let laagsoort = if state.wizard.auto_layer {
+                        "op laag"
+                    } else {
+                        "op de huidige laag"
+                    };
+                    Self::info(
+                        &mut state,
+                        host,
+                        &format!(
+                            "NLCS tekst: TEXT gestart met stijl '{}' {laagsoort} '{}'.",
+                            stijl.name, layer
+                        ),
+                    );
+                }
+                true
+            }
             CMD_SYMBOOL_ZOEKEN => {
                 let mut state = self.state.lock().unwrap();
                 let needle = state.wizard.symbol_search_text.clone();
@@ -5947,6 +6348,19 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                     {
                         Self::refresh_maatvoering_preview(state, host);
                         Self::apply_selected_maatvoering_style(state, host);
+                    }
+                    if control_id == "tekst_hoogte" && action == "change" {
+                        Self::refresh_tekst_preview(state, host);
+                        Self::apply_selected_tekst_stijl(state, host);
+                        Self::update_panel_preview(state, host);
+                    }
+                    if state.wizard.active_mode == Some(DrawMode::Tekst)
+                        && action == "change"
+                        && matches!(control_id.as_str(), "schaal" | "drawing_units")
+                    {
+                        Self::refresh_tekst_preview(state, host);
+                        Self::apply_selected_tekst_stijl(state, host);
+                        Self::update_panel_preview(state, host);
                     }
                     if control_id == "drawing_units" && action == "change" {
                         Self::apply_drawing_units(state, host);
@@ -6213,6 +6627,7 @@ mod tests {
         created_dim_styles: Vec<(String, String)>,
         /// v0.23.0: true_type_font of every TextStyleCreate call.
         created_text_styles: Vec<(String, Option<String>)>,
+        created_text_style_heights: Vec<(String, Option<f64>, Option<bool>)>,
         /// v0.23.0: style name made current through StyleSetCurrent, split
         /// by kind (true = dimension, false = text).
         current_styles: Vec<(bool, String)>,
@@ -6241,6 +6656,7 @@ mod tests {
                 accept_hatch_presets: false,
                 created_dim_styles: Vec::new(),
                 created_text_styles: Vec::new(),
+                created_text_style_heights: Vec::new(),
                 current_styles: Vec::new(),
                 added_layers: Vec::new(),
             }
@@ -6436,6 +6852,11 @@ mod tests {
                     Ok(ocs_plugin_api::host::Handle::NULL)
                 }
                 TableOperation::TextStyleCreate { config } => {
+                    self.created_text_style_heights.push((
+                        config.name.clone(),
+                        config.height,
+                        config.annotative,
+                    ));
                     self.created_text_styles
                         .push((config.name, config.true_type_font));
                     Ok(Handle::from(0x7E57))
@@ -8670,31 +9091,202 @@ mod tests {
         );
     }
 
-    /// v0.22.0: Tekst works without a tree selection by using (T2.5);
-    /// TEXT gets the scaled NLCS text height via SETVAR.
+    fn last_panel_text(host: &RecordingHost, id: &str) -> String {
+        host.panel_updates
+            .iter()
+            .rev()
+            .filter_map(|(_, values)| values.get(id))
+            .find_map(|value| match value {
+                DialogValue::Text(text) => Some(text.clone()),
+                _ => None,
+            })
+            .unwrap_or_default()
+    }
+
+    /// v0.24.5: InfraDesign text heights and explicit Start TEXT. Tekst
+    /// waits like Maatvoering; the chosen real object gets its own NLCS
+    /// text layer (element T25/T35/...) and the generated text style
+    /// includes scale and height: NLCS-ISO-M200-T25.
     #[test]
-    fn tekst_start_zonder_object_met_standaardmarkering() {
-        let plugin = NlcsOpentoolPlugin::default();
+    fn tekst_wacht_met_objectlaag_en_infradesign_tekststijl() {
+        let mut plugin = NlcsOpentoolPlugin::default();
         let mut host = RecordingHost::default();
         plugin.dispatch(&mut host, CMD_LAAG);
+        let materiaalgrens = object_tree()
+            .iter()
+            .find(|o| o.omschrijving == "MATERIAALGRENS" && o.hoofdgroep == "VH")
+            .expect("MATERIAALGRENS fixture in VH");
+        {
+            let mut state = plugin.state.lock().unwrap();
+            NlcsOpentoolPlugin::select_object_for_restore(&mut state, &mut host, materiaalgrens);
+        }
+        host.executed_commands.clear();
+        host.added_layers.clear();
+        host.created_text_styles.clear();
+        host.created_text_style_heights.clear();
+        host.current_styles.clear();
+        host.panel_updates.clear();
+
         plugin.dispatch(&mut host, CMD_TEKEN_TEKST);
+        assert!(
+            host.executed_commands.is_empty(),
+            "clicking Tekst must not start TEXT immediately: {:?}",
+            host.executed_commands
+        );
+        assert_eq!(
+            plugin.state.lock().unwrap().wizard.active_mode,
+            Some(DrawMode::Tekst)
+        );
+        let labels: Vec<String> = TEKST_HOOGTE_OPTIES
+            .iter()
+            .map(|optie| optie.label.to_string())
+            .collect();
+        assert_eq!(
+            labels,
+            vec![
+                "1,8 mm (bijschrift bestaand, peilmaat, schaal)",
+                "2,5 mm (bijschrift nieuw, peilmaat, schaal)",
+                "3,5 mm (NAP-aanduiding)",
+                "5,0 mm (onderschrift, titel, geografie)",
+                "7,0 mm (speciale doeleinden)",
+            ]
+        );
+        let choice = host
+            .panel_updates
+            .iter()
+            .rev()
+            .filter_map(|(_, values)| values.get("tekst_hoogte"))
+            .find_map(|value| match value {
+                DialogValue::ChoiceOptions {
+                    options,
+                    selected_index,
+                } => Some((options.clone(), *selected_index)),
+                _ => None,
+            })
+            .expect("tekst_hoogte options");
+        assert_eq!(choice.0, labels);
+        assert_eq!(choice.1, 1, "default text height is 2,5 mm");
+        assert!(last_panel_text(&host, "tekst_info").contains("NLCS-ISO-M200-T25"));
+        assert!(
+            host.created_text_style_heights.contains(&(
+                "NLCS-ISO-M200-T25".to_string(),
+                Some(0.5),
+                Some(false)
+            )),
+            "style heights: {:?}",
+            host.created_text_style_heights
+        );
+        assert!(
+            host.current_styles
+                .contains(&(false, "NLCS-ISO-M200-T25".to_string())),
+            "current styles: {:?}",
+            host.current_styles
+        );
+        {
+            let state = plugin.state.lock().unwrap();
+            let spec = NlcsOpentoolPlugin::compose_layer(&state).expect("layer spec");
+            assert_eq!(spec.layer_name, "N-WE-VH-MATERIAALGRENS-T25");
+        }
+
+        host.executed_commands.clear();
+        host.added_layers.clear();
+        plugin.dispatch(&mut host, CMD_TEKST_START);
         assert_eq!(
             host.executed_commands,
             vec!["SETVAR TEXTSIZE 0.5".to_string(), "TEXT".to_string()]
         );
+        assert_eq!(
+            host.added_layers.last().map(String::as_str),
+            Some("N-WE-VH-MATERIAALGRENS-T25")
+        );
+
+        // 3,5 mm -> T35 plus a new NLCS-ISO-M200-T35 style (height 0.7).
+        plugin.on_notification_with_host(
+            &mut host,
+            None,
+            HostNotification::PanelAction {
+                panel_id: PANEL_ID.to_string(),
+                control_id: "tekst_hoogte".to_string(),
+                action: "change".to_string(),
+                value: Some(DialogValue::Choice {
+                    index: 2,
+                    text: String::new(),
+                }),
+            },
+        );
+        assert!(last_panel_text(&host, "tekst_info").contains("NLCS-ISO-M200-T35"));
+        assert!(
+            host.created_text_style_heights
+                .iter()
+                .any(|(name, height, annotative)| {
+                    name == "NLCS-ISO-M200-T35"
+                        && height.is_some_and(|value| (value - 0.7).abs() < 1e-9)
+                        && *annotative == Some(false)
+                }),
+            "style heights: {:?}",
+            host.created_text_style_heights
+        );
+        assert!(last_panel_text(&host, "resultaat").contains("N-WE-VH-MATERIAALGRENS-T35"));
         {
             let state = plugin.state.lock().unwrap();
-            assert_eq!(state.wizard.active_mode, None);
+            let spec = NlcsOpentoolPlugin::compose_layer(&state).expect("layer spec");
+            assert_eq!(spec.layer_name, "N-WE-VH-MATERIAALGRENS-T35");
+        }
+    }
+
+    /// Without a real object selected, Tekst falls back to the chosen ZZ
+    /// marker for preview/style only; starting is blocked until an object
+    /// is picked in the tree (so normal auto-layer mode never places TEXT
+    /// in a general N-WE-ZZ layer).
+    #[test]
+    fn tekst_zonder_object_wacht_en_start_niet() {
+        let plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+        plugin.dispatch(&mut host, CMD_TEKEN_TEKST);
+        assert!(host.executed_commands.is_empty());
+        {
+            let state = plugin.state.lock().unwrap();
+            assert_eq!(state.wizard.active_mode, Some(DrawMode::Tekst));
             assert_eq!(
                 NlcsOpentoolPlugin::selected_object(&state).map(|o| o.omschrijving.as_str()),
                 Some("(T2.5)")
             );
         }
+        host.executed_commands.clear();
+        host.added_layers.clear();
+        plugin.dispatch(&mut host, CMD_TEKST_START);
+        assert!(host.executed_commands.is_empty());
+        assert!(host.added_layers.is_empty());
         assert!(
-            host.info_messages.iter().any(|m| m.contains("(T2.5)")),
-            "info messages: {:?}",
-            host.info_messages
+            host.error_messages
+                .iter()
+                .any(|m| m.contains("kies eerst een object")),
+            "errors: {:?}",
+            host.error_messages
         );
+    }
+
+    #[test]
+    fn tekststijl_naam_en_hoogte_volgen_schaal_eenheid_en_annotatief() {
+        let schaal_200 = SCHAAL_UI
+            .iter()
+            .position(|(label, _)| *label == "1:200")
+            .expect("1:200");
+        let annotatief = SCHAAL_UI
+            .iter()
+            .position(|(label, _)| *label == "Annotatief")
+            .expect("Annotatief");
+        let meters = tekst_stijl_voor(6, schaal_200, 1).expect("meters");
+        assert_eq!(meters.name, "NLCS-ISO-M200-T25");
+        assert!((meters.height_units() - 0.5).abs() < 1e-9);
+        assert!(!meters.annotative);
+        let mm = tekst_stijl_voor(4, schaal_200, 1).expect("mm");
+        assert_eq!(mm.name, "NLCS-ISO-MM200-T25");
+        assert!((mm.height_units() - 500.0).abs() < 1e-9);
+        let ann = tekst_stijl_voor(6, annotatief, 1).expect("annotatief");
+        assert_eq!(ann.name, "NLCS-ISO-ANNOTATIEF-T25");
+        assert!(ann.annotative);
     }
 
     /// InfraDesign places a dimension in object-bound maatvoerings layers:
@@ -9236,35 +9828,6 @@ mod tests {
             })
             .expect("expected maatvoering_info");
         assert!(label.contains("NLCS-M500-T25-PIJL_L2_H2"), "label: {label}");
-    }
-
-    /// v0.22.0: text height follows the Schaal dropdown and Drawing units.
-    #[test]
-    fn teksthoogte_volgt_schaal_en_eenheid() {
-        let obj = object_tree()
-            .iter()
-            .find(|o| o.omschrijving == "(T2.5)")
-            .expect("(T2.5) fixture");
-        let index_200 = SCHAAL_UI
-            .iter()
-            .position(|(label, _)| *label == "1:200")
-            .expect("1:200 in SCHAAL_UI");
-        assert_eq!(
-            NlcsOpentoolPlugin::text_height_for_object(obj, index_200, 6),
-            Some(0.5)
-        );
-        assert_eq!(
-            NlcsOpentoolPlugin::text_height_for_object(obj, index_200, 4),
-            Some(500.0)
-        );
-        let index_annotatief = SCHAAL_UI
-            .iter()
-            .position(|(label, _)| *label == "Annotatief")
-            .expect("Annotatief in SCHAAL_UI");
-        assert_eq!(
-            NlcsOpentoolPlugin::text_height_for_object(obj, index_annotatief, 6),
-            None
-        );
     }
 
     /// Spot-checks `variant_family_for_native_command` against the exact
