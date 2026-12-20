@@ -2429,10 +2429,13 @@ grounded in the host's own real command groupings, not guessed:
 - Tekst (`T`, any size): `TEXT`/`MTEXT` — same file's "the text commands."
 - Arcering (`A`): `HATCH` (aliased `-HATCH`/`BH` in `src/app/alias.rs`).
 - Symbolen (`S`): `INSERT`.
-- **Not mapped, a real gap, not an oversight**: Vlakvulling (`V`) and
-  Oppervlak (`O`) have no native command of their own (a solid-fill hatch
-  is still just `HATCH`) — matching how zero real NLCS objects use either
-  code (see v0.7.0's own finding), this costs nothing in practice.
+- **Vlakvulling (`V`)**: since v0.25.0 its own explicit mode and start
+  command (`CMD_VLAKVULLING_START`) create a `...-V` layer and start `HATCH`
+  with `HPNAME=SOLID`; a typed `HATCH` still maps to Arcering, not
+  Vlakvulling. `O` (Oppervlak) still has no native command of its own.
+  Historically (v0.7.0) both were "not mapped"; this paragraph is kept as
+  history, the current Vlakvulling design is in the v0.25.0 section at the
+  bottom of this file.
 
 Only acts when an object is actually selected (`Self::selected_object`)
 — starting an unrelated native command with nothing selected does
@@ -3189,3 +3192,38 @@ elke discipline in de tabel `AL` bevat. `README.md` heeft een sectie
 
 **Nog niet live getest.** De bijgewerkte boom in een echte Open CAD
 Studio-sessie; de tests gebruiken de ingebedde snapshot en de mockhost.
+
+## v0.25.0 — 2026-12-20 (Vlakvulling met eigen vulkleur en `-V`-laag)
+
+**Waarom.** De NLCS kent element `V` (Vlakvulling) en de objecttabellen
+leveren per status een vulkleur (`kl_b_v`, `kl_n_v`, `kl_t_v`, `kl_v_v`).
+Geen enkele NLCS 5.2-objectrij heeft elementcode `V` en de officiële
+laagnaamgeving is nog open (`nl-digigo/NLCS#977`); daarom is dit een gekozen
+implementatie: per object een `STATUS-DISC-HG-OBJECT-V`-laag met de
+tabelvulkleur, en een keuze tussen NLCS-kleur of eigen kleur.
+
+**Gebouwd.** `nlcs_core::properties::Vulkleur` (`Aci(u8)` of `Rgb(u8,u8,u8)`,
+geparsed uit een bare ACI-index of een komma-RGB) en de vier `kl_*_v`-kolommen
+per status in `NlcsObject`. De plugin heeft `CMD_VLAKVULLING_START`,
+`VLAKVULLING_KLEUR_OPTIES = ["NLCS-kleur", "Eigen kleur"]`, een keuzelijst
+`vlakvulling_kleur` en een `CadColorPicker` `vlakvulling_kleur_kiezer` die
+alleen zichtbaar is bij Eigen kleur (API v61; waarde via een aparte
+`update_panel`-aanroep). `compose_layer` forceert variant `V`; `create_layer`
+zet de RGB- of ACI-kleur van de tabel (of de eigen keuze) op de `-V`-laag.
+Start HATCH zet `HPNAME=SOLID` via de API of `SETVAR HPNAME SOLID` en start de
+native `HATCH`. De hatch staat ByLayer; Arcering (`A`) blijft volledig apart.
+Alle 4602 NLCS 5.2-objecten hebben een vulkleur en ondersteunen de modus.
+
+**Tests.** FW13: 62 `nlcs_core` + 110 plugin-tests groen (was 61 + 106). Nieuwe
+tests: WEG-vulkleuren zijn `254,254,254` (Bestaand) en `253` (Nieuw e.v.),
+parser ACI/RGB, RGB `-V`-laag plus `SETVAR`+`HATCH`, ACI 253 via de API-route,
+eigen kleur met palet en ByLayer-negering, en alle objecten ondersteunen V.
+`cargo fmt --all` is toegepast. Versie `Cargo.toml`, `plugin.toml` en
+`Cargo.lock` → 0.25.0. `api_version` blijft 66.
+
+**Nog niet live getest.** De kleurenkiezer in een echte Open CAD Studio-sessie
+(met name het tonen van het palet en de `CadColor`-waarde) en het tekenen van
+de SOLID-hatch in een echte tekening.
+
+**Open.** `nl-digigo/NLCS#977` is nog open (0 reacties); de voorgestelde
+vullinglaag/relatie arcering-vulling is nog niet door DigiGo bevestigd.

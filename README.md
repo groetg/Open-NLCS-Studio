@@ -51,8 +51,7 @@ bewuste positionering, geen claim dat ze nu al samenwerken.
   **Symbolen**, **Arcering**, **Vlakvulling**, **Tekst**, **Maatvoering**)
   staan als kleine vaste knoppen in één rij boven de tabbladen (buiten de
   boom), met een symbool en hover-uitleg; de actieve modus krijgt de
-  Primary-kleurstijl. **Vlakvulling** is tijdelijk uitgegrijsd en meldt bij
-  hover "hier wordt nog aan gewerkt"; die modus is nog niet uitgewerkt. Dezelfde zes staan als groene icoonknoppen in de
+  Primary-kleurstijl. Dezelfde zes staan als groene icoonknoppen in de
   lintgroep **Tekenen**. De objectenboom houdt de volle breedte en de
   statusregel boven de boom noemt de actieve modus. Elke modus onthoudt het
   laatst gekozen object; klik je de modus opnieuw terwijl het huidige object
@@ -66,6 +65,18 @@ bewuste positionering, geen claim dat ze nu al samenwerken.
   werkt ook. Typ je zelf een tekencommando, dan maakt de plugin de laag van
   het gekozen object automatisch aan en actief — met de schakelaar "Laag
   automatisch meesturen" kun je dat uitzetten.
+- **Vlakvulling**: kies de modus **Vlakvulling** en een object; dat krijgt
+  een eigen vulkleurlaag met element `V`, bijvoorbeeld `B-WE-OG-WEG-V`. De
+  laagkleur komt letterlijk uit de NLCS 5.2-objecttabel (`kl_b_v`, `kl_n_v`,
+  `kl_t_v` of `kl_v_v`, per status): RGB zoals `254,254,254` of ACI-index
+  zoals `253`. Je kunt daarnaast **Eigen kleur** kiezen; alleen dan verschijnt
+  een kleurenpalet. Het palette noemt de laag en de gekozen vulkleur. **Start
+  HATCH** maakt de `-V`-laag aan, zet die actief, zet `HPNAME=SOLID` en start
+  de native `HATCH`; klik daarna de gesloten contour aan. De hatch staat op
+  ByLayer, zodat de vulkleur uit de `-V`-laag komt. Arcering (`A`) blijft een
+  aparte modus en een aparte laag. De officiële NLCS-naamgeving voor een
+  vullinglaag in 5.2 is nog niet vastgelegd (open punt in `nl-digigo/NLCS`);
+  de `...-V`-laag is daarom een gekozen implementatie.
 - **Symbolen (blocks)**: kies de modus **Symbolen** en een object met een
   NLCS `S`-variant; de preview, **Volgende** en **Symbool invoegen**
   verschijnen onder de boom. De 5910 standaard NLCS-symbolen en je eigen DWG's
@@ -96,10 +107,9 @@ bewuste positionering, geen claim dat ze nu al samenwerken.
 - **`nlcs-zoek`**: een command-line hulpmiddel om objecten, laagnamen en
   symbolen op te zoeken zonder Open CAD Studio te hoeven starten.
 
-**Nog niet gebouwd** (gepland): Vlakvulling (de knop staat er nog, maar is
-uitgegrijsd), het automatisch aanmaken van de NLCS-objecten zelf (nu start
-het paneel het bijpassende native tekencommando of `_-INSERTFILE` op de
-NLCS-laag) en de controle-/overname-commando's
+**Nog niet gebouwd** (gepland): het automatisch aanmaken van de NLCS-objecten
+zelf (nu start het paneel het bijpassende native tekencommando of
+`_-INSERTFILE` op de NLCS-laag) en de controle-/overname-commando's
 (`NLCS_CHECK`/`NLCS_STATUS`/`NLCS_OVERNEMEN`). Zie `DEVELOPMENT_CONTEXT.md`
 voor de volledige stand van zaken.
 

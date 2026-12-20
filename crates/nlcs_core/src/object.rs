@@ -13,17 +13,17 @@
 //! 34 element, 35 vrkl_kort
 //! ```
 //!
-//! The `_a`/`_gd`/`_gn`/`_v` color sub-columns (secondary colors for some
-//! presentation variant) are read but not yet interpreted — their exact
-//! meaning was not found in the normative documents checked in Fase 0, so
-//! they are kept as opaque extra fields rather than guessed. `status` and
+//! The `_a`/`_gd`/`_gn` colour sub-columns still are read but not
+//! interpreted. The `kl_b_v`/`kl_n_v`/`kl_t_v`/`kl_v_v` columns are the
+//! fill colour (`kleur vlakvulling`): a bare number is an ACI index, a
+//! comma triplet is a true colour; see `properties::Vulkleur`. `status` and
 //! `discipline` on most rows are a literal `*`/`**` wildcard (the object
 //! applies to any status asked for via the four property-set columns, and
 //! to any discipline) — this parser stores them but does not interpret
 //! `*`/`**` specially beyond that.
 
 use crate::csv;
-use crate::properties::{Eigenschappen, StatusEigenschappen};
+use crate::properties::{Eigenschappen, StatusEigenschappen, Vulkleur};
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -84,15 +84,19 @@ pub fn parse_object_table(contents: &str) -> Result<Vec<NlcsObject>, crate::Nlcs
     let i_discipline = col("discipline")?;
     let i_lw_b = col("lw_b")?;
     let i_kl_b = col("kl_b")?;
+    let i_kl_b_v = col("kl_b_v")?;
     let i_lt_b = col("lt_b")?;
     let i_lw_n = col("lw_n")?;
     let i_kl_n = col("kl_n")?;
+    let i_kl_n_v = col("kl_n_v")?;
     let i_lt_n = col("lt_n")?;
     let i_lw_t = col("lw_t")?;
     let i_kl_t = col("kl_t")?;
+    let i_kl_t_v = col("kl_t_v")?;
     let i_lt_t = col("lt_t")?;
     let i_lw_v = col("lw_v")?;
     let i_kl_v = col("kl_v")?;
+    let i_kl_v_v = col("kl_v_v")?;
     let i_lt_v = col("lt_v")?;
     let i_element = col("element")?;
     let i_aobject = header.iter().position(|h| h == "aobject");
@@ -121,21 +125,25 @@ pub fn parse_object_table(contents: &str) -> Result<Vec<NlcsObject>, crate::Nlcs
                     kleur: parse_u16(&get(i_kl_b)),
                     lijndikte: parse_f64(&get(i_lw_b)),
                     lijntype: get(i_lt_b),
+                    vulkleur: Vulkleur::parse(&get(i_kl_b_v)),
                 },
                 nieuw: Eigenschappen {
                     kleur: parse_u16(&get(i_kl_n)),
                     lijndikte: parse_f64(&get(i_lw_n)),
                     lijntype: get(i_lt_n),
+                    vulkleur: Vulkleur::parse(&get(i_kl_n_v)),
                 },
                 tijdelijk: Eigenschappen {
                     kleur: parse_u16(&get(i_kl_t)),
                     lijndikte: parse_f64(&get(i_lw_t)),
                     lijntype: get(i_lt_t),
+                    vulkleur: Vulkleur::parse(&get(i_kl_t_v)),
                 },
                 vervallen: Eigenschappen {
                     kleur: parse_u16(&get(i_kl_v)),
                     lijndikte: parse_f64(&get(i_lw_v)),
                     lijntype: get(i_lt_v),
+                    vulkleur: Vulkleur::parse(&get(i_kl_v_v)),
                 },
             },
             elementen: if element.is_empty() {
@@ -246,10 +254,56 @@ mod tests {
         assert_eq!(obj.eigenschappen.bestaand.lijndikte, 0.18);
         assert_eq!(obj.eigenschappen.bestaand.kleur, 10);
         assert_eq!(obj.eigenschappen.bestaand.lijntype, "CONTINUOUS");
+        assert_eq!(
+            obj.eigenschappen.bestaand.vulkleur,
+            Some(Vulkleur::Aci(254))
+        );
         assert_eq!(obj.eigenschappen.nieuw.lijndikte, 0.35);
         // lt_v for this object is a named NLCS linetype, not "CONTINUOUS".
         assert_eq!(obj.eigenschappen.vervallen.lijntype, "V-CONTINUOUS-SO");
         assert_eq!(obj.elementen, vec!["G", "S", "A"]);
+    }
+
+    #[test]
+    fn fill_colour_parser_keeps_aci_and_rgb_forms_apart() {
+        assert_eq!(Vulkleur::parse("253"), Some(Vulkleur::Aci(253)));
+        assert_eq!(
+            Vulkleur::parse("254, 254, 254"),
+            Some(Vulkleur::Rgb(254, 254, 254))
+        );
+        assert_eq!(Vulkleur::parse(""), None);
+        assert_eq!(Vulkleur::parse("254,254"), None);
+        assert_eq!(Vulkleur::parse("7").unwrap().to_string(), "ACI 7");
+        assert_eq!(
+            Vulkleur::parse("254,254,254").unwrap().to_string(),
+            "RGB 254,254,254"
+        );
+    }
+
+    #[test]
+    fn weg_heeft_de_nlcs_vulkleuren_voor_bestaand_nieuw_tijdelijk_en_vervallen() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../data/nlcs/tabellen/objectentabellen/objecten-OG-5-2.csv"
+        );
+        let objects = parse_object_table(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let weg = objects
+            .iter()
+            .find(|o| o.omschrijving == "WEG")
+            .expect("WEG must exist in the OG object table");
+        assert_eq!(
+            weg.eigenschappen.bestaand.vulkleur,
+            Some(Vulkleur::Rgb(254, 254, 254))
+        );
+        assert_eq!(weg.eigenschappen.nieuw.vulkleur, Some(Vulkleur::Aci(253)));
+        assert_eq!(
+            weg.eigenschappen.tijdelijk.vulkleur,
+            Some(Vulkleur::Aci(253))
+        );
+        assert_eq!(
+            weg.eigenschappen.vervallen.vulkleur,
+            Some(Vulkleur::Aci(253))
+        );
     }
 
     #[test]

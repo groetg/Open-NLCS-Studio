@@ -67,6 +67,7 @@ impl EffectiveProperties {
             kleur: self.kleur.value,
             lijndikte: self.lijndikte.value,
             lijntype: self.lijntype.value.clone(),
+            vulkleur: None,
         }
     }
 
@@ -258,6 +259,7 @@ mod tests {
             kleur: 7,
             lijndikte: 0.25,
             lijntype: "CONTINUOUS".to_string(),
+            vulkleur: None,
         }
     }
 

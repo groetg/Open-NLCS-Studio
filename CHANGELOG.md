@@ -2,6 +2,34 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## v0.25.0 — Vlakvulling
+
+- **Vlakvulling werkt nu:** de knop (■) is niet langer uitgegrijsd. Kies de
+  modus **Vlakvulling** en een object; dan hoort daarbij een eigen vulkleurlaag
+  met element `V`, bijvoorbeeld `B-WE-OG-WEG-V` (status Bestaand) of
+  `N-WE-OG-WEG-V` (Nieuw). De laag wordt aangemaakt, actief gezet en de
+  vulkleur komt letterlijk uit de NLCS 5.2-objecttabel (`kl_b_v`, `kl_n_v`,
+  `kl_t_v` of `kl_v_v`): RGB zoals `254,254,254` voor WEG Bestaand, of een
+  ACI-index zoals `253` voor WEG Nieuw. De plugin gebruikt geen `255,255,255`.
+- **NLCS-kleur of eigen kleur:** het palette heeft een keuze **NLCS-kleur** /
+  **Eigen kleur**. Alleen bij Eigen kleur verschijnt een kleurenpalet; het
+  start op de NLCS-vulkleur van het object. Een gekozen eigen kleur blijft
+  bewaard zolang het paneel open is en wordt op de `-V`-laag gezet. ByLayer
+  en ByBlock zijn geen geldige vulkleur en laten de keuze staan. Zonder eigen
+  kleur valt de plugin terug op de NLCS-kleur.
+- **Start HATCH tekent de vulling:** het palette noemt de laag en de vulkleur
+  (bijvoorbeeld `B-WE-OG-WEG-V — NLCS-vulkleur RGB 254,254,254`). **Start
+  HATCH** zet `HPNAME=SOLID` (op Open CAD Studio v2026.51 via
+  `SETVAR HPNAME SOLID`) en start daarna de native `HATCH`. Klik de gesloten
+  contour aan; de hatch staat op ByLayer, zodat de vulkleur uit de `-V`-laag
+  komt. `SOLID` is een HATCH-patroon, geen apart tekenobject.
+- **Arcering blijft apart:** `A` (arcering) en `V` (vlakvulling) zijn twee
+  modi en twee lagen. Deze vulling is alleen een effen vulkleur (SOLID-hatch).
+- **Afstemming met de NLCS:** geen enkele NLCS 5.2-objecttabelrij heeft
+  elementcode `V` en de officiële laagnaamgeving voor vulling is nog open
+  (`nl-digigo/NLCS#977`). De laagnaam `...-V` en de kleurkeuze zijn daarom een
+  gekozen implementatie, geen door DigiGo bevestigde norm.
+
 ## v0.24.9 — Hatch-preview bij Arcering
 
 - **Voorbeeld van het gekozen NLCS-patroon:** in de modus Arcering toont het

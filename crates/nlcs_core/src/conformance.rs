@@ -153,6 +153,7 @@ mod tests {
             kleur,
             lijndikte,
             lijntype: lijntype.to_string(),
+            vulkleur: None,
         }
     }
 

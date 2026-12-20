@@ -94,10 +94,12 @@ use nlcs_core::hatch::Arcering;
 use nlcs_core::layer_name::LayerName;
 use nlcs_core::object::ObjectTree;
 use nlcs_core::overrides::{effective_properties, GlobalOverrideStore};
+use nlcs_core::properties::Vulkleur;
 use nlcs_core::snapshot::NlcsSnapshot;
 use nlcs_core::status::Status;
 use ocs_plugin_api::dialog::{
-    ButtonStyle, DialogControl, DialogValue, HorizontalAlign, PanelDef, PanelStyle, SketchItem,
+    ButtonStyle, CadColor, DialogControl, DialogValue, HorizontalAlign, PanelDef, PanelStyle,
+    SketchItem,
 };
 use ocs_plugin_api::host::document::types::{Color, LineWeight};
 use ocs_plugin_api::host::{
@@ -165,9 +167,13 @@ const CMD_MAATVOERING_START: &str = "NLCS_MAATVOERING_START";
 /// v0.24.5: start TEXT for the chosen NLCS text style. The Tekst button
 /// itself only opens the mode and its height/style choices.
 const CMD_TEKST_START: &str = "NLCS_TEKST_START";
-/// v0.24.7: Vlakvulling is tijdelijk uitgegrijsd; de knop blijft zichtbaar
-/// met deze melding, en de opdracht activeert bewust geen modus.
-const VLAKVULLING_WIP_TOOLTIP: &str = "Vlakvulling — hier wordt nog aan gewerkt.";
+/// v0.25.0: start HATCH/SOLID for Vlakvulling after creating the object's
+/// `...-V` layer; a solid fill is still the native HATCH command.
+const CMD_VLAKVULLING_START: &str = "NLCS_VLAKVULLING_START";
+/// v0.25.0: the two ways a Vlakvulling layer gets its colour, matching
+/// InfraDesign: the NLCS table fill colour, or a colour chosen by the user.
+const VLAKVULLING_KLEUR_OPTIES: [&str; 2] = ["NLCS-kleur", "Eigen kleur"];
+const VLAKVULLING_TOOLTIP: &str = "Vlakvulling — effen vulkleur (SOLID) op een eigen -V-laag";
 const MAX_SYMBOL_RESULTS: usize = 200;
 /// Size of the Sketch preview control (logical pixels) and its inner margin.
 const SYMBOL_PREVIEW_WIDTH: f32 = 320.0;
@@ -334,7 +340,7 @@ impl DrawMode {
             DrawMode::Geometrie => "Geometrie — objecten met element G",
             DrawMode::Symbolen => "Symbolen — objecten met element S",
             DrawMode::Arcering => "Arcering — objecten met element A",
-            DrawMode::Vlakvulling => VLAKVULLING_WIP_TOOLTIP,
+            DrawMode::Vlakvulling => VLAKVULLING_TOOLTIP,
             DrawMode::Tekst => "Tekst — kies een object, teksthoogte en start TEXT",
             DrawMode::Maatvoering => {
                 "Maatvoering — kies een object, een NLCS-stijl en start DIMLINEAR"
@@ -1126,6 +1132,18 @@ fn object_supports_mode(
                 .iter()
                 .any(|code| matches!(code.as_str(), "G" | "A" | "S" | "T"))
         }
+    } else if mode == DrawMode::Vlakvulling {
+        // v0.25.0: NLCS 5.2 has fill colours (`kl_*_v`) but no object row
+        // with element code V. Every object carrying a fill colour can
+        // therefore get its own `...-V` layer (the chosen implementation).
+        [
+            &obj.eigenschappen.bestaand,
+            &obj.eigenschappen.nieuw,
+            &obj.eigenschappen.tijdelijk,
+            &obj.eigenschappen.vervallen,
+        ]
+        .iter()
+        .any(|props| props.vulkleur.is_some())
     } else {
         obj.elementen.iter().any(|code| mode.matches(code))
     }
@@ -1412,7 +1430,9 @@ struct PatLine {
 fn patterns_dir() -> PathBuf {
     if cfg!(windows) {
         let appdata = std::env::var("APPDATA").unwrap_or_default();
-        PathBuf::from(appdata).join("OpenCADStudio").join("patterns")
+        PathBuf::from(appdata)
+            .join("OpenCADStudio")
+            .join("patterns")
     } else {
         let base = std::env::var("XDG_CONFIG_HOME")
             .unwrap_or_else(|_| format!("{}/.config", std::env::var("HOME").unwrap_or_default()));
@@ -1513,10 +1533,7 @@ fn render_hatch_preview(lines: &[PatLine], width: f32, height: f32) -> Vec<Sketc
         .filter(|spacing| *spacing > 1e-5)
         .collect();
     spacings.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-    let median = spacings
-        .get(spacings.len() / 2)
-        .copied()
-        .unwrap_or(1.0);
+    let median = spacings.get(spacings.len() / 2).copied().unwrap_or(1.0);
     let extent = (median * 4.0).max(0.2);
     let scale = box_h / extent;
     let world_h = extent;
@@ -1578,10 +1595,7 @@ fn render_hatch_preview(lines: &[PatLine], width: f32, height: f32) -> Vec<Sketc
                 break 'families;
             }
             let kf = k as f32;
-            let point = [
-                origin[0] + kf * step[0],
-                origin[1] + kf * step[1],
-            ];
+            let point = [origin[0] + kf * step[0], origin[1] + kf * step[1]];
             let Some((t0, t1)) = line_rect_span(point, dir, min, max) else {
                 continue;
             };
@@ -1658,8 +1672,7 @@ fn render_hatch_preview(lines: &[PatLine], width: f32, height: f32) -> Vec<Sketc
 
 fn render_arcering_preview(pattern: &str) -> Result<Vec<SketchItem>, String> {
     let path = patterns_dir().join(format!("{pattern}.pat"));
-    let text = std::fs::read_to_string(&path)
-        .map_err(|e| format!("{}: {e}", path.display()))?;
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let lines = parse_pat_definition(&text, pattern)
         .ok_or_else(|| format!("patroon {} niet gevonden in {}", pattern, path.display()))?;
     Ok(render_hatch_preview(
@@ -2223,6 +2236,12 @@ struct WizardState {
     tekst_hoogte_index: usize,
     /// v0.24.6: Tekst 'Cursief' checkbox; selects the _ITALIC text style.
     tekst_cursief: bool,
+    /// v0.25.0: Vlakvulling colour source (index into VLAKVULLING_KLEUR_OPTIES).
+    /// 0 = the NLCS fill colour for the object's current status; 1 = a colour
+    /// picked by the user. The chosen custom colour persists while the panel
+    /// is open, like InfraDesign's own-colour option.
+    vlakvulling_kleur_index: usize,
+    vlakvulling_eigen_kleur: Option<Vulkleur>,
     /// v0.24.0: options of the chosen NLCS dimension style (InfraDesign:
     /// cursief, maskeren achtergrond, decimalen lengte- en hoekmaat).
     maatvoering_cursief: bool,
@@ -2330,6 +2349,8 @@ impl Default for WizardState {
             maatvoering_symbool_index: 0,
             tekst_hoogte_index: TEKST_HOOGTE_DEFAULT_INDEX,
             tekst_cursief: false,
+            vlakvulling_kleur_index: 0,
+            vlakvulling_eigen_kleur: None,
             maatvoering_cursief: false,
             maatvoering_maskeren: false,
             maatvoering_lengtedecimalen: 2,
@@ -2580,6 +2601,9 @@ struct LayerSpec {
     status_code: &'static str,
     obj: &'static nlcs_core::object::NlcsObject,
     layer_name: String,
+    /// v0.25.0: true when this is a `...-V` fill layer, whose colour comes
+    /// from `kl_*_v` (or the user's own colour) instead of the contour colour.
+    vlakvulling: bool,
 }
 
 impl NlcsOpentoolPlugin {
@@ -2787,6 +2811,21 @@ impl NlcsOpentoolPlugin {
         for id in ["tekst_info", "tekst_hoogte", "tekst_cursief", "tekst_start"] {
             values.insert(id.to_string(), DialogValue::Visible(tekst_mode));
         }
+        let vlakvulling_mode = state.wizard.active_mode == Some(DrawMode::Vlakvulling);
+        for id in ["vlakvulling_info", "vlakvulling_kleur", "vlakvulling_start"] {
+            values.insert(id.to_string(), DialogValue::Visible(vlakvulling_mode));
+        }
+        // The palette only appears once "Eigen kleur" is selected (like
+        // InfraDesign). It is sent in its own update because a DialogValue
+        // map can carry only one value per control id, and CadColor is the
+        // picker's actual value.
+        values.insert(
+            "vlakvulling_kleur_kiezer".to_string(),
+            DialogValue::Visible(vlakvulling_mode && state.wizard.vlakvulling_kleur_index == 1),
+        );
+        if vlakvulling_mode {
+            values.extend(Self::vlakvulling_control_values(state));
+        }
         let maatvoering_mode = state.wizard.active_mode == Some(DrawMode::Maatvoering);
         for id in [
             "maatvoering_info",
@@ -2801,6 +2840,84 @@ impl NlcsOpentoolPlugin {
             values.insert(id.to_string(), DialogValue::Visible(maatvoering_mode));
         }
         host.update_panel(PANEL_ID, values);
+        if vlakvulling_mode {
+            let mut picker_values = HashMap::new();
+            picker_values.insert(
+                "vlakvulling_kleur_kiezer".to_string(),
+                DialogValue::CadColor(Self::vlakvulling_kiezer_kleur(state)),
+            );
+            host.update_panel(PANEL_ID, picker_values);
+        }
+    }
+
+    /// The text, choice and button state for the Vlakvulling mode. The
+    /// colour picker itself is sent separately by `update_panel_preview`
+    /// because the host applies one `DialogValue` per control per call.
+    fn vlakvulling_control_values(state: &PluginState) -> HashMap<String, DialogValue> {
+        let index = state.wizard.vlakvulling_kleur_index.min(1);
+        let status_code = selected_status_code(state);
+        let nlcs =
+            Self::selected_object(state).and_then(|obj| Self::nlcs_vulkleur(obj, status_code));
+        let chosen = Self::selected_object(state)
+            .and_then(|obj| Self::resolved_vulkleur(state, obj, status_code));
+        let options = vec![
+            format!(
+                "NLCS-kleur ({})",
+                nlcs.map(|c| c.to_string())
+                    .unwrap_or_else(|| "geen".to_string())
+            ),
+            VLAKVULLING_KLEUR_OPTIES[1].to_string(),
+        ];
+        let (info, valid) = match Self::compose_layer(state) {
+            Err(msg) => (msg, false),
+            Ok(spec) if spec.vlakvulling => {
+                let fill = chosen.unwrap_or(Vulkleur::Aci(253));
+                let bron = if index == 1 {
+                    "eigen vulkleur"
+                } else {
+                    "NLCS-vulkleur"
+                };
+                (format!("{} — {bron} {fill}", spec.layer_name), true)
+            }
+            Ok(spec) => (
+                format!(
+                    "Kies eerst Vlakvulling (huidige laag: {}).",
+                    spec.layer_name
+                ),
+                false,
+            ),
+        };
+        let mut values = HashMap::new();
+        values.insert("vlakvulling_info".to_string(), DialogValue::Text(info));
+        values.insert(
+            "vlakvulling_kleur".to_string(),
+            DialogValue::ChoiceOptions {
+                options,
+                selected_index: index,
+            },
+        );
+        values.insert("vlakvulling_start".to_string(), DialogValue::Enabled(valid));
+        values
+    }
+
+    /// Initialises the custom Vlakvulling colour with the selected object's
+    /// NLCS fill colour the first time the user switches to Eigen kleur.
+    fn ensure_vlakvulling_eigen_kleur(state: &mut PluginState) {
+        if state.wizard.vlakvulling_kleur_index == 1
+            && state.wizard.vlakvulling_eigen_kleur.is_none()
+        {
+            let status_code = selected_status_code(state);
+            state.wizard.vlakvulling_eigen_kleur =
+                Self::selected_object(state).and_then(|obj| Self::nlcs_vulkleur(obj, status_code));
+        }
+    }
+
+    fn vlakvulling_kiezer_kleur(state: &PluginState) -> CadColor {
+        let status_code = selected_status_code(state);
+        Self::selected_object(state)
+            .and_then(|obj| Self::resolved_vulkleur(state, obj, status_code))
+            .map(Self::vulkleur_naar_cadkleur)
+            .unwrap_or(CadColor::Index(253))
     }
 
     /// v0.20.1: six compact fixed-width mode buttons in one row above the
@@ -3083,6 +3200,42 @@ impl NlcsOpentoolPlugin {
                             align_h: None,
                             width: None,
                         },
+                        // v0.25.0: Vlakvulling is a separate V layer per
+                        // object, filled by HATCH with a SOLID pattern. The
+                        // colour comes from the NLCS `kl_*_v` column or from
+                        // the user's own colour picker (like InfraDesign).
+                        DialogControl::Label {
+                            id: "vlakvulling_info".to_string(),
+                            text: "Kies een object in de boom.".to_string(),
+                            align_h: None,
+                        },
+                        DialogControl::Row {
+                            controls: vec![
+                                DialogControl::Choice {
+                                    id: "vlakvulling_kleur".to_string(),
+                                    label: "Kleur".to_string(),
+                                    options: VLAKVULLING_KLEUR_OPTIES
+                                        .iter()
+                                        .map(|optie| optie.to_string())
+                                        .collect(),
+                                    default_index: 0,
+                                },
+                                DialogControl::CadColorPicker {
+                                    id: "vlakvulling_kleur_kiezer".to_string(),
+                                    label: "Eigen kleur".to_string(),
+                                    default: CadColor::Index(253),
+                                },
+                            ],
+                            align_h: None,
+                            align_v: None,
+                        },
+                        DialogControl::Button {
+                            id: "vlakvulling_start".to_string(),
+                            label: "Start HATCH (vulling)".to_string(),
+                            action: Some(CMD_VLAKVULLING_START.to_string()),
+                            align_h: None,
+                            width: None,
+                        },
                         // v0.23.0: NLCS dimension styles and explicit start.
                         // Visible only while the Maatvoering mode is active.
                         DialogControl::Label {
@@ -3323,10 +3476,7 @@ impl NlcsOpentoolPlugin {
         .with_disabled("symbool_volgende")
         .with_disabled("symbool_object_invoegen")
         .with_disabled("arcering_start")
-        // v0.24.7: Vlakvulling is nog niet uitgewerkt; de knop blijft in de
-        // modusrij staan maar is niet in te drukken, met hover-uitleg.
-        .with_disabled("teken_vlakvulling")
-        .with_disabled("teken_vlakvulling_actief")
+        .with_disabled("vlakvulling_start")
         .with_disabled("maatvoering_start")
         .with_disabled("tekst_start")
         // Tooltips (API 59, dialog.rs:1209-1212) explain what a click does.
@@ -3341,6 +3491,14 @@ impl NlcsOpentoolPlugin {
         .with_tooltip(
             "arcering_start",
             "Start HATCH op de NLCS-arceringlaag met het gekozen NLCS-patroon.",
+        )
+        .with_tooltip(
+            "vlakvulling_start",
+            "Maakt de NLCS -V-laag van dit object aan, zet die current en start HATCH met SOLID; klik daarna de gesloten contour aan.",
+        )
+        .with_tooltip(
+            "vlakvulling_kleur",
+            "NLCS-kleur gebruikt de vulkleur uit de objecttabel voor de gekozen status; Eigen kleur laat u zelf een kleur kiezen.",
         )
         .with_tooltip(
             "maatvoering_start",
@@ -3598,6 +3756,16 @@ impl NlcsOpentoolPlugin {
             }
             ("arcering_lijst", "change", Some(DialogValue::Choice { index, .. })) => {
                 state.wizard.arcering_index = index;
+            }
+            ("vlakvulling_kleur", "change", Some(DialogValue::Choice { index, .. })) => {
+                state.wizard.vlakvulling_kleur_index = index.min(1);
+                Self::ensure_vlakvulling_eigen_kleur(state);
+            }
+            ("vlakvulling_kleur_kiezer", "change", Some(DialogValue::CadColor(kleur))) => {
+                if let Some(kleur) = Self::cadkleur_naar_vulkleur(kleur) {
+                    state.wizard.vlakvulling_eigen_kleur = Some(kleur);
+                    state.wizard.vlakvulling_kleur_index = 1;
+                }
             }
             ("maatvoering_hoogte", "change", Some(DialogValue::Choice { index, .. })) => {
                 state.wizard.maatvoering_hoogte_index = index.clamp(0, 5);
@@ -5312,7 +5480,17 @@ impl NlcsOpentoolPlugin {
         // as a placed hoofdgroep).
         let mut forced_variant: Option<String> = None;
         let mut layer_naam: Option<(String, String)> = None;
+        let mut vlakvulling = false;
         match state.wizard.active_mode {
+            // v0.25.0: an NLCS 5.2 object table has fill colours (`kl_*_v`)
+            // but no element code V; the chosen implementation gives each
+            // object its own `...-V` layer next to its G layer. The colour
+            // is the table fill colour for the current status, or the
+            // user's own colour when Eigen kleur is selected.
+            Some(DrawMode::Vlakvulling) => {
+                forced_variant = Some("V".to_string());
+                vlakvulling = true;
+            }
             Some(DrawMode::Maatvoering) if !obj.elementen.iter().any(|code| code == "M") => {
                 layer_naam = Some((obj.hoofdgroep.clone(), obj.omschrijving.clone()));
                 if let Some(marker) = Self::default_object_for_mode(DrawMode::Maatvoering) {
@@ -5466,6 +5644,14 @@ impl NlcsOpentoolPlugin {
         let _ = schaal;
         let schaal: Option<&str> = None;
 
+        // The LayerName building still checks the combination and optional
+        // schaal semantics; the V fill colour is validated here because a
+        // V layer without any fill colour cannot be created meaningfully.
+        if vlakvulling && Self::resolved_vulkleur(state, obj, status_code).is_none() {
+            return Err(format!(
+                "NLCS laag kiezen: geen vulkleur bekend voor status '{status_label}' op dit object."
+            ));
+        }
         let layer = LayerName::build(
             status_code,
             substatus,
@@ -5480,7 +5666,54 @@ impl NlcsOpentoolPlugin {
             status_code,
             obj,
             layer_name: layer.to_layer_string(),
+            vlakvulling,
         })
+    }
+
+    /// The NLCS fill colour (`kl_*_v`) for the object's current status, e.g.
+    /// `WEG` bestaand = `254,254,254` and `AFSLUITINSTALLATIE` = `253`.
+    fn nlcs_vulkleur(obj: &nlcs_core::object::NlcsObject, status_code: &str) -> Option<Vulkleur> {
+        let entry = status_by_code(status_code)?;
+        obj.eigenschappen
+            .for_status(&entry.weergave_als)
+            .and_then(|props| props.vulkleur)
+    }
+
+    /// The colour the V layer receives: the user's own picked colour when
+    /// Eigen kleur is active, otherwise the NLCS table fill colour.
+    fn resolved_vulkleur(
+        state: &PluginState,
+        obj: &nlcs_core::object::NlcsObject,
+        status_code: &str,
+    ) -> Option<Vulkleur> {
+        let nlcs = Self::nlcs_vulkleur(obj, status_code);
+        if state.wizard.vlakvulling_kleur_index == 1 {
+            state.wizard.vlakvulling_eigen_kleur.or(nlcs)
+        } else {
+            nlcs
+        }
+    }
+
+    fn vulkleur_naar_cadkleur(kleur: Vulkleur) -> CadColor {
+        match kleur {
+            Vulkleur::Aci(index) => CadColor::Index(index),
+            Vulkleur::Rgb(r, g, b) => CadColor::Rgb([r, g, b]),
+        }
+    }
+
+    fn cadkleur_naar_vulkleur(kleur: CadColor) -> Option<Vulkleur> {
+        match kleur {
+            CadColor::Index(index) => Some(Vulkleur::Aci(index)),
+            CadColor::Rgb([r, g, b]) => Some(Vulkleur::Rgb(r, g, b)),
+            CadColor::ByLayer | CadColor::ByBlock => None,
+        }
+    }
+
+    fn vulkleur_naar_lagkleur(kleur: Vulkleur) -> Color {
+        match kleur {
+            Vulkleur::Aci(index) => Color::from_index(index as i16),
+            Vulkleur::Rgb(r, g, b) => Color::from_rgb(r, g, b),
+        }
     }
 
     fn create_layer(state: &mut PluginState, host: &mut dyn HostApi) -> bool {
@@ -5496,6 +5729,7 @@ impl NlcsOpentoolPlugin {
             status_code,
             obj,
             layer_name,
+            vlakvulling,
         } = spec;
 
         let Some(status_entry) = status_by_code(status_code) else {
@@ -5520,7 +5754,25 @@ impl NlcsOpentoolPlugin {
         let global_override = global_store.get(&layer_name);
         let effective = effective_properties(nlcs_default, global_override, None);
 
-        let color = Color::from_index(effective.kleur.value as i16);
+        let (color, eigen_vulkleur) = if vlakvulling {
+            let Some(fill) = Self::resolved_vulkleur(state, obj, status_code) else {
+                Self::error(
+                    state,
+                    host,
+                    &format!(
+                        "NLCS laag kiezen: geen vulkleur bekend voor status '{status_label}' op dit object."
+                    ),
+                );
+                return false;
+            };
+            (
+                Self::vulkleur_naar_lagkleur(fill),
+                state.wizard.vlakvulling_kleur_index == 1
+                    && state.wizard.vlakvulling_eigen_kleur.is_some(),
+            )
+        } else {
+            (Color::from_index(effective.kleur.value as i16), false)
+        };
         let lineweight = LineWeight::from_value((effective.lijndikte.value * 100.0).round() as i16);
 
         // `add_layer`'s own `None` return conflates two different causes —
@@ -5643,7 +5895,9 @@ impl NlcsOpentoolPlugin {
         let aangepast = effective.is_overridden();
         let mut values = HashMap::new();
         if !already_existed {
-            let note = if aangepast {
+            let note = if eigen_vulkleur {
+                "aangemaakt met eigen vulkleur"
+            } else if aangepast {
                 "aangemaakt met eigen afwijking (AANGEPAST)"
             } else {
                 "aangemaakt volgens NLCS-standaard"
@@ -5723,11 +5977,10 @@ impl NlcsOpentoolPlugin {
     /// act on an already selected suitable object, or wait until the user
     /// picks one in the tree. Symbols always stay in their own preview flow.
     fn activate_draw_mode(state: &mut PluginState, host: &mut dyn HostApi, mode: DrawMode) {
-        if mode == DrawMode::Vlakvulling {
-            Self::info(state, host, VLAKVULLING_WIP_TOOLTIP);
-            return;
-        }
         state.wizard.active_mode = Some(mode);
+        if mode == DrawMode::Vlakvulling {
+            Self::ensure_vlakvulling_eigen_kleur(state);
+        }
         let weergave = Self::selected_weergave_index(state);
         let mut selected_supports =
             Self::selected_object(state).map(|obj| object_supports_mode(obj, mode, weergave));
@@ -5771,6 +6024,7 @@ impl NlcsOpentoolPlugin {
                     mode,
                     DrawMode::Symbolen
                         | DrawMode::Arcering
+                        | DrawMode::Vlakvulling
                         | DrawMode::Maatvoering
                         | DrawMode::Tekst
                 ) =>
@@ -5850,6 +6104,8 @@ impl NlcsOpentoolPlugin {
             Self::refresh_symbol_candidates_for_selected(state, host);
         } else if mode == DrawMode::Arcering {
             Self::refresh_arcering_candidates_for_selected(state, host);
+        } else if mode == DrawMode::Vlakvulling {
+            // v0.25.0: stay in Vlakvulling and wait for Start HATCH (vulling).
         } else if mode == DrawMode::Maatvoering {
             // v0.23.0: Maatvoering stays active and waits for the explicit
             // Start DIMLINEAR button, so the user can still choose the
@@ -5938,12 +6194,13 @@ impl NlcsOpentoolPlugin {
     /// (aliased `"-HATCH"`→`"HATCH"`, `"BH"`→`"HATCH"` in `src/app/alias.rs`)
     /// and `"INSERT"` are each their own single-purpose native command.
     ///
-    /// **Not mapped, a real gap, not an oversight**: Vlakvulling (`V`) and
-    /// Oppervlak (`O`) have no distinguishable native command of their own
-    /// (a solid-fill hatch is still just `HATCH`) — matching how zero real
-    /// NLCS objects in the embedded catalog actually use either code (see
-    /// the "direct tekenen" buttons' own v0.7.0 history), this costs
-    /// nothing in practice today.
+    /// **Not mapped, a real gap, not an oversight**: a solid-fill hatch is
+    /// still just `HATCH`, so typing `HATCH` directly maps to Arcering, not
+    /// Vlakvulling. Vlakvulling (`V`) has its own explicit mode and start
+    /// command (`NLCS_VLAKVULLING_START`); `O` (Oppervlak) has no native
+    /// command of its own. Zero real NLCS objects in the embedded catalog
+    /// actually use either code (see the "direct tekenen" buttons' own
+    /// v0.7.0 history), so this costs nothing in practice today.
     fn variant_family_for_native_command(cmd: &str) -> Option<VariantFamily> {
         const GEOMETRY_COMMANDS: &[&str] = &[
             "LINE", "PLINE", "ARC", "CIRCLE", "ELLIPSE", "POINT", "SPLINE", "RECT", "RECTANG",
@@ -6360,6 +6617,82 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 }
                 true
             }
+            CMD_VLAKVULLING_START => {
+                let mut state = self.state.lock().unwrap();
+                if state.wizard.active_mode != Some(DrawMode::Vlakvulling) {
+                    Self::error(
+                        &mut state,
+                        host,
+                        "NLCS vlakvulling: open eerst de Vlakvulling-modus.",
+                    );
+                    return true;
+                }
+                let Some(obj) = Self::selected_object(&state) else {
+                    Self::error(
+                        &mut state,
+                        host,
+                        "NLCS vlakvulling: kies eerst een object in de boom.",
+                    );
+                    return true;
+                };
+                let weergave = Self::selected_weergave_index(&state);
+                if !object_supports_mode(obj, DrawMode::Vlakvulling, weergave) {
+                    Self::error(
+                        &mut state,
+                        host,
+                        "NLCS vlakvulling: dit object heeft geen vulkleur in de NLCS-tabel.",
+                    );
+                    return true;
+                }
+                if !Self::create_layer(&mut state, host) {
+                    return true;
+                }
+                // SOLID is a HATCH pattern, not a hatch object; HATCH still
+                // has to be started so the user can click the closed contour.
+                let preset_name = match host
+                    .set_system_variable("HPNAME", HostSettingValue::Text("SOLID".to_string()))
+                {
+                    Ok(HostSettingValue::Text(name)) => Some(name),
+                    Ok(_) => Some("SOLID".to_string()),
+                    Err(_) => {
+                        if host.execute_command("SETVAR HPNAME SOLID") {
+                            Some("SOLID".to_string())
+                        } else {
+                            None
+                        }
+                    }
+                };
+                if host.execute_command(DRAW_CMD_VLAKVULLING) {
+                    state.wizard.self_started_command = Some(DRAW_CMD_VLAKVULLING.to_string());
+                    let layer = Self::compose_layer(&state)
+                        .map(|spec| spec.layer_name)
+                        .ok()
+                        .or_else(|| Self::current_layer_name(host))
+                        .unwrap_or_else(|| "0".to_string());
+                    let fill = Self::selected_object(&state)
+                        .and_then(|obj| {
+                            Self::resolved_vulkleur(&state, obj, selected_status_code(&state))
+                        })
+                        .map(|kleur| kleur.to_string())
+                        .unwrap_or_else(|| "onbekend".to_string());
+                    let msg = match preset_name {
+                        Some(_) => format!(
+                            "NLCS vlakvulling: HATCH/SOLID gestart op laag '{layer}' met vulkleur {fill}. Klik de gesloten contour aan."
+                        ),
+                        None => format!(
+                            "NLCS vlakvulling: HATCH gestart op laag '{layer}' met vulkleur {fill}. Kies patroon 'SOLID' in het Hatch-paneel en klik de gesloten contour aan."
+                        ),
+                    };
+                    Self::info(&mut state, host, &msg);
+                } else {
+                    Self::error(
+                        &mut state,
+                        host,
+                        "NLCS vlakvulling: de -V-laag is klaar, maar HATCH kon niet worden gestart. Start HATCH zelf met patroon SOLID.",
+                    );
+                }
+                true
+            }
             CMD_MAATVOERING_START => {
                 let mut state = self.state.lock().unwrap();
                 let selected_style = state
@@ -6698,6 +7031,15 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                     if control_id == "arcering_lijst" && action == "change" {
                         Self::refresh_arcering_preview(state, host);
                     }
+                    if state.wizard.active_mode == Some(DrawMode::Vlakvulling)
+                        && action == "change"
+                        && matches!(
+                            control_id.as_str(),
+                            "vlakvulling_kleur" | "vlakvulling_kleur_kiezer"
+                        )
+                    {
+                        Self::update_panel_preview(state, host);
+                    }
                     if matches!(
                         control_id.as_str(),
                         "maatvoering_hoogte" | "maatvoering_symbool"
@@ -6993,6 +7335,8 @@ mod tests {
         current_styles: Vec<(bool, String)>,
         /// Layers passed to add_layer, in order.
         added_layers: Vec<String>,
+        /// Layer name and requested color for each add_layer call (v0.25.0).
+        added_layer_colors: Vec<(String, Option<Color>)>,
     }
 
     impl Default for RecordingHost {
@@ -7020,6 +7364,7 @@ mod tests {
                 created_text_style_obliques: Vec::new(),
                 current_styles: Vec::new(),
                 added_layers: Vec::new(),
+                added_layer_colors: Vec::new(),
             }
         }
     }
@@ -7180,6 +7525,8 @@ mod tests {
                     return None;
                 }
             }
+            self.added_layer_colors
+                .push((config.name.clone(), config.color));
             self.added_layers.push(config.name);
             Some(ocs_plugin_api::host::Handle::NULL)
         }
@@ -8420,41 +8767,256 @@ mod tests {
         assert!(!state.vakdiscipline_overrides.contains_key("XX"));
     }
 
-    /// v0.20.1: the six mode buttons are compact fixed-width glyph buttons
-    /// in one row above the tabs (visible even when the ribbon is hidden),
-    /// and the same six tools remain in the ribbon "Tekenen" group.
     #[test]
-    fn vlakvulling_is_disabled_with_work_in_progress_tooltip() {
+    fn vlakvulling_is_an_active_mode_with_colour_choice() {
         let panel = NlcsOpentoolPlugin::panel_def();
         for id in ["teken_vlakvulling", "teken_vlakvulling_actief"] {
             assert!(
-                panel.disabled.iter().any(|d| d == id),
-                "{id} must be disabled"
+                !panel.disabled.iter().any(|d| d == id),
+                "{id} must be clickable now Vlakvulling is implemented"
             );
             assert_eq!(
                 panel.tooltips.get(id).map(String::as_str),
-                Some(VLAKVULLING_WIP_TOOLTIP),
-                "{id} must explain that Vlakvulling is still being built"
+                Some(VLAKVULLING_TOOLTIP)
             );
         }
+        assert!(find_control(&panel.controls, "vlakvulling_kleur").is_some());
+        assert!(find_control(&panel.controls, "vlakvulling_kleur_kiezer").is_some());
+        assert!(find_control(&panel.controls, "vlakvulling_start").is_some());
         let mut host = RecordingHost::default();
         let mut plugin = NlcsOpentoolPlugin::default();
         plugin.dispatch(&mut host, CMD_TEKEN_VLAKVULLING);
         assert_eq!(
             plugin.state.lock().unwrap().wizard.active_mode,
-            None,
-            "clicking Vlakvulling must not activate the mode"
-        );
-        assert!(
-            host.info_messages
-                .iter()
-                .any(|m| m == VLAKVULLING_WIP_TOOLTIP),
-            "info messages: {:?}",
-            host.info_messages
+            Some(DrawMode::Vlakvulling),
+            "clicking Vlakvulling must activate the mode"
         );
         assert!(host.error_messages.is_empty());
         assert!(host.added_layers.is_empty());
         assert!(host.executed_commands.is_empty());
+    }
+
+    fn select_weg_met_status(plugin: &NlcsOpentoolPlugin, status_index: usize) {
+        let obj_id = object_tree()
+            .iter()
+            .find(|o| o.hoofdgroep == "OG" && o.omschrijving == "WEG")
+            .expect("WEG must exist in the embedded 5.2 object table")
+            .id
+            .clone();
+        let mut state = plugin.state.lock().unwrap();
+        state.wizard.status_index = status_index;
+        state.wizard.object_ids = vec![obj_id];
+        state.wizard.object_index = 0;
+        state.wizard.variant_codes = vec!["G".to_string()];
+        state.wizard.variant_index = 0;
+    }
+
+    /// v0.25.0: Bestaand WEG gets its own `...-V` layer with the exact
+    /// RGB fill colour from kl_b_v (254,254,254), and Start HATCH (vulling)
+    /// sets HPNAME SOLID through SETVAR on v2026.51 before starting HATCH.
+    #[test]
+    fn vlakvulling_maakt_rgb_v_laag_en_start_hatch_solid() {
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+        select_weg_met_status(&plugin, 1); // Bestaand
+        plugin.dispatch(&mut host, CMD_TEKEN_VLAKVULLING);
+
+        let Some(DialogValue::ChoiceOptions {
+            options,
+            selected_index,
+        }) = host.last_value("vlakvulling_kleur")
+        else {
+            panic!("Vlakvulling must show its colour choice");
+        };
+        assert_eq!(*selected_index, 0);
+        assert!(
+            options[0].contains("RGB 254,254,254"),
+            "options: {options:?}"
+        );
+        assert!(matches!(
+            host.last_value("vlakvulling_info"),
+            Some(DialogValue::Text(text)) if text == "B-WE-OG-WEG-V — NLCS-vulkleur RGB 254,254,254"
+        ));
+        assert!(matches!(
+            host.last_value("vlakvulling_start"),
+            Some(DialogValue::Enabled(true))
+        ));
+        assert_eq!(
+            host.last_value("vlakvulling_kleur_kiezer"),
+            Some(&DialogValue::CadColor(CadColor::Rgb([254, 254, 254])))
+        );
+        assert_eq!(
+            host.panel_updates.iter().rev().find_map(|(_, values)| {
+                match values.get("vlakvulling_kleur_kiezer") {
+                    Some(DialogValue::Visible(visible)) => Some(*visible),
+                    _ => None,
+                }
+            }),
+            Some(false),
+            "the palette stays hidden while NLCS-kleur is selected"
+        );
+
+        host.executed_commands.clear();
+        plugin.dispatch(&mut host, CMD_VLAKVULLING_START);
+
+        assert_eq!(host.added_layers, vec!["B-WE-OG-WEG-V"]);
+        assert_eq!(
+            host.added_layer_colors,
+            vec![(
+                "B-WE-OG-WEG-V".to_string(),
+                Some(Color::Rgb {
+                    r: 254,
+                    g: 254,
+                    b: 254
+                })
+            )]
+        );
+        assert_eq!(
+            host.executed_commands,
+            vec!["SETVAR HPNAME SOLID", "HATCH"],
+            "on v2026.51 HPNAME goes through SETVAR, then native HATCH starts"
+        );
+        assert!(host
+            .info_messages
+            .iter()
+            .any(|msg| msg.contains("HATCH/SOLID") && msg.contains("RGB 254,254,254")));
+        assert!(host.error_messages.is_empty());
+    }
+
+    /// v0.25.0: an integer kl_*_v value is ACI, not RGB. Nieuw WEG has 253.
+    /// The new-host API route (accept_hatch_presets) needs no SETVAR.
+    #[test]
+    fn vlakvulling_nieuw_gebruikt_aci_253_en_de_api_voor_hpname() {
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        host.accept_hatch_presets = true;
+        plugin.dispatch(&mut host, CMD_LAAG);
+        select_weg_met_status(&plugin, 0); // Nieuw
+        plugin.dispatch(&mut host, CMD_TEKEN_VLAKVULLING);
+        plugin.dispatch(&mut host, CMD_VLAKVULLING_START);
+
+        assert_eq!(host.added_layers, vec!["N-WE-OG-WEG-V"]);
+        assert_eq!(
+            host.added_layer_colors,
+            vec![("N-WE-OG-WEG-V".to_string(), Some(Color::Index(253)))]
+        );
+        assert_eq!(
+            host.hatch_presets,
+            vec![("HPNAME".to_string(), "SOLID".to_string())]
+        );
+        assert_eq!(host.executed_commands, vec!["HATCH"]);
+        assert!(host.error_messages.is_empty(), "{:?}", host.error_messages);
+    }
+
+    /// v0.25.0: choosing Eigen kleur shows the palette, initialises it from
+    /// the NLCS table, and uses the picked RGB/ACI colour on the new V layer.
+    #[test]
+    fn vlakvulling_eigen_kleur_toont_palet_en_gebruikt_eigen_kleur() {
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+        select_weg_met_status(&plugin, 1);
+        plugin.dispatch(&mut host, CMD_TEKEN_VLAKVULLING);
+
+        let action = |value: DialogValue| HostNotification::PanelAction {
+            panel_id: PANEL_ID.to_string(),
+            control_id: "vlakvulling_kleur".to_string(),
+            action: "change".to_string(),
+            value: Some(value),
+        };
+        plugin.on_notification_with_host(
+            &mut host,
+            None,
+            action(DialogValue::Choice {
+                index: 1,
+                text: String::new(),
+            }),
+        );
+        {
+            let state = plugin.state.lock().unwrap();
+            assert_eq!(state.wizard.vlakvulling_kleur_index, 1);
+            assert_eq!(
+                state.wizard.vlakvulling_eigen_kleur,
+                Some(Vulkleur::Rgb(254, 254, 254))
+            );
+        }
+        assert_eq!(
+            host.panel_updates.iter().rev().find_map(|(_, values)| {
+                match values.get("vlakvulling_kleur_kiezer") {
+                    Some(DialogValue::Visible(visible)) => Some(*visible),
+                    _ => None,
+                }
+            }),
+            Some(true),
+            "the palette must show for Eigen kleur"
+        );
+
+        plugin.on_notification_with_host(
+            &mut host,
+            None,
+            HostNotification::PanelAction {
+                panel_id: PANEL_ID.to_string(),
+                control_id: "vlakvulling_kleur_kiezer".to_string(),
+                action: "change".to_string(),
+                value: Some(DialogValue::CadColor(CadColor::Rgb([255, 128, 0]))),
+            },
+        );
+        plugin.on_notification_with_host(
+            &mut host,
+            None,
+            HostNotification::PanelAction {
+                panel_id: PANEL_ID.to_string(),
+                control_id: "vlakvulling_kleur_kiezer".to_string(),
+                action: "change".to_string(),
+                value: Some(DialogValue::CadColor(CadColor::ByLayer)),
+            },
+        );
+        {
+            let state = plugin.state.lock().unwrap();
+            assert_eq!(state.wizard.vlakvulling_kleur_index, 1);
+            assert_eq!(
+                state.wizard.vlakvulling_eigen_kleur,
+                Some(Vulkleur::Rgb(255, 128, 0)),
+                "ByLayer is not a valid layer fill colour and must leave the pick untouched"
+            );
+        }
+        assert!(matches!(
+            host.last_value("vlakvulling_info"),
+            Some(DialogValue::Text(text))
+                if text == "B-WE-OG-WEG-V — eigen vulkleur RGB 255,128,0"
+        ));
+
+        plugin.dispatch(&mut host, CMD_VLAKVULLING_START);
+        assert_eq!(
+            host.added_layer_colors,
+            vec![(
+                "B-WE-OG-WEG-V".to_string(),
+                Some(Color::Rgb {
+                    r: 255,
+                    g: 128,
+                    b: 0
+                })
+            )]
+        );
+        assert!(host
+            .info_messages
+            .iter()
+            .any(|msg| msg.contains("eigen vulkleur")));
+        assert!(host.error_messages.is_empty());
+    }
+
+    #[test]
+    fn elk_5_2_object_kan_een_v_laag_krijgen() {
+        let total = object_tree().len();
+        let supported = object_tree()
+            .iter()
+            .filter(|obj| object_supports_mode(obj, DrawMode::Vlakvulling, 0))
+            .count();
+        assert_eq!(
+            supported, total,
+            "NLCS 5.2 gives every object a kl_*_v colour"
+        );
     }
 
     #[test]
@@ -9392,20 +9954,18 @@ mod tests {
     #[test]
     fn hatch_preview_draws_asfalt_pattern_inside_preview_box() {
         let text = include_str!("../../../data/nlcs/arceringen/AVH-ASFALT-SO.pat");
-        let lines = parse_pat_definition(text, "AVH-ASFALT-SO")
-            .expect("AVH-ASFALT-SO must parse");
+        let lines = parse_pat_definition(text, "AVH-ASFALT-SO").expect("AVH-ASFALT-SO must parse");
         assert_eq!(lines.len(), 2, "asfalt has two line families (60/120)");
         assert!(lines.iter().all(|line| line.dashes.is_empty()));
-        let items = render_hatch_preview(
-            &lines,
-            SYMBOL_PREVIEW_WIDTH,
-            ARCERING_PREVIEW_HEIGHT,
-        );
+        let items = render_hatch_preview(&lines, SYMBOL_PREVIEW_WIDTH, ARCERING_PREVIEW_HEIGHT);
         let line_count = items
             .iter()
             .filter(|item| matches!(item, SketchItem::Polyline { closed: false, .. }))
             .count();
-        assert!(line_count >= 8, "expected visible asfalt lines, got {line_count}");
+        assert!(
+            line_count >= 8,
+            "expected visible asfalt lines, got {line_count}"
+        );
         for item in &items {
             if let SketchItem::Polyline { points, .. } = item {
                 assert!(points.len() >= 2);
@@ -9434,12 +9994,18 @@ mod tests {
         plugin.dispatch(&mut host, CMD_LAAG);
         assert!(host.panel_updates.iter().any(|(panel_id, values)| {
             panel_id == PANEL_ID
-                && matches!(values.get("arcering_preview"), Some(DialogValue::Visible(false)))
+                && matches!(
+                    values.get("arcering_preview"),
+                    Some(DialogValue::Visible(false))
+                )
         }));
         plugin.dispatch(&mut host, CMD_TEKEN_ARCERING);
         assert!(host.panel_updates.iter().any(|(panel_id, values)| {
             panel_id == PANEL_ID
-                && matches!(values.get("arcering_preview"), Some(DialogValue::Visible(true)))
+                && matches!(
+                    values.get("arcering_preview"),
+                    Some(DialogValue::Visible(true))
+                )
         }));
     }
 
