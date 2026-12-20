@@ -173,6 +173,7 @@ const MAX_SYMBOL_RESULTS: usize = 200;
 const SYMBOL_PREVIEW_WIDTH: f32 = 320.0;
 const SYMBOL_PREVIEW_HEIGHT: f32 = 150.0;
 const SYMBOL_PREVIEW_PAD: f32 = 10.0;
+const ARCERING_PREVIEW_HEIGHT: f32 = 110.0;
 /// Sketch caps a drawing at 4096 marks; keep a little room for text labels.
 const MAX_SYMBOL_PREVIEW_ITEMS: usize = 3800;
 const MAX_SYMBOL_PREVIEW_POINTS: usize = 24000;
@@ -1395,6 +1396,279 @@ fn arcering_candidates_for_aobject(aobject: &str, rows: &[Arcering]) -> Vec<Arce
     found
 }
 
+/// One line family from an AutoCAD `.pat` pattern file.
+#[derive(Debug, Clone)]
+struct PatLine {
+    angle_deg: f32,
+    x0: f32,
+    y0: f32,
+    dx: f32,
+    dy: f32,
+    dashes: Vec<f32>,
+}
+
+/// The host's patterns directory, where the installer copies the 393 NLCS
+/// `.pat` files (`~/.config/OpenCADStudio/patterns` on Linux).
+fn patterns_dir() -> PathBuf {
+    if cfg!(windows) {
+        let appdata = std::env::var("APPDATA").unwrap_or_default();
+        PathBuf::from(appdata).join("OpenCADStudio").join("patterns")
+    } else {
+        let base = std::env::var("XDG_CONFIG_HOME")
+            .unwrap_or_else(|_| format!("{}/.config", std::env::var("HOME").unwrap_or_default()));
+        PathBuf::from(base).join("OpenCADStudio").join("patterns")
+    }
+}
+
+/// Reads one named pattern from `.pat` text. A file can hold several
+/// patterns (`*NAME,...`); only the requested name is returned.
+fn parse_pat_definition(text: &str, wanted: &str) -> Option<Vec<PatLine>> {
+    let wanted = wanted.trim().trim_start_matches('*');
+    let mut in_pattern = false;
+    let mut found = false;
+    let mut lines = Vec::new();
+    for raw in text.lines() {
+        let s = raw.trim();
+        if s.is_empty() || s.starts_with(';') {
+            continue;
+        }
+        if let Some(rest) = s.strip_prefix('*') {
+            if in_pattern {
+                break;
+            }
+            let name = rest.split(',').next().unwrap_or("").trim();
+            if name.eq_ignore_ascii_case(wanted) {
+                in_pattern = true;
+                found = true;
+            }
+            continue;
+        }
+        if !in_pattern {
+            continue;
+        }
+        let parts: Option<Vec<f32>> = s
+            .split(',')
+            .map(|part| part.trim().parse::<f32>().ok().filter(|v| v.is_finite()))
+            .collect();
+        let Some(parts) = parts else { continue };
+        if parts.len() < 5 {
+            continue;
+        }
+        lines.push(PatLine {
+            angle_deg: parts[0],
+            x0: parts[1],
+            y0: parts[2],
+            dx: parts[3],
+            dy: parts[4],
+            dashes: parts[5..].to_vec(),
+        });
+    }
+    if found && !lines.is_empty() {
+        Some(lines)
+    } else {
+        None
+    }
+}
+
+fn line_rect_span(
+    point: [f32; 2],
+    dir: [f32; 2],
+    min: [f32; 2],
+    max: [f32; 2],
+) -> Option<(f32, f32)> {
+    let mut t0 = f32::NEG_INFINITY;
+    let mut t1 = f32::INFINITY;
+    for axis in 0..2 {
+        let p = point[axis];
+        let d = dir[axis];
+        if d.abs() < 1e-7 {
+            if p < min[axis] || p > max[axis] {
+                return None;
+            }
+        } else {
+            let a = (min[axis] - p) / d;
+            let b = (max[axis] - p) / d;
+            t0 = t0.max(a.min(b));
+            t1 = t1.min(a.max(b));
+        }
+    }
+    if t0 < t1 {
+        Some((t0, t1))
+    } else {
+        None
+    }
+}
+
+/// Draws a rectangular sample of a parsed hatch pattern as Sketch lines,
+/// clipped to the preview box. Mirrors the host's own `.pat` convention
+/// (`dx` = along-line phase, `dy` = perpendicular spacing, positive dashes
+/// and negative gaps) so the preview matches what HATCH actually draws.
+fn render_hatch_preview(lines: &[PatLine], width: f32, height: f32) -> Vec<SketchItem> {
+    let pad = 8.0;
+    let box_w = (width - 2.0 * pad).max(10.0);
+    let box_h = (height - 2.0 * pad).max(10.0);
+    let mut spacings: Vec<f32> = lines
+        .iter()
+        .map(|line| line.dy.abs())
+        .filter(|spacing| *spacing > 1e-5)
+        .collect();
+    spacings.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let median = spacings
+        .get(spacings.len() / 2)
+        .copied()
+        .unwrap_or(1.0);
+    let extent = (median * 4.0).max(0.2);
+    let scale = box_h / extent;
+    let world_h = extent;
+    let world_w = box_w / scale;
+    let anchor_x = lines.iter().map(|line| line.x0).sum::<f32>() / lines.len() as f32;
+    let anchor_y = lines.iter().map(|line| line.y0).sum::<f32>() / lines.len() as f32;
+    let min = [anchor_x - world_w * 0.5, anchor_y - world_h * 0.5];
+    let max = [anchor_x + world_w * 0.5, anchor_y + world_h * 0.5];
+    let to_px = |x: f32, y: f32| -> [f32; 2] {
+        [
+            (pad + (x - min[0]) * scale).clamp(pad, width - pad),
+            (height - pad - (y - min[1]) * scale).clamp(pad, height - pad),
+        ]
+    };
+    let corners = [
+        [min[0], min[1]],
+        [max[0], min[1]],
+        [min[0], max[1]],
+        [max[0], max[1]],
+    ];
+    let mut items = Vec::new();
+    const MAX_ITEMS: usize = 1600;
+    'families: for family in lines {
+        if items.len() >= MAX_ITEMS {
+            break;
+        }
+        let angle = family.angle_deg.to_radians();
+        let (sin_a, cos_a) = angle.sin_cos();
+        let dir = [cos_a, sin_a];
+        let perp = [-sin_a, cos_a];
+        let step = [
+            family.dx * cos_a - family.dy * sin_a,
+            family.dx * sin_a + family.dy * cos_a,
+        ];
+        let step_perp = step[0] * perp[0] + step[1] * perp[1];
+        if step_perp.abs() < 1e-6 {
+            continue;
+        }
+        let origin = [family.x0, family.y0];
+        let mut p_min = f32::INFINITY;
+        let mut p_max = f32::NEG_INFINITY;
+        for corner in corners {
+            let p = (corner[0] - origin[0]) * perp[0] + (corner[1] - origin[1]) * perp[1];
+            p_min = p_min.min(p);
+            p_max = p_max.max(p);
+        }
+        let mut k_lo = (p_min / step_perp).floor() as i64 - 1;
+        let mut k_hi = (p_max / step_perp).ceil() as i64 + 1;
+        if k_lo > k_hi {
+            std::mem::swap(&mut k_lo, &mut k_hi);
+        }
+        if k_hi.saturating_sub(k_lo) > 128 {
+            k_hi = k_lo.saturating_add(128);
+        }
+        let period: f32 = family.dashes.iter().map(|d| d.abs()).sum();
+        let has_dashes = !family.dashes.is_empty() && period > 1e-5;
+        for k in k_lo..=k_hi {
+            if items.len() >= MAX_ITEMS {
+                break 'families;
+            }
+            let kf = k as f32;
+            let point = [
+                origin[0] + kf * step[0],
+                origin[1] + kf * step[1],
+            ];
+            let Some((t0, t1)) = line_rect_span(point, dir, min, max) else {
+                continue;
+            };
+            if t1 - t0 < 1e-5 {
+                continue;
+            }
+            if !has_dashes {
+                let a = [point[0] + t0 * dir[0], point[1] + t0 * dir[1]];
+                let b = [point[0] + t1 * dir[0], point[1] + t1 * dir[1]];
+                items.push(SketchItem::Polyline {
+                    points: vec![to_px(a[0], a[1]), to_px(b[0], b[1])],
+                    closed: false,
+                    color: None,
+                });
+                continue;
+            }
+            let n = family.dashes.len();
+            let phase = t0.rem_euclid(period);
+            let mut seg_t = t0 - phase;
+            let mut idx = 0usize;
+            let max_iters = (((t1 - t0) / period).ceil().max(0.0) as usize + 2)
+                .saturating_mul(n)
+                .saturating_add(8)
+                .min(4000);
+            let mut iterations = 0usize;
+            while seg_t < t1 && iterations < max_iters && items.len() < MAX_ITEMS {
+                let dash = family.dashes[idx];
+                let len = dash.abs();
+                if dash > 0.0 {
+                    let a = seg_t.max(t0);
+                    let b = (seg_t + len).min(t1);
+                    if b > a + 1e-6 {
+                        let p0 = [point[0] + a * dir[0], point[1] + a * dir[1]];
+                        let p1 = [point[0] + b * dir[0], point[1] + b * dir[1]];
+                        items.push(SketchItem::Polyline {
+                            points: vec![to_px(p0[0], p0[1]), to_px(p1[0], p1[1])],
+                            closed: false,
+                            color: None,
+                        });
+                    }
+                } else if dash.abs() < 1e-7 && seg_t >= t0 - 1e-6 && seg_t <= t1 + 1e-6 {
+                    let half = (period * 0.03).max(0.005);
+                    let a = (seg_t - half).max(t0);
+                    let b = (seg_t + half).min(t1);
+                    if b > a + 1e-6 {
+                        let p0 = [point[0] + a * dir[0], point[1] + a * dir[1]];
+                        let p1 = [point[0] + b * dir[0], point[1] + b * dir[1]];
+                        items.push(SketchItem::Polyline {
+                            points: vec![to_px(p0[0], p0[1]), to_px(p1[0], p1[1])],
+                            closed: false,
+                            color: None,
+                        });
+                    }
+                }
+                seg_t += len;
+                idx = (idx + 1) % n;
+                iterations += 1;
+            }
+        }
+    }
+    let border = vec![
+        to_px(min[0], min[1]),
+        to_px(max[0], min[1]),
+        to_px(max[0], max[1]),
+        to_px(min[0], max[1]),
+    ];
+    items.push(SketchItem::Polyline {
+        points: border,
+        closed: true,
+        color: Some([130, 140, 150]),
+    });
+    items
+}
+
+fn render_arcering_preview(pattern: &str) -> Result<Vec<SketchItem>, String> {
+    let path = patterns_dir().join(format!("{pattern}.pat"));
+    let text = std::fs::read_to_string(&path)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    let lines = parse_pat_definition(&text, pattern)
+        .ok_or_else(|| format!("patroon {} niet gevonden in {}", pattern, path.display()))?;
+    Ok(render_hatch_preview(
+        &lines,
+        SYMBOL_PREVIEW_WIDTH,
+        ARCERING_PREVIEW_HEIGHT,
+    ))
+}
+
 /// The NLCS text style used by dimensions (§4.6.1/§4.6.7, NLCS-ISO). The
 /// installer puts NLCS-ISO.ttf in Open CAD Studio's fonts folder; the host
 /// resolves it by this file name.
@@ -2501,7 +2775,12 @@ impl NlcsOpentoolPlugin {
             values.insert(id.to_string(), DialogValue::Visible(symbol_mode));
         }
         let arcering_mode = state.wizard.active_mode == Some(DrawMode::Arcering);
-        for id in ["arcering_info", "arcering_lijst", "arcering_start"] {
+        for id in [
+            "arcering_info",
+            "arcering_preview",
+            "arcering_lijst",
+            "arcering_start",
+        ] {
             values.insert(id.to_string(), DialogValue::Visible(arcering_mode));
         }
         let tekst_mode = state.wizard.active_mode == Some(DrawMode::Tekst);
@@ -2777,18 +3056,25 @@ impl NlcsOpentoolPlugin {
                         },
                         // v0.21.0: NLCS hatch patterns for the selected object.
                         // Visible only while the Arcering mode is active.
+                        // v0.24.9: compact pattern keuze + Sketch preview
+                        // (replaces the tall ListBox so the palette still
+                        // fits without scrolling).
                         DialogControl::Label {
                             id: "arcering_info".to_string(),
                             text: "Kies een object in de boom.".to_string(),
                             align_h: None,
                         },
-                        DialogControl::ListBox {
+                        DialogControl::Sketch {
+                            id: "arcering_preview".to_string(),
+                            width: SYMBOL_PREVIEW_WIDTH,
+                            height: ARCERING_PREVIEW_HEIGHT,
+                            items: Vec::new(),
+                        },
+                        DialogControl::Choice {
                             id: "arcering_lijst".to_string(),
                             label: "Arcering".to_string(),
                             options: vec!["(kies eerst een object)".to_string()],
-                            default_selected: vec![0],
-                            multi_select: false,
-                            height: Some(160.0),
+                            default_index: 0,
                         },
                         DialogControl::Button {
                             id: "arcering_start".to_string(),
@@ -3892,6 +4178,14 @@ impl NlcsOpentoolPlugin {
             },
         );
         values.insert("arcering_info".to_string(), DialogValue::Text(label));
+        let preview_items = selected
+            .as_ref()
+            .and_then(|a| render_arcering_preview(&a.arcering).ok())
+            .unwrap_or_default();
+        values.insert(
+            "arcering_preview".to_string(),
+            DialogValue::Sketch(preview_items),
+        );
         values.insert(
             "arcering_start".to_string(),
             DialogValue::Enabled(selected.is_some()),
@@ -9091,6 +9385,62 @@ mod tests {
             .find(|o| o.omschrijving == "GESLOTENVERHARDING_BENTONIET")
             .expect("fixture object");
         assert_eq!(obj.aobject, "AVH-BENTONIET");
+    }
+
+    /// v0.24.9: the hatch preview parses a real `.pat` file and draws its
+    /// clipped linework inside the Sketch control.
+    #[test]
+    fn hatch_preview_draws_asfalt_pattern_inside_preview_box() {
+        let text = include_str!("../../../data/nlcs/arceringen/AVH-ASFALT-SO.pat");
+        let lines = parse_pat_definition(text, "AVH-ASFALT-SO")
+            .expect("AVH-ASFALT-SO must parse");
+        assert_eq!(lines.len(), 2, "asfalt has two line families (60/120)");
+        assert!(lines.iter().all(|line| line.dashes.is_empty()));
+        let items = render_hatch_preview(
+            &lines,
+            SYMBOL_PREVIEW_WIDTH,
+            ARCERING_PREVIEW_HEIGHT,
+        );
+        let line_count = items
+            .iter()
+            .filter(|item| matches!(item, SketchItem::Polyline { closed: false, .. }))
+            .count();
+        assert!(line_count >= 8, "expected visible asfalt lines, got {line_count}");
+        for item in &items {
+            if let SketchItem::Polyline { points, .. } = item {
+                assert!(points.len() >= 2);
+                for point in points {
+                    assert!(point[0].is_finite() && point[1].is_finite());
+                    assert!((0.0..=SYMBOL_PREVIEW_WIDTH).contains(&point[0]));
+                    assert!((0.0..=ARCERING_PREVIEW_HEIGHT).contains(&point[1]));
+                }
+            }
+        }
+    }
+
+    /// v0.24.9: the preview control is a Sketch and is visible only in
+    /// Arcering mode, like the other Arcering controls.
+    #[test]
+    fn arcering_preview_is_a_sketch_visible_in_arcering_mode_only() {
+        let panel = NlcsOpentoolPlugin::panel_def();
+        assert!(matches!(
+            find_control(&panel.controls, "arcering_preview"),
+            Some(DialogControl::Sketch { width, height, .. })
+                if (*width - SYMBOL_PREVIEW_WIDTH).abs() < 1e-6
+                    && (*height - ARCERING_PREVIEW_HEIGHT).abs() < 1e-6
+        ));
+        let plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+        assert!(host.panel_updates.iter().any(|(panel_id, values)| {
+            panel_id == PANEL_ID
+                && matches!(values.get("arcering_preview"), Some(DialogValue::Visible(false)))
+        }));
+        plugin.dispatch(&mut host, CMD_TEKEN_ARCERING);
+        assert!(host.panel_updates.iter().any(|(panel_id, values)| {
+            panel_id == PANEL_ID
+                && matches!(values.get("arcering_preview"), Some(DialogValue::Visible(true)))
+        }));
     }
 
     /// v0.21.0/v0.24.8: Arcering mode stays active like Symbolen and

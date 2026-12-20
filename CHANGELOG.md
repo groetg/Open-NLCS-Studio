@@ -2,6 +2,18 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## v0.24.9 — Hatch-preview bij Arcering
+
+- **Voorbeeld van het gekozen NLCS-patroon:** in de modus Arcering toont het
+  palette nu een klein voorbeeldvak van het geselecteerde patroon, zodat je
+  vooraf ziet of je bijvoorbeeld asfalt of beton kiest. Het voorbeeld wordt
+  opgebouwd uit het echte `.pat`-bestand (lijnen, streepjes en stippen die
+  HATCH ook gebruikt) en past zich aan de patroonschaal aan.
+- **Compacte patroonkeuze:** de hoge lijst met patronen is vervangen door een
+  uitklapkeuze met hetzelfde label; daardoor blijft het palette zonder
+  scrollbalk passen. Het voorbeeld staat onder de arcering-info en boven de
+  keuze.
+
 ## v0.24.8 — Arcering gebruikt echt het gekozen NLCS-patroon
 
 - **HPNAME werkt ook op Open CAD Studio v2026.51:** die versie kent nog geen
