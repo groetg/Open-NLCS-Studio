@@ -3757,9 +3757,13 @@ impl NlcsOpentoolPlugin {
             },
         );
         values.insert("maatvoering_info".to_string(), DialogValue::Text(label));
+        let has_real_object =
+            Self::selected_object(state).is_some_and(|obj| obj.hoofdgroep != "ZZ");
         values.insert(
             "maatvoering_start".to_string(),
-            DialogValue::Enabled(selected.is_some()),
+            DialogValue::Enabled(
+                selected.is_some() && (!state.wizard.auto_layer || has_real_object),
+            ),
         );
         host.update_panel(PANEL_ID, values);
     }
@@ -4697,9 +4701,16 @@ impl NlcsOpentoolPlugin {
         // dimensioned; the dimension layer itself is the generic NLCS
         // Maatvoering layer from the ZZ table (`(M)`), not an object layer.
         let mut forced_variant: Option<String> = None;
+        // NLCS §5.1.4f: the ZZ table is not a real hoofdgroep for placing
+        // objects; its generic (M) marker belongs behind the HOOFDGROEP of
+        // the object being dimensioned (e.g. N-WE-VH-(M)-M for an object in
+        // Verhardingen). Keep the selected object's hoofdgroep while using
+        // the ZZ marker's (M)/M laagnaam and style properties.
+        let mut layer_hoofdgroep: Option<String> = None;
         if state.wizard.active_mode == Some(DrawMode::Maatvoering)
             && !obj.elementen.iter().any(|code| code == "M")
         {
+            layer_hoofdgroep = Some(obj.hoofdgroep.clone());
             if let Some(marker) = Self::default_object_for_mode(DrawMode::Maatvoering) {
                 obj = marker;
                 forced_variant = Some("M".to_string());
@@ -4710,7 +4721,7 @@ impl NlcsOpentoolPlugin {
         // searches across every hoofdgroep, so a dropdown value could
         // silently disagree with whatever object the user actually picked —
         // a real bug, not just a UX redundancy (see DEVELOPMENT_CONTEXT.md).
-        let hoofdgroep = obj.hoofdgroep.clone();
+        let hoofdgroep = layer_hoofdgroep.unwrap_or_else(|| obj.hoofdgroep.clone());
         let Some(discipline) = discipline_codes()
             .get(state.wizard.discipline_index)
             .cloned()
@@ -5713,6 +5724,14 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                         &mut state,
                         host,
                         "NLCS maatvoering: dit object mag niet worden bemaat in deze weergave.",
+                    );
+                    return true;
+                }
+                if state.wizard.auto_layer && obj.hoofdgroep == "ZZ" {
+                    Self::error(
+                        &mut state,
+                        host,
+                        "NLCS maatvoering: kies eerst een object in de boom; de maatvoering komt op de laag van dat object.",
                     );
                     return true;
                 }
@@ -8684,7 +8703,30 @@ mod tests {
     /// Every ordinary object (G/A/S representation) may be dimensioned per
     /// NLCS §3.5.1a, so Maatvoering mode shows them in the tree instead of
     /// filtering down to the one hidden ZZ marker `(M)`. Starting with a real
-    /// object selects the generic NLCS Maatvoering layer (`_ZZ_(M)-M`).
+    /// object puts the generic `(M)` marker behind that object's HOOFDGROEP
+    /// (NLCS §5.1.4f), e.g. `N-WE-OG-(M)-M` for BEBOUWING.
+    /// NLCS §5.1.4j/§5.1.4f: the generic (M) marker sits behind the
+    /// HOOFDGROEP of the object being dimensioned; ZZ is never a real
+    /// hoofdgroep for placing objects.
+    #[test]
+    fn maatvoering_laag_volgt_hoofdgroep_van_het_gekozen_object() {
+        let plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+        plugin.dispatch(&mut host, CMD_TEKEN_MAATVOERING);
+        let materiaalgrens = object_tree()
+            .iter()
+            .find(|o| o.omschrijving == "MATERIAALGRENS" && o.hoofdgroep == "VH")
+            .expect("MATERIAALGRENS fixture in VH");
+        let mut state = plugin.state.lock().unwrap();
+        NlcsOpentoolPlugin::select_object_for_restore(&mut state, &mut host, materiaalgrens);
+        NlcsOpentoolPlugin::refresh_maatvoering_preview(&mut state, &mut host);
+        let spec = NlcsOpentoolPlugin::compose_layer(&state).expect("layer spec");
+        assert_eq!(spec.layer_name, "N-WE-VH-(M)-M");
+        assert_eq!(spec.obj.omschrijving, "(M)");
+        assert_eq!(spec.obj.hoofdgroep, "ZZ");
+    }
+
     #[test]
     fn maatvoering_toont_objecten_en_start_de_nlcs_m_laag() {
         let plugin = NlcsOpentoolPlugin::default();
@@ -8737,7 +8779,7 @@ mod tests {
         plugin.dispatch(&mut host, CMD_MAATVOERING_START);
         assert_eq!(host.executed_commands, vec!["DIMLINEAR".to_string()]);
         let layer = host.added_layers.last().expect("mediumlayer aangemaakt");
-        assert_eq!(layer, "N-WE-ZZ-(M)-M");
+        assert_eq!(layer, "N-WE-OG-(M)-M");
         {
             let state = plugin.state.lock().unwrap();
             assert_eq!(
@@ -8806,11 +8848,37 @@ mod tests {
             })
             .expect("expected maatvoering_symbool options");
         assert_eq!(symbol_options, &["Pijl", "Schrap", "Bol", "Open bol"]);
-        assert!(host.panel_updates.iter().any(|(_, values)| matches!(
-            values.get("maatvoering_start"),
-            Some(DialogValue::Enabled(true))
-        )));
+        assert!(
+            host.panel_updates.iter().rev().any(|(_, values)| matches!(
+                values.get("maatvoering_start"),
+                Some(DialogValue::Enabled(false))
+            )),
+            "without a real object the Start button must stay disabled"
+        );
+        host.executed_commands.clear();
+        plugin.dispatch(&mut host, CMD_MAATVOERING_START);
+        assert!(
+            host.executed_commands.is_empty(),
+            "Start must refuse to create the ZZ (M) layer without an object"
+        );
 
+        let bebouwing = object_tree()
+            .iter()
+            .find(|o| o.omschrijving == "BEBOUWING" && o.hoofdgroep == "OG")
+            .expect("BEBOUWING fixture");
+        {
+            let mut state = plugin.state.lock().unwrap();
+            NlcsOpentoolPlugin::select_object_for_restore(&mut state, &mut host, bebouwing);
+            NlcsOpentoolPlugin::refresh_maatvoering_preview(&mut state, &mut host);
+        }
+        assert!(
+            host.panel_updates.iter().rev().any(|(_, values)| matches!(
+                values.get("maatvoering_start"),
+                Some(DialogValue::Enabled(true))
+            )),
+            "with a real object the Start button becomes enabled"
+        );
+        host.executed_commands.clear();
         plugin.dispatch(&mut host, CMD_MAATVOERING_START);
         assert_eq!(host.executed_commands, vec!["DIMLINEAR".to_string()]);
         assert!(
@@ -8856,6 +8924,15 @@ mod tests {
         let mut host = RecordingHost::default();
         plugin.dispatch(&mut host, CMD_LAAG);
         plugin.dispatch(&mut host, CMD_TEKEN_MAATVOERING);
+        let bebouwing = object_tree()
+            .iter()
+            .find(|o| o.omschrijving == "BEBOUWING" && o.hoofdgroep == "OG")
+            .expect("BEBOUWING fixture");
+        {
+            let mut state = plugin.state.lock().unwrap();
+            NlcsOpentoolPlugin::select_object_for_restore(&mut state, &mut host, bebouwing);
+            NlcsOpentoolPlugin::refresh_maatvoering_preview(&mut state, &mut host);
+        }
         for (style_name, block_name, expected_entities) in [
             ("NLCS-M200-T25-BOL_L2_H2", "_Dot", 2),
             ("NLCS-M200-T25-OPENBOL_L2_H2", "_DotBlank", 2),
@@ -8872,7 +8949,7 @@ mod tests {
                 state.wizard.maatvoering_index = index;
                 index
             };
-            assert!(index < 8);
+            assert!(index < 24);
             plugin.dispatch(&mut host, CMD_MAATVOERING_START);
             let (name, entities, base_point, erase, _) =
                 host.created_blocks.last().expect("arrow block created");

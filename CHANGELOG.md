@@ -2,6 +2,19 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## v0.24.3 — Maatvoering op de laag van het gekozen object
+
+- **Laagnaam van maatvoering gefixt:** de `(M)`-markering uit de ZZ-tabel
+  werd altijd als hoofdgroep `ZZ` in de laag gezet (`N-WE-ZZ-(M)-M`). Volgens
+  NLCS §5.1.4f is `ZZ` geen hoofdgroep om objecten op te plaatsen; de
+  standaardlaag volgt volgens §5.1.4j de hoofdgroep van het object waaraan
+  wordt gemeten. Bij een object in Verhardingen wordt het nu bijvoorbeeld
+  `N-WE-VH-(M)-M`.
+- **Start zonder object geblokkeerd:** zolang er alleen de interne `(M)`-
+  markering actief is, staat Start DIMLINEAR uit en meldt de plugin dat je
+  eerst een object in de boom kiest; zo ontstaat nooit meer een ongeldige
+  `-ZZ-`-maatvoeringslaag.
+
 ## v0.24.2 — Alle NLCS-teksthoogtes en compacte Maatvoering-indeling
 
 - **Teksthoogte-keuze uitgebreid** met alle algemene NLCS-teksthoogtes:
