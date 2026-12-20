@@ -23,14 +23,14 @@ Niet aanpassen zonder dat terug te koppelen.
 ## Waarom dit project bestaat
 
 Ik ben civiel ontwerper in de Nederlandse weg- en waterbouw (stedenbouwkundig
-ontwerp). De NLCS is in dat vak de norm om tekeningen volgens af te leveren,
-maar de commerciële tools om dat te doen (InfraCAD en vergelijkbare
-BricsCAD/AutoCAD-plugins) zitten achter een duur jaarabonnement en worden
-daarbij nauwelijks onderhouden — en geen van alle draait native op Linux.
-Dat laatste was voor mij de directe aanleiding: ik wilde niet voor één
-tekenprogramma een Windows-VM hoeven aanhouden. Open CAD Studio is de eerste
-serieuze CAD-omgeving die dat oplost; Open NLCS Studio is er om die
-bruikbaar te maken voor NLCS-werk.
+ontwerp). De NLCS is in dat vak de norm om tekeningen volgens af te leveren.
+De bekende NLCS-tools — InfraCAD, InfraDesign en vergelijkbare plugins voor
+AutoCAD en BricsCAD — draaien geen van alle native op Linux. Ik ben van
+AutoCAD afgestapt omdat ik dat duur vind en het naar mijn mening niet goed
+meer wordt ontwikkeld. BricsCAD draait wel op Linux, maar de beschikbare
+NLCS-tools voor BricsCAD doen dat weer niet. Toen ontdekte ik Open CAD
+Studio, en ging het snel: Open CAD Studio draait native op Linux, en Open
+NLCS Studio maakt die bruikbaar voor NLCS-werk.
 
 Gereedschap voor een nationale standaard die door de hele sector gebruikt
 wordt, hoort naar mijn overtuiging niet achter een jaarlicentie. Dit project
