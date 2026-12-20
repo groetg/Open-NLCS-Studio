@@ -4,6 +4,16 @@ Een [Open CAD Studio](https://github.com/HakanSeven12/OpenCADStudio)-plugin
 die tekent volgens de **Nederlandse CAD Standaard (NLCS)** — zonder dat je de
 laagnamen, kleuren, lijntypes en lijngewichten uit je hoofd hoeft te kennen.
 
+> **Ontwikkelingsfase:** Open NLCS Studio is nog volop in ontwikkeling.
+> Functies, laagopbouw en instellingen kunnen wijzigen en er kunnen fouten in
+> zitten. Gebruik de plugin voorlopig niet als enige bron voor productiewerk en
+> controleer tekeningen altijd aan de officiële NLCS-tabellen. Feedback en
+> testervaringen zijn welkom via de issues.
+
+Open NLCS Studio wordt ontwikkeld door Guido Groet van
+[Groet Infra](https://www.groet-infra.nl), civiel ontwerper in de Nederlandse
+weg- en waterbouw.
+
 <!--
 LET OP (review): de sectie "Waarom dit project bestaat" hieronder is een
 persoonlijke motivatietekst namens de maker, nog niet door hem goedgekeurd.
@@ -204,6 +214,13 @@ ingelezen — niet met de hand overgetypt.)
 
 - **Guido Groet** — initiatief, eisen, praktijktests en beheer.
 - **Hermes Agent** — AI-assistent voor onderzoek, code, tests en documentatie.
+
+## Over Groet Infra
+
+Open NLCS Studio is een initiatief van
+[Groet Infra](https://www.groet-infra.nl) — civiel ontwerp in de Nederlandse
+weg- en waterbouw. Meer over projecten en werkzaamheden staat op
+[groet-infra.nl](https://www.groet-infra.nl).
 
 ## Over NLCS
 
