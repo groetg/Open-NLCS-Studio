@@ -2,6 +2,47 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## v0.24.2 — Alle NLCS-teksthoogtes en compacte Maatvoering-indeling
+
+- **Teksthoogte-keuze uitgebreid** met alle algemene NLCS-teksthoogtes:
+  1,8 / 2,5 / 3,0 / 3,5 / 5,0 / 7,0 mm. Standaard blijft 2,5 mm; 1,8 mm
+  blijft de hoogte voor BESTAAND volgens NLCS §4.5.7. De onduidelijkheid over
+  welke hoogtes voor maatvoering zijn toegestaan is gemeld als
+  nl-digigo/NLCS#978.
+- **Compacte indeling:** Teksthoogte en Symbool staan naast elkaar, de twee
+  decimalen-keuzes naast elkaar en Cursief/Achtergrond maskeren op één rij.
+  De objectenboom is van 300 naar 240 px verkleind, zodat Start DIMLINEAR
+  zonder scrollen bereikbaar is.
+
+## v0.24.1 — Maatvoering: hoogte en symbool als keuzes
+
+- **Teksthoogte en maatvoeringssymbool zijn aparte keuzelijsten.** In plaats
+  van de hoge lijst met acht volledige stijlnamen kies je nu **Teksthoogte**
+  (2,5 mm of 1,8 mm bestaand) en **Maatvoeringssymbool** (Pijl, Schrap, Bol,
+  Open bol). De volledige NLCS-stijlnaam staat op één regel in de regel
+  erboven, bijvoorbeeld `NLCS-M200-T25-PIJL_L2_H2`.
+- Daarmee is het veld Maatvoeringsstijl geen hoge lijst meer en blijft het
+  paneel compact.
+
+## v0.24.0 — Maatvoering: stijl direct actief en extra opties
+
+- **Gekozen stijl wordt meteen de actieve maatvoeringsstijl.** Zodra je de
+  Maatvoering-modus opent of een andere stijl kiest, stelt de plugin die stijl
+  in als current. Daardoor gebruikt ook de gewone `DIMLINEAR`-knop van Open
+  CAD Studio de NLCS-stijl, niet alleen **Start DIMLINEAR**. Zo krijg je niet
+  ongemerkt de stijl `Standard` met een teksthoogte van 2,5 tekeningeenheden
+  (bij 1:200 in meters vijf keer te groot).
+- **Bestaande NLCS-stijl wordt bijgewerkt.** Stond een stijl al in de tekening,
+  dan werkt de plugin de eigenschappen bij in plaats van de oude definitie te
+  laten staan.
+- **NLCS-naamgeving met decimalen.** Stijlnamen krijgen de achtervoegsels uit
+  NLCS §4.5.12, bijvoorbeeld `NLCS-M200-T25-PIJL_L2_H2`. `L` is het aantal
+  decimalen van de lengtemaat, `H` het aantal decimalen van de hoekmaat.
+- **Extra stijl-opties zoals in InfraDesign:** vinkjes **Cursief** en
+  **Achtergrond maskeren**, en keuzes voor **Decimalen lengtemaat** en
+  **Decimalen hoekmaat** (0 tot 4, standaard 2). Cursief gebruikt de
+  tekststijl `NLCS-ISO_CURSIEF`; maskeren zet `DIMTFILL` aan.
+
 ## v0.23.0 — Maatvoering: niet direct starten en met NLCS-stijlen
 
 - **De Maatvoering-knop start niets meer vanzelf.** Een klik op de modusknop

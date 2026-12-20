@@ -1381,7 +1381,15 @@ fn arcering_candidates_for_aobject(aobject: &str, rows: &[Arcering]) -> Vec<Arce
 /// installer puts NLCS-ISO.ttf in Open CAD Studio's fonts folder; the host
 /// resolves it by this file name.
 const NLCS_ISO_TEXT_STYLE: &str = "NLCS-ISO";
+const NLCS_ISO_ITALIC_TEXT_STYLE: &str = "NLCS-ISO_CURSIEF";
 const NLCS_ISO_FONT: &str = "NLCS-ISO.ttf";
+
+/// NLCS text heights offered for dimension styles. The two standard
+/// dimension heights from §4.5.7 (2.5 mm and 1.8 mm for BESTAAND) come
+/// first; the other general NLCS text heights follow because InfraDesign
+/// also exposes them in its dimension style dialog (nl-digigo/NLCS#978).
+const MAATVOERING_HOOGTE_OPTIONS: [&str; 6] =
+    ["2,5 mm", "1,8 mm", "3,0 mm", "3,5 mm", "5,0 mm", "7,0 mm"];
 
 /// NLCS §4.5.12 dimensions symbols: pijl (closed filled arrow), schrap
 /// (oblique tick), bol (filled dot) and openbol (open dot).
@@ -1436,6 +1444,10 @@ struct MaatvoeringStijl {
     units_code: i16,
     annotative: bool,
     denominator: Option<f64>,
+    cursief: bool,
+    maskeren: bool,
+    lengtedecimalen: i16,
+    hoekdecimalen: i16,
 }
 
 impl MaatvoeringStijl {
@@ -1454,13 +1466,17 @@ impl MaatvoeringStijl {
         };
         let factor = unit_to_drawing * scale;
         let mm = |value: f64| value * factor;
-        let dimdec = if self.units_code == 6 { 2 } else { 0 };
+        let dimdec = self.lengtedecimalen;
         let dimtsz = match self.symbool {
             MaatvoeringSymbool::Schrap => mm(2.0),
             _ => 0.0,
         };
         let properties = serde_json::json!({
-            "dimtxsty": NLCS_ISO_TEXT_STYLE,
+            "dimtxsty": if self.cursief {
+                NLCS_ISO_ITALIC_TEXT_STYLE
+            } else {
+                NLCS_ISO_TEXT_STYLE
+            },
             "dimscale": 1.0,
             "dimlfac": 1.0,
             "annotative": self.annotative,
@@ -1487,8 +1503,10 @@ impl MaatvoeringStijl {
             "dimdec": dimdec,
             "dimdsep": 46,
             "dimzin": 8,
+            "dimtfill": if self.maskeren { 1 } else { 0 },
+            "dimtfillclr": 0,
             "dimaunit": 0,
-            "dimadec": 0,
+            "dimadec": self.hoekdecimalen,
             "dimazin": 0
         });
         properties.to_string()
@@ -1498,9 +1516,16 @@ impl MaatvoeringStijl {
 /// Generates the NLCS §4.5.12 styles for one scale and drawing-unit choice:
 /// both standard text heights (2.5 mm and 1.8 mm for BESTAAND) and the four
 /// dimension symbols. Names follow the standard, e.g.
-/// `NLCS-M200-T25-PIJL`, `NLCS-MM20-T18-SCHRAP` or
-/// `NLCS-ANNOTATIEF-T25-OPENBOL`.
-fn maatvoering_stijlen(units_code: i16, schaal_index: usize) -> Vec<MaatvoeringStijl> {
+/// `NLCS-M200-T25-PIJL_L2_H2`, `NLCS-MM20-T18-SCHRAP_L2_H2` or
+/// `NLCS-ANNOTATIEF-T25-OPENBOL_L2_H2`.
+fn maatvoering_stijlen(
+    units_code: i16,
+    schaal_index: usize,
+    cursief: bool,
+    maskeren: bool,
+    lengtedecimalen: i16,
+    hoekdecimalen: i16,
+) -> Vec<MaatvoeringStijl> {
     let Some((_, scale_value)) = SCHAAL_UI.get(schaal_index) else {
         return Vec::new();
     };
@@ -1520,7 +1545,14 @@ fn maatvoering_stijlen(units_code: i16, schaal_index: usize) -> Vec<MaatvoeringS
     } else {
         format!("NLCS-MM{scale_label}")
     };
-    let heights = [("T25", 2.5), ("T18", 1.8)];
+    let heights = [
+        ("T25", 2.5),
+        ("T18", 1.8),
+        ("T30", 3.0),
+        ("T35", 3.5),
+        ("T50", 5.0),
+        ("T70", 7.0),
+    ];
     let symbols = [
         MaatvoeringSymbool::Pijl,
         MaatvoeringSymbool::Schrap,
@@ -1530,13 +1562,21 @@ fn maatvoering_stijlen(units_code: i16, schaal_index: usize) -> Vec<MaatvoeringS
     let mut styles = Vec::with_capacity(heights.len() * symbols.len());
     for (height_code, text_height_mm) in heights {
         for symbool in symbols {
+            let italic_part = if cursief { "_CURSIEF" } else { "" };
             styles.push(MaatvoeringStijl {
-                name: format!("{unit_prefix}-{height_code}-{}", symbool.code()),
+                name: format!(
+                    "{unit_prefix}-{height_code}{italic_part}-{}_L{lengtedecimalen}_H{hoekdecimalen}",
+                    symbool.code()
+                ),
                 symbool,
                 text_height_mm,
                 units_code,
                 annotative,
                 denominator,
+                cursief,
+                maskeren,
+                lengtedecimalen,
+                hoekdecimalen,
             });
         }
     }
@@ -1769,6 +1809,16 @@ struct WizardState {
     /// drawing units, shown while the Maatvoering mode is active.
     maatvoering_candidates: Vec<MaatvoeringStijl>,
     maatvoering_index: usize,
+    /// v0.24.1: separate choices for text height and dimension symbol, so the
+    /// style list is no longer a tall ListBox (one label row shows the name).
+    maatvoering_hoogte_index: usize,
+    maatvoering_symbool_index: usize,
+    /// v0.24.0: options of the chosen NLCS dimension style (InfraDesign:
+    /// cursief, maskeren achtergrond, decimalen lengte- en hoekmaat).
+    maatvoering_cursief: bool,
+    maatvoering_maskeren: bool,
+    maatvoering_lengtedecimalen: i16,
+    maatvoering_hoekdecimalen: i16,
     /// Object ids parallel to the "object" Choice's current options.
     object_ids: Vec<String>,
     object_index: usize,
@@ -1866,6 +1916,12 @@ impl Default for WizardState {
             arcering_index: 0,
             maatvoering_candidates: Vec::new(),
             maatvoering_index: 0,
+            maatvoering_hoogte_index: 0,
+            maatvoering_symbool_index: 0,
+            maatvoering_cursief: false,
+            maatvoering_maskeren: false,
+            maatvoering_lengtedecimalen: 2,
+            maatvoering_hoekdecimalen: 2,
             object_ids: Vec::new(),
             object_index: 0,
             variant_codes: Vec::new(),
@@ -2309,7 +2365,16 @@ impl NlcsOpentoolPlugin {
             values.insert(id.to_string(), DialogValue::Visible(arcering_mode));
         }
         let maatvoering_mode = state.wizard.active_mode == Some(DrawMode::Maatvoering);
-        for id in ["maatvoering_info", "maatvoering_lijst", "maatvoering_start"] {
+        for id in [
+            "maatvoering_info",
+            "maatvoering_hoogte",
+            "maatvoering_symbool",
+            "maatvoering_cursief",
+            "maatvoering_maskeren",
+            "maatvoering_lengtedecimalen",
+            "maatvoering_hoekdecimalen",
+            "maatvoering_start",
+        ] {
             values.insert(id.to_string(), DialogValue::Visible(maatvoering_mode));
         }
         host.update_panel(PANEL_ID, values);
@@ -2519,9 +2584,9 @@ impl NlcsOpentoolPlugin {
                             options: vec!["(laden...)".to_string()],
                             default_selected: vec![0],
                             multi_select: false,
-                            // v0.18.0: 300 high; the mode buttons and the
-                            // symbol preview live in this same page now.
-                            height: Some(300.0),
+                            // v0.24.2: 240 high, so the compact Maatvoering
+                            // options and Start DIMLINEAR fit without scrolling.
+                            height: Some(240.0),
                         },
                         // "Kies dit object" (CMD_BOOM_KIES) is gone (v0.8.0):
                         // selecting ANY row that names a real object now picks it
@@ -2594,13 +2659,77 @@ impl NlcsOpentoolPlugin {
                             text: "Kies een NLCS-maatvoeringsstijl.".to_string(),
                             align_h: None,
                         },
-                        DialogControl::ListBox {
-                            id: "maatvoering_lijst".to_string(),
-                            label: "Maatvoeringsstijl".to_string(),
-                            options: vec!["(laden...)".to_string()],
-                            default_selected: vec![0],
-                            multi_select: false,
-                            height: Some(160.0),
+                        DialogControl::Row {
+                            controls: vec![
+                                DialogControl::Choice {
+                                    id: "maatvoering_hoogte".to_string(),
+                                    label: "Teksthoogte".to_string(),
+                                    options: MAATVOERING_HOOGTE_OPTIONS
+                                        .iter()
+                                        .map(|option| option.to_string())
+                                        .collect(),
+                                    default_index: 0,
+                                },
+                                DialogControl::Choice {
+                                    id: "maatvoering_symbool".to_string(),
+                                    label: "Symbool".to_string(),
+                                    options: vec![
+                                        "Pijl".to_string(),
+                                        "Schrap".to_string(),
+                                        "Bol".to_string(),
+                                        "Open bol".to_string(),
+                                    ],
+                                    default_index: 0,
+                                },
+                            ],
+                            align_h: None,
+                            align_v: None,
+                        },
+                        DialogControl::Row {
+                            controls: vec![
+                                DialogControl::Choice {
+                                    id: "maatvoering_lengtedecimalen".to_string(),
+                                    label: "Decimalen lengte".to_string(),
+                                    options: vec![
+                                        "0".to_string(),
+                                        "1".to_string(),
+                                        "2".to_string(),
+                                        "3".to_string(),
+                                        "4".to_string(),
+                                    ],
+                                    default_index: 2,
+                                },
+                                DialogControl::Choice {
+                                    id: "maatvoering_hoekdecimalen".to_string(),
+                                    label: "Decimalen hoek".to_string(),
+                                    options: vec![
+                                        "0".to_string(),
+                                        "1".to_string(),
+                                        "2".to_string(),
+                                        "3".to_string(),
+                                        "4".to_string(),
+                                    ],
+                                    default_index: 2,
+                                },
+                            ],
+                            align_h: None,
+                            align_v: None,
+                        },
+                        DialogControl::Row {
+                            controls: vec![
+                                DialogControl::Checkbox {
+                                    id: "maatvoering_cursief".to_string(),
+                                    label: "Cursief".to_string(),
+                                    default: false,
+                                },
+                                DialogControl::Checkbox {
+                                    id: "maatvoering_maskeren".to_string(),
+                                    label: "Achtergrond maskeren".to_string(),
+                                    default: false,
+                                },
+                            ],
+                            align_h: None,
+                            align_v: None,
                         },
                         DialogControl::Button {
                             id: "maatvoering_start".to_string(),
@@ -2979,8 +3108,23 @@ impl NlcsOpentoolPlugin {
             ("arcering_lijst", "change", Some(DialogValue::Choice { index, .. })) => {
                 state.wizard.arcering_index = index;
             }
-            ("maatvoering_lijst", "change", Some(DialogValue::Choice { index, .. })) => {
-                state.wizard.maatvoering_index = index;
+            ("maatvoering_hoogte", "change", Some(DialogValue::Choice { index, .. })) => {
+                state.wizard.maatvoering_hoogte_index = index.clamp(0, 5);
+            }
+            ("maatvoering_symbool", "change", Some(DialogValue::Choice { index, .. })) => {
+                state.wizard.maatvoering_symbool_index = index.clamp(0, 3);
+            }
+            ("maatvoering_cursief", "change", Some(DialogValue::Bool(on))) => {
+                state.wizard.maatvoering_cursief = on;
+            }
+            ("maatvoering_maskeren", "change", Some(DialogValue::Bool(on))) => {
+                state.wizard.maatvoering_maskeren = on;
+            }
+            ("maatvoering_lengtedecimalen", "change", Some(DialogValue::Choice { index, .. })) => {
+                state.wizard.maatvoering_lengtedecimalen = index.clamp(0, 4) as i16;
+            }
+            ("maatvoering_hoekdecimalen", "change", Some(DialogValue::Choice { index, .. })) => {
+                state.wizard.maatvoering_hoekdecimalen = index.clamp(0, 4) as i16;
             }
             // Picking a DIFFERENT entry from "object" (e.g. a search
             // returned several hits and the first isn't the right one)
@@ -3551,37 +3695,39 @@ impl NlcsOpentoolPlugin {
             .get(state.wizard.drawing_units_index)
             .map(|(_, code)| *code)
             .unwrap_or(6);
-        let previous_name = state
-            .wizard
-            .maatvoering_candidates
-            .get(state.wizard.maatvoering_index)
-            .map(|style| style.name.clone());
-        state.wizard.maatvoering_candidates =
-            maatvoering_stijlen(units_code, state.wizard.schaal_index);
-        state.wizard.maatvoering_index = previous_name
-            .and_then(|name| {
-                state
-                    .wizard
-                    .maatvoering_candidates
-                    .iter()
-                    .position(|style| style.name == name)
-            })
-            .unwrap_or(0);
-        let selected_index = state
-            .wizard
-            .maatvoering_index
-            .min(state.wizard.maatvoering_candidates.len().saturating_sub(1));
+        state.wizard.maatvoering_candidates = maatvoering_stijlen(
+            units_code,
+            state.wizard.schaal_index,
+            state.wizard.maatvoering_cursief,
+            state.wizard.maatvoering_maskeren,
+            state.wizard.maatvoering_lengtedecimalen,
+            state.wizard.maatvoering_hoekdecimalen,
+        );
+        state.wizard.maatvoering_hoogte_index = state.wizard.maatvoering_hoogte_index.min(5);
+        state.wizard.maatvoering_symbool_index = state.wizard.maatvoering_symbool_index.min(3);
+        let wanted_index =
+            state.wizard.maatvoering_hoogte_index * 4 + state.wizard.maatvoering_symbool_index;
+        let selected_index =
+            wanted_index.min(state.wizard.maatvoering_candidates.len().saturating_sub(1));
         state.wizard.maatvoering_index = selected_index;
         let selected = state.wizard.maatvoering_candidates.get(selected_index);
-        let options: Vec<String> = if state.wizard.maatvoering_candidates.is_empty() {
+        let hoogte_options: Vec<String> = if state.wizard.maatvoering_candidates.is_empty() {
             vec!["(geen stijlen beschikbaar)".to_string()]
         } else {
-            state
-                .wizard
-                .maatvoering_candidates
+            MAATVOERING_HOOGTE_OPTIONS
                 .iter()
-                .map(|style| style.name.clone())
+                .map(|option| option.to_string())
                 .collect()
+        };
+        let symbool_options: Vec<String> = if state.wizard.maatvoering_candidates.is_empty() {
+            vec!["(geen stijlen beschikbaar)".to_string()]
+        } else {
+            vec![
+                "Pijl".to_string(),
+                "Schrap".to_string(),
+                "Bol".to_string(),
+                "Open bol".to_string(),
+            ]
         };
         let label = match selected {
             Some(style) => format!("Maatvoeringsstijl: {}", style.name),
@@ -3589,11 +3735,22 @@ impl NlcsOpentoolPlugin {
         };
         let mut values = HashMap::new();
         values.insert(
-            "maatvoering_lijst".to_string(),
+            "maatvoering_hoogte".to_string(),
             DialogValue::ChoiceOptions {
-                options,
+                options: hoogte_options,
                 selected_index: if selected.is_some() {
-                    selected_index
+                    state.wizard.maatvoering_hoogte_index
+                } else {
+                    0
+                },
+            },
+        );
+        values.insert(
+            "maatvoering_symbool".to_string(),
+            DialogValue::ChoiceOptions {
+                options: symbool_options,
+                selected_index: if selected.is_some() {
+                    state.wizard.maatvoering_symbool_index
                 } else {
                     0
                 },
@@ -3607,14 +3764,19 @@ impl NlcsOpentoolPlugin {
         host.update_panel(PANEL_ID, values);
     }
 
-    /// Creates the NLCS-ISO text style once per drawing when it is missing.
-    /// The host reports "already exists" as an error, which is fine here.
-    fn ensure_nlcs_iso_text_style(host: &mut dyn HostApi) -> Result<(), String> {
+    /// Creates or updates the NLCS-ISO text style (upright or oblique).
+    /// The host reports "already exists" as an error, which is why an existing
+    /// style is modified in place so the oblique angle stays correct.
+    fn ensure_nlcs_text_style(
+        host: &mut dyn HostApi,
+        name: &str,
+        oblique_degrees: f64,
+    ) -> Result<(), String> {
         let config = TextStyleConfig {
-            name: NLCS_ISO_TEXT_STYLE.to_string(),
+            name: name.to_string(),
             height: Some(0.0),
             width_factor: Some(1.0),
-            oblique_angle: Some(0.0),
+            oblique_angle: Some(oblique_degrees.to_radians()),
             font_file: Some(String::new()),
             big_font_file: None,
             true_type_font: Some(NLCS_ISO_FONT.to_string()),
@@ -3623,11 +3785,16 @@ impl NlcsOpentoolPlugin {
             vertical: Some(false),
             annotative: Some(false),
         };
-        match host.table_operation(TableOperation::TextStyleCreate { config }) {
+        match host.table_operation(TableOperation::TextStyleCreate {
+            config: config.clone(),
+        }) {
             Ok(_) => Ok(()),
-            Err(err) if err.to_ascii_lowercase().contains("already exists") => Ok(()),
+            Err(err) if err.to_ascii_lowercase().contains("already exists") => host
+                .table_operation(TableOperation::TextStyleModify { config })
+                .map(|_| ())
+                .map_err(|err| format!("tekststijl '{name}' kon niet worden bijgewerkt: {err}")),
             Err(err) => Err(format!(
-                "tekststijl '{NLCS_ISO_TEXT_STYLE}' kon niet worden aangemaakt: {err}"
+                "tekststijl '{name}' kon niet worden aangemaakt: {err}"
             )),
         }
     }
@@ -3721,18 +3888,36 @@ impl NlcsOpentoolPlugin {
         stijl: &MaatvoeringStijl,
         host: &mut dyn HostApi,
     ) -> Result<(), String> {
-        Self::ensure_nlcs_iso_text_style(host)?;
+        if stijl.cursief {
+            Self::ensure_nlcs_text_style(host, NLCS_ISO_ITALIC_TEXT_STYLE, 15.0)?;
+        } else {
+            Self::ensure_nlcs_text_style(host, NLCS_ISO_TEXT_STYLE, 0.0)?;
+        }
         let arrow_block = match stijl.symbool.arrow_block() {
             Some(name) => Some(Self::ensure_arrow_block(host, name)?),
             None => None,
         };
+        let properties = stijl.properties_json(arrow_block);
         match host.table_operation(TableOperation::DimStyleCreate {
             name: stijl.name.clone(),
             copy_from: None,
-            properties: stijl.properties_json(arrow_block),
+            properties: properties.clone(),
         }) {
             Ok(_) => {}
-            Err(err) if err.to_ascii_lowercase().contains("already exists") => {}
+            Err(err) if err.to_ascii_lowercase().contains("already exists") => {
+                // Earlier versions left existing NLCS styles untouched, so a
+                // stale style could keep an old text style or missing options.
+                host.table_operation(TableOperation::DimStyleModify {
+                    name: stijl.name.clone(),
+                    properties,
+                })
+                .map_err(|err| {
+                    format!(
+                        "maatvoeringsstijl '{}' kon niet worden bijgewerkt: {err}",
+                        stijl.name
+                    )
+                })?;
+            }
             Err(err) => {
                 return Err(format!(
                     "maatvoeringsstijl '{}' kon niet worden aangemaakt: {err}",
@@ -3751,6 +3936,23 @@ impl NlcsOpentoolPlugin {
                 stijl.name
             )
         })
+    }
+
+    /// Makes the chosen NLCS dimension style the current one right away, so
+    /// the native DIMLINEAR command (and the style dropdown) also uses it,
+    /// not only the explicit Start DIMLINEAR button.
+    fn apply_selected_maatvoering_style(state: &mut PluginState, host: &mut dyn HostApi) {
+        let selected = state
+            .wizard
+            .maatvoering_candidates
+            .get(state.wizard.maatvoering_index)
+            .cloned();
+        let Some(style) = selected else {
+            return;
+        };
+        if let Err(err) = Self::ensure_nlcs_maatvoering_stijl(&style, host) {
+            Self::error(state, host, &format!("NLCS maatvoering: {err}"));
+        }
     }
 
     /// v0.11.1: scale factor for block insertion from the panel's Schaal
@@ -4951,6 +5153,7 @@ impl NlcsOpentoolPlugin {
             Self::refresh_arcering_candidates_for_selected(state, host);
         } else if mode == DrawMode::Maatvoering {
             Self::refresh_maatvoering_preview(state, host);
+            Self::apply_selected_maatvoering_style(state, host);
         }
         let focus_id = Self::selected_object(state).map(|obj| obj.id.clone());
         Self::render_tree(state, host, focus_id.as_deref());
@@ -5717,17 +5920,32 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                     if control_id == "arcering_lijst" && action == "change" {
                         Self::refresh_arcering_preview(state, host);
                     }
-                    if control_id == "maatvoering_lijst" && action == "change" {
+                    if matches!(
+                        control_id.as_str(),
+                        "maatvoering_hoogte" | "maatvoering_symbool"
+                    ) && action == "change"
+                    {
                         Self::refresh_maatvoering_preview(state, host);
+                        Self::apply_selected_maatvoering_style(state, host);
                     }
                     if control_id == "drawing_units" && action == "change" {
                         Self::apply_drawing_units(state, host);
                     }
                     if state.wizard.active_mode == Some(DrawMode::Maatvoering)
                         && action == "change"
-                        && matches!(control_id.as_str(), "status" | "schaal" | "drawing_units")
+                        && matches!(
+                            control_id.as_str(),
+                            "status"
+                                | "schaal"
+                                | "drawing_units"
+                                | "maatvoering_cursief"
+                                | "maatvoering_maskeren"
+                                | "maatvoering_lengtedecimalen"
+                                | "maatvoering_hoekdecimalen"
+                        )
                     {
                         Self::refresh_maatvoering_preview(state, host);
+                        Self::apply_selected_maatvoering_style(state, host);
                     }
                     if control_id == "toon_niet_passend" && action == "change" {
                         let focus = state
@@ -7014,8 +7232,8 @@ mod tests {
         };
         assert_eq!(
             *height,
-            Some(300.0),
-            "v0.18.0: the tree ListBox leaves room for the mode buttons and symbol preview"
+            Some(240.0),
+            "v0.24.2: the shorter tree leaves room for the compact Maatvoering options and Start DIMLINEAR"
         );
     }
 
@@ -8541,7 +8759,15 @@ mod tests {
         plugin.dispatch(&mut host, CMD_TEKEN_MAATVOERING);
         assert!(host.executed_commands.is_empty());
         assert!(host.added_layers.is_empty());
-        assert!(host.created_dim_styles.is_empty());
+        // v0.24.0: the chosen style is made current immediately, so also the
+        // native DIMLINEAR command uses the NLCS style.
+        assert!(host
+            .created_dim_styles
+            .iter()
+            .any(|(name, _)| name == "NLCS-M200-T25-PIJL_L2_H2"));
+        assert!(host
+            .current_styles
+            .contains(&(true, "NLCS-M200-T25-PIJL_L2_H2".to_string())));
         {
             let state = plugin.state.lock().unwrap();
             assert_eq!(state.wizard.active_mode, Some(DrawMode::Maatvoering));
@@ -8549,23 +8775,37 @@ mod tests {
                 NlcsOpentoolPlugin::selected_object(&state).map(|o| o.omschrijving.as_str()),
                 Some("(M)")
             );
-            assert_eq!(state.wizard.maatvoering_candidates.len(), 8);
+            assert_eq!(state.wizard.maatvoering_candidates.len(), 24);
             assert_eq!(
                 state.wizard.maatvoering_candidates[0].name,
-                "NLCS-M200-T25-PIJL"
+                "NLCS-M200-T25-PIJL_L2_H2"
             );
         }
-        let options = host
+        let height_options = host
             .panel_updates
             .iter()
             .rev()
-            .filter_map(|(_, values)| values.get("maatvoering_lijst"))
+            .filter_map(|(_, values)| values.get("maatvoering_hoogte"))
             .find_map(|value| match value {
                 DialogValue::ChoiceOptions { options, .. } => Some(options),
                 _ => None,
             })
-            .expect("expected maatvoering_lijst options");
-        assert!(options.iter().any(|name| name == "NLCS-M200-T18-OPENBOL"));
+            .expect("expected maatvoering_hoogte options");
+        assert_eq!(
+            height_options,
+            &["2,5 mm", "1,8 mm", "3,0 mm", "3,5 mm", "5,0 mm", "7,0 mm"]
+        );
+        let symbol_options = host
+            .panel_updates
+            .iter()
+            .rev()
+            .filter_map(|(_, values)| values.get("maatvoering_symbool"))
+            .find_map(|value| match value {
+                DialogValue::ChoiceOptions { options, .. } => Some(options),
+                _ => None,
+            })
+            .expect("expected maatvoering_symbool options");
+        assert_eq!(symbol_options, &["Pijl", "Schrap", "Bol", "Open bol"]);
         assert!(host.panel_updates.iter().any(|(_, values)| matches!(
             values.get("maatvoering_start"),
             Some(DialogValue::Enabled(true))
@@ -8584,7 +8824,7 @@ mod tests {
             .created_dim_styles
             .last()
             .expect("dimension style must be created");
-        assert_eq!(name, "NLCS-M200-T25-PIJL");
+        assert_eq!(name, "NLCS-M200-T25-PIJL_L2_H2");
         let json: serde_json::Value = serde_json::from_str(properties).expect("valid JSON");
         assert_eq!(json["dimtxsty"], "NLCS-ISO");
         assert_eq!(json["dimtxt"].as_f64(), Some(0.5));
@@ -8595,12 +8835,12 @@ mod tests {
         assert_eq!(json["dimdec"], 2);
         assert!(
             host.current_styles
-                .contains(&(true, "NLCS-M200-T25-PIJL".to_string())),
+                .contains(&(true, "NLCS-M200-T25-PIJL_L2_H2".to_string())),
             "current styles: {:?}",
             host.current_styles
         );
         assert!(host.info_messages.iter().any(|msg| msg
-            .contains("NLCS maatvoering: DIMLINEAR gestart met stijl 'NLCS-M200-T25-PIJL'")));
+            .contains("NLCS maatvoering: DIMLINEAR gestart met stijl 'NLCS-M200-T25-PIJL_L2_H2'")));
         {
             let state = plugin.state.lock().unwrap();
             assert_eq!(state.wizard.active_mode, Some(DrawMode::Maatvoering));
@@ -8617,9 +8857,9 @@ mod tests {
         plugin.dispatch(&mut host, CMD_LAAG);
         plugin.dispatch(&mut host, CMD_TEKEN_MAATVOERING);
         for (style_name, block_name, expected_entities) in [
-            ("NLCS-M200-T25-BOL", "_Dot", 2),
-            ("NLCS-M200-T25-OPENBOL", "_DotBlank", 2),
-            ("NLCS-M200-T25-SCHRAP", "_Oblique", 1),
+            ("NLCS-M200-T25-BOL_L2_H2", "_Dot", 2),
+            ("NLCS-M200-T25-OPENBOL_L2_H2", "_DotBlank", 2),
+            ("NLCS-M200-T25-SCHRAP_L2_H2", "_Oblique", 1),
         ] {
             let index = {
                 let mut state = plugin.state.lock().unwrap();
@@ -8681,7 +8921,7 @@ mod tests {
         assert!(host
             .created_dim_styles
             .iter()
-            .any(|(name, _)| name == "NLCS-M200-T25-PIJL"));
+            .any(|(name, _)| name == "NLCS-M200-T25-PIJL_L2_H2"));
         assert!(host
             .info_messages
             .iter()
@@ -8705,8 +8945,8 @@ mod tests {
             .position(|(label, _)| *label == "Annotatief")
             .expect("Annotatief in SCHAAL_UI");
 
-        let meters = maatvoering_stijlen(6, index_200);
-        assert_eq!(meters[0].name, "NLCS-M200-T25-PIJL");
+        let meters = maatvoering_stijlen(6, index_200, false, false, 2, 2);
+        assert_eq!(meters[0].name, "NLCS-M200-T25-PIJL_L2_H2");
         assert_eq!(meters[0].symbool, MaatvoeringSymbool::Pijl);
         let json: serde_json::Value =
             serde_json::from_str(&meters[0].properties_json(None)).expect("JSON");
@@ -8719,12 +8959,15 @@ mod tests {
         assert_eq!(json["dimsah"], false);
         assert_eq!(json["dimblk"], 0);
         assert_eq!(json["dimblk_name"], "");
+        assert_eq!(json["dimtxsty"], "NLCS-ISO");
+        assert_eq!(json["dimtfill"], 0);
+        assert_eq!(json["dimadec"], 2);
 
-        let mm = maatvoering_stijlen(4, index_20);
-        assert_eq!(mm[0].name, "NLCS-MM20-T25-PIJL");
+        let mm = maatvoering_stijlen(4, index_20, false, false, 2, 2);
+        assert_eq!(mm[0].name, "NLCS-MM20-T25-PIJL_L2_H2");
         let schrap = mm
             .iter()
-            .find(|style| style.name == "NLCS-MM20-T18-SCHRAP")
+            .find(|style| style.name == "NLCS-MM20-T18-SCHRAP_L2_H2")
             .expect("T18 SCHRAP style");
         let json: serde_json::Value =
             serde_json::from_str(&schrap.properties_json(Some(Handle::from(0xABC)))).expect("JSON");
@@ -8735,11 +8978,12 @@ mod tests {
         assert_eq!(json["dimsah"], false);
         assert_eq!(json["dimblk"], 0xABC);
         assert_eq!(json["dimblk_name"], "_Oblique");
-        assert_eq!(json["dimdec"], 0);
+        assert_eq!(json["dimdec"], 2);
+        assert_eq!(json["dimadec"], 2);
 
         let bol = meters
             .iter()
-            .find(|style| style.name == "NLCS-M200-T25-BOL")
+            .find(|style| style.name == "NLCS-M200-T25-BOL_L2_H2")
             .expect("BOL style");
         let json: serde_json::Value =
             serde_json::from_str(&bol.properties_json(None)).expect("JSON");
@@ -8748,7 +8992,7 @@ mod tests {
         assert_eq!(json["dimtsz"].as_f64(), Some(0.0));
         let openbol = meters
             .iter()
-            .find(|style| style.name == "NLCS-M200-T25-OPENBOL")
+            .find(|style| style.name == "NLCS-M200-T25-OPENBOL_L2_H2")
             .expect("OPENBOL style");
         let json: serde_json::Value =
             serde_json::from_str(&openbol.properties_json(None)).expect("JSON");
@@ -8756,13 +9000,124 @@ mod tests {
         assert_eq!(json["dimasz"].as_f64(), Some(0.2));
         assert_eq!(json["dimtsz"].as_f64(), Some(0.0));
 
-        let annotatief = maatvoering_stijlen(6, index_annotatief);
-        assert_eq!(annotatief[0].name, "NLCS-ANNOTATIEF-T25-PIJL");
+        let t30 = meters
+            .iter()
+            .find(|style| style.name == "NLCS-M200-T30-PIJL_L2_H2")
+            .expect("T30 style");
+        let json: serde_json::Value =
+            serde_json::from_str(&t30.properties_json(None)).expect("JSON");
+        assert!((json["dimtxt"].as_f64().expect("dimtxt") - 0.6).abs() < 1e-9);
+        let t35 = meters
+            .iter()
+            .find(|style| style.name == "NLCS-M200-T35-PIJL_L2_H2")
+            .expect("T35 style");
+        let json: serde_json::Value =
+            serde_json::from_str(&t35.properties_json(None)).expect("JSON");
+        assert!((json["dimtxt"].as_f64().expect("dimtxt") - 0.7).abs() < 1e-9);
+        let t50 = meters
+            .iter()
+            .find(|style| style.name == "NLCS-M200-T50-PIJL_L2_H2")
+            .expect("T50 style");
+        let json: serde_json::Value =
+            serde_json::from_str(&t50.properties_json(None)).expect("JSON");
+        assert!((json["dimtxt"].as_f64().expect("dimtxt") - 1.0).abs() < 1e-9);
+        let t70 = meters
+            .iter()
+            .find(|style| style.name == "NLCS-M200-T70-PIJL_L2_H2")
+            .expect("T70 style");
+        let json: serde_json::Value =
+            serde_json::from_str(&t70.properties_json(None)).expect("JSON");
+        assert!((json["dimtxt"].as_f64().expect("dimtxt") - 1.4).abs() < 1e-9);
+
+        let annotatief = maatvoering_stijlen(6, index_annotatief, false, false, 2, 2);
+        assert_eq!(annotatief[0].name, "NLCS-ANNOTATIEF-T25-PIJL_L2_H2");
         let json: serde_json::Value =
             serde_json::from_str(&annotatief[0].properties_json(None)).expect("JSON");
         assert_eq!(json["annotative"], true);
         assert_eq!(json["dimtxt"].as_f64(), Some(0.0025));
         assert_eq!(json["dimasz"].as_f64(), Some(0.0025));
+    }
+
+    /// v0.24.0: InfraDesign-style options: cursief, achtergrond maskeren,
+    /// en decimalen voor lengte- en hoekmaat.
+    #[test]
+    fn nlcs_maatvoeringsstijl_opties_cursief_masker_en_decimalen() {
+        let index_200 = SCHAAL_UI
+            .iter()
+            .position(|(label, _)| *label == "1:200")
+            .expect("1:200 in SCHAAL_UI");
+        let styles = maatvoering_stijlen(6, index_200, true, true, 3, 1);
+        assert_eq!(styles[0].name, "NLCS-M200-T25_CURSIEF-PIJL_L3_H1");
+        let json: serde_json::Value =
+            serde_json::from_str(&styles[0].properties_json(None)).expect("JSON");
+        assert_eq!(json["dimtxsty"], "NLCS-ISO_CURSIEF");
+        assert_eq!(json["dimtfill"], 1);
+        assert_eq!(json["dimdec"], 3);
+        assert_eq!(json["dimadec"], 1);
+
+        let std = maatvoering_stijlen(6, index_200, false, false, 2, 2);
+        let json: serde_json::Value =
+            serde_json::from_str(&std[0].properties_json(None)).expect("JSON");
+        assert_eq!(json["dimtxsty"], "NLCS-ISO");
+        assert_eq!(json["dimtfill"], 0);
+        assert_eq!(json["dimdec"], 2);
+        assert_eq!(json["dimadec"], 2);
+    }
+
+    /// v0.24.1: teksthoogte en maatvoeringssymbool zijn eigen keuzes; de
+    /// volledige NLCS-stijlnaam staat op één regel in maatvoering_info.
+    #[test]
+    fn maatvoering_hoogte_en_symbool_zijn_keuzes_met_een_regel_naam() {
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+        plugin.dispatch(&mut host, CMD_TEKEN_MAATVOERING);
+        let panel_action = |control_id: &str, index: usize| HostNotification::PanelAction {
+            panel_id: PANEL_ID.to_string(),
+            control_id: control_id.to_string(),
+            action: "change".to_string(),
+            value: Some(DialogValue::Choice {
+                index,
+                text: String::new(),
+            }),
+        };
+        plugin.on_notification_with_host(&mut host, None, panel_action("maatvoering_hoogte", 1));
+        {
+            let state = plugin.state.lock().unwrap();
+            assert_eq!(state.wizard.maatvoering_index, 4);
+            assert_eq!(
+                state.wizard.maatvoering_candidates[4].name,
+                "NLCS-M200-T18-PIJL_L2_H2"
+            );
+        }
+        plugin.on_notification_with_host(&mut host, None, panel_action("maatvoering_symbool", 2));
+        let label = host
+            .panel_updates
+            .iter()
+            .rev()
+            .filter_map(|(_, values)| values.get("maatvoering_info"))
+            .find_map(|value| match value {
+                DialogValue::Text(label) => Some(label.clone()),
+                _ => None,
+            })
+            .expect("expected maatvoering_info");
+        assert_eq!(label, "Maatvoeringsstijl: NLCS-M200-T18-BOL_L2_H2");
+        assert!(host
+            .current_styles
+            .contains(&(true, "NLCS-M200-T18-BOL_L2_H2".to_string())));
+
+        plugin.on_notification_with_host(&mut host, None, panel_action("maatvoering_hoogte", 4));
+        let label = host
+            .panel_updates
+            .iter()
+            .rev()
+            .filter_map(|(_, values)| values.get("maatvoering_info"))
+            .find_map(|value| match value {
+                DialogValue::Text(label) => Some(label.clone()),
+                _ => None,
+            })
+            .expect("expected maatvoering_info");
+        assert_eq!(label, "Maatvoeringsstijl: NLCS-M200-T50-BOL_L2_H2");
     }
 
     /// v0.23.0: changing the scale while Maatvoering is active regenerates
@@ -8790,17 +9145,17 @@ mod tests {
                 }),
             },
         );
-        let options = host
+        let label = host
             .panel_updates
             .iter()
             .rev()
-            .filter_map(|(_, values)| values.get("maatvoering_lijst"))
+            .filter_map(|(_, values)| values.get("maatvoering_info"))
             .find_map(|value| match value {
-                DialogValue::ChoiceOptions { options, .. } => Some(options),
+                DialogValue::Text(label) => Some(label.clone()),
                 _ => None,
             })
-            .expect("expected maatvoering_lijst options");
-        assert_eq!(options[0], "NLCS-M500-T25-PIJL");
+            .expect("expected maatvoering_info");
+        assert!(label.contains("NLCS-M500-T25-PIJL_L2_H2"), "label: {label}");
     }
 
     /// v0.22.0: text height follows the Schaal dropdown and Drawing units.
