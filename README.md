@@ -51,7 +51,8 @@ bewuste positionering, geen claim dat ze nu al samenwerken.
   **Symbolen**, **Arcering**, **Vlakvulling**, **Tekst**, **Maatvoering**)
   staan als kleine vaste knoppen in één rij boven de tabbladen (buiten de
   boom), met een symbool en hover-uitleg; de actieve modus krijgt de
-  Primary-kleurstijl. Dezelfde zes staan als groene icoonknoppen in de
+  Primary-kleurstijl. **Vlakvulling** is tijdelijk uitgegrijsd en meldt bij
+  hover "hier wordt nog aan gewerkt"; die modus is nog niet uitgewerkt. Dezelfde zes staan als groene icoonknoppen in de
   lintgroep **Tekenen**. De objectenboom houdt de volle breedte en de
   statusregel boven de boom noemt de actieve modus. Elke modus onthoudt het
   laatst gekozen object; klik je de modus opnieuw terwijl het huidige object
@@ -95,9 +96,10 @@ bewuste positionering, geen claim dat ze nu al samenwerken.
 - **`nlcs-zoek`**: een command-line hulpmiddel om objecten, laagnamen en
   symbolen op te zoeken zonder Open CAD Studio te hoeven starten.
 
-**Nog niet gebouwd** (gepland): het automatisch aanmaken van de NLCS-objecten
-zelf (nu start het paneel het bijpassende native tekencommando of
-`_-INSERTFILE` op de NLCS-laag) en de controle-/overname-commando's
+**Nog niet gebouwd** (gepland): Vlakvulling (de knop staat er nog, maar is
+uitgegrijsd), het automatisch aanmaken van de NLCS-objecten zelf (nu start
+het paneel het bijpassende native tekencommando of `_-INSERTFILE` op de
+NLCS-laag) en de controle-/overname-commando's
 (`NLCS_CHECK`/`NLCS_STATUS`/`NLCS_OVERNEMEN`). Zie `DEVELOPMENT_CONTEXT.md`
 voor de volledige stand van zaken.
 

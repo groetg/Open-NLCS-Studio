@@ -165,6 +165,9 @@ const CMD_MAATVOERING_START: &str = "NLCS_MAATVOERING_START";
 /// v0.24.5: start TEXT for the chosen NLCS text style. The Tekst button
 /// itself only opens the mode and its height/style choices.
 const CMD_TEKST_START: &str = "NLCS_TEKST_START";
+/// v0.24.7: Vlakvulling is tijdelijk uitgegrijsd; de knop blijft zichtbaar
+/// met deze melding, en de opdracht activeert bewust geen modus.
+const VLAKVULLING_WIP_TOOLTIP: &str = "Vlakvulling — hier wordt nog aan gewerkt.";
 const MAX_SYMBOL_RESULTS: usize = 200;
 /// Size of the Sketch preview control (logical pixels) and its inner margin.
 const SYMBOL_PREVIEW_WIDTH: f32 = 320.0;
@@ -330,7 +333,7 @@ impl DrawMode {
             DrawMode::Geometrie => "Geometrie — objecten met element G",
             DrawMode::Symbolen => "Symbolen — objecten met element S",
             DrawMode::Arcering => "Arcering — objecten met element A",
-            DrawMode::Vlakvulling => "Vlakvulling — objecten met element V",
+            DrawMode::Vlakvulling => VLAKVULLING_WIP_TOOLTIP,
             DrawMode::Tekst => "Tekst — kies een object, teksthoogte en start TEXT",
             DrawMode::Maatvoering => {
                 "Maatvoering — kies een object, een NLCS-stijl en start DIMLINEAR"
@@ -3034,6 +3037,10 @@ impl NlcsOpentoolPlugin {
         .with_disabled("symbool_volgende")
         .with_disabled("symbool_object_invoegen")
         .with_disabled("arcering_start")
+        // v0.24.7: Vlakvulling is nog niet uitgewerkt; de knop blijft in de
+        // modusrij staan maar is niet in te drukken, met hover-uitleg.
+        .with_disabled("teken_vlakvulling")
+        .with_disabled("teken_vlakvulling_actief")
         .with_disabled("maatvoering_start")
         .with_disabled("tekst_start")
         // Tooltips (API 59, dialog.rs:1209-1212) explain what a click does.
@@ -5422,6 +5429,10 @@ impl NlcsOpentoolPlugin {
     /// act on an already selected suitable object, or wait until the user
     /// picks one in the tree. Symbols always stay in their own preview flow.
     fn activate_draw_mode(state: &mut PluginState, host: &mut dyn HostApi, mode: DrawMode) {
+        if mode == DrawMode::Vlakvulling {
+            Self::info(state, host, VLAKVULLING_WIP_TOOLTIP);
+            return;
+        }
         state.wizard.active_mode = Some(mode);
         let weergave = Self::selected_weergave_index(state);
         let mut selected_supports =
@@ -8110,6 +8121,40 @@ mod tests {
     /// v0.20.1: the six mode buttons are compact fixed-width glyph buttons
     /// in one row above the tabs (visible even when the ribbon is hidden),
     /// and the same six tools remain in the ribbon "Tekenen" group.
+    #[test]
+    fn vlakvulling_is_disabled_with_work_in_progress_tooltip() {
+        let panel = NlcsOpentoolPlugin::panel_def();
+        for id in ["teken_vlakvulling", "teken_vlakvulling_actief"] {
+            assert!(
+                panel.disabled.iter().any(|d| d == id),
+                "{id} must be disabled"
+            );
+            assert_eq!(
+                panel.tooltips.get(id).map(String::as_str),
+                Some(VLAKVULLING_WIP_TOOLTIP),
+                "{id} must explain that Vlakvulling is still being built"
+            );
+        }
+        let mut host = RecordingHost::default();
+        let mut plugin = NlcsOpentoolPlugin::default();
+        plugin.dispatch(&mut host, CMD_TEKEN_VLAKVULLING);
+        assert_eq!(
+            plugin.state.lock().unwrap().wizard.active_mode,
+            None,
+            "clicking Vlakvulling must not activate the mode"
+        );
+        assert!(
+            host.info_messages
+                .iter()
+                .any(|m| m == VLAKVULLING_WIP_TOOLTIP),
+            "info messages: {:?}",
+            host.info_messages
+        );
+        assert!(host.error_messages.is_empty());
+        assert!(host.added_layers.is_empty());
+        assert!(host.executed_commands.is_empty());
+    }
+
     #[test]
     fn mode_buttons_are_compact_panel_buttons_and_colorful_ribbon_tools() {
         let panel = NlcsOpentoolPlugin::panel_def();

@@ -2,6 +2,17 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## v0.24.7 — Vlakvulling tijdelijk uitgegrijsd
+
+- **Vlakvulling-knop niet meer in te drukken:** de knop (■) blijft op zijn
+  plek in de modusrij staan, maar is uitgegrijsd. Zweef je eroverheen, dan
+  zegt de uitleg: "Vlakvulling — hier wordt nog aan gewerkt." De knop in het
+  lint blijft zichtbaar; Open CAD Studio kent voor lintknoppen nog geen
+  uitgegrijsde toestand. Aanklikken activeert de modus niet en geeft dezelfde
+  melding.
+- **Arcering blijft gewoon beschikbaar:** die modus (▨) is sinds v0.21.0
+  ingebouwd en niet aangepast.
+
 ## v0.24.6 — Cursieve tekst en compactere Tekst-indeling
 
 - **Cursief vinkje bij Tekst:** naast de teksthoogte staat nu een selectievakje
