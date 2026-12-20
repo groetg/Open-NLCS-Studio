@@ -139,7 +139,11 @@ een Nix-devShell, zie `flake.nix`).
 
 **Alternatief, zonder zelf te bouwen**: Open CAD Studio → **PLUGINS**
 (Plugin Manager) → zoek `groetg/Open-NLCS-Studio` → installeer de laatste
-release.
+release. De plugin downloadt bij de eerste start vanzelf de Officiële
+NLCS-bibliotheek (symbolen, arceringen en lettertypen, samen ongeveer 560 MB)
+en installeert die op de juiste plek. Dat gebeurt eenmalig op de achtergrond;
+de installer voor broncode hierboven kopieert de bibliotheek rechtstreeks uit
+de submodule en heeft die download niet nodig.
 
 Zie `TESTEN.md` voor een volledig stappenplan om te controleren of de
 installatie werkt, en `scripts/terugzetten.*`/`scripts/verwijderen.*` om een

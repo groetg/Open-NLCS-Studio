@@ -1428,15 +1428,382 @@ struct PatLine {
 /// The host's patterns directory, where the installer copies the 393 NLCS
 /// `.pat` files (`~/.config/OpenCADStudio/patterns` on Linux).
 fn patterns_dir() -> PathBuf {
+    opencadstudio_config_dir().join("patterns")
+}
+
+/// The host's fonts directory (`~/.config/OpenCADStudio/fonts` on Linux,
+/// `%APPDATA%\OpenCADStudio\fonts` on Windows).
+fn fonts_dir() -> PathBuf {
+    opencadstudio_config_dir().join("fonts")
+}
+
+fn opencadstudio_config_dir() -> PathBuf {
     if cfg!(windows) {
         let appdata = std::env::var("APPDATA").unwrap_or_default();
-        PathBuf::from(appdata)
-            .join("OpenCADStudio")
-            .join("patterns")
+        PathBuf::from(appdata).join("OpenCADStudio")
     } else {
         let base = std::env::var("XDG_CONFIG_HOME")
             .unwrap_or_else(|_| format!("{}/.config", std::env::var("HOME").unwrap_or_default()));
-        PathBuf::from(base).join("OpenCADStudio").join("patterns")
+        PathBuf::from(base).join("OpenCADStudio")
+    }
+}
+
+/// The NLCS symbol/font/hatch library is too large for the plugin asset
+/// itself (about 560 MB and 5910 DWGs). The release workflow attaches it as
+/// one compressed archive; the plugin downloads and installs it once in the
+/// background after installation through Open CAD Studio's Plugin Manager.
+const LIBRARY_ASSET: &str = "open-nlcs-studio-library.tar.gz";
+const LIBRARY_MARKER: &str = "bibliotheek-versie.txt";
+/// The official library contains 5910 symbols. A manual/test installation
+/// older than this marker mechanism is accepted when it has at least this
+/// many DWGs, so upgrading does not trigger a needless second download.
+const MIN_LIBRARY_SYMBOLS: usize = 4000;
+static LIBRARY_INSTALL_STARTED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+fn library_marker_path() -> PathBuf {
+    config_dir().join(LIBRARY_MARKER)
+}
+
+fn library_archive_url() -> String {
+    format!(
+        "https://github.com/groetg/Open-NLCS-Studio/releases/download/v{}/{LIBRARY_ASSET}",
+        MANIFEST.version
+    )
+}
+
+fn count_files_with_extension(dir: &Path, extension: &str) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .map(|entry| {
+            let path = entry.path();
+            if path.is_dir() {
+                count_files_with_extension(&path, extension)
+            } else if path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.eq_ignore_ascii_case(extension))
+                .unwrap_or(false)
+            {
+                1
+            } else {
+                0
+            }
+        })
+        .sum()
+}
+
+fn write_library_marker() -> std::io::Result<()> {
+    let path = library_marker_path();
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(path, env!("NLCS_DATA_COMMIT"))
+}
+
+/// True when the NLCS library is present for this build's NLCS data commit.
+/// A manual install without the marker is recognised by its symbol count and
+/// gets the marker written, avoiding a large download on developer machines.
+fn library_ready() -> bool {
+    let marker = library_marker_path();
+    let current = env!("NLCS_DATA_COMMIT");
+    match std::fs::read_to_string(&marker) {
+        Ok(text) => {
+            text.trim() == current && count_files_with_extension(&nlcs_symbols_dir(), "dwg") > 0
+        }
+        Err(_) => {
+            if count_files_with_extension(&nlcs_symbols_dir(), "dwg") >= MIN_LIBRARY_SYMBOLS {
+                let _ = write_library_marker();
+                true
+            } else {
+                false
+            }
+        }
+    }
+}
+
+struct LibraryInstallLock(PathBuf);
+
+impl Drop for LibraryInstallLock {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn library_lock_is_stale(path: &Path) -> bool {
+    std::fs::metadata(path)
+        .ok()
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.elapsed().ok())
+        .map(|age| age.as_secs() > 6 * 60 * 60)
+        .unwrap_or(false)
+}
+
+fn acquire_library_lock() -> Result<LibraryInstallLock, String> {
+    let root = config_dir();
+    std::fs::create_dir_all(&root)
+        .map_err(|e| format!("kon {} niet aanmaken: {e}", root.display()))?;
+    let path = root.join("bibliotheek.lock");
+    for attempt in 0..2 {
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(mut file) => {
+                use std::io::Write;
+                let _ = writeln!(file, "{}", std::process::id());
+                return Ok(LibraryInstallLock(path));
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                if attempt == 0 && library_lock_is_stale(&path) {
+                    let _ = std::fs::remove_file(&path);
+                    continue;
+                }
+                return Err(
+                    "NLCS-bibliotheek wordt al op de achtergrond geïnstalleerd.".to_string()
+                );
+            }
+            Err(err) => {
+                return Err(format!(
+                    "kon vergrendelbestand {} niet aanmaken: {err}",
+                    path.display()
+                ))
+            }
+        }
+    }
+    Err("kon de bibliotheekinstallatie niet starten.".to_string())
+}
+
+fn copy_tree_merge(source: &Path, destination: &Path) -> Result<(), String> {
+    if !source.is_dir() {
+        return Err(format!(
+            "bibliotheekmap ontbreekt in het archief: {}",
+            source.display()
+        ));
+    }
+    std::fs::create_dir_all(destination)
+        .map_err(|e| format!("kon {} niet aanmaken: {e}", destination.display()))?;
+    let entries = std::fs::read_dir(source)
+        .map_err(|e| format!("kon {} niet lezen: {e}", source.display()))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("kon bestandsvermelding niet lezen: {e}"))?;
+        let path = entry.path();
+        let target = destination.join(entry.file_name());
+        if path.is_dir() {
+            copy_tree_merge(&path, &target)?;
+        } else if path.is_file() {
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| format!("kon {} niet aanmaken: {e}", parent.display()))?;
+            }
+            std::fs::copy(&path, &target).map_err(|e| {
+                format!(
+                    "kon {} niet kopiëren naar {}: {e}",
+                    path.display(),
+                    target.display()
+                )
+            })?;
+        }
+    }
+    Ok(())
+}
+
+fn copy_font_files(source: &Path, destination: &Path) -> Result<(), String> {
+    if !source.is_dir() {
+        return Err(format!(
+            "lettertypenmap ontbreekt in het archief: {}",
+            source.display()
+        ));
+    }
+    std::fs::create_dir_all(destination)
+        .map_err(|e| format!("kon {} niet aanmaken: {e}", destination.display()))?;
+    let entries = std::fs::read_dir(source)
+        .map_err(|e| format!("kon {} niet lezen: {e}", source.display()))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("kon lettertype niet lezen: {e}"))?;
+        let path = entry.path();
+        let supported = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.eq_ignore_ascii_case("ttf") || e.eq_ignore_ascii_case("shx"))
+            .unwrap_or(false);
+        if path.is_file() && supported {
+            let target = destination.join(entry.file_name());
+            std::fs::copy(&path, &target).map_err(|e| {
+                format!(
+                    "kon lettertype {} niet kopiëren naar {}: {e}",
+                    path.display(),
+                    target.display()
+                )
+            })?;
+        }
+    }
+    Ok(())
+}
+
+fn powershell_quote(value: &str) -> String {
+    value.replace('\'', "''")
+}
+
+fn download_library_archive(url: &str, destination: &Path) -> Result<(), String> {
+    if cfg!(windows) {
+        let script = format!(
+            "$ProgressPreference='SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -UseBasicParsing -Uri '{}' -OutFile '{}'",
+            powershell_quote(url),
+            powershell_quote(&destination.display().to_string())
+        );
+        let mut command = std::process::Command::new("powershell");
+        command.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
+        let status = command
+            .status()
+            .map_err(|e| format!("PowerShell kon het downloaden niet starten: {e}"))?;
+        if !status.success() {
+            return Err(format!(
+                "downloaden met PowerShell mislukt (exit {:?})",
+                status.code()
+            ));
+        }
+        return Ok(());
+    }
+
+    let mut curl = std::process::Command::new("curl");
+    curl.args([
+        "-fL",
+        "--retry",
+        "3",
+        "--connect-timeout",
+        "30",
+        "--max-time",
+        "3600",
+    ])
+    .arg("-o")
+    .arg(destination)
+    .arg(url);
+    match curl.status() {
+        Ok(status) if status.success() => Ok(()),
+        Ok(status) => Err(format!(
+            "downloaden met curl mislukt (exit {:?})",
+            status.code()
+        )),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            let status = std::process::Command::new("wget")
+                .arg("-q")
+                .arg("-O")
+                .arg(destination)
+                .arg(url)
+                .status()
+                .map_err(|e| format!("curl ontbreekt en wget kon niet starten: {e}"))?;
+            if status.success() {
+                Ok(())
+            } else {
+                Err(format!(
+                    "downloaden met wget mislukt (exit {:?})",
+                    status.code()
+                ))
+            }
+        }
+        Err(err) => Err(format!("kon curl niet starten: {err}")),
+    }
+}
+
+fn extract_library_archive(archive: &Path, destination: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(destination)
+        .map_err(|e| format!("kon {} niet aanmaken: {e}", destination.display()))?;
+    let status = std::process::Command::new("tar")
+        .arg("-xzf")
+        .arg(archive)
+        .arg("-C")
+        .arg(destination)
+        .status()
+        .map_err(|e| format!("kon tar niet starten: {e}"))?;
+    if !status.success() {
+        return Err(format!(
+            "uitpakken met tar mislukt (exit {:?})",
+            status.code()
+        ));
+    }
+    Ok(())
+}
+
+fn install_library_blocking() -> Result<usize, String> {
+    let root = config_dir();
+    std::fs::create_dir_all(&root)
+        .map_err(|e| format!("kon {} niet aanmaken: {e}", root.display()))?;
+    let _lock = acquire_library_lock()?;
+    let archive = root.join(LIBRARY_ASSET);
+    let temporary = root.join("bibliotheek-tmp");
+    let _ = std::fs::remove_file(&archive);
+    let _ = std::fs::remove_dir_all(&temporary);
+
+    if let Err(err) = download_library_archive(&library_archive_url(), &archive) {
+        let _ = std::fs::remove_file(&archive);
+        return Err(err);
+    }
+    if let Err(err) = extract_library_archive(&archive, &temporary) {
+        let _ = std::fs::remove_file(&archive);
+        let _ = std::fs::remove_dir_all(&temporary);
+        return Err(err);
+    }
+    if let Err(err) = copy_tree_merge(&temporary.join("symbolen"), &nlcs_symbols_dir())
+        .and_then(|_| copy_tree_merge(&temporary.join("arceringen"), &patterns_dir()))
+        .and_then(|_| copy_font_files(&temporary.join("font"), &fonts_dir()))
+    {
+        let _ = std::fs::remove_file(&archive);
+        let _ = std::fs::remove_dir_all(&temporary);
+        return Err(err);
+    }
+
+    let count = count_files_with_extension(&nlcs_symbols_dir(), "dwg");
+    let _ = std::fs::remove_file(&archive);
+    let _ = std::fs::remove_dir_all(&temporary);
+    if count < MIN_LIBRARY_SYMBOLS {
+        return Err(format!(
+            "er zijn maar {count} NLCS-symbolen uitgepakt; verwacht minstens {MIN_LIBRARY_SYMBOLS}"
+        ));
+    }
+    write_library_marker().map_err(|e| format!("kon de bibliotheekversie niet vastleggen: {e}"))?;
+    Ok(count)
+}
+
+/// Start the one-time library download on first use. Open CAD Studio's
+/// Plugin Manager installs the small plugin asset; the official NLCS symbol
+/// library is attached separately to the same GitHub release because it is
+/// far too large for the plugin package. Running this in a worker thread
+/// keeps Open CAD Studio responsive while roughly 560 MB is extracted.
+fn ensure_library_available(host: &mut dyn HostApi) {
+    if library_ready() {
+        return;
+    }
+    let Some(sender) = host.plugin_request_sender() else {
+        return;
+    };
+    if LIBRARY_INSTALL_STARTED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    let _ = sender.post(ocs_plugin_api::ipc::protocol::PluginRequest::PushInfo(
+        "Open NLCS Studio: NLCS-bibliotheek ontbreekt; wordt eenmalig op de achtergrond gedownload en geïnstalleerd.".to_string(),
+    ));
+    let spawned = std::thread::Builder::new()
+        .name("nlcs-bibliotheek".to_string())
+        .spawn(move || match install_library_blocking() {
+            Ok(count) => {
+                let _ = sender.post(ocs_plugin_api::ipc::protocol::PluginRequest::PushInfo(
+                    format!("Open NLCS Studio: NLCS-bibliotheek geïnstalleerd ({count} symbolen)."),
+                ));
+            }
+            Err(err) => {
+                let _ = sender.post(ocs_plugin_api::ipc::protocol::PluginRequest::PushError(
+                    format!("Open NLCS Studio: NLCS-bibliotheek niet geïnstalleerd: {err}"),
+                ));
+            }
+        });
+    if let Err(err) = spawned {
+        LIBRARY_INSTALL_STARTED.store(false, std::sync::atomic::Ordering::SeqCst);
+        let _ = err;
     }
 }
 
@@ -6383,6 +6750,7 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 "Open NLCS Studio: kon het 'NLCS laag kiezen'-paneel niet registreren.",
             );
         }
+        ensure_library_available(host);
     }
 
     fn dispatch(&self, host: &mut dyn HostApi, cmd: &str) -> bool {
@@ -13118,6 +13486,53 @@ mod tests {
             !names.contains(&"SMO-GRONDWATER_STROOMRICHTING-SO"),
             "another library's groundwater symbol must not match: {names:?}"
         );
+    }
+
+    #[test]
+    fn library_archive_url_targets_the_release_asset() {
+        let url = library_archive_url();
+        assert!(url.starts_with("https://github.com/groetg/Open-NLCS-Studio/releases/download/v"));
+        assert!(url.ends_with("/open-nlcs-studio-library.tar.gz"));
+        assert!(url.contains(&format!("/v{}/", MANIFEST.version)));
+    }
+
+    #[test]
+    fn library_installer_copies_symbols_patterns_and_fonts() {
+        let root = std::env::temp_dir().join(format!(
+            "nlcs-library-test-{}-{}",
+            std::process::id(),
+            std::thread::current().name().unwrap_or("test")
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let source = root.join("source");
+        let symbols = source.join("symbolen").join("SRI");
+        let patterns = source.join("arceringen");
+        let fonts = source.join("font");
+        std::fs::create_dir_all(&symbols).unwrap();
+        std::fs::create_dir_all(&patterns).unwrap();
+        std::fs::create_dir_all(&fonts).unwrap();
+        std::fs::write(symbols.join("SRI-PUT-SO.dwg"), b"dwg").unwrap();
+        std::fs::write(patterns.join("ASFALT.pat"), b"*ASFALT").unwrap();
+        std::fs::write(fonts.join("NLCS-ISO.ttf"), b"ttf").unwrap();
+        std::fs::write(fonts.join("NLCS-ISO.SHX"), b"shx").unwrap();
+        std::fs::write(fonts.join("leesmij.txt"), b"skip").unwrap();
+
+        let dest = root.join("dest");
+        copy_tree_merge(&source.join("symbolen"), &dest.join("symbolen")).unwrap();
+        copy_tree_merge(&source.join("arceringen"), &dest.join("arceringen")).unwrap();
+        copy_font_files(&source.join("font"), &dest.join("fonts")).unwrap();
+
+        assert!(dest
+            .join("symbolen")
+            .join("SRI")
+            .join("SRI-PUT-SO.dwg")
+            .is_file());
+        assert!(dest.join("arceringen").join("ASFALT.pat").is_file());
+        assert!(dest.join("fonts").join("NLCS-ISO.ttf").is_file());
+        assert!(dest.join("fonts").join("NLCS-ISO.SHX").is_file());
+        assert!(!dest.join("fonts").join("leesmij.txt").exists());
+        assert_eq!(count_files_with_extension(&dest.join("symbolen"), "dwg"), 1);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
 

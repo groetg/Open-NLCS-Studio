@@ -61,3 +61,24 @@ jobs:
           files: |
             dist/${{ matrix.asset }}
             dist/plugin.toml
+
+  library:
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          submodules: recursive
+      - name: Package NLCS library
+        run: |
+          mkdir -p stage/symbolen stage/arceringen stage/font dist
+          cp -R data/nlcs/symbolen/autocad/. stage/symbolen/
+          cp -R data/nlcs/arceringen/. stage/arceringen/
+          find data/nlcs/font -maxdepth 1 -type f \( -iname '*.ttf' -o -iname '*.shx' \) \
+            -exec cp {} stage/font/ \;
+          tar -czf dist/open-nlcs-studio-library.tar.gz -C stage symbolen arceringen font
+          ls -lh dist/open-nlcs-studio-library.tar.gz
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          files: dist/open-nlcs-studio-library.tar.gz

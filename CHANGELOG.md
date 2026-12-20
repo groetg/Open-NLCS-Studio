@@ -2,6 +2,23 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## v0.26.0 — Officiële release en automatische NLCS-bibliotheek
+
+- **Officiële release:** de plugin is nu via GitHub Releases te downloaden voor
+  Windows, Linux en macOS. Open CAD Studio → **PLUGINS** (Plugin Manager) →
+  zoek `groetg/Open-NLCS-Studio` → installeer de nieuwste release.
+- **Bibliotheek wordt vanzelf geïnstalleerd:** de Officiële NLCS-bibliotheek
+  (symbolen, arceringen en lettertypen, samen ±560 MB) is te groot voor het
+  pluginbestand. De release bevat daarom een apart archief
+  `open-nlcs-studio-library.tar.gz`. Bij de eerste start nadat de plugin is
+  geïnstalleerd, downloadt en installeert Open NLCS Studio die bibliotheek op
+  de achtergrond naar de juiste mappen op Windows en Linux. Het NLCS-paneel
+  blijft intussen bruikbaar.
+- **Eenmalig en herkenbaar:** na een geslaagde installatie onthoudt de plugin
+  welke NLCS-dataversie is geïnstalleerd, zodat een volgende start of update
+  niet opnieuw downloadt. Een bestaande handmatige/testinstallatie wordt
+  herkend en niet overschreven met een extra download.
+
 ## v0.25.0 — Vlakvulling
 
 - **Vlakvulling werkt nu:** de knop (■) is niet langer uitgegrijsd. Kies de
