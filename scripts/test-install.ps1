@@ -87,7 +87,7 @@ if (Test-Path $PluginDir) {
 New-Item -ItemType Directory -Force -Path $PluginDir | Out-Null
 $LibraryName = "nlcs_ocs_plugin.dll"
 Copy-Item $PluginSrc (Join-Path $PluginDir $LibraryName)
-$RustcVersion = (cargo --version; rustc --version) | Select-Object -Last 1
+$RustcVersion = (rustc --version).Trim()
 (Get-Content "crates\nlcs_ocs_plugin\plugin.toml") -replace '__RUSTC_VERSION__', $RustcVersion |
     Set-Content (Join-Path $PluginDir "plugin.toml")
 
