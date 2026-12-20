@@ -4698,19 +4698,17 @@ impl NlcsOpentoolPlugin {
             return Err("NLCS laag kiezen: eerst een object zoeken en kiezen.".to_string());
         };
         // A real object selected in Maatvoering mode is the object being
-        // dimensioned; the dimension layer itself is the generic NLCS
-        // Maatvoering layer from the ZZ table (`(M)`), not an object layer.
+        // dimensioned. InfraDesign puts that dimension on the object-bound
+        // NLCS maatvoeringslaag: the object's own laag with element `M`
+        // (e.g. N-WE-VH-MATERIAALGRENS-M). The generic ZZ `(M)` marker only
+        // supplies the M element's layer properties (NLCS §5.1.4f forbids
+        // ZZ as a placed hoofdgroep).
         let mut forced_variant: Option<String> = None;
-        // NLCS §5.1.4f: the ZZ table is not a real hoofdgroep for placing
-        // objects; its generic (M) marker belongs behind the HOOFDGROEP of
-        // the object being dimensioned (e.g. N-WE-VH-(M)-M for an object in
-        // Verhardingen). Keep the selected object's hoofdgroep while using
-        // the ZZ marker's (M)/M laagnaam and style properties.
-        let mut layer_hoofdgroep: Option<String> = None;
+        let mut layer_naam: Option<(String, String)> = None;
         if state.wizard.active_mode == Some(DrawMode::Maatvoering)
             && !obj.elementen.iter().any(|code| code == "M")
         {
-            layer_hoofdgroep = Some(obj.hoofdgroep.clone());
+            layer_naam = Some((obj.hoofdgroep.clone(), obj.omschrijving.clone()));
             if let Some(marker) = Self::default_object_for_mode(DrawMode::Maatvoering) {
                 obj = marker;
                 forced_variant = Some("M".to_string());
@@ -4721,7 +4719,10 @@ impl NlcsOpentoolPlugin {
         // searches across every hoofdgroep, so a dropdown value could
         // silently disagree with whatever object the user actually picked —
         // a real bug, not just a UX redundancy (see DEVELOPMENT_CONTEXT.md).
-        let hoofdgroep = layer_hoofdgroep.unwrap_or_else(|| obj.hoofdgroep.clone());
+        let (hoofdgroep, layer_object) = match layer_naam {
+            Some((hoofdgroep, object)) => (hoofdgroep, object),
+            None => (obj.hoofdgroep.clone(), obj.omschrijving.clone()),
+        };
         let Some(discipline) = discipline_codes()
             .get(state.wizard.discipline_index)
             .cloned()
@@ -4841,7 +4842,7 @@ impl NlcsOpentoolPlugin {
             substatus,
             &discipline,
             &hoofdgroep,
-            &obj.omschrijving,
+            &layer_object,
             variant,
             schaal,
         );
@@ -8696,18 +8697,11 @@ mod tests {
         );
     }
 
-    /// v0.23.0: clicking Maatvoering must only open the mode and its NLCS
-    /// style list — no layer, no DIMLINEAR. Start DIMLINEAR then creates the
-    /// NLCS-ISO text style, the chosen NLCS dimension style, makes it
-    /// current and starts DIMLINEAR.
-    /// Every ordinary object (G/A/S representation) may be dimensioned per
-    /// NLCS §3.5.1a, so Maatvoering mode shows them in the tree instead of
-    /// filtering down to the one hidden ZZ marker `(M)`. Starting with a real
-    /// object puts the generic `(M)` marker behind that object's HOOFDGROEP
-    /// (NLCS §5.1.4f), e.g. `N-WE-OG-(M)-M` for BEBOUWING.
-    /// NLCS §5.1.4j/§5.1.4f: the generic (M) marker sits behind the
-    /// HOOFDGROEP of the object being dimensioned; ZZ is never a real
-    /// hoofdgroep for placing objects.
+    /// InfraDesign places a dimension in object-bound maatvoerings layers:
+    /// the measured object's own layer with element `M` (confirmed by the
+    /// user with Materiaalgrens in VH -> `N-WE-VH-MATERIAALGRENS-M`). The
+    /// generic ZZ `(M)` marker still supplies the M layer properties; ZZ is
+    /// never used as the placed hoofdgroep (NLCS §5.1.4f).
     #[test]
     fn maatvoering_laag_volgt_hoofdgroep_van_het_gekozen_object() {
         let plugin = NlcsOpentoolPlugin::default();
@@ -8722,11 +8716,20 @@ mod tests {
         NlcsOpentoolPlugin::select_object_for_restore(&mut state, &mut host, materiaalgrens);
         NlcsOpentoolPlugin::refresh_maatvoering_preview(&mut state, &mut host);
         let spec = NlcsOpentoolPlugin::compose_layer(&state).expect("layer spec");
-        assert_eq!(spec.layer_name, "N-WE-VH-(M)-M");
+        assert_eq!(spec.layer_name, "N-WE-VH-MATERIAALGRENS-M");
         assert_eq!(spec.obj.omschrijving, "(M)");
         assert_eq!(spec.obj.hoofdgroep, "ZZ");
     }
 
+    /// v0.23.0: clicking Maatvoering must only open the mode and its NLCS
+    /// style list — no layer, no DIMLINEAR. Start DIMLINEAR then creates the
+    /// NLCS-ISO text style, the chosen NLCS dimension style, makes it
+    /// current and starts DIMLINEAR.
+    /// Every ordinary object (G/A/S representation) may be dimensioned per
+    /// NLCS §3.5.1a, so Maatvoering mode shows them in the tree instead of
+    /// filtering down to the one hidden ZZ marker `(M)`. Starting with a real
+    /// object gets an object-bound maatvoeringslaag (object + element M),
+    /// e.g. `N-WE-OG-BEBOUWING-M` for BEBOUWING, matching InfraDesign.
     #[test]
     fn maatvoering_toont_objecten_en_start_de_nlcs_m_laag() {
         let plugin = NlcsOpentoolPlugin::default();
@@ -8779,7 +8782,7 @@ mod tests {
         plugin.dispatch(&mut host, CMD_MAATVOERING_START);
         assert_eq!(host.executed_commands, vec!["DIMLINEAR".to_string()]);
         let layer = host.added_layers.last().expect("mediumlayer aangemaakt");
-        assert_eq!(layer, "N-WE-OG-(M)-M");
+        assert_eq!(layer, "N-WE-OG-BEBOUWING-M");
         {
             let state = plugin.state.lock().unwrap();
             assert_eq!(

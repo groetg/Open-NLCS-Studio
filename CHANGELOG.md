@@ -2,6 +2,16 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## v0.24.4 — Maatvoeringslaag op het gekozen object
+
+- **Laagnaam volgens InfraDesign:** bij maatvoering in een gekozen object
+  wordt de laag nu het object zelf met element `M`. Materiaalgrens in VH
+  krijgt `N-WE-VH-MATERIAALGRENS-M` (was `N-WE-VH-(M)-M`); Bebouwing in OG
+  wordt `N-WE-OG-BEBOUWING-M`.
+- De generieke ZZ `(M)`-markering levert nog steeds de `M`-laageigenschappen,
+  maar `ZZ` komt niet meer in de laagnaam; de start zonder gekozen object
+  blijft geblokkeerd.
+
 ## v0.24.3 — Maatvoering op de laag van het gekozen object
 
 - **Laagnaam van maatvoering gefixt:** de `(M)`-markering uit de ZZ-tabel
