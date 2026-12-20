@@ -22,7 +22,7 @@ Niet aanpassen zonder dat terug te koppelen.
 
 ## Waarom dit project bestaat
 
-Ik ben civiel ontwerper in de Nederlandse weg- en waterbouw (stedenbouwkundig
+Ik ben civiel ontwerper in de Nederlandse weg- en waterbouw (binnenstedelijk
 ontwerp). De NLCS is in dat vak de norm om tekeningen volgens af te leveren.
 De bekende NLCS-tools — InfraCAD, InfraDesign en vergelijkbare plugins voor
 AutoCAD en BricsCAD — draaien geen van alle native op Linux. Ik ben van
