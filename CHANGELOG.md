@@ -2,6 +2,18 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## v0.24.6 — Cursieve tekst en compactere Tekst-indeling
+
+- **Cursief vinkje bij Tekst:** naast de teksthoogte staat nu een selectievakje
+  `Cursief`. Aan betekent dat de plugin de cursieve tekststijl maakt en actief
+  maakt, met `_ITALIC` in de naam volgens InfraDesign: bijvoorbeeld
+  `NLCS-ISO-M200-T25_ITALIC` (15° schuin, NLCS-ISO-lettertype, dezelfde vaste
+  hoogte als de rechte stijl). Uit gebruikt weer `NLCS-ISO-M200-T25`.
+- **Geen scrollbalk meer in het palette:** de Tekst-bediening staat compacter
+  (Cursief naast de stijlinfo, Start TEXT naast de hoogtekeuze) en de
+  objectenboom is 20 px korter (220 px), zodat de knoppen onderin binnen het
+  palette passen.
+
 ## v0.24.5 — Teksthoogtes en tekststijl zoals InfraDesign
 
 - **Tekst werkt nu als Maatvoering:** de knop Tekst opent de modus met de vijf

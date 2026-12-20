@@ -1585,6 +1585,7 @@ struct TekstStijl {
     units_code: i16,
     annotative: bool,
     denominator: Option<f64>,
+    cursief: bool,
 }
 
 impl TekstStijl {
@@ -1626,15 +1627,18 @@ fn tekst_stijl_voor(
     units_code: i16,
     schaal_index: usize,
     hoogte_index: usize,
+    cursief: bool,
 ) -> Option<TekstStijl> {
     let optie = TEKST_HOOGTE_OPTIES.get(hoogte_index)?;
     let (prefix, annotative, denominator) = schaal_prefix(units_code, schaal_index)?;
+    let italic_suffix = if cursief { "_ITALIC" } else { "" };
     Some(TekstStijl {
-        name: format!("NLCS-ISO-{prefix}-{}", optie.code),
+        name: format!("NLCS-ISO-{prefix}-{}{italic_suffix}", optie.code),
         height_mm: optie.height_mm,
         units_code,
         annotative,
         denominator,
+        cursief,
     })
 }
 
@@ -1940,6 +1944,8 @@ struct WizardState {
     maatvoering_symbool_index: usize,
     /// v0.24.5: chosen InfraDesign text height (index in TEKST_HOOGTE_OPTIES).
     tekst_hoogte_index: usize,
+    /// v0.24.6: Tekst 'Cursief' checkbox; selects the _ITALIC text style.
+    tekst_cursief: bool,
     /// v0.24.0: options of the chosen NLCS dimension style (InfraDesign:
     /// cursief, maskeren achtergrond, decimalen lengte- en hoekmaat).
     maatvoering_cursief: bool,
@@ -2046,6 +2052,7 @@ impl Default for WizardState {
             maatvoering_hoogte_index: 0,
             maatvoering_symbool_index: 0,
             tekst_hoogte_index: TEKST_HOOGTE_DEFAULT_INDEX,
+            tekst_cursief: false,
             maatvoering_cursief: false,
             maatvoering_maskeren: false,
             maatvoering_lengtedecimalen: 2,
@@ -2495,7 +2502,7 @@ impl NlcsOpentoolPlugin {
             values.insert(id.to_string(), DialogValue::Visible(arcering_mode));
         }
         let tekst_mode = state.wizard.active_mode == Some(DrawMode::Tekst);
-        for id in ["tekst_info", "tekst_hoogte", "tekst_start"] {
+        for id in ["tekst_info", "tekst_hoogte", "tekst_cursief", "tekst_start"] {
             values.insert(id.to_string(), DialogValue::Visible(tekst_mode));
         }
         let maatvoering_mode = state.wizard.active_mode == Some(DrawMode::Maatvoering);
@@ -2718,9 +2725,10 @@ impl NlcsOpentoolPlugin {
                             options: vec!["(laden...)".to_string()],
                             default_selected: vec![0],
                             multi_select: false,
-                            // v0.24.2: 240 high, so the compact Maatvoering
-                            // options and Start DIMLINEAR fit without scrolling.
-                            height: Some(240.0),
+                            // v0.24.6: 220 high so the compact Tekst options
+                            // (Cursief/START) and Maatvoering options fit
+                            // without the palette needing a scrollbar.
+                            height: Some(220.0),
                         },
                         // "Kies dit object" (CMD_BOOM_KIES) is gone (v0.8.0):
                         // selecting ANY row that names a real object now picks it
@@ -2874,26 +2882,46 @@ impl NlcsOpentoolPlugin {
                         },
                         // v0.24.5: InfraDesign text heights and explicit
                         // start, visible only while the Tekst mode is active.
-                        DialogControl::Label {
-                            id: "tekst_info".to_string(),
-                            text: "Kies een NLCS-teksthoogte.".to_string(),
+                        // v0.24.6: Cursief shares the info row and Start
+                        // shares the height row, so the palette stays within
+                        // the same height and no longer needs a tiny scroll.
+                        DialogControl::Row {
+                            controls: vec![
+                                DialogControl::Label {
+                                    id: "tekst_info".to_string(),
+                                    text: "Kies een NLCS-teksthoogte.".to_string(),
+                                    align_h: None,
+                                },
+                                DialogControl::Checkbox {
+                                    id: "tekst_cursief".to_string(),
+                                    label: "Cursief".to_string(),
+                                    default: false,
+                                },
+                            ],
                             align_h: None,
+                            align_v: None,
                         },
-                        DialogControl::Choice {
-                            id: "tekst_hoogte".to_string(),
-                            label: "Teksthoogte".to_string(),
-                            options: TEKST_HOOGTE_OPTIES
-                                .iter()
-                                .map(|optie| optie.label.to_string())
-                                .collect(),
-                            default_index: TEKST_HOOGTE_DEFAULT_INDEX,
-                        },
-                        DialogControl::Button {
-                            id: "tekst_start".to_string(),
-                            label: "Start TEXT".to_string(),
-                            action: Some(CMD_TEKST_START.to_string()),
+                        DialogControl::Row {
+                            controls: vec![
+                                DialogControl::Choice {
+                                    id: "tekst_hoogte".to_string(),
+                                    label: "Teksthoogte".to_string(),
+                                    options: TEKST_HOOGTE_OPTIES
+                                        .iter()
+                                        .map(|optie| optie.label.to_string())
+                                        .collect(),
+                                    default_index: TEKST_HOOGTE_DEFAULT_INDEX,
+                                },
+                                DialogControl::Button {
+                                    id: "tekst_start".to_string(),
+                                    label: "Start TEXT".to_string(),
+                                    action: Some(CMD_TEKST_START.to_string()),
+                                    align_h: None,
+                                    width: None,
+                                },
+                            ],
                             align_h: None,
-                            width: None,
+                            align_v: None,
                         },
                     ],
                     align_h: None,
@@ -3028,6 +3056,10 @@ impl NlcsOpentoolPlugin {
         .with_tooltip(
             "tekst_hoogte",
             "NLCS-teksthoogte: 1,8 / 2,5 / 3,5 / 5,0 / 7,0 mm met het bijbehorende gebruik.",
+        )
+        .with_tooltip(
+            "tekst_cursief",
+            "Cursief: gebruikt de cursieve NLCS-tekststijl met _ITALIC in de naam.",
         )
         .with_tooltip(
             "tekst_start",
@@ -3294,6 +3326,9 @@ impl NlcsOpentoolPlugin {
             }
             ("tekst_hoogte", "change", Some(DialogValue::Choice { index, .. })) => {
                 state.wizard.tekst_hoogte_index = index.clamp(0, TEKST_HOOGTE_OPTIES.len() - 1);
+            }
+            ("tekst_cursief", "change", Some(DialogValue::Bool(on))) => {
+                state.wizard.tekst_cursief = on;
             }
             // Picking a DIFFERENT entry from "object" (e.g. a search
             // returned several hits and the first isn't the right one)
@@ -3964,6 +3999,10 @@ impl NlcsOpentoolPlugin {
                 None => "Kies een geldige schaal.".to_string(),
             }),
         );
+        values.insert(
+            "tekst_cursief".to_string(),
+            DialogValue::Bool(state.wizard.tekst_cursief),
+        );
         let has_real_object =
             Self::selected_object(state).is_some_and(|obj| obj.hoofdgroep != "ZZ");
         values.insert(
@@ -3988,6 +4027,7 @@ impl NlcsOpentoolPlugin {
             units_code,
             state.wizard.schaal_index,
             state.wizard.tekst_hoogte_index,
+            state.wizard.tekst_cursief,
         )
     }
 
@@ -4000,7 +4040,11 @@ impl NlcsOpentoolPlugin {
             name: stijl.name.clone(),
             height: Some(stijl.height_units()),
             width_factor: Some(1.0),
-            oblique_angle: Some(0.0),
+            oblique_angle: Some(if stijl.cursief {
+                15.0_f64.to_radians()
+            } else {
+                0.0
+            }),
             font_file: Some(String::new()),
             big_font_file: None,
             true_type_font: Some(NLCS_ISO_FONT.to_string()),
@@ -6349,7 +6393,9 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                         Self::refresh_maatvoering_preview(state, host);
                         Self::apply_selected_maatvoering_style(state, host);
                     }
-                    if control_id == "tekst_hoogte" && action == "change" {
+                    if matches!(control_id.as_str(), "tekst_hoogte" | "tekst_cursief")
+                        && action == "change"
+                    {
                         Self::refresh_tekst_preview(state, host);
                         Self::apply_selected_tekst_stijl(state, host);
                         Self::update_panel_preview(state, host);
@@ -6628,6 +6674,7 @@ mod tests {
         /// v0.23.0: true_type_font of every TextStyleCreate call.
         created_text_styles: Vec<(String, Option<String>)>,
         created_text_style_heights: Vec<(String, Option<f64>, Option<bool>)>,
+        created_text_style_obliques: Vec<(String, Option<f64>)>,
         /// v0.23.0: style name made current through StyleSetCurrent, split
         /// by kind (true = dimension, false = text).
         current_styles: Vec<(bool, String)>,
@@ -6657,6 +6704,7 @@ mod tests {
                 created_dim_styles: Vec::new(),
                 created_text_styles: Vec::new(),
                 created_text_style_heights: Vec::new(),
+                created_text_style_obliques: Vec::new(),
                 current_styles: Vec::new(),
                 added_layers: Vec::new(),
             }
@@ -6857,6 +6905,8 @@ mod tests {
                         config.height,
                         config.annotative,
                     ));
+                    self.created_text_style_obliques
+                        .push((config.name.clone(), config.oblique_angle));
                     self.created_text_styles
                         .push((config.name, config.true_type_font));
                     Ok(Handle::from(0x7E57))
@@ -7673,8 +7723,8 @@ mod tests {
         };
         assert_eq!(
             *height,
-            Some(240.0),
-            "v0.24.2: the shorter tree leaves room for the compact Maatvoering options and Start DIMLINEAR"
+            Some(220.0),
+            "v0.24.6: the tree stays short enough for the compact Tekst options (Cursief/START) and Maatvoering options without a palette scrollbar"
         );
     }
 
@@ -9124,8 +9174,18 @@ mod tests {
         host.added_layers.clear();
         host.created_text_styles.clear();
         host.created_text_style_heights.clear();
+        host.created_text_style_obliques.clear();
         host.current_styles.clear();
         host.panel_updates.clear();
+
+        let panel = NlcsOpentoolPlugin::panel_def();
+        assert!(
+            matches!(
+                find_control(&panel.controls, "tekst_cursief"),
+                Some(DialogControl::Checkbox { label, default: false, .. }) if label == "Cursief"
+            ),
+            "the Tekst section must have a Cursief checkbox"
+        );
 
         plugin.dispatch(&mut host, CMD_TEKEN_TEKST);
         assert!(
@@ -9175,6 +9235,15 @@ mod tests {
             )),
             "style heights: {:?}",
             host.created_text_style_heights
+        );
+        assert!(
+            host.created_text_style_obliques
+                .iter()
+                .any(|(name, oblique)| {
+                    name == "NLCS-ISO-M200-T25" && oblique.is_some_and(|angle| angle.abs() < 1e-9)
+                }),
+            "upright text style must have oblique 0: {:?}",
+            host.created_text_style_obliques
         );
         assert!(
             host.current_styles
@@ -9232,6 +9301,51 @@ mod tests {
             let spec = NlcsOpentoolPlugin::compose_layer(&state).expect("layer spec");
             assert_eq!(spec.layer_name, "N-WE-VH-MATERIAALGRENS-T35");
         }
+
+        // Cursief checkbox: style becomes NLCS-ISO-M200-T35_ITALIC with 15° oblique.
+        plugin.on_notification_with_host(
+            &mut host,
+            None,
+            HostNotification::PanelAction {
+                panel_id: PANEL_ID.to_string(),
+                control_id: "tekst_cursief".to_string(),
+                action: "change".to_string(),
+                value: Some(DialogValue::Bool(true)),
+            },
+        );
+        assert!(plugin.state.lock().unwrap().wizard.tekst_cursief);
+        assert!(last_panel_text(&host, "tekst_info").contains("NLCS-ISO-M200-T35_ITALIC"));
+        assert!(
+            host.created_text_style_obliques
+                .iter()
+                .any(|(name, oblique)| {
+                    name == "NLCS-ISO-M200-T35_ITALIC"
+                        && oblique.is_some_and(|angle| (angle - 15.0_f64.to_radians()).abs() < 1e-9)
+                }),
+            "italic style oblique: {:?}",
+            host.created_text_style_obliques
+        );
+        assert!(
+            host.current_styles
+                .last()
+                .is_some_and(|(is_dim, name)| !*is_dim && name == "NLCS-ISO-M200-T35_ITALIC"),
+            "current styles: {:?}",
+            host.current_styles
+        );
+        host.executed_commands.clear();
+        host.added_layers.clear();
+        plugin.dispatch(&mut host, CMD_TEKST_START);
+        assert_eq!(host.executed_commands.len(), 2);
+        assert!(
+            host.executed_commands[0].starts_with("SETVAR TEXTSIZE 0.7"),
+            "commands: {:?}",
+            host.executed_commands
+        );
+        assert_eq!(host.executed_commands[1], "TEXT");
+        assert_eq!(
+            host.added_layers.last().map(String::as_str),
+            Some("N-WE-VH-MATERIAALGRENS-T35")
+        );
     }
 
     /// Without a real object selected, Tekst falls back to the chosen ZZ
@@ -9277,16 +9391,20 @@ mod tests {
             .iter()
             .position(|(label, _)| *label == "Annotatief")
             .expect("Annotatief");
-        let meters = tekst_stijl_voor(6, schaal_200, 1).expect("meters");
+        let meters = tekst_stijl_voor(6, schaal_200, 1, false).expect("meters");
         assert_eq!(meters.name, "NLCS-ISO-M200-T25");
         assert!((meters.height_units() - 0.5).abs() < 1e-9);
         assert!(!meters.annotative);
-        let mm = tekst_stijl_voor(4, schaal_200, 1).expect("mm");
+        let mm = tekst_stijl_voor(4, schaal_200, 1, false).expect("mm");
         assert_eq!(mm.name, "NLCS-ISO-MM200-T25");
         assert!((mm.height_units() - 500.0).abs() < 1e-9);
-        let ann = tekst_stijl_voor(6, annotatief, 1).expect("annotatief");
+        let ann = tekst_stijl_voor(6, annotatief, 1, false).expect("annotatief");
         assert_eq!(ann.name, "NLCS-ISO-ANNOTATIEF-T25");
         assert!(ann.annotative);
+        let schuin = tekst_stijl_voor(6, schaal_200, 1, true).expect("cursief");
+        assert_eq!(schuin.name, "NLCS-ISO-M200-T25_ITALIC");
+        assert!(schuin.cursief);
+        assert!((schuin.height_units() - 0.5).abs() < 1e-9);
     }
 
     /// InfraDesign places a dimension in object-bound maatvoerings layers:
