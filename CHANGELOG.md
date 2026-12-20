@@ -2,6 +2,16 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## v0.24.8 — Arcering gebruikt echt het gekozen NLCS-patroon
+
+- **HPNAME werkt ook op Open CAD Studio v2026.51:** die versie kent nog geen
+  HPNAME via de plugin-API, waardoor HATCH met het oude of standaardpatroon
+  startte in plaats van het gekozen NLCS-patroon (bijvoorbeeld asfalt).
+  De plugin zet HPNAME nu via de opdrachtregel (`SETVAR HPNAME ...`) voordat
+  HATCH start. Nieuwere hosts blijven de directe API-route gebruiken.
+- **Werktekst aangepast:** de Start HATCH-uitleg belooft nu het gekozen
+  patroon; de oude melding over zelf kiezen in het Hatch-paneel is vervallen.
+
 ## v0.24.7 — Vlakvulling tijdelijk uitgegrijsd
 
 - **Vlakvulling-knop niet meer in te drukken:** de knop (■) blijft op zijn

@@ -3054,7 +3054,7 @@ impl NlcsOpentoolPlugin {
         )
         .with_tooltip(
             "arcering_start",
-            "Start HATCH op de NLCS-arceringlaag; kies het getoonde patroon in het Hatch-paneel.",
+            "Start HATCH op de NLCS-arceringlaag met het gekozen NLCS-patroon.",
         )
         .with_tooltip(
             "maatvoering_start",
@@ -6023,15 +6023,23 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 };
                 let label = arcering_label(&pattern);
                 // Host commit d4ae5516 (issue #5263) accepts HPNAME through
-                // set_system_variable. Older hosts reject it; in that case
-                // HATCH still starts on the right layer and the user picks
-                // the shown pattern in the Hatch panel.
+                // set_system_variable. The installed v2026.51 host predates
+                // that, but its command line already supports `SETVAR HPNAME`;
+                // use that as the fallback so HATCH starts with the chosen
+                // NLCS pattern instead of the previous/default one.
                 let preset_name = match host
                     .set_system_variable("HPNAME", HostSettingValue::Text(pattern.arcering.clone()))
                 {
                     Ok(HostSettingValue::Text(name)) => Some(name),
                     Ok(_) => Some(pattern.arcering.clone()),
-                    Err(_) => None,
+                    Err(_) => {
+                        let cmd = format!("SETVAR HPNAME {}", pattern.arcering);
+                        if host.execute_command(&cmd) {
+                            Some(pattern.arcering.clone())
+                        } else {
+                            None
+                        }
+                    }
                 };
                 if Self::start_draw_command(
                     &mut state,
@@ -9085,10 +9093,9 @@ mod tests {
         assert_eq!(obj.aobject, "AVH-BENTONIET");
     }
 
-    /// v0.21.0: Arcering mode stays active like Symbolen and shows the
-    /// object's NLCS patterns. Start HATCH uses the selected one and tells
-    /// the user which pattern to pick in the Hatch panel (the host cannot
-    /// pre-select HPNAME yet).
+    /// v0.21.0/v0.24.8: Arcering mode stays active like Symbolen and
+    /// shows the object's NLCS patterns. Start HATCH presets HPNAME so the
+    /// chosen pattern is used by the Hatch command.
     #[test]
     fn arcering_mode_shows_patterns_and_starts_hatch_with_choice() {
         let mut plugin = NlcsOpentoolPlugin::default();
@@ -9129,11 +9136,18 @@ mod tests {
         assert!(options[0].contains("AVH-BENTONIET-SO"));
 
         plugin.dispatch(&mut host, CMD_ARCERING_START);
-        assert_eq!(host.executed_commands, vec!["HATCH".to_string()]);
+        assert_eq!(
+            host.executed_commands,
+            vec![
+                "SETVAR HPNAME AVH-BENTONIET-SO".to_string(),
+                "HATCH".to_string()
+            ],
+            "old host fallback must set HPNAME through SETVAR before HATCH"
+        );
         assert!(
             host.info_messages
                 .iter()
-                .any(|m| m.contains("AVH-BENTONIET-SO") && m.contains("Hatch-paneel")),
+                .any(|m| m.contains("AVH-BENTONIET-SO") && !m.contains("Hatch-paneel")),
             "info messages: {:?}",
             host.info_messages
         );
@@ -9159,23 +9173,32 @@ mod tests {
         assert!(label.contains("AVH-BENTONIET-SOD"), "label: {label}");
         host.executed_commands.clear();
         plugin.dispatch(&mut host, CMD_ARCERING_START);
+        assert_eq!(
+            host.executed_commands,
+            vec![
+                "SETVAR HPNAME AVH-BENTONIET-SOD".to_string(),
+                "HATCH".to_string()
+            ]
+        );
         assert!(
             host.info_messages
                 .last()
-                .is_some_and(|m| m.contains("AVH-BENTONIET-SOD") && m.contains("Hatch-paneel")),
+                .is_some_and(|m| m.contains("AVH-BENTONIET-SOD") && !m.contains("Hatch-paneel")),
             "old host fallback: {:?}",
             host.info_messages
         );
 
-        // Host d4ae5516 / issue #5263: HPNAME is accepted and HATCH opens
-        // with the selected pattern, so no manual Hatch-panel hint remains.
+        // Host d4ae5516 / issue #5263: HPNAME is accepted, so no SETVAR
+        // fallback is sent and HATCH opens with the selected pattern.
         host.accept_hatch_presets = true;
         host.hatch_presets.clear();
+        host.executed_commands.clear();
         plugin.dispatch(&mut host, CMD_ARCERING_START);
         assert_eq!(
             host.hatch_presets,
             vec![("HPNAME".to_string(), "AVH-BENTONIET-SOD".to_string())]
         );
+        assert_eq!(host.executed_commands, vec!["HATCH".to_string()]);
         assert!(
             host.info_messages.last().is_some_and(|m| {
                 m.contains("HATCH gestart met patroon 'AVH-BENTONIET-SOD'")
