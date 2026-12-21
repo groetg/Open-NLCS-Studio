@@ -18,9 +18,6 @@ commandoregel-hulpje (`nlcs-zoek`) waarmee je die data kunt controleren.
 - Een export `test/output/lagenlijst.csv` met **alle** gegenereerde lagen en
   hun eigenschappen, zodat je die in Excel/LibreOffice kunt vergelijken met
   wat je van InfraCAD/BricsCAD gewend bent.
-- **Nieuw: je eigen RVV-verkeersbordenbibliotheek** (`A01`, `B01`, ...) is nu
-  ook doorzoekbaar via `--symbolen`, duidelijk gelabeld als "eigen
-  bibliotheek" zodat je nooit in de war raakt met de officiële NLCS-symbolen.
 - **Nieuw: een persoonlijke kleur-/lijndikte-/lijntype-afwijking instellen,
   bekijken en terugzetten** (`--override-set`/`--override-get`/
   `--override-clear`/`--override-list`), met een duidelijk "AANGEPAST"-label
@@ -40,7 +37,8 @@ commandoregel-hulpje (`nlcs-zoek`) waarmee je die data kunt controleren.
   erachter krijgen (bijv. `-S-200` voor 1:200) — volledige grammatica:
   `{STATUS}[{SUBSTATUS}]-{DISCIPLINE}-{HOOFDGROEP}-{OBJECT}[-{VARIANT}[-{SCHAAL}]]`.
   `--laag` toont beide nieuwe velden. Zie `DEVELOPMENT_CONTEXT.md` voor de
-  twee echte RVV-lagen die hierdoor voor het eerst goed werden ontleed.
+  twee echte RVV-lagen (destijds uit een inmiddels verwijderde eigen
+  bibliotheek) die hierdoor voor het eerst goed werden ontleed.
   (v0.6.0 hernoemde dit veld kort naar "elementcode" — dat bleek een
   andere, échte NLCS-term te verwarren met iets anders en is in v0.7.0
   teruggedraaid; zie de Fase 2-sectie hieronder voor wat "Elementcode"
@@ -128,19 +126,7 @@ symbool in de symbolentabel (bijv. `SRI-KOLK_COMBINATIE-SO`) vaak niet op
 elkaar lijken. Dit is geen bug in dit commando, maar een eigenschap van de
 NLCS-data zelf — zie "Bekende beperkingen" onderaan.
 
-### Stap 4b — RVV-verkeersborden (eigen bibliotheek)
-
-```bash
-nix develop -c cargo run -q -p nlcs_zoek -- --symbolen A01
-```
-
-**Verwacht resultaat:** een blok `[eigen bibliotheek: RVV-verkeersborden]`
-met borden als `A01`, `A01-F`, `A01-S`, elk met de laag zoals die in de
-brontekening staat en een verwijzing naar
-`data/eigen/rvv_borden/RVV_borden.dwg`. Dit zijn **jouw eigen** borden, geen
-NLCS-standaard — vandaar het aparte label.
-
-### Stap 4c — een eigen kleurafwijking instellen en terugzetten
+### Stap 4b — een eigen kleurafwijking instellen en terugzetten
 
 NLCS staat toe dat je van de standaardkleur afwijkt, zolang dat zichtbaar,
 terug te zetten en onthouden is. Probeer dat hier uit:
@@ -202,8 +188,7 @@ Vink aan wat klopt, en noteer bij een ❌ wat je precies zag.
 - [ ] ✅/❌ Stap 2 (`--laag ...-G`) legt de laagnaam goed uit
 - [ ] ✅/❌ Stap 3 (ongeldige laag) geeft een begrijpelijke foutmelding
 - [ ] ✅/❌ Stap 4 (`--symbolen TEKENBLAD`) vindt de tekenbladen
-- [ ] ✅/❌ Stap 4b (`--symbolen A01`) vindt de RVV-borden en noemt ze "eigen bibliotheek"
-- [ ] ✅/❌ Stap 4c (override set/get/list/clear) werkt zoals beschreven en
+- [ ] ✅/❌ Stap 4b (override set/get/list/clear) werkt zoals beschreven en
       "AANGEPAST" verschijnt alleen als er echt een afwijking is
 - [ ] ✅/❌ Stap 5 (`lagenlijst.csv`) opent goed in je spreadsheetprogramma en
       de kleuren/lijndiktes/lijntypes kloppen met wat je van InfraCAD gewend bent

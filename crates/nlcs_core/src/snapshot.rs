@@ -9,7 +9,7 @@
 //! Deliberately narrow: statuses, disciplines, hoofdgroepen and objects are
 //! everything `NLCS_LAAG` needs (disciplines added in v0.5.0, for the
 //! "Vakdiscipline" panel control — see `DEVELOPMENT_CONTEXT.md`).
-//! Symbols/arceringen/the eigen RVV library are Fase 3+ scope and not
+//! Symbols/arceringen/any eigen symbol library are Fase 3+ scope and not
 //! included here.
 
 use crate::discipline::{Discipline, Hoofdgroep};

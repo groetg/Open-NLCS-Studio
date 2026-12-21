@@ -73,11 +73,13 @@ tools/nlcs_lock_update/  # writes plugin.lock.json's trusted hash so
 data/nlcs/               # git submodule: official nl-digigo/NLCS publication
                           # data (CC BY 4.0). Never edit — read-only upstream.
 data/eigen/               # sibling dir for personal/project data additions
-                          # that are NOT part of the official NLCS submodule
-                          # (e.g. data/eigen/rvv_borden/, a traffic-sign DWG
-                          # library). Always tagged as a distinct
-                          # SymbolSource::Eigen, never mixed with official
-                          # NLCS content in the UI.
+                          # that are NOT part of the official NLCS submodule.
+                          # Always tagged as a distinct SymbolSource::Eigen,
+                          # never mixed with official NLCS content in the UI.
+                          # The first instance (an RVV-verkeersborden DWG
+                          # library) was removed after turning out to be a
+                          # third-party block library, not the user's own
+                          # work — see DEVELOPMENT_CONTEXT.md.
 docs/opencad/            # OCS plugin API research notes (FASE0.md etc.),
                           # cited against the real ocs_plugin_api source.
 ```
@@ -149,8 +151,7 @@ so overrides carry over between the CLI and the real plugin.
   assumptions have caused real breakage before.
 - Don't guess symbol/block-to-object mappings from naming alone — build an
   index from the real NLCS tables/filenames (see `symbol_candidates_for_object`
-  and neighbors in `nlcs_ocs_plugin/src/lib.rs`, and the `data/eigen/rvv_borden`
-  precedent in `DEVELOPMENT_CONTEXT.md`).
+  and neighbors in `nlcs_ocs_plugin/src/lib.rs`).
 - Never edit `data/nlcs/` (the submodule) for project-specific additions —
   use `data/eigen/<name>/` instead, with its own README documenting
   provenance, and tag results with `SymbolSource::Eigen` so official vs.

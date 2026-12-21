@@ -2,6 +2,22 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## v0.28.0 — RVV-verkeersbordenbibliotheek verwijderd
+
+- **De eigen RVV-verkeersbordenbibliotheek (`data/eigen/rvv_borden/`,
+  inclusief `RVV_borden.dwg` en `catalog.csv`) is verwijderd.** Bij nader
+  inzien bleek dit geen eigen tekenwerk te zijn maar een bibliotheek van
+  een derde partij, met mogelijk auteursrecht erop. Deze stond sinds
+  2026-12-13 in de repository. De geschiedenis is herschreven zodat het
+  bestand ook niet meer terug te vinden is in oudere commits/tags.
+- Dit was uitsluitend Fase-1-infrastructuur in `nlcs_core`/`nlcs-zoek` (de
+  `--symbolen`-zoekopdracht liet "eigen bibliotheek"-treffers zien); de
+  echte Open CAD Studio-plugin gebruikte deze bibliotheek nog niet, dus dit
+  heeft geen gevolgen voor de huidige plugin-functionaliteit.
+- Het `data/eigen/`-mechanisme zelf (een generieke plek voor projecteigen
+  symboolbibliotheken, los van de NLCS-submodule) blijft bestaan voor een
+  toekomstige, schone vervanging.
+
 ## v0.27.0 — Werkt weer met Open CAD Studio v2026.52
 
 - **Compatibiliteit hersteld met Open CAD Studio v2026.52.** Na een update

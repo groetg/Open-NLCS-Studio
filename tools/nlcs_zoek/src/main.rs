@@ -354,23 +354,6 @@ fn cmd_symbolen(db: &NlcsDatabase, zoekterm: &str) {
         println!();
     }
 
-    if let Some(eigen) = &db.eigen_rvv {
-        let hits = eigen.search(zoekterm);
-        if !hits.is_empty() {
-            found_any = true;
-            println!("[eigen bibliotheek: RVV-verkeersborden]");
-            for hit in hits {
-                println!(
-                    "  - {} (laag in bron: {}) -> {}",
-                    hit.block_name,
-                    hit.layer_raw,
-                    hit.dwg_path.display()
-                );
-            }
-            println!();
-        }
-    }
-
     if !found_any {
         println!("Geen symbolen (NLCS of eigen) gevonden voor '{zoekterm}'.");
     }

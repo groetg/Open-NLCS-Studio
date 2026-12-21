@@ -15,7 +15,6 @@
 //! can be merged into one `ObjectTree`.
 
 use crate::discipline::{DisciplineTable, HoofdgroepTable};
-use crate::eigen::EigenSymbolTable;
 use crate::hatch::{ArceringTable, ArceringbibliothekenTable};
 use crate::object::{self, ObjectTree};
 use crate::status::StatusTable;
@@ -32,11 +31,6 @@ pub struct NlcsDatabase {
     pub symbol_index: SymbolIndex,
     pub arceringsbibliotheken: ArceringbibliothekenTable,
     pub arceringen: ArceringTable,
-    /// The RVV verkeersborden "eigen" symbol library
-    /// (`data/eigen/rvv_borden/`, a sibling of the `data/nlcs` submodule,
-    /// never inside it). `None` when that directory isn't present — missing
-    /// eigen data is not a reason to fail loading the official NLCS data.
-    pub eigen_rvv: Option<EigenSymbolTable>,
 }
 
 fn read(path: &Path) -> Result<String, crate::NlcsError> {
@@ -134,25 +128,6 @@ impl NlcsDatabase {
             ArceringbibliothekenTable::parse(&read(&base.join(abibliotheken_file))?)?;
         let arceringen = ArceringTable::parse(&read(&base.join(arceringen_file))?)?;
 
-        // "eigen" data lives beside data/nlcs, never inside it (data/nlcs is
-        // the upstream submodule). nlcs_root is .../data/nlcs, so its parent
-        // is .../data.
-        let eigen_rvv = nlcs_root.parent().and_then(|data_dir| {
-            let rvv_dir = data_dir.join("eigen/rvv_borden");
-            let catalog_path = rvv_dir.join("catalog.csv");
-            if !catalog_path.is_file() {
-                return None;
-            }
-            let contents = std::fs::read_to_string(&catalog_path).ok()?;
-            EigenSymbolTable::parse(
-                &contents,
-                &rvv_dir.join("RVV_borden.dwg"),
-                &disciplines,
-                &hoofdgroepen,
-            )
-            .ok()
-        });
-
         Ok(Self {
             statussen,
             disciplines,
@@ -163,7 +138,6 @@ impl NlcsDatabase {
             symbol_index,
             arceringsbibliotheken,
             arceringen,
-            eigen_rvv,
         })
     }
 }
@@ -187,10 +161,6 @@ mod tests {
         assert!(db.symbolen.len() > 3000);
         assert!(db.symbol_index.indexed_symbol_count() > 0);
         assert!(!db.arceringen.is_empty());
-        let eigen = db
-            .eigen_rvv
-            .expect("data/eigen/rvv_borden must be found as a sibling of data/nlcs");
-        assert_eq!(eigen.len(), 602);
     }
 
     /// Pins the real blast radius of "this object's status row has no

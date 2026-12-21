@@ -342,6 +342,12 @@ remembered. Design, locked in:
 
 ## Eigen data-bronnen naast de NLCS-submodule (`data/eigen/`, `crates/nlcs_core/src/eigen.rs`)
 
+> **Historisch (v0.28.0): deze concrete RVV-bibliotheek is verwijderd**, zie
+> "v0.28.0 — RVV-verkeersbordenbibliotheek verwijderd: auteursrecht" verderop
+> in dit document voor waarom. De `data/eigen/`-aanpak zelf (hieronder
+> beschreven) blijft het patroon voor een toekomstige vervanging; alleen de
+> RVV-casus is niet meer actueel.
+
 `data/nlcs/` is the upstream DigiGO submodule and must never be touched for
 personal/project additions. `data/eigen/` is the designated place for those
 — a sibling directory, never nested inside `data/nlcs/`. The first (and so
@@ -3227,3 +3233,45 @@ de SOLID-hatch in een echte tekening.
 
 **Open.** `nl-digigo/NLCS#977` is nog open (0 reacties); de voorgestelde
 vullinglaag/relatie arcering-vulling is nog niet door DigiGo bevestigd.
+
+## v0.28.0 — 2026-12-21 (RVV-verkeersbordenbibliotheek verwijderd: auteursrecht)
+
+**Waarom.** `data/eigen/rvv_borden/` (zie "Eigen data-bronnen naast de
+NLCS-submodule" hierboven) werd in v0.5.0 gedocumenteerd als "Guido's eigen
+AutoCAD-bibliotheek" — gekopieerd vanuit een persoonlijke instellingenmap,
+dus aangenomen eigen werk. Bij nader inzien is de inhoud van
+`RVV_borden.dwg` (de blokgeometrie zelf) niet eigen tekenwerk maar een
+bibliotheek van een derde partij, met mogelijk auteursrecht erop. Dat
+bestand stond sinds commit `0701f43` (2026-12-13) getrackt en dus al
+enige tijd publiek op GitHub.
+
+**Wat verwijderd is.** `data/eigen/rvv_borden/` in zijn geheel
+(`RVV_borden.dwg`, `catalog.csv`, `README.md`), `NlcsDatabase::eigen_rvv`
+en de laadlogica in `database.rs`, de RVV-specifieke moduledoc en tests in
+`eigen.rs` (vervangen door generieke tests met een synthetische catalogus,
+zodat het generieke `EigenSymbolTable`-mechanisme getest blijft zonder een
+echt bestand nodig te hebben), en de `--symbolen`-eigen-bibliotheek-tak in
+`nlcs_zoek`. **Geen gevolgen voor de echte plugin**: `eigen_rvv` was nog
+niet aangesloten op `nlcs_ocs_plugin` (zie `snapshot.rs`: "Fase 3+ scope en
+nog niet opgenomen") — dit was zuiver Fase-1 `nlcs_core`/`nlcs-zoek`-werk.
+
+**Git-geschiedenis.** Een gewone verwijder-commit had het bestand uit de
+huidige HEAD gehaald, maar niet uit de geschiedenis (oude commits en de
+automatisch gegenereerde "Source code"-archieven van elke oude tag
+`v0.2.0-fase2`/`v0.26.0`/`v0.27.0` bevatten het nog). Op expliciet verzoek
+is de geschiedenis herschreven met `git filter-repo` (pad
+`data/eigen/rvv_borden/RVV_borden.dwg` uit alle commits verwijderd), en zijn
+de drie genoemde tags opnieuw aangemaakt op hun herschreven equivalent,
+gevolgd door een force-push van `main` en de tags. Een volledige bundle van
+de ongewijzigde geschiedenis is vooraf lokaal bewaard als voorzorg. Dit kan
+niet garanderen dat reeds bestaande clones/forks van anderen, of
+archiveringsdiensten die de publieke repository al gecrawld hadden, het
+bestand ook kwijt zijn — alleen dat het canonieke `groetg/Open-NLCS-Studio`
+op GitHub het na deze ronde niet meer bevat, in HEAD noch in geschiedenis.
+
+**Vervolg.** Het `data/eigen/`-patroon zelf blijft het aangewezen mechanisme
+voor een toekomstige, schone vervanging (bijv. een per-bord opgesplitste,
+correct NLCS-genoemde bibliotheek) — zie de losse verkenning in deze ronde
+naar het per-blok exporteren van tekens uit de oorspronkelijke bibliotheek
+met `acadrust` (lezen + schrijven van losse DWG's werkt), nog niet
+afgerond/gecommit.

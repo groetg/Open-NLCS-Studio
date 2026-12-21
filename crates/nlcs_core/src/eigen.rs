@@ -3,35 +3,12 @@
 //! DigiGO-managed and must never be touched for additions like this. See
 //! `DEVELOPMENT_CONTEXT.md`, "Eigen data-bronnen naast de NLCS-submodule".
 //!
-//! The first (and so far only) one is the RVV verkeersborden library in
-//! `data/eigen/rvv_borden/`, sourced from the user's own AutoCAD block
-//! library `RVV_borden.dwg`. The block catalog (`catalog.csv`) was
-//! extracted from a **live** inspection of that DWG via Open CAD Studio's
-//! automation API — never guessed from block names — and 5 non-RVV/outlier
-//! blocks were excluded (see `data/eigen/rvv_borden/README.md` for exactly
-//! which and why).
-//!
-//! **Corrected finding (v0.5.0), reversing an earlier wrong conclusion.**
-//! Two earlier rounds got this wrong in two different directions: first
-//! speculating these layers used an undocumented second, 4-segment NLCS
-//! grammar, then (after finding `VERKEERSTEKEN_BORD`'s object-table
-//! hoofdgroep is `VW`, not `IE`) concluding they were **non-conformant
-//! legacy layer names** instead. Both were wrong. The real NLCS grammar —
-//! confirmed against `requirementscadmodels`'s explicit segment order and
-//! two independent real examples from the user's own drawings, see
-//! `layer_name.rs`'s module doc comment — is
-//! `{STATUS}[{SUBSTATUS}]-{DISCIPLINE}-{HOOFDGROEP}-{OBJECT}[-{VARIANT}[-{SCHAAL}]]`.
-//! Under that grammar, RVV block layers like `"N-WE-IE-VERKEERSTEKEN_BORD_S"`
-//! are **fully conformant**: `N`=status, `WE`=discipline ("wegen", a real
-//! code in `5.02_disciplines.csv`), `IE`=hoofdgroep,
-//! `VERKEERSTEKEN_BORD_S`=object (the `_S` is underscore-joined, not a
-//! separate element — see `layer_name.rs`). Two other real entries,
-//! `"N-WE-VW-VERKEERSTEKEN_BORD_A-S-200"` and
-//! `"B-WE-VW-VERKEERSTEKEN_BORD_ONDERBORD-S-500"`, exercise the variant
-//! ("S") and SCHAAL ("200"/"500") segments for real. `EigenSymbool::layer_name`
-//! uses [`LayerName::parse_validated`], so it is `Some` for every real RVV
-//! entry (confirmed: all 602 entries use discipline `WE`, with hoofdgroep
-//! `IE` or `VW` — both real hoofdgroepen).
+//! No concrete eigen library ships in this repository right now (the first
+//! one, an RVV-verkeersborden block library, was removed — see
+//! `DEVELOPMENT_CONTEXT.md` for why). This module stays as the generic,
+//! reusable mechanism for the next one: a `block_name;layer` catalog next
+//! to a source DWG, with each entry's layer validated against the real
+//! NLCS grammar via [`LayerName::parse_validated`].
 
 use crate::discipline::{DisciplineTable, HoofdgroepTable};
 use crate::layer_name::LayerName;
@@ -70,7 +47,7 @@ pub struct EigenSymbolTable {
 }
 
 impl EigenSymbolTable {
-    /// Parse a `block_name;layer` catalog (see `data/eigen/rvv_borden/catalog.csv`).
+    /// Parse a `block_name;layer` catalog.
     /// Uses the same row parser as the official NLCS tables (`crate::csv`),
     /// which already handles a plain, unquoted `;`-delimited file (the same
     /// format the upstream `WH` object table happens to use).
@@ -136,13 +113,6 @@ impl EigenSymbolTable {
 mod tests {
     use super::*;
 
-    fn rvv_root() -> PathBuf {
-        PathBuf::from(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../data/eigen/rvv_borden"
-        ))
-    }
-
     fn disciplines() -> DisciplineTable {
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -159,11 +129,15 @@ mod tests {
         HoofdgroepTable::parse(&std::fs::read_to_string(path).unwrap()).unwrap()
     }
 
+    const SAMPLE_CATALOG: &str = "block_name;layer\n\
+         A01;N-WE-VW-VERKEERSTEKEN_BORD_A-S-200\n\
+         A01-F;N-WE-VW-VERKEERSTEKEN_BORD_A-S-200\n\
+         NIET_CONFORM;OUDE-LAAGNAAM-ZONDER-STRUCTUUR\n";
+
     fn load() -> EigenSymbolTable {
-        let csv = std::fs::read_to_string(rvv_root().join("catalog.csv")).unwrap();
         EigenSymbolTable::parse(
-            &csv,
-            &rvv_root().join("RVV_borden.dwg"),
+            SAMPLE_CATALOG,
+            Path::new("sample.dwg"),
             &disciplines(),
             &hoofdgroepen(),
         )
@@ -172,68 +146,38 @@ mod tests {
 
     #[test]
     fn catalog_loads_with_the_expected_count() {
-        // 617 raw block rows in the source extraction, 602 unique usable
-        // ones after excluding 5 non-RVV/outlier blocks (see README.md).
         let table = load();
-        assert_eq!(table.len(), 602);
+        assert_eq!(table.len(), 3);
     }
 
     #[test]
     fn a01_is_findable_and_tagged_with_the_dwg_source() {
         let table = load();
         let hits = table.search("A01");
-        assert!(hits.iter().any(|s| s.block_name == "A01"));
+        assert_eq!(hits.len(), 2);
         for hit in &hits {
-            assert_eq!(hit.dwg_path, rvv_root().join("RVV_borden.dwg"));
-            assert!(
-                hit.dwg_path.is_file(),
-                "the source DWG must really exist on disk"
-            );
+            assert_eq!(hit.dwg_path, Path::new("sample.dwg"));
         }
     }
 
     #[test]
-    fn excluded_outliers_are_really_excluded() {
+    fn a_conformant_layer_validates_and_a_non_conformant_one_does_not() {
         let table = load();
-        for excluded in [
-            "L10+C12",
-            "J01-F",
-            "SVW-VERKEERSTEKEN_BORD_ZONEBORD BEGIN_A01_060BB15 2-SO",
-            "SVW-VERKEERSTEKEN_BORD_ZONEBORD EINDE_A01_060BB15 2-SO",
-            "Dimstyle",
-        ] {
-            assert!(
-                table.iter().all(|s| s.block_name != excluded),
-                "{excluded} should have been excluded from the catalog"
-            );
-        }
-    }
+        let conformant = table.search("A01-F");
+        assert_eq!(conformant.len(), 1);
+        let layer = conformant[0]
+            .layer_name
+            .as_ref()
+            .expect("A01-F's layer should validate");
+        assert_eq!(layer.discipline, "WE");
+        assert_eq!(layer.hoofdgroep, "VW");
 
-    #[test]
-    fn rvv_layers_validate_as_nlcs_layer_names() {
-        // Corrected (v0.5.0): every real RVV layer now resolves to
-        // layer_name: Some(...), since discipline is a real grammar segment
-        // and "WE" is a real discipline code — see the module doc comment.
-        let table = load();
-        let none_count = table.iter().filter(|s| s.layer_name.is_none()).count();
-        assert_eq!(
-            none_count, 0,
-            "expected every RVV entry's layer to validate now that discipline is a real segment"
+        let non_conformant = table.search("NIET_CONFORM");
+        assert_eq!(non_conformant.len(), 1);
+        assert!(
+            non_conformant[0].layer_name.is_none(),
+            "a layer with no real NLCS structure must not validate"
         );
-        // Spot-check the two real discipline/hoofdgroep combinations found
-        // in the catalog (confirmed via the raw catalog data: 585 "IE"
-        // entries, 17 "VW" entries, all discipline "WE").
-        for layer in table.iter().filter_map(|s| s.layer_name.as_ref()) {
-            assert_eq!(
-                layer.discipline, "WE",
-                "every real RVV entry uses discipline WE"
-            );
-            assert!(
-                layer.hoofdgroep == "IE" || layer.hoofdgroep == "VW",
-                "unexpected hoofdgroep {} in RVV catalog",
-                layer.hoofdgroep
-            );
-        }
     }
 
     #[test]
@@ -241,7 +185,7 @@ mod tests {
         assert_ne!(
             SymbolSource::Nlcs,
             SymbolSource::Eigen {
-                bron: "RVV-verkeersborden".to_string()
+                bron: "voorbeeld-bibliotheek".to_string()
             }
         );
     }
