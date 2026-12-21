@@ -172,6 +172,10 @@ const CMD_TEKST_START: &str = "NLCS_TEKST_START";
 const CMD_VLAKVULLING_START: &str = "NLCS_VLAKVULLING_START";
 /// v0.25.0: the two ways a Vlakvulling layer gets its colour, matching
 /// InfraDesign: the NLCS table fill colour, or a colour chosen by the user.
+/// Richtbreedte van de linkerkolom (Infradesign-indeling, STAP 0: het
+/// dialoog-API kent geen aparte kolombreedte, alleen een breedte per knop —
+/// gebruikt voor de modusknoppen zodat ze gelijk en links uitgelijnd ogen).
+const LEFT_COLUMN_WIDTH: f32 = 200.0;
 const VLAKVULLING_KLEUR_OPTIES: [&str; 2] = ["NLCS-kleur", "Eigen kleur"];
 const VLAKVULLING_TOOLTIP: &str = "Vlakvulling — effen vulkleur (SOLID) op een eigen -V-laag";
 const MAX_SYMBOL_RESULTS: usize = 200;
@@ -3349,32 +3353,118 @@ impl NlcsOpentoolPlugin {
     /// tabs. Each mode has a normal and a Primary (selected) StyledButton,
     /// swapped with DialogValue::Visible; width 38 px is about 20% of the
     /// old stretched ImageButton and sits outside the object-tree box.
-    fn mode_row() -> DialogControl {
+    /// Zes modusknoppen verticaal onder elkaar, icoon (glyph) en label in
+    /// dezelfde tekst (`StyledButton` heeft geen los icoonveld — zie STAP 0,
+    /// 2026-12-21), de actieve modus als gemarkeerde (Primary) rij. Was een
+    /// horizontale `Row` met smalle vierkante knoppen (v0.20.1); de
+    /// Infradesign-indeling wil een brede, links-uitgelijnde kolom.
+    fn mode_column() -> DialogControl {
         let mut controls = Vec::with_capacity(12);
         // Interleave each normal/active pair (v0.20.2). The host skips hidden
         // controls, so the selected Primary button stays in its own slot
-        // instead of jumping to the right end of the row.
+        // instead of jumping to the right end of the column.
         for mode in DrawMode::ALL {
+            let label = format!("{} {}", mode.glyph(), mode.label());
             controls.push(DialogControl::StyledButton {
                 id: mode.button_id().to_string(),
-                label: mode.glyph().to_string(),
+                label: label.clone(),
                 style: ButtonStyle::Normal,
                 action: Some(mode.command_id().to_string()),
-                align_h: Some(HorizontalAlign::Center),
-                width: Some(38.0),
+                align_h: Some(HorizontalAlign::Left),
+                width: Some(LEFT_COLUMN_WIDTH),
             });
             controls.push(DialogControl::StyledButton {
                 id: format!("{}_actief", mode.button_id()),
-                label: mode.glyph().to_string(),
+                label,
                 style: ButtonStyle::Primary,
                 action: Some(mode.command_id().to_string()),
-                align_h: Some(HorizontalAlign::Center),
-                width: Some(38.0),
+                align_h: Some(HorizontalAlign::Left),
+                width: Some(LEFT_COLUMN_WIDTH),
             });
         }
-        DialogControl::Row {
+        DialogControl::Column {
             controls,
-            align_h: Some(HorizontalAlign::Left),
+            align_h: None,
+            align_v: None,
+        }
+    }
+
+    /// Linkerkolom (Infradesign-indeling): Status als radiobuttons + Sub,
+    /// Elementcode en Schaal elk een volle-breedte combobox, de zes
+    /// modusknoppen, dan "Laag automatisch meesturen" en "Drawing units"
+    /// (verhuisd hierheen uit het hoofdscherm — zie STAP 0, 2026-12-21).
+    fn left_column() -> DialogControl {
+        DialogControl::Column {
+            controls: vec![
+                // Was een `Choice`-dropdown; `RadioGroup`'s waarde is net als
+                // bij `Choice` een `DialogValue::Choice`, dus
+                // `handle_panel_change` hoeft niet te veranderen (zie STAP 0).
+                DialogControl::RadioGroup {
+                    id: "status".to_string(),
+                    label: "Status".to_string(),
+                    options: STATUS_UI
+                        .iter()
+                        .map(|(label, _)| label.to_string())
+                        .collect(),
+                    default_index: 0, // "Nieuw" (v0.9.1; was "Bestaand")
+                    horizontal: false,
+                },
+                // §5.1.1: optional 01-99 glued onto the status letter at
+                // creation time ("N03"). A `Text` field with an EMPTY
+                // starting value (v0.9.1): the `Number` control of v0.7.1
+                // always displayed a literal 0, which the user read as
+                // "substatus is ingevuld". The placeholder shows the
+                // expected form while the field is empty.
+                DialogControl::Text {
+                    id: "substatus".to_string(),
+                    label: "Sub".to_string(),
+                    default: String::new(),
+                },
+                // §5.1.6's view-type modifier — see `WEERGAVE_UI`'s doc
+                // comment for the exact spec citation and the discrepancy
+                // flagged against the user's own description of this field.
+                DialogControl::Choice {
+                    id: "weergave".to_string(),
+                    label: "Elementcode".to_string(),
+                    options: WEERGAVE_UI
+                        .iter()
+                        .map(|(label, _)| label.to_string())
+                        .collect(),
+                    default_index: 0,
+                },
+                // §5.1.7 — see `SCHAAL_UI`'s doc comment.
+                DialogControl::Choice {
+                    id: "schaal".to_string(),
+                    label: "Schaal".to_string(),
+                    options: SCHAAL_UI
+                        .iter()
+                        .map(|(label, _)| label.to_string())
+                        .collect(),
+                    default_index: DEFAULT_SCHAAL_INDEX,
+                },
+                Self::mode_column(),
+                // "Laag automatisch meesturen" (v0.9.0, review point 3): a
+                // plain Checkbox, default on — see `WizardState::auto_layer`.
+                DialogControl::Checkbox {
+                    id: "auto_layer".to_string(),
+                    label: "Laag automatisch meesturen".to_string(),
+                    default: true,
+                },
+                // "Drawing units" (v0.9.5): choose meters or millimeters for
+                // the drawing's INSUNITS; default meters. See
+                // `apply_drawing_units`. Verhuisd uit het hoofdscherm naar
+                // onder de instellingen (STAP 0, 2026-12-21).
+                DialogControl::Choice {
+                    id: "drawing_units".to_string(),
+                    label: "Drawing units".to_string(),
+                    options: UNITS_UI
+                        .iter()
+                        .map(|(label, _)| label.to_string())
+                        .collect(),
+                    default_index: DEFAULT_UNITS_INDEX,
+                },
+            ],
+            align_h: None,
             align_v: None,
         }
     }
@@ -3391,67 +3481,17 @@ impl NlcsOpentoolPlugin {
         .with_style(PanelStyle::Form)
         .with_width(460.0)
         .with_command(CMD_LAAG)
-        // v0.9.3 layout: Status, Sub, Elementcode and Schaal share the top
-        // row (Schaal at the far right, Elementcode moved up to the right
-        // of Sub). Vakdiscipline takes the row Elementcode used to occupy,
-        // which frees one row so the tree ListBox can be taller.
-        // The dialog API has no per-control width for text fields (only
-        // buttons carry a width), so "Sub" cannot be made independently
-        // narrower than its neighbours in the same Row.
-        .with_control(DialogControl::Row {
-            controls: vec![
-                DialogControl::Choice {
-                    id: "status".to_string(),
-                    label: "Status".to_string(),
-                    options: STATUS_UI
-                        .iter()
-                        .map(|(label, _)| label.to_string())
-                        .collect(),
-                    default_index: 0, // "Nieuw" (v0.9.1; was "Bestaand")
-                },
-                // §5.1.1: optional 01-99 glued onto the status letter at
-                // creation time ("N03"). Back to a `Text` field with an
-                // EMPTY starting value (v0.9.1): the `Number` control of
-                // v0.7.1 always displayed a literal 0, which the user read
-                // as "substatus is ingevuld". The placeholder shows the
-                // expected form while the field is empty.
-                DialogControl::Text {
-                    id: "substatus".to_string(),
-                    label: "Sub".to_string(),
-                    default: String::new(),
-                },
-                // §5.1.6's view-type modifier (v0.9.3: inside the top row) —
-                // see `WEERGAVE_UI`'s doc comment for the exact spec
-                // citation and the discrepancy flagged against the user's
-                // own description of this field.
-                DialogControl::Choice {
-                    id: "weergave".to_string(),
-                    label: "Elementcode".to_string(),
-                    options: WEERGAVE_UI
-                        .iter()
-                        .map(|(label, _)| label.to_string())
-                        .collect(),
-                    default_index: 0,
-                },
-                // §5.1.7 (v0.9.1: moved next to Vakdiscipline, v0.9.2 moved
-                // into the top row at the right) — see `SCHAAL_UI`'s doc
-                // comment.
-                DialogControl::Choice {
-                    id: "schaal".to_string(),
-                    label: "Schaal".to_string(),
-                    options: SCHAAL_UI
-                        .iter()
-                        .map(|(label, _)| label.to_string())
-                        .collect(),
-                    default_index: DEFAULT_SCHAAL_INDEX,
-                },
-            ],
-            align_h: None,
-            align_v: None,
-        })
-        // Vakdiscipline directly under the top row (v0.9.3: was at the
-        // bottom in v0.9.2). The discipline list itself is filled in from
-        // CMD_LAAG (see there for why not in `on_load`).
+        // Linkerkolom (Infradesign-indeling, STAP 1 van de layout-opdracht
+        // 2026-12-21): Status als radiobuttons, Sub eronder, Elementcode en
+        // Schaal elk een volle-breedte combobox, de zes modusknoppen
+        // verticaal, dan "Laag automatisch meesturen" en "Drawing units".
+        // Vakdiscipline blijft voorlopig op zijn oude plek (middenkolom is
+        // een latere stap) — zie DEVELOPMENT_CONTEXT.md voor STAP 0.
+        .with_control(Self::left_column())
+        // Vakdiscipline direct na de linkerkolom (nog ongewijzigd t.o.v.
+        // v0.9.3; verhuist pas in de middenkolom-stap). De discipline-lijst
+        // zelf wordt gevuld vanuit CMD_LAAG (zie daar voor waarom niet in
+        // `on_load`).
         .with_control(DialogControl::Choice {
             id: "discipline".to_string(),
             label: "Vakdiscipline".to_string(),
@@ -3465,26 +3505,6 @@ impl NlcsOpentoolPlugin {
             options: vec!["(laden...)".to_string()],
             default_index: 0,
         })
-        // "Drawing units" (v0.9.5): choose meters or millimeters for the
-        // drawing's INSUNITS; default meters. See `apply_drawing_units`.
-        .with_control(DialogControl::Choice {
-            id: "drawing_units".to_string(),
-            label: "Drawing units".to_string(),
-            options: UNITS_UI
-                .iter()
-                .map(|(label, _)| label.to_string())
-                .collect(),
-            default_index: DEFAULT_UNITS_INDEX,
-        })
-        // "Laag automatisch meesturen" (v0.9.0, review point 3): a plain
-        // Checkbox, default on — see `WizardState::auto_layer`.
-        .with_control(DialogControl::Checkbox {
-            id: "auto_layer".to_string(),
-            label: "Laag automatisch meesturen".to_string(),
-            default: true,
-        })
-        // v0.20.1: compact mode row outside the tree tab (visible on all tabs).
-        .with_control(Self::mode_row())
         // Two ways to pick an object, as two real tabs (v0.9.0, review
         // point 5): the dialog API has had `DialogControl::Tabs` since API
         // 57 (dialog.rs:516-525). Both tabs converge on the same "object"
@@ -8569,22 +8589,6 @@ mod tests {
         );
     }
 
-    /// Control ids at the top level of a `DialogControl::Row`/`Column`,
-    /// in order — the only nesting `panel_def` ever uses for a plain
-    /// `Choice`/`Number`/`Text`, so one level deep is enough for these
-    /// layout assertions.
-    fn row_ids(controls: &[DialogControl]) -> Vec<&str> {
-        controls
-            .iter()
-            .map(|c| match c {
-                DialogControl::Choice { id, .. }
-                | DialogControl::Text { id, .. }
-                | DialogControl::Number { id, .. } => id.as_str(),
-                _ => "",
-            })
-            .collect()
-    }
-
     /// Finds a control by id anywhere in the panel tree: top level, inside
     /// a `Row`/`Column`/`Fields`, or inside one of `Tabs`' pages (v0.9.0:
     /// the tree and search sections moved into tabs).
@@ -8626,35 +8630,52 @@ mod tests {
         None
     }
 
-    /// v0.9.3 layout: Status, Sub, Elementcode and Schaal share the top
-    /// row (Schaal rightmost), Vakdiscipline sits directly under it (the
-    /// spot Elementcode used to hold), the tree and search tabs hold their
-    /// controls directly (no collapsible `Fields` group), and the tree
-    /// ListBox is taller again because one row was freed.
+    /// Infradesign-indeling (STAP 1, 2026-12-21): de linkerkolom is de
+    /// eerste top-level control, een `Column` met in volgorde Status
+    /// (RadioGroup), Sub, Elementcode, Schaal, de zes modusknoppen (als
+    /// geneste Column), "Laag automatisch meesturen" en "Drawing units".
+    /// Vakdiscipline blijft erna op zijn oude plek (verhuist pas in de
+    /// middenkolom-stap). Vervangt de oude v0.9.3-indeling (Status/Sub/
+    /// Elementcode/Schaal in één horizontale Row, modusknoppen in een
+    /// tweede horizontale Row).
     #[test]
-    fn layout_v093_puts_discipline_under_the_top_row_and_elementcode_in_it() {
+    fn layout_puts_the_left_column_first_with_status_as_a_radio_group() {
         let panel = NlcsOpentoolPlugin::panel_def();
 
-        let rows: Vec<&Vec<DialogControl>> = panel
-            .controls
-            .iter()
-            .filter_map(|c| match c {
-                DialogControl::Row { controls, .. } => Some(controls),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(
-            rows.len(),
-            2,
-            "v0.20.1: the top row plus the compact mode-button row outside the tabs"
+        let Some(DialogControl::Column {
+            controls: left, ..
+        }) = panel.controls.first()
+        else {
+            panic!("expected the left column as the first top-level control");
+        };
+        assert!(
+            matches!(
+                left.first(),
+                Some(DialogControl::RadioGroup { id, horizontal: false, .. }) if id == "status"
+            ),
+            "Status must be a vertical RadioGroup, first in the left column"
         );
-        assert_eq!(
-            rows[1].len(),
-            12,
-            "six normal + six Primary mode buttons in one compact row"
+        assert!(
+            matches!(left.get(1), Some(DialogControl::Text { id, .. }) if id == "substatus"),
+            "Sub must follow Status directly"
         );
+        assert!(
+            matches!(left.get(2), Some(DialogControl::Choice { id, .. }) if id == "weergave"),
+            "Elementcode must be a full-width Choice next"
+        );
+        assert!(
+            matches!(left.get(3), Some(DialogControl::Choice { id, .. }) if id == "schaal"),
+            "Schaal must be a full-width Choice next"
+        );
+        let Some(DialogControl::Column {
+            controls: mode_buttons,
+            ..
+        }) = left.get(4)
+        else {
+            panic!("expected the mode-button Column next in the left column");
+        };
         assert_eq!(
-            rows[1]
+            mode_buttons
                 .iter()
                 .filter_map(|c| match c {
                     DialogControl::StyledButton { id, .. } => Some(id.as_str()),
@@ -8677,17 +8698,20 @@ mod tests {
             ],
             "v0.20.2: each normal/active pair must stay in its mode slot"
         );
-        assert_eq!(
-            row_ids(rows[0]),
-            vec!["status", "substatus", "weergave", "schaal"],
-            "expected Status, Sub, Elementcode and Schaal in the top row, in that order"
+        assert!(
+            matches!(left.get(5), Some(DialogControl::Checkbox { id, .. }) if id == "auto_layer"),
+            "auto_layer checkbox must follow the mode buttons"
+        );
+        assert!(
+            matches!(left.get(6), Some(DialogControl::Choice { id, .. }) if id == "drawing_units"),
+            "drawing_units must be last in the left column"
         );
         assert!(
             matches!(
                 panel.controls.get(1),
                 Some(DialogControl::Choice { id, .. }) if id == "discipline"
             ),
-            "expected Vakdiscipline directly under the top row"
+            "expected Vakdiscipline directly after the left column"
         );
         assert!(
             matches!(
@@ -8731,22 +8755,22 @@ mod tests {
                 matches!(
                     find_control(&panel.controls, id),
                     Some(DialogControl::StyledButton { width: Some(w), .. })
-                        if (20.0..=42.0).contains(w)
+                        if *w == LEFT_COLUMN_WIDTH
                 ),
-                "{id} must be a compact fixed-width StyledButton in the panel row"
+                "{id} must be a left-column-width StyledButton in the mode-button column"
             );
             assert!(
                 panel.tooltips.contains_key(id),
-                "{id} needs a tooltip to explain the compact glyph"
+                "{id} needs a tooltip to explain the glyph+label"
             );
             let active_id = format!("{id}_actief");
             assert!(
                 matches!(
                     find_control(&panel.controls, &active_id),
                     Some(DialogControl::StyledButton { style: ButtonStyle::Primary, width: Some(w), .. })
-                        if (20.0..=42.0).contains(w)
+                        if *w == LEFT_COLUMN_WIDTH
                 ),
-                "{active_id} must be the compact Primary selected button"
+                "{active_id} must be the Primary selected button"
             );
         }
         let DialogControl::Column {
@@ -9439,7 +9463,7 @@ mod tests {
     }
 
     #[test]
-    fn mode_buttons_are_compact_panel_buttons_and_colorful_ribbon_tools() {
+    fn mode_buttons_are_a_left_aligned_panel_column_and_colorful_ribbon_tools() {
         let panel = NlcsOpentoolPlugin::panel_def();
         for id in [
             "teken_geometrie",
@@ -9449,13 +9473,17 @@ mod tests {
             "teken_tekst",
             "teken_maatvoering",
         ] {
+            // Infradesign-indeling (STAP 1, 2026-12-21): breed, links
+            // uitgelijnd, label bevat de glyph + modusnaam (geen los
+            // icoonveld op `StyledButton` — zie STAP 0). Was een smalle
+            // (20-42px) gecentreerde knop in een horizontale rij.
             assert!(
                 matches!(
                     find_control(&panel.controls, id),
-                    Some(DialogControl::StyledButton { width: Some(w), label, .. })
-                        if (20.0..=42.0).contains(w) && !label.is_empty()
+                    Some(DialogControl::StyledButton { width: Some(w), label, align_h: Some(HorizontalAlign::Left), .. })
+                        if *w == LEFT_COLUMN_WIDTH && label.contains(' ')
                 ),
-                "{id} must be a compact fixed-width StyledButton with a glyph"
+                "{id} must be a left-aligned StyledButton with a glyph+label"
             );
             assert!(
                 panel.tooltips.contains_key(id),
@@ -9524,15 +9552,7 @@ mod tests {
     #[test]
     fn substatus_control_is_an_empty_text_field_with_a_placeholder() {
         let panel = NlcsOpentoolPlugin::panel_def();
-        let Some(DialogControl::Text { default, .. }) = panel
-            .controls
-            .iter()
-            .filter_map(|c| match c {
-                DialogControl::Row { controls, .. } => Some(controls.as_slice()),
-                _ => None,
-            })
-            .flatten()
-            .find(|c| matches!(c, DialogControl::Text { id, .. } if id == "substatus"))
+        let Some(DialogControl::Text { default, .. }) = find_control(&panel.controls, "substatus")
         else {
             panic!("expected \"substatus\" to be a DialogControl::Text");
         };
@@ -9550,29 +9570,17 @@ mod tests {
     fn panel_defaults_are_nieuw_and_schaal_1_200() {
         assert_eq!(SCHAAL_UI[DEFAULT_SCHAAL_INDEX].0, "1:200");
         let panel = NlcsOpentoolPlugin::panel_def();
-        let controls: Vec<&DialogControl> = panel
-            .controls
-            .iter()
-            .flat_map(|c| match c {
-                DialogControl::Row { controls, .. } => controls.iter().collect(),
-                other => vec![other],
-            })
-            .collect();
-        let status = controls
-            .iter()
-            .find(|c| matches!(c, DialogControl::Choice { id, .. } if id == "status"))
-            .unwrap();
+        // Status is a RadioGroup sinds de Infradesign-indeling (STAP 1,
+        // 2026-12-21), niet meer een Choice-dropdown.
+        let status = find_control(&panel.controls, "status").unwrap();
         assert!(matches!(
             status,
-            DialogControl::Choice {
+            DialogControl::RadioGroup {
                 default_index: 0,
                 ..
             }
         ));
-        let schaal = controls
-            .iter()
-            .find(|c| matches!(c, DialogControl::Choice { id, .. } if id == "schaal"))
-            .unwrap();
+        let schaal = find_control(&panel.controls, "schaal").unwrap();
         assert!(matches!(
             schaal,
             DialogControl::Choice { default_index, .. } if *default_index == DEFAULT_SCHAAL_INDEX
@@ -9616,15 +9624,7 @@ mod tests {
     #[test]
     fn schaal_control_is_a_choice_with_the_exact_real_dropdown_list() {
         let panel = NlcsOpentoolPlugin::panel_def();
-        let Some(DialogControl::Choice { options, .. }) = panel
-            .controls
-            .iter()
-            .filter_map(|c| match c {
-                DialogControl::Row { controls, .. } => Some(controls.as_slice()),
-                _ => None,
-            })
-            .flatten()
-            .find(|c| matches!(c, DialogControl::Choice { id, .. } if id == "schaal"))
+        let Some(DialogControl::Choice { options, .. }) = find_control(&panel.controls, "schaal")
         else {
             panic!("expected \"schaal\" to be a DialogControl::Choice");
         };
@@ -9992,21 +9992,17 @@ mod tests {
     #[test]
     fn drawing_units_control_defaults_to_meters() {
         let panel = NlcsOpentoolPlugin::panel_def();
-        let units = panel
-            .controls
-            .iter()
-            .find_map(|c| match c {
-                DialogControl::Choice {
-                    id,
-                    label,
-                    options,
-                    default_index,
-                } if id == "drawing_units" => {
-                    Some((label.clone(), options.clone(), *default_index))
-                }
-                _ => None,
-            })
-            .expect("expected a top-level drawing_units Choice control");
+        // Verhuisd in de linkerkolom, onder de instellingen (STAP 1,
+        // 2026-12-21) — niet meer top-level, vandaar `find_control`.
+        let units = match find_control(&panel.controls, "drawing_units") {
+            Some(DialogControl::Choice {
+                label,
+                options,
+                default_index,
+                ..
+            }) => (label.clone(), options.clone(), *default_index),
+            _ => panic!("expected a drawing_units Choice control"),
+        };
         assert_eq!(units.0, "Drawing units");
         assert_eq!(
             units.1,
