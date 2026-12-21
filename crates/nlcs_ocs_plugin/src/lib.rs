@@ -1159,6 +1159,7 @@ fn object_supports_mode(
 /// 2. every symbol token matches an object token, when the symbol name is
 ///    not longer than the object name (OVERIG_PUTNUMMER ↔ SRI-PUTNUMMER-SO,
 ///    DWA_AFSCHEIDER ↔ SRI-AFSCHEIDER-SO).
+///
 /// The official entries are never truncated by `MAX_SYMBOL_CANDIDATES`; the
 /// cap only limits the name-match fallback.
 fn symbol_candidates_for_object(
@@ -1323,6 +1324,7 @@ fn prefix_for_status(status_code: &str) -> Option<&'static str> {
 /// - B/V/T/R: the matching prefixed variants when they exist, otherwise
 ///   fall back to the unprefixed (Nieuw) symbols;
 /// - N (and X/other): only the unprefixed symbols.
+///
 /// This is applied after both the official linked-data relation and the
 /// name-matching fallback, so a status never shows another status's blocks.
 fn filter_symbol_candidates_by_status(
@@ -2514,12 +2516,14 @@ fn render_symbol_preview(path: &Path) -> Result<Vec<SketchItem>, String> {
         .map_err(|e| format!("DWG niet te lezen: {e}"))?
         .read()
         .map_err(|e| format!("DWG niet te lezen: {e}"))?;
-    let mut options = CompileOptions::default();
-    options.include_hidden_layers = true;
-    options.linetypes = Some(false);
-    options.curve_samples = true;
-    options.max_vertices = Some(30000);
-    options.max_hatch_pattern_lines = Some(200);
+    let options = CompileOptions {
+        include_hidden_layers: true,
+        linetypes: Some(false),
+        curve_samples: true,
+        max_vertices: Some(30000),
+        max_hatch_pattern_lines: Some(200),
+        ..CompileOptions::default()
+    };
     let scene = compile_scene(&doc, &options);
     Ok(scene_to_symbol_sketch(
         &scene,
@@ -2961,6 +2965,11 @@ pub struct NlcsOpentoolPlugin {
 /// own parameters, and `variant_family_for_native_command`'s return type.
 type VariantFamily = (&'static str, fn(&str) -> bool);
 
+/// A recorded `BlockCreate` call: (name, entities, base_point,
+/// erase_originals, description).
+#[cfg(test)]
+type BlockCreateCall = (String, Vec<Handle>, [f64; 3], bool, Option<String>);
+
 /// Everything `compose_layer` works out: the status, the chosen object and
 /// the NLCS layer name it produces.
 struct LayerSpec {
@@ -2971,6 +2980,16 @@ struct LayerSpec {
     /// v0.25.0: true when this is a `...-V` fill layer, whose colour comes
     /// from `kl_*_v` (or the user's own colour) instead of the contour colour.
     vlakvulling: bool,
+}
+
+/// The parts of `flatten_tree_for_mode`'s input that stay the same across a
+/// whole recursive tree walk, bundled so `push_tree_node` doesn't need one
+/// argument per invariant (clippy's `too_many_arguments`).
+struct TreeRenderCtx<'a> {
+    expanded: &'a HashSet<String>,
+    mode: Option<DrawMode>,
+    weergave_index: usize,
+    show_unsupported: bool,
 }
 
 impl NlcsOpentoolPlugin {
@@ -4501,22 +4520,19 @@ impl NlcsOpentoolPlugin {
         weergave_index: usize,
         show_unsupported: bool,
     ) -> Vec<(String, String, usize)> {
+        let ctx = TreeRenderCtx {
+            expanded,
+            mode,
+            weergave_index,
+            show_unsupported,
+        };
         let mut rows = Vec::new();
         for code in hoofdgroep_codes() {
             if allowed.is_some_and(|list| !list.contains(code)) {
                 continue;
             }
             if Self::tree_row_visible(code, mode, weergave_index, show_unsupported) {
-                Self::push_tree_node(
-                    &mut rows,
-                    code,
-                    None,
-                    0,
-                    expanded,
-                    mode,
-                    weergave_index,
-                    show_unsupported,
-                );
+                Self::push_tree_node(&mut rows, code, None, 0, &ctx);
             }
         }
         rows
@@ -4583,13 +4599,10 @@ impl NlcsOpentoolPlugin {
         id: &str,
         parent_id: Option<&str>,
         depth: usize,
-        expanded: &HashSet<String>,
-        mode: Option<DrawMode>,
-        weergave_index: usize,
-        show_unsupported: bool,
+        ctx: &TreeRenderCtx<'_>,
     ) {
         let children = Self::tree_children_ids(id);
-        let is_expanded = expanded.contains(id);
+        let is_expanded = ctx.expanded.contains(id);
         let marker = if children.is_empty() {
             "  "
         } else if is_expanded {
@@ -4598,7 +4611,7 @@ impl NlcsOpentoolPlugin {
             "\u{25B8} "
         };
         let indent = "  ".repeat(depth);
-        let suffix = Self::tree_row_suffix(id, mode, weergave_index);
+        let suffix = Self::tree_row_suffix(id, ctx.mode, ctx.weergave_index);
         let label = format!(
             "{indent}{marker}{}{suffix}",
             Self::tree_node_label(id, parent_id)
@@ -4606,17 +4619,13 @@ impl NlcsOpentoolPlugin {
         rows.push((id.to_string(), label, depth));
         if is_expanded {
             for child_id in children {
-                if Self::tree_row_visible(&child_id, mode, weergave_index, show_unsupported) {
-                    Self::push_tree_node(
-                        rows,
-                        &child_id,
-                        Some(id),
-                        depth + 1,
-                        expanded,
-                        mode,
-                        weergave_index,
-                        show_unsupported,
-                    );
+                if Self::tree_row_visible(
+                    &child_id,
+                    ctx.mode,
+                    ctx.weergave_index,
+                    ctx.show_unsupported,
+                ) {
+                    Self::push_tree_node(rows, &child_id, Some(id), depth + 1, ctx);
                 }
             }
         }
@@ -5237,12 +5246,14 @@ impl NlcsOpentoolPlugin {
         base: [f64; 3],
         scale: f64,
     ) -> Vec<Vec<[f64; 3]>> {
-        let mut options = CompileOptions::default();
-        options.include_hidden_layers = true;
-        options.linetypes = Some(false);
-        options.curve_samples = true;
-        options.max_vertices = Some(30000);
-        options.max_hatch_pattern_lines = Some(200);
+        let options = CompileOptions {
+            include_hidden_layers: true,
+            linetypes: Some(false),
+            curve_samples: true,
+            max_vertices: Some(30000),
+            max_hatch_pattern_lines: Some(200),
+            ..CompileOptions::default()
+        };
         let scene = compile_scene(doc, &options);
         let mut wires = Vec::new();
         let mut total_points = 0usize;
@@ -7615,10 +7626,10 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 state.wizard.self_started_command = None;
                 if !is_our_own && state.wizard.auto_layer {
                     if let Some((label, matches)) = Self::variant_family_for_native_command(&cmd) {
-                        if Self::selected_object(state).is_some() {
-                            if !Self::draw_trigger(state, host, label, matches) {
-                                Self::warn_current_layer(state, host);
-                            }
+                        if Self::selected_object(state).is_some()
+                            && !Self::draw_trigger(state, host, label, matches)
+                        {
+                            Self::warn_current_layer(state, host);
                         }
                     }
                 }
@@ -7678,9 +7689,8 @@ mod tests {
         added_entities: Vec<EntityType>,
         /// Synthetic handles returned by `add_entities`.
         next_handle: u64,
-        /// Recorded `BlockCreate` operations:
-        /// (name, entities, base_point, erase_originals, description).
-        created_blocks: Vec<(String, Vec<Handle>, [f64; 3], bool, Option<String>)>,
+        /// Recorded `BlockCreate` operations.
+        created_blocks: Vec<BlockCreateCall>,
         /// The interactive command started by a direct symbol insert.
         interactive: Option<Box<dyn InteractiveCommand>>,
         /// Undo group calls, in order (`begin:label` / `end`).
@@ -9152,7 +9162,7 @@ mod tests {
         assert!(find_control(&panel.controls, "vlakvulling_kleur_kiezer").is_some());
         assert!(find_control(&panel.controls, "vlakvulling_start").is_some());
         let mut host = RecordingHost::default();
-        let mut plugin = NlcsOpentoolPlugin::default();
+        let plugin = NlcsOpentoolPlugin::default();
         plugin.dispatch(&mut host, CMD_TEKEN_VLAKVULLING);
         assert_eq!(
             plugin.state.lock().unwrap().wizard.active_mode,
@@ -9184,7 +9194,7 @@ mod tests {
     /// sets HPNAME SOLID through SETVAR on v2026.51 before starting HATCH.
     #[test]
     fn vlakvulling_maakt_rgb_v_laag_en_start_hatch_solid() {
-        let mut plugin = NlcsOpentoolPlugin::default();
+        let plugin = NlcsOpentoolPlugin::default();
         let mut host = RecordingHost::default();
         plugin.dispatch(&mut host, CMD_LAAG);
         select_weg_met_status(&plugin, 1); // Bestaand
@@ -9256,9 +9266,11 @@ mod tests {
     /// The new-host API route (accept_hatch_presets) needs no SETVAR.
     #[test]
     fn vlakvulling_nieuw_gebruikt_aci_253_en_de_api_voor_hpname() {
-        let mut plugin = NlcsOpentoolPlugin::default();
-        let mut host = RecordingHost::default();
-        host.accept_hatch_presets = true;
+        let plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost {
+            accept_hatch_presets: true,
+            ..RecordingHost::default()
+        };
         plugin.dispatch(&mut host, CMD_LAAG);
         select_weg_met_status(&plugin, 0); // Nieuw
         plugin.dispatch(&mut host, CMD_TEKEN_VLAKVULLING);
@@ -9972,8 +9984,10 @@ mod tests {
     #[test]
     fn drawing_units_choice_sets_insunits_through_the_host_command() {
         let plugin = NlcsOpentoolPlugin::default();
-        let mut host = RecordingHost::default();
-        host.insunits = 0.0;
+        let mut host = RecordingHost {
+            insunits: 0.0,
+            ..RecordingHost::default()
+        };
         plugin.dispatch(&mut host, CMD_LAAG);
         assert_eq!(host.executed_commands, vec!["INSUNITS 6".to_string()]);
         assert_eq!(host.insunits, 6.0);
@@ -10015,8 +10029,10 @@ mod tests {
     #[test]
     fn opening_the_panel_keeps_an_existing_millimeters_drawing() {
         let plugin = NlcsOpentoolPlugin::default();
-        let mut host = RecordingHost::default();
-        host.insunits = 4.0;
+        let mut host = RecordingHost {
+            insunits: 4.0,
+            ..RecordingHost::default()
+        };
         plugin.dispatch(&mut host, CMD_LAAG);
         assert!(host.executed_commands.is_empty());
         let state = plugin.state.lock().unwrap();
@@ -11552,8 +11568,10 @@ mod tests {
     #[test]
     fn failed_automatic_layer_step_warns_which_layer_is_active() {
         let mut plugin = NlcsOpentoolPlugin::default();
-        let mut host = RecordingHost::default();
-        host.current_layer = Some("0".to_string());
+        let mut host = RecordingHost {
+            current_layer: Some("0".to_string()),
+            ..RecordingHost::default()
+        };
         plugin.dispatch(&mut host, CMD_LAAG);
 
         let obj_id = object_tree()
@@ -12683,7 +12701,7 @@ mod tests {
             options.iter().any(|row| row.contains("OG")),
             "the active mode must still show suitable branches"
         );
-        let mut expanded: HashSet<String> = hoofdgroep_codes().into_iter().cloned().collect();
+        let mut expanded: HashSet<String> = hoofdgroep_codes().iter().cloned().collect();
         expanded.extend(object_tree().iter().map(|o| o.id.clone()));
         let allowed = std::slice::from_ref(&no_g_obj.hoofdgroep);
         let hidden = NlcsOpentoolPlugin::flatten_tree_for_mode(
