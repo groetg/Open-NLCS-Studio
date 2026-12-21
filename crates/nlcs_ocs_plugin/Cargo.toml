@@ -1,6 +1,6 @@
 [package]
 name = "nlcs_ocs_plugin"
-version = "0.26.0"
+version = "0.27.0"
 edition.workspace = true
 description = "Open NLCS Studio plugin for Open CAD Studio (ocs_plugin_api integration). GPL-3.0-only because it links ocs_plugin_api; see DEVELOPMENT_CONTEXT.md."
 license = "GPL-3.0-only"
@@ -11,25 +11,27 @@ crate-type = ["cdylib"]
 
 [dependencies]
 nlcs_core = { path = "../nlcs_core" }
-# Pinned to the exact commit the installed host binary (v2026.51,
-# tag v2026.51 == commit ea0f51e...) was built against - confirmed by
+# Pinned to the exact commit the installed host binary (v2026.52,
+# tag v2026.52 == commit a9f1cba7...) was built against - confirmed by
 # shallow-cloning HakanSeven12/OpenCADStudio and reading
 # crates/ocs_plugin_api/src/manifest.rs:API_VERSION directly at that
-# tag (66), cross-checked against the already-rebuilt
-# openaec.open-infra-civiel plugin's own plugin.toml on this machine
-# (also api_version = 66). Do not trust a GitHub issue thread's version
-# numbers at face value (one maintainer reply mentioned "v67"; main's
-# HEAD was already at 68 by the time this was checked) - always confirm
-# against the real tagged source, same as the original v46 pin (see
-# DEVELOPMENT_CONTEXT.md).
-ocs_plugin_api = { git = "https://github.com/HakanSeven12/OpenCADStudio", rev = "ea0f51e65c546198bba333c95afff016d5f1866f", features = [
+# tag (81). API v14+ also gates loading on a wire_schema fingerprint of
+# the codec types (runner.rs), separate from the API major - a plugin
+# built against v2026.51 (api_version 66, wire_schema a7aaeb1c3d6954d0)
+# is refused by a v2026.52 host even though 66 falls inside its accepted
+# major range, because v2026.52's own wire_schema is 5a27ddbe4ef52f3a.
+# See docs/opencad/API-VERSIE-2026.52.md for the full investigation and
+# DEVELOPMENT_CONTEXT.md for the original v46/v66 pin history. Do not
+# trust a GitHub issue thread's version numbers at face value - always
+# confirm against the real tagged source.
+ocs_plugin_api = { git = "https://github.com/HakanSeven12/OpenCADStudio", rev = "a9f1cba740f1cf0665d356f4d4ab710a8258600b", features = [
     "host",
 ] }
 # Same acadrust revision the host's opencaddocument already resolves; the
 # render feature compiles a DWG's model space to strokes/polylines for the
 # Symbolen preview (Sketch control, API v64). Without render we could only
 # read entities ourselves and would miss nested INSERT transforms.
-acadrust = { git = "https://github.com/hakanaktt/acadrust.git", rev = "5dc5c6c06044574681f76afb4304b209883e667b", features = [
+acadrust = { git = "https://github.com/hakanaktt/acadrust.git", rev = "c5af96adb99b52a05f39b1aed813fc1a46a2b38a", features = [
     "render",
 ] }
 serde_json = "1"

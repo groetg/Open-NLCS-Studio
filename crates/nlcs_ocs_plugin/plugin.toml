@@ -1,26 +1,25 @@
 [plugin]
 id = "nl.groet.open_nlcs_studio"
 name = "Open NLCS Studio"
-version = "0.26.0"
+version = "0.27.0"
 description = "Teken volgens de Nederlandse CAD Standaard (NLCS) zonder laagnamen te hoeven kennen."
 author = "Guido Groet"
 license = "GPL-3.0-only"
 repository = "groetg/Open-NLCS-Studio"
 
 [opencad]
-# Rebuilt against host v2026.51 (API_VERSION 66, crates/ocs_plugin_api/
-# src/manifest.rs:412 at tag v2026.51 == commit ea0f51e...). The GitHub
-# issue that reported on_notification_with_host existing (HakanSeven12/
-# OpenCADStudio#4906) mentioned "v67" in passing, and main's HEAD was
-# already at v68 by the time this was checked - neither number matches
-# the actual tagged release. 66 is confirmed two ways: directly from the
-# tagged source, and from the already-rebuilt openaec.open-infra-civiel
-# plugin's own plugin.toml on this machine (same api_version = 66). See
-# DEVELOPMENT_CONTEXT.md. acadrust_source bumped to match: the host's own
-# Cargo.lock at this tag resolves opencaddocument to this exact commit.
-api_version = 66
+# Rebuilt against host v2026.52 (API_VERSION 81, crates/ocs_plugin_api/
+# src/manifest.rs:479 at tag v2026.52 == commit a9f1cba7...). v2026.52
+# also gates loading on a wire_schema fingerprint (API v14+), not just
+# the API major - see docs/opencad/API-VERSIE-2026.52.md for the full
+# investigation (wire_schema 5a27ddbe4ef52f3a, derived from this
+# acadrust/opencaddocument pin). See DEVELOPMENT_CONTEXT.md for the
+# earlier v46/v66 pin history. acadrust_source bumped to match: the
+# host's own Cargo.lock at this tag resolves opencaddocument to this
+# exact commit.
+api_version = 81
 rustc_version = "__RUSTC_VERSION__"
-acadrust_source = "git+https://github.com/HakanSeven12/opencaddocument.git?rev=def3ebf3ee8da55578233f18ef2c4e818d7124f6#def3ebf3ee8da55578233f18ef2c4e818d7124f6"
+acadrust_source = "git+https://github.com/HakanSeven12/opencaddocument.git?rev=d3f38625c2c33f0af751a4c9bf0a58aee2540676#d3f38625c2c33f0af751a4c9bf0a58aee2540676"
 ribbon_order = 70
 command_prefixes = ["NLCS_"]
 xdata_apps = ["OPEN_NLCS_STUDIO"]

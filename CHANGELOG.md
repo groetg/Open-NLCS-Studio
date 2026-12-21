@@ -2,6 +2,25 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## v0.27.0 — Werkt weer met Open CAD Studio v2026.52
+
+- **Compatibiliteit hersteld met Open CAD Studio v2026.52.** Na een update
+  van Open CAD Studio weigerde de host de plugin te laden: v2026.52 voegde
+  een extra compatibiliteitscontrole toe (een "wire schema"-vingerafdruk,
+  los van het API-versienummer) die de vorige build (gebouwd tegen v2026.51)
+  niet meer doorkomt. De plugin is herbouwd tegen v2026.52 (API-versie 81)
+  om dit op te lossen. Zie `docs/opencad/API-VERSIE-2026.52.md` voor het
+  volledige onderzoek.
+- **Geen functionele wijzigingen.** Dit is uitsluitend een herpin/herbouw
+  tegen de nieuwe hostversie; er is geen eigen Rust-code aangepast. Alle 112
+  automatische tests slagen en de build is clippy-schoon.
+- **Nog niet getest in een echte v2026.52-sessie.** Deze build is geverifieerd
+  met `cargo build`/`cargo test`/`cargo clippy`, maar nog niet interactief in
+  een draaiende Open CAD Studio v2026.52. Als je deze versie installeert en
+  iets niet werkt, meld dat alsjeblieft via de issues.
+- Deze build **vereist Open CAD Studio v2026.52 of nieuwer** en laadt niet
+  meer op v2026.51 of ouder (de wire-schema-controle werkt beide kanten op).
+
 ## v0.26.0 — Officiële release en automatische NLCS-bibliotheek
 
 - **Officiële release:** de plugin is nu via GitHub Releases te downloaden voor

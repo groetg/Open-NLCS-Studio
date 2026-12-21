@@ -35,11 +35,11 @@ jobs:
         with:
           submodules: recursive # data/nlcs is read at build time by build.rs
       # NOTE: the plugin.toml checked in here pins ocs_plugin_api to the
-      # exact OpenCADStudio commit the installed host (v2026.49) was built
-      # from, and declares api_version = 46 to match (see
+      # exact OpenCADStudio commit the installed host (v2026.52) was built
+      # from, and declares api_version = 81 to match (see
       # DEVELOPMENT_CONTEXT.md: a floating `main` pull resolved to a newer
       # API_VERSION the host silently refused to load). `stable` here is
-      # fine for api_version 46+ as long as it's the SAME compiler across
+      # fine for api_version 81+ as long as it's the SAME compiler across
       # every release build (release.yml fills rustc_version from it below),
       # but re-check this pin whenever the host's own OCS version changes.
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
