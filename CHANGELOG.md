@@ -2,6 +2,20 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## v0.29.0 — Lettertypen in de Symbolen-preview
+
+- **Bugfix: tekst en attribuutwaarden in de Symbolen-preview.** De preview
+  wist niet waar hij lettertypen moest zoeken, dus tekst met een
+  niet-standaard lettertype (zoals de officiële NLCS-ISO/NLCS-RVV-fonts)
+  bleef onzichtbaar. De preview zoekt nu in de NLCS-fontmap van Open CAD
+  Studio zelf én in de standaard systeem-lettertypemappen (Windows/macOS/
+  Linux).
+- **Bewust geen Arial/Calibri/simplex.shx meegebundeld.** Die zijn
+  eigendom van Microsoft respectievelijk Autodesk en mogen niet zomaar in
+  een publieke open-source release zitten. Staan ze al (legitiem) op de
+  machine van de gebruiker, dan worden ze via de systeem-fontmappen alsnog
+  gevonden — er wordt alleen niets van bijgekopieerd of verspreid.
+
 ## v0.28.0 — RVV-verkeersbordenbibliotheek verwijderd
 
 - **De eigen RVV-verkeersbordenbibliotheek (`data/eigen/rvv_borden/`,

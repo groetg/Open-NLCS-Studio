@@ -1439,6 +1439,44 @@ fn fonts_dir() -> PathBuf {
     opencadstudio_config_dir().join("fonts")
 }
 
+/// Font search path for `acadrust::render::CompileOptions::font_dirs`:
+/// `fonts_dir()` (the official NLCS fonts, installed there by
+/// `ensure_library_available`/`test-install.*`) plus the OS's own standard
+/// font directories. Deliberately does **not** bundle or copy anything from
+/// outside this project's own data — some real-world NLCS/RVV drawings use
+/// commercial fonts (e.g. Arial, Calibri) or vendor shape fonts (e.g.
+/// Autodesk's `simplex.shx`) that this project has no right to redistribute.
+/// Scanning the system's own font directories means a font already
+/// legitimately installed on the user's machine (a licensed Windows/macOS
+/// install, or a Linux metric-compatible substitute) is still found and used
+/// for the Symbolen preview, without this project ever shipping a copy of it.
+fn font_search_dirs() -> Vec<PathBuf> {
+    let mut dirs = vec![fonts_dir()];
+    if cfg!(windows) {
+        if let Ok(windir) = std::env::var("WINDIR") {
+            dirs.push(PathBuf::from(windir).join("Fonts"));
+        }
+        if let Ok(local_appdata) = std::env::var("LOCALAPPDATA") {
+            dirs.push(PathBuf::from(local_appdata).join("Microsoft/Windows/Fonts"));
+        }
+    } else if cfg!(target_os = "macos") {
+        dirs.push(PathBuf::from("/System/Library/Fonts"));
+        dirs.push(PathBuf::from("/Library/Fonts"));
+        if let Ok(home) = std::env::var("HOME") {
+            dirs.push(PathBuf::from(home).join("Library/Fonts"));
+        }
+    } else {
+        dirs.push(PathBuf::from("/usr/share/fonts"));
+        dirs.push(PathBuf::from("/usr/local/share/fonts"));
+        if let Ok(home) = std::env::var("HOME") {
+            dirs.push(PathBuf::from(&home).join(".fonts"));
+            dirs.push(PathBuf::from(&home).join(".local/share/fonts"));
+        }
+    }
+    dirs.retain(|dir| dir.is_dir());
+    dirs
+}
+
 fn opencadstudio_config_dir() -> PathBuf {
     if cfg!(windows) {
         let appdata = std::env::var("APPDATA").unwrap_or_default();
@@ -2522,6 +2560,7 @@ fn render_symbol_preview(path: &Path) -> Result<Vec<SketchItem>, String> {
         curve_samples: true,
         max_vertices: Some(30000),
         max_hatch_pattern_lines: Some(200),
+        font_dirs: font_search_dirs(),
         ..CompileOptions::default()
     };
     let scene = compile_scene(&doc, &options);
