@@ -2,6 +2,57 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## v0.30.0 — Paneel-herindeling ronde 2+3, popup-boom, kleur wijzigen
+
+- **De vaste objectenboom is vervangen door zes boom-popups, één per
+  modusknop** (Geometrie/Symbolen/Arcering/Vlakvulling/Tekst/Maatvoering),
+  precies de InfraCAD-achtige werkwijze uit
+  [HakanSeven12/OpenCADStudio#5262](https://github.com/HakanSeven12/OpenCADStudio/issues/5262)
+  (2026-12-22, opgelost met de nieuwe `DialogControl::Popup` uit
+  plugin-API v79). Klik op een modusknop → de popup opent met die modus'
+  eigen gefilterde boom; kies een object → de laag wordt aangemaakt, het
+  tekencommando of de sub-UI start, en de popup klapt vanzelf dicht. Een
+  hoofdgroep-rij aanklikken klapt alleen uit/in en laat de popup open.
+- **Het paneel wordt er een stuk compacter door**: de permanent zichtbare
+  lijst van 220 px hoog valt weg; de "NLCS-objecten"-pagina toont alleen
+  nog de sub-UI van de actieve modus (symboolvoorbeeld, arceringen,
+  vulkleur, tekst of maatvoering). Het label bovenin ("NLCS 5.2 — Modus:
+  ...") blijft de doorlopende aanwijzing welke modus actief is; de
+  modusknop zelf heeft geen blijvend "actief"-uiterlijk meer.
+- **"Toon objecten met (n.v.t.)"** staat nu in elke popup onder de boom
+  (zes checkboxen, zelfde gedeelde stand).
+- **De lintgroep "Tekenen" werkt ongewijzigd**: de zes gereedschappen daar
+  activeren dezelfde modus buiten het paneel om.
+- **Kleur wijzigen + afwijking zien in de Eigenschappen-balk.** Een
+  kleurkiezer, een "AANGEPAST"-indicator en een "Terug naar
+  NLCS-standaard"-knop, als UI op het bestaande override-mechanisme
+  (`nlcs_core::overrides`). Verborgen in Vlakvulling-modus (die zet de
+  vulkleur, niet de contourkleur).
+- **Paneel-herindeling, ronde 2 t/m 4** (naar aanleiding van echte
+  schermafdrukken, telkens bijgesteld): smallere modusknoppen, de
+  middenkolom breder en meer naar links, Status/Elementcode/Schaal/
+  Vakdiscipline op een vaste plek (elk op een eigen regel — drie labels op
+  één rij bleken zonder tussenruimte aan elkaar te plakken), "Zoek object"
+  direct boven "Object", de Vakdisciplines-config verhuisd naar een los
+  "NLCS Instellingen"-scherm (opent via een knop, geen eigen tab meer in
+  het hoofdpaneel), lange labels ingekort met de volledige tekst als
+  tooltip, en een layout-bugfix (de linkerkolom werd verticaal gecentreerd
+  i.p.v. bovenaan uitgelijnd).
+- **HATCH-preset voor Arcering: nu ook HPSCALE.** Naast het patroon
+  (`HPNAME`, al sinds eerder) zet Arcering nu ook de NLCS-schaal van het
+  gekozen patroon (`HPSCALE`) vóór HATCH start — zelfde val-terug-patroon
+  naar `SETVAR` voor oudere hosts
+  ([HakanSeven12/OpenCADStudio#5263](https://github.com/HakanSeven12/OpenCADStudio/issues/5263)).
+- **Kleurvlakjes bij Status/Discipline/Element geprobeerd en weer
+  teruggedraaid.** Op een echte schermafdruk bleken de losse kleurvlakjes
+  (merkpalet van nlcstool.nl) zichtbaar los van hun label te zweven — deze
+  API heeft geen manier om een kleurindicator echt aan een stuk tekst te
+  hechten. Geen vervolg hierop zonder een andere, beter passende aanpak.
+- **NLCS.SHX ontbreekt bij het openen van een tekening — uitgezocht, geen
+  pluginbug.** Dit is een gat in de upstream NLCS-brondata zelf (zie
+  `DEVELOPMENT_CONTEXT.md` voor het volledige onderzoek en
+  [nl-digigo/NLCS#980](https://github.com/nl-digigo/NLCS/issues/980)).
+
 ## v0.29.0 — Lettertypen in de Symbolen-preview
 
 - **Bugfix: tekst en attribuutwaarden in de Symbolen-preview.** De preview

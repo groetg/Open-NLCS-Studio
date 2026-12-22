@@ -3275,3 +3275,274 @@ correct NLCS-genoemde bibliotheek) — zie de losse verkenning in deze ronde
 naar het per-blok exporteren van tekens uit de oorspronkelijke bibliotheek
 met `acadrust` (lezen + schrijven van losse DWG's werkt), nog niet
 afgerond/gecommit.
+
+## NLCS.SHX ontbreekt bij openen — 2026-12-22 (onderzoek, geen codewijziging)
+
+Testgebruiker Sem meldde (`groetg/Open-NLCS-Studio#1`) dat Open CAD Studio
+bij het openen van een tekening klaagt dat `NLCS.SHX` ontbreekt. Uitgezocht
+en bevestigd: dit is een **upstream data-gat bij `nl-digigo/NLCS`**, geen
+bug in deze plugin — `fn nlcs_linetype_source` (regel ~3186) documenteerde
+het ontbreken van dit bestand al, maar nu met het volledige bewijs erbij.
+
+De `.lin`-bron die we meesturen (`NLCS-concept-5-2_linetypes.lin`, van de
+`acceptance`-branch die `data/nlcs` volgt) gebruikt complexe lijntypes die
+kleine vormpjes bij naam ophalen uit `NLCS.SHX`. Die branch publiceert zelf
+nog geen gecompileerde `NLCS.SHX` die bij de 5.2-vormen past. Op
+`nl-digigo/NLCS`'s `main`-branch bestaat wél een `NLCS.SHX`
+(`lijntypes/autocad/`), maar die hoort bij de oudere, inmiddels vervangen
+NLCS 5.0-standaard (`NLCS-5.0.lin` aldaar). Vergelijking van de 64
+vormnamen die onze 5.2-lijntypes gebruiken tegen de leesbare 5.0-bron
+(`NLCS.SHP`) laat zien dat **21 vormen** — waaronder de veelgebruikte `ZZ`,
+`SLOOP`, en de hele `GELEIDERAIL-`/`VLP-`-families — in die oudere
+`NLCS.shx` niet bestaan. Dat bestand alsnog meesturen zou dus geen echte
+fix zijn: het zou voor zo'n derde van de complexe 5.2-lijntypes stilletjes
+verkeerde of ontbrekende vormen tekenen in plaats van de huidige eerlijke
+"bestand ontbreekt"-melding.
+
+**Besluit**: geen codewijziging — het risico van stilletjes verkeerde
+geometrie weegt zwaarder dan de cosmetische melding (de lijntypestreep zelf,
+kleur en laag tekenen gewoon goed; alleen de kleine ingebouwde vormpjes
+ontbreken). Antwoord teruggekoppeld aan Sem op de issue; het structurele
+vervolg (nl-digigo zelf vragen een bijpassende 5.2-`NLCS.SHX` te
+publiceren) staat nog open.
+
+## Objectenboom per modus als popup — 2026-12-22 (issue #5262, API v79)
+
+**Waarom.** De permanente boom (één `ListBox` id `"boom"`, hoogte 220,
+altijd zichtbaar op de "NLCS-objecten"-pagina) kostte veel verticale ruimte
+terwijl de panel-breedte ernaast leeg bleef. Issue
+`HakanSeven12/OpenCADStudio#5262` (aangevraagd 2026-12-19, zelf gesloten
+door de maintainer op 2026-12-19 in commit `2ab1bc9`) voegde precies de
+benodigde API toe: `DialogControl::Popup` (plugin-API v79, wire-tag 30),
+geciteerd tegen de gepinde bron (`crates/ocs_plugin_api/src/dialog.rs`
+r.585-605, in onze pin `a9f1cba`/API 81): `Popup { id, controls, width }`
+waarvan `controls[0]` de trigger is ("Clicking it opens or closes the
+popup; its own action does not reach the plugin" — letterlijk uit de
+maintainer's oplossingscommentaar bij #5262) en de rest in de popup toont;
+de popup-waarde is `DialogValue::Bool` (open/dicht), openen/dichten
+rapporteert `"change"`, en een `Bool`-update op de popup-id opent/sluit
+hem programmatisch. De InfraCAD-flow uit het issue: "clicking an element
+opens a popup containing its own tree".
+
+**Gebouwd** (alles in `crates/nlcs_ocs_plugin/src/lib.rs`). Id-schema,
+afgeleid van `DrawMode::button_id()`: popup `popup_teken_<mode>`, boom
+`boom_teken_<mode>`, checkbox `toon_niet_passend_teken_<mode>` (ids moeten
+paneel-breed uniek zijn; `DrawMode::tree_id()/toon_id()/popup_id()` en de
+terugmappers `from_tree_id/from_toon_id/from_popup_id` centraliseren dat).
+`mode_column()` bouwt per modus één Popup met als trigger de oude knopvorm
+(glyph+label, `MODE_BUTTON_WIDTH`, links, `action: None`, altijd Normal) en
+als inhoud de boom-ListBox (zelfde vorm als de oude `"boom"`, hoogte 220)
+plus de (n.v.t.)-checkbox; popupbreedte `BOOM_POPUP_WIDTH = 320` (API-default
+240, maar lange Nederlandse objectlabels). Modus-activatie verhuisde van de
+knop-actie naar het popup-open-event: `on_notification_with_host` roept bij
+`Bool(true)` op een `popup_*`-id `activate_draw_mode` aan (de oude
+`CMD_TEKEN_*`-dispatch-arms bestaan nog, want de lintgroep "Tekenen"
+registreert die commando's nog — de ribbon is bewust geen onderdeel van
+deze herstructurering). Na een echte keuze (leaf of compleet object, niet
+een hoofdgroep-rij) stuurt de boom-afhandeling `Bool(false)` naar de
+popup-id zodat hij dichtklapt. `render_tree`/`render_tree_zoomed` kregen een
+`mode`-parameter voor het juiste `boom_<mode>`-doel; call-sites zonder
+eigen modus-context (CMD_LAAG-heropen, tabwissel, discipline/weergave-wissel)
+renderen alleen nog bij een actieve modus en slaan anders over — een popup
+herrendert bij het openen toch altijd vers, dus een render zonder zichtbaar
+doel is verspilling. `update_panel_preview` verloor de `"boom"`/`"toon_
+niet_passend"`-Visible-entries en de twaalf-knoppen-wissel; `boom_page()`
+verloor de boom en checkbox zelf. `show_unsupported` en `tree_expanded`
+bleven bewust één gedeelde state (filter per boom-open, uitklapstatus is een
+eigenschap van de boom zelf).
+
+**Afgestemde gevolgen.** De modusknop toont geen blijvend "actief"-uiterlijk
+meer: een Popup-trigger kan zijn stijl niet via een waarde-update wisselen
+(`DialogValue` kent geen Style-variant), dus het normaal/`_actief`-
+knoppenpaar is vervallen; het `modus_compact`-label is de enige doorlopende
+modus-aanwijzing gebleven.
+
+**Tests.** 123/123 groen. `select_tree_row` kreeg een `mode`-parameter,
+nieuwe helpers `open_mode_popup` (popup-open-event) en
+`browse_tree_without_mode` (de enige overgebleven modus-loze browse-flow:
+de Geometrie-popup na een gestarte one-shot, want dan is `active_mode`
+alweer `None` en toont die popup de volledige ongefilterde boom). Alle
+panel-flow-tests schakelden over van `dispatch(CMD_TEKEN_*)` naar het
+popup-open-event (op één na: `teken_button_starts_the_native_command...`
+dekt nu bewust het resterende lint/dispatch-pad). De zichtbaarheids-wissel-
+asserts (normaal/`_actief`) zijn verwijderd: het mechanisme dat ze testte
+bestaat niet meer. `mode_then_tree_pick...` assert nu ook de popup-sluit
+(`Bool(false)` op de popup-id); de twee zoom-tests
+(`switching_back_to_the_tree_tab...`/`reopening_the_panel...`) zijn
+herwerkt naar een actieve modus, want zonder modus bestaat geen
+render-doel meer.
+
+**Edge-cases die bewust zo zijn gelaten.** (1) Een modus-popup openen
+terwijl een ándere modus nog actief was: de laatst-geopende modus wint
+(`activate_draw_mode` overschrijft `active_mode`), geen extra reset —
+spiegel van hoe de oude knop-flow ook overschreef. (2) Popup dichtklikken
+zonder keuze (Escape/buiten klik, `Bool(false)`): geen reset van
+`active_mode`, precies zoals de oude flow niet resette bij wegnavigeren.
+(3) De Geometrie-popup openen met een al-geschikt object start de
+one-shot meteen en laat de popup open met de ongefilterde boom — gedrag
+dat de knop vroeger ook al had, maar nu zichtbaar blijft staan tot de
+gebruiker hem sluit; geen "blijvend open"-variant gewenst.
+
+**Nog niet live getest.** Het popup-gedrag in een echte Open CAD Studio
+v2026.52-sessie (ankerpositie onder/boven de trigger, thema-weergave,
+Escape/buiten-klik sluiten, en of de host een geopende popup-ListBox
+bovenaan of op de geselecteerde rij start).
+
+## Zoeken per popup, tabbladen verwijderd, tandwiel-instellingenknop — 2026-12-22 (vijfde ronde)
+
+**Waarom.** De gebruiker, na de pop-upronde: "Voordat ik de
+uitklapmenu-boomstructuur echt vaarwel zeg wil ik nog 1 variant zien", met
+per punt concrete wensen. De oude losse "Zoeken"-pagina voelde kapot ("ik
+type kantopsluiting en hij kiest gewoon de hoofdcode": `do_search` zette
+`selected_index: 0` op een ándere lijst dan de boom die open stond, en de
+alfabetisch eerste match is vaak de generieke hoofdcode); de tabbladen
+"NLCS-objecten"/"Zoeken"/"Bibliotheek" waren zonder die pagina's
+structuurloos; "Instellingen ▸" was een brede tekstknop; "Maatvoering"
+brak af op de modusknoppen.
+
+**Gebouwd** (alles in `crates/nlcs_ocs_plugin/src/lib.rs`).
+
+1. *Zoeken per popup.* Elke van de zes popups kreeg zijn eigen
+   "Zoek object"-veld `zoek_teken_<mode>` (als vierde id-afleiding naast
+   `tree_id`/`toon_id`/`popup_id`; mappers `DrawMode::zoek_id()`/
+   `from_zoek_id`), boven de boom-ListBox. Het veld filtert LIVE (elke
+   typslag is een `Text`-"change", hetzelfde event-patroon als
+   "substatus"; bewust géén aparte Zoek/Wis-knoppen meer — de opdracht
+   liet dat open en live filteren is de gebruikelijkere werking die ook
+   meteen het "op een knop moeten klikken" oplost). `flatten_tree_for_mode`
+   kreeg een `needle: Option<&str>`-parameter: zelfde matching als
+   `NlcsObjectTree::search` (case-insensitive substring op `omschrijving`,
+   gecheckt tegen `crates/nlcs_core/src/object.rs:212-218`), zichtbaar is
+   een rij als hij zelf matcht óf naar een matchende afstammeling leidt
+   (`tree_subtree_matches`, hetzelfde subtree-patroon als het bestaande
+   discipline-filter), en een tak met match geldt als open
+   (`needle_opens_children` in `push_tree_node`, zonder de permanente
+   `tree_expanded`-set aan te raken). Het filter combineert per EN met het
+   bestaande per-modus-filter. State: `tree_search_by_mode: Vec<String>`
+   (6 slots, geïndexeerd met `DrawMode::index()`, naast
+   `last_object_by_mode`) — per modus i.p.v. gedeeld, anders zou het
+   zoekwoord van popup A de boom van popup B filteren terwijl diens veld
+   leeg lijkt. `render_tree` leest het woord van de gerenderde modus;
+   `render_tree_zoomed` past het bewust NIET toe (de zoom is de korte
+   padweergave ná een keuze). Leeg-resultaattekst:
+   `(geen objecten voor '<woord>')`.
+
+2. *Tabbladen verwijderd.* `zoeken_page` (de "object"-Choice),
+   `bibliotheek_page` (symbool_info/zoek/zoeken/lijst/invoegen),
+   `tab_button_row`, `TABS`, `CMD_TAB_OBJECTEN/ZOEKEN/BIBLIOTHEEK`,
+   `CMD_ZOEKEN`, `CMD_ZOEK_WIS`, `CMD_SYMBOOL_ZOEKEN`,
+   `CMD_SYMBOOL_INVOEGEN`, `activate_tab`, `do_search`, `refresh_symbols`,
+   `filter_symbol_entries`, `MAX_SYMBOL_RESULTS` en de state-velden
+   `tab_keuze`/`search_text`/`symbol_search_text`/`symbol_shown`/
+   `symbol_index` zijn weg. `update_panel_preview` gt de sub-UI's nu puur
+   op `active_mode` (er is nog maar één inhoudspagina); de lint-"Zoek
+   object"-tool (richtte zich op `CMD_ZOEKEN`) is mee verwijderd. De
+   stale-variant-garantie die de `("object","change")`-arm droeg leeft
+   voort in `pick_object_from_tree`/`select_object_for_restore` (die
+   recomputen direct); `select_object_for_restore` verloor daarmee zijn
+   `host`-parameter (de "object"-Choice-update was het enige dat ermee
+   gepusht werd).
+
+3. *Vrijwillig functieverlies, uitdrukkelijk geaccepteerd door de
+   gebruiker:* de vrije, object-ONAFHANKELIJKE zoektocht over alle
+   geïnstalleerde symboolbestanden (ook symbolen zonder NLCS-object-
+   koppeling en de `eigen`-map) is met de Bibliotheek-pagina verdwenen.
+   Het object-gebonden pad (boom → S-object → kandidaten →
+   CMD_SYMBOOL_OBJECT_INVOEGEN) dekt de NLCS-gebonden invoeging volledig;
+   wie een niet-NLCS DWG wil invoegen gebruikt de host's eigen
+   block/insert-functionaliteit.
+
+4. *Layout.* `auto_layer` ("Aut. meesturen") en `drawing_units`
+   ("Drawing units") verhuisden van de onderkant van de linkerkolom naar
+   de vaste-plek-groep in de middenkolom (zelfde ids/labels/defaults;
+   alleen hun plek in de paneelboom). De linkerkolom houdt Status, Sub en
+   de zes moduspopups over. "Instellingen ▸" (tekstknop) werd een
+   `DialogControl::ImageButton` met zelfgetekende tandwiel-SVG
+   (`instellingen_tandwiel_svg`: ring + 8 tandjes + middelgat, stijl en
+   #03C001-kleur van de zes lint-iconen), `label: None`,
+   `INSTELLINGEN_KNOP_HOOGTE = 28`, zelfde id `instellingen_open` en
+   zelfde action `CMD_INSTELLINGEN`. Inbedding: als enige control in een
+   eigen `Column` met `align_h: Some(Right)` bovenin de middenkolom — het
+   advies uit de opdracht, NA controle tegen de echte host-rendercode:
+   `ImageButton` heeft geen width-veld (dialog.rs:435-444) en de host
+   tekent hem als `button` rond `svg_image`, dat de SVG `width(Fill)`
+   geeft (ocs_ui/src/ui/window/plugin_dialog/form_view.rs:1588-1600 en
+   plugin_panel.rs:1224-1242) — de knop kan dus breder uitvallen dan
+   28px en geen enkele `DialogControl`-container biedt een vaste breedte
+   (behalve `Popup`'s `width` en `Sketch`). Verzachting: de SVG zelf
+   draagt `preserveAspectRatio="xMidYMid meet"`, dus het tandwiel blijft
+   een 24x24-vierkantje binnen een eventueel bredere klik-regio. Of de
+   host de knopkolom smal of vol-breed maakt moet in een echte sessie
+   worden nagekeken (zelfde onzekerheid die de opdracht vooraf benoemde).
+   `modus_compact` staat rechts uitgelijnd direct onder het tandwiel; de
+   paneeltitel werd `NLCS laag kiezen — v<x> (NLCS 5.2)` en
+   `modus_compact_text` verloor de `{NLCS_DATA_VERSIE} — `-prefix (de
+   geen-modus-tak is leeg, de modus-takken zijn `Modus: <naam>`). Tussen
+   de kolommen-Row en de Eigenschappen-balk staat sindsdien een
+   expliciete marge-`Label` `eigenschappen_marge` (punt 3 van de
+   opdracht: de balk kreeg met de kortere kolommen vanzelf minder lucht).
+   `MODE_BUTTON_WIDTH` ging van 100 naar 135 (binnen het gevraagde
+   130-140) zodat "↔ Maatvoering" op één regel past.
+
+5. *`V-`-prefix-symboolconventie — onderzoek vóór bouwen, geciteerd.*
+   De opdracht vermoedde al dat de kandidaatlogica dit dekt; gecheckt
+   en bevestigd, met drie verrassingen: (a) de geïnstalleerde
+   SKL-bibliotheek telt exact 114 `V-`-bestanden, elk met exacte
+   naamgenoot zonder prefix, en geen enkele `N-`/`B-`/`T-`/`R-`/`X-`-
+   variant (met de hand nageteld, `ls ~/.config/open-nlcs-studio/
+   symbolen/nlcs/SKL/`: 228 DWG's) — maar over de HÉLE symbolenmap
+   (5909 bestanden, 21 bibliotheken) zijn er 1896 `V-`-bestanden
+   (1892 gepaard; 4 ongepaard: SMO/V-SMO-BODEM_PEILBUIS_*FILTER_DERDEN)
+   én honderden `B-`/`T-`-varianten (SGR-bomen T-, SVH/SIW/SRI/SVW/SOV
+   B-) — de "geen andere prefixes"-bewering gold alléén SKL. (b) De
+   embedded linked-data-TSV (`data/object_symbolen.tsv`, 78.882 regels)
+   koppelt beide helften expliciet per object (FC/PAAL_BETON →
+   `SFC-PAAL_BETON_PREFAB_01-SO` ÉN `V-SFC-PAAL_BETON_PREFAB_01-SO`;
+   21.638 `V-`-regels, 13.096 `B-`-regels), dus de officiële route vindt
+   ze zonder op naam-matching te hoeven leunen. (c) Geen enkel object
+   heeft alléén geprefixte namen (geen enkel object wordt door het
+   statusfilter kandidaat-loos), dus het boom-zichtbaarheidscriterium
+   hoefde NIET te veranderen. De regel zelf bestond al volledig:
+   `symbol_status_prefix` (herkent `B-`/`V-`/`T-`/`R-`-prefixen),
+   `prefix_for_status` en `filter_symbol_candidates_by_status`
+   (V/B/T/R: kies de eigen helft indien aanwezig, anders val terug op
+   ongeprefixte; N en X: alleen ongeprefixte, dus `V-` expliciet
+   uitgesloten). `symbol_name_tokens(is_symbol=true)` dropt "B"/"V" als
+   marker-token (lib.rs, de `is_marker`-lijst), zodat de naam-matching-
+   fallback beide helften vindt en het statusfilter daarna de juiste
+   kiest — geen valse voorkeur. `refresh_symbol_candidates_for_selected`
+   loopt via `selected_status_code`, dus op Vervallen toont de
+   symboolvoorbeeld/-keuze al de V-helft. Nieuwe tests tegen de échte
+   data: `official_v_prefixed_pairs_follow_the_selected_status` (TSV-
+   koppeling + N/V/B-keuze) en `vervallen_status_kiest_de_v_variant_in_
+   de_candidatenketen` (status-index → `selected_status_code` →
+   kandidatenketen).
+
+**Tests.** 124/124 groen (`nix develop -c cargo test --workspace`),
+clippy `-D warnings` schoon. Herschreven:
+`search_finds_objects_regardless_of_their_hoofdgroep` werd
+`popup_zoekveld_filtert_de_boom_live_op_omschrijving` (notification-flow,
+matches in de boom zelf, leegmaken herstelt, geen lekkage tussen popups);
+`discipline_filter_limits_tree_and_search` gebruikt het zoekveld i.p.v.
+CMD_ZOEKEN; de layout-test pinnt de nieuwe middenkolom (tandwiel-kolom,
+leeg modus_compact, vaste-plek-groep mét auto_layer/drawing_units,
+geen tab-/zoek-/bibliotheek-controls, marge-label);
+`switching_back_to_the_tree_tab_zooms...` werd
+`zoomed_tree_returns_to_full_tree_after_a_row_click` (de zoom-trigger is
+nu CMD_LAAG-heropen, de tab bestaat niet); de drie bibliotheek-invoeg-
+tests en de zeven direct-insert-tests lopen via het object-pad
+(`select_real_symbol` zet BEBOUWING_ENTREE + kandidaat;
+`inserting_a_symbol_runs_insertfile...` verviel als duplicaat van
+`inserting_from_the_symbol_tab...` — beide paden gaven identieke
+asserts); `picking_a_different_object...` bewijst de stale-variant-garantie
+via `pick_object_from_tree`. `direct_symbol_insert_creates_block...`
+pinnt dat de blok-prototype-entiteiten op "0" blijven (bewust, ByBlock-
+vriendelijk) terwijl de Insert de S-laag draagt.
+
+**Nog niet live getest.** De werkelijke breedte van het tandwiel-`ImageButton`
+in een echte host (Fill-gedrag van `svg_image` maakt een bredere
+klik-regio waarschijnlijk; het tandwiel zelf blijft vierkant dankzij
+`preserveAspectRatio`), de per-keystroke-`Text`-change-timing van de
+host's invoervelden (de plugin reageert per "change" zoals die komt), en
+of `MODE_BUTTON_WIDTH = 135` "↔ Maatvoering" in de echte host op één regel
+houdt.
