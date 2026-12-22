@@ -188,6 +188,12 @@ const CMD_TEKST_START: &str = "NLCS_TEKST_START";
 /// v0.25.0: start HATCH/SOLID for Vlakvulling after creating the object's
 /// `...-V` layer; a solid fill is still the native HATCH command.
 const CMD_VLAKVULLING_START: &str = "NLCS_VLAKVULLING_START";
+/// STAP 5 van de Infradesign-indeling (2026-12-22): de reset-knop in de
+/// Eigenschappen-onderbalk. Verwijdert de opgeslagen (globale) afwijking
+/// voor de huidige laagnaam — de HELE entry, zoals `nlcs_zoek
+/// --override-clear` ook doet; per-veld resetten bestaat niet op
+/// `GlobalOverrideStore` en is buiten scope van deze stap.
+const CMD_EIGENSCHAP_KLEUR_RESET: &str = "NLCS_EIGENSCHAP_KLEUR_RESET";
 /// v0.25.0: the two ways a Vlakvulling layer gets its colour, matching
 /// InfraDesign: the NLCS table fill colour, or a colour chosen by the user.
 /// Richtbreedte van de linkerkolom (Infradesign-indeling, STAP 0: het
@@ -3069,6 +3075,46 @@ struct LayerSpec {
     vlakvulling: bool,
 }
 
+/// STAP 5 van de Infradesign-indeling (2026-12-22): wat de
+/// Eigenschappen-onderbalk over de kleur-override toont voor één laag:
+/// welke controls zichtbaar zijn, of de laag afwijkt van de
+/// NLCS-standaard (`EffectiveProperties::is_overridden` — precies die
+/// functie, geen eigen herberekening), of er een resetbare entry bestaat
+/// (`GlobalOverrideStore::get(...).is_some()` — bewust iets ruimer dan
+/// `aangepast`: een entry met alléén een lijndikte/lijntype-afwijking is
+/// ook resetbaar, want de knop verwijdert de hele entry), en de
+/// effectieve contourkleur als ACI (default van de kleurkiezer).
+#[derive(Debug, Clone, Copy)]
+struct EigenschapKleurStand {
+    /// Indicator + reset-knop tonen: er is een laag mét NLCS-eigenschappen
+    /// om over te praten (zelfde grens als `eigenschappen_values`).
+    zichtbaar: bool,
+    /// De kiezer zelf: verborgen voor een `...-V`-laag, want `create_layer`
+    /// zet daar de VULKLEUR, niet de contourkleur — een contourkleur-
+    /// afwijking zou niets zichtbaar doen. In de Vlakvulling-modus heeft
+    /// die modus bovendien al een eigen kleurkiezer
+    /// (`vlakvulling_kleur_kiezer`).
+    kiezer_zichtbaar: bool,
+    aangepast: bool,
+    reset_beschikbaar: bool,
+    aci: u16,
+}
+
+impl EigenschapKleurStand {
+    /// De stand zonder bruikbare laag (`compose_layer` Err, of geen
+    /// eigenschappen bekend voor de status): alles verborgen en een neutrale
+    /// ACI voor de losse kiezer-update.
+    fn leeg() -> Self {
+        Self {
+            zichtbaar: false,
+            kiezer_zichtbaar: false,
+            aangepast: false,
+            reset_beschikbaar: false,
+            aci: 7,
+        }
+    }
+}
+
 /// The parts of `flatten_tree_for_mode`'s input that stay the same across a
 /// whole recursive tree walk, bundled so `push_tree_node` doesn't need one
 /// argument per invariant (clippy's `too_many_arguments`).
@@ -3288,6 +3334,212 @@ impl NlcsOpentoolPlugin {
         rows
     }
 
+    /// STAP 5 van de Infradesign-indeling (2026-12-22): de kleur-override-
+    /// stand van de Eigenschappen-balk voor de laag die `spec` vormt, gelezen
+    /// tegen de globale override-store op `path`. `path` is bewust een
+    /// parameter (het echte pad is `override_store_path()`): tests moeten een
+    /// tijdelijk pad kunnen megeven zodat ze het echte
+    /// `~/.config/open-nlcs-studio/overrides.json` van de gebruiker nooit
+    /// hoeven aan te raken — hetzelfde patroon als `overrides.rs`'s eigen
+    /// schijf-tests. Leest hier net als `eigenschappen_values` de store
+    /// onafhankelijk in (twee kleine bestandsleesacties in één
+    /// voorvertoning); een onleesbaar bestand valt, zoals daar, terug op
+    /// "geen overrides" in plaats van een fout in de UI.
+    fn eigenschap_kleur_stand(spec: &LayerSpec, path: &Path) -> EigenschapKleurStand {
+        let nlcs_default = status_by_code(spec.status_code)
+            .and_then(|entry| spec.obj.eigenschappen.for_status(&entry.weergave_als));
+        let Some(nlcs_default) = nlcs_default else {
+            return EigenschapKleurStand::leeg();
+        };
+        let store = GlobalOverrideStore::load(path).unwrap_or_default();
+        let global = store.get(&spec.layer_name);
+        let effective = effective_properties(nlcs_default, global, None);
+        EigenschapKleurStand {
+            zichtbaar: true,
+            kiezer_zichtbaar: !spec.vlakvulling,
+            aangepast: effective.is_overridden(),
+            reset_beschikbaar: global.is_some(),
+            aci: effective.kleur.value,
+        }
+    }
+
+    /// STAP 5: de gebruiker koos een kleur in de kleurkiezer van de
+    /// Eigenschappen-balk. Dat schrijft een GLOBALE override naar schijf
+    /// (`GlobalOverrideStore`), géén PluginState-wijziging — daarom zit dit
+    /// niet als arm in `handle_panel_change` (die is bewust host-loos, zie
+    /// zijn eigen doc comment) maar in de dispatch waar de host beschikbaar
+    /// is voor foutmeldingen en terugkoppeling. `path` is een parameter zodat
+    /// tests een tijdelijk pad kunnen megeven. Per-drawing-overrides zijn
+    /// bewust nog niet aan een live tekening gekoppeld (`overrides.rs':
+    /// eigen doccomment: "Fase 2+ plugin work"); deze functie bouwt dus
+    /// alléén de globale kant.
+    fn eigenschap_kleur_gekozen(
+        state: &mut PluginState,
+        host: &mut dyn HostApi,
+        kleur: CadColor,
+        path: &Path,
+    ) {
+        let spec = match Self::compose_layer(state) {
+            Ok(spec) => spec,
+            // De bestaande compose_layer-foutmelding tonen: er is dan geen
+            // laagnaam om een override voor op te slaan.
+            Err(msg) => {
+                Self::error(state, host, &msg);
+                return;
+            }
+        };
+        if spec.vlakvulling {
+            // Defensief: de kiezer is voor een -V-laag verborgen (zie
+            // `EigenschapKleurStand::kiezer_zichtbaar`), maar mocht er toch
+            // een event doorkomen, dan géén override schrijven die
+            // `create_layer` voor een -V-laag toch negeert (die zet de
+            // vulkleur, niet de contourkleur).
+            Self::error(
+                state,
+                host,
+                "NLCS laag kiezen: in de Vlakvulling-modus komt de kleur uit de vulkleur (keuze \
+                 'Eigen kleur' in die modus), niet uit een contourkleur-afwijking.",
+            );
+            return;
+        }
+        let Some(aci) = Self::cadkleur_naar_aci(kleur) else {
+            Self::error(
+                state,
+                host,
+                "NLCS laag kiezen: alleen een vaste ACI-kleur kan als afwijking worden opgeslagen; \
+                 ByLayer, ByBlock en RGB worden door het override-model niet ondersteund.",
+            );
+            return;
+        };
+        if Self::apply_kleur_override(state, host, path, &spec.layer_name, aci) {
+            Self::update_panel_preview(state, host);
+        }
+    }
+
+    /// STAP 5: de reset-knop — bepaalt de huidige laagnaam (met de bestaande
+    /// `compose_layer`-foutmelding als dat niet lukt) en verwijdert de hele
+    /// override-entry daarvoor. `path` als parameter voor tests.
+    fn eigenschap_kleur_reset_gekozen(
+        state: &mut PluginState,
+        host: &mut dyn HostApi,
+        path: &Path,
+    ) {
+        let spec = match Self::compose_layer(state) {
+            Ok(spec) => spec,
+            Err(msg) => {
+                Self::error(state, host, &msg);
+                return;
+            }
+        };
+        if Self::reset_kleur_override(state, host, path, &spec.layer_name) {
+            Self::update_panel_preview(state, host);
+        }
+    }
+
+    /// STAP 5: schrijft `aci` als kleur-afwijking voor `layer_name` in de
+    /// globale store op `path` — een PARTIËLE update: een bestaande entry
+    /// wordt gekloond en alléén `kleur` gezet, `lijndikte`/`lijntype` blijven
+    /// staan. Een leesfout is hier een harde stop (via `Self::error`, geen
+    /// panic/unwrap): met `unwrap_or_default` doorgaan zou het opslaan van
+    /// deze ene entry alle andere entry's vernietigen. `path` als parameter
+    /// voor tests.
+    fn apply_kleur_override(
+        state: &mut PluginState,
+        host: &mut dyn HostApi,
+        path: &Path,
+        layer_name: &str,
+        aci: u16,
+    ) -> bool {
+        let mut store = match GlobalOverrideStore::load(path) {
+            Ok(store) => store,
+            Err(err) => {
+                Self::error(
+                    state,
+                    host,
+                    &format!(
+                        "NLCS laag kiezen: kon de opgeslagen afwijkingen niet lezen ({}) — {err}.",
+                        path.display()
+                    ),
+                );
+                return false;
+            }
+        };
+        let mut entry = store.get(layer_name).cloned().unwrap_or_default();
+        entry.kleur = Some(aci);
+        store.set(layer_name, entry);
+        if let Err(err) = store.save(path) {
+            Self::error(
+                state,
+                host,
+                &format!(
+                    "NLCS laag kiezen: kon de kleurafwijking niet opslaan ({}) — {err}.",
+                    path.display()
+                ),
+            );
+            return false;
+        }
+        Self::info(
+            state,
+            host,
+            &format!("Kleurafwijking opgeslagen voor '{layer_name}' (ACI {aci})."),
+        );
+        true
+    }
+
+    /// STAP 5: verwijdert de HELE override-entry voor `layer_name` uit de
+    /// store op `path` (kleur én lijndikte én lijntype), zoals `nlcs_zoek
+    /// --override-clear` ook doet, en slaat terug op. `path` als parameter
+    /// voor tests; lees-/schrijffouten via `Self::error`.
+    fn reset_kleur_override(
+        state: &mut PluginState,
+        host: &mut dyn HostApi,
+        path: &Path,
+        layer_name: &str,
+    ) -> bool {
+        let mut store = match GlobalOverrideStore::load(path) {
+            Ok(store) => store,
+            Err(err) => {
+                Self::error(
+                    state,
+                    host,
+                    &format!(
+                        "NLCS laag kiezen: kon de opgeslagen afwijkingen niet lezen ({}) — {err}.",
+                        path.display()
+                    ),
+                );
+                return false;
+            }
+        };
+        if !store.reset_to_default(layer_name) {
+            // Normaal onbereikbaar: de knop staat uit zonder entry (zie
+            // `EigenschapKleurStand::reset_beschikbaar`). Dezelfde melding
+            // als `nlcs_zoek --override-clear`, en géén fout.
+            Self::info(
+                state,
+                host,
+                &format!("Er was geen afwijking voor '{layer_name}' opgeslagen."),
+            );
+            return false;
+        }
+        if let Err(err) = store.save(path) {
+            Self::error(
+                state,
+                host,
+                &format!(
+                    "NLCS laag kiezen: kon de afwijking niet verwijderen ({}) — {err}.",
+                    path.display()
+                ),
+            );
+            return false;
+        }
+        Self::info(
+            state,
+            host,
+            &format!("Afwijking voor '{layer_name}' verwijderd — terug naar de NLCS-standaard."),
+        );
+        true
+    }
+
     /// Shows which layer the current choices will produce, the active mode
     /// and legend, hides the symbol preview controls outside the Symbolen
     /// mode, and — STAP 4 (2026-12-21) — swaps the tab buttons and shows
@@ -3299,6 +3551,12 @@ impl NlcsOpentoolPlugin {
         // Infradesign-indeling, 2026-12-21): zelfde `compose_layer`-logica
         // als altijd; alleen de UI-tekst is nu "la: ..." i.p.v.
         // "Laag: ...". Rij 2 (lw/co/lt) vult `eigenschappen_values` bij.
+        // STAP 5 (2026-12-22): rij 3 — de kleur-override-ui (kiezer,
+        // AANGEPAST-indicator, reset-knop) — spiegelt de stand uit
+        // `eigenschap_kleur_stand` (met het echte pad
+        // `override_store_path()`). In de Err-tak bestaat er geen laag om
+        // een afwijking voor te tonen, dus alles verborgen.
+        let mut kleur_stand = EigenschapKleurStand::leeg();
         match Self::compose_layer(state) {
             Ok(spec) => {
                 values.insert(
@@ -3308,6 +3566,7 @@ impl NlcsOpentoolPlugin {
                 for (id, text) in Self::eigenschappen_values(state, &spec) {
                     values.insert(id, DialogValue::Text(text));
                 }
+                kleur_stand = Self::eigenschap_kleur_stand(&spec, &override_store_path());
             }
             Err(msg) => {
                 values.insert("resultaat".to_string(), DialogValue::Text(msg));
@@ -3316,6 +3575,18 @@ impl NlcsOpentoolPlugin {
                 }
             }
         }
+        values.insert(
+            "eigenschap_kleur_kiezer".to_string(),
+            DialogValue::Visible(kleur_stand.kiezer_zichtbaar),
+        );
+        values.insert(
+            "eigenschap_aangepast".to_string(),
+            DialogValue::Visible(kleur_stand.aangepast),
+        );
+        values.insert(
+            "eigenschap_kleur_reset".to_string(),
+            DialogValue::Visible(kleur_stand.zichtbaar),
+        );
         // STAP 2 (2026-12-21): de vaste labels boven de boom — de gekozen
         // vakdiscipline en de actieve modus, compact. De oude
         // `modus_status`-statusregel is verwijderd; zijn uitleg over
@@ -3450,6 +3721,27 @@ impl NlcsOpentoolPlugin {
             values.insert(id.to_string(), DialogValue::Visible(maatvoering_mode));
         }
         host.update_panel(PANEL_ID, values);
+        // STAP 5 (2026-12-22): de kiezer-default (de HUIDIGE effectieve
+        // contourkleur) en de enabled-staat van de reset-knop gaan in één
+        // losse tweede update — CadColor kan niet in dezelfde waarde-map
+        // als de kiezer-zichtbaarheid, en Enabled niet samen met de
+        // reset-knop-zichtbaarheid (één waarde per control per call; zie
+        // het commentaar bij `vlakvulling_kleur_kiezer`). De ACI wordt
+        // defensief geclampt: ACI past in u8, maar een verdwaalde >255-
+        // waarde in de NLCS-data mag geen conversie laten misgaan — 255
+        // i.p.v. een panic/overflow.
+        let mut kleur_values = HashMap::new();
+        kleur_values.insert(
+            "eigenschap_kleur_kiezer".to_string(),
+            DialogValue::CadColor(CadColor::Index(
+                u8::try_from(kleur_stand.aci).unwrap_or(255),
+            )),
+        );
+        kleur_values.insert(
+            "eigenschap_kleur_reset".to_string(),
+            DialogValue::Enabled(kleur_stand.reset_beschikbaar),
+        );
+        host.update_panel(PANEL_ID, kleur_values);
         if vlakvulling_mode {
             let mut picker_values = HashMap::new();
             picker_values.insert(
@@ -4237,10 +4529,28 @@ impl NlcsOpentoolPlugin {
         // `resultaat`, zelfde waarde-logica; alleen de UI-tekst is nu "la:
         // ..." i.p.v. "Laag: ..."), rij 2 de kleine eigenschapvelden lw/co/
         // lt — puur presentatie van wat `create_layer` al berekent via
-        // `effective_properties` (zie `eigenschappen_values`). Alle vier de
-        // velden zijn disabled `Text`-controls (STAP 0: dat geeft het
-        // ingekaderde invoerveld-uiterlijk van InfraDesign; een plat
-        // `Label` doet dat niet).
+        // `effective_properties` (zie `eigenschappen_values`). De vier
+        // presentatievelden zijn disabled `Text`-controls (STAP 0: dat
+        // geeft het ingekaderde invoerveld-uiterlijk van InfraDesign; een
+        // plat `Label` doet dat niet).
+        //
+        // STAP 5 (2026-12-22): rij 3 — de kleur-override-ui, een UI op het
+        // bestaande `GlobalOverrideStore`-mechanisme (geen nieuwe data):
+        // een CadColorPicker om de contourkleur te wijzigen, de
+        // AANGEPAST-indicator (`EffectiveProperties::is_overridden`) en de
+        // reset-knop. De indicator is een `Label` en géén `StyledText`:
+        // `StyledText` heeft geen id-veld in dit API (gecheckt tegen de
+        // gepinde bron, dialog.rs — "Static text with an emphasis
+        // TextStyle", velden text/style/align_h), dus die is na het
+        // aanmaken niet meer te herschrijven of te togglen; een `Label` is
+        // dat wél (API v17) en wordt verborgen via `DialogValue::Visible`,
+        // hetzelfde mechanisme als de modus-afhankelijke controls. De
+        // reset-knop opent disabled (`with_disabled`) en wordt pas
+        // ingeschakeld zodra er een override-entry bestaat; de kleurkiezer
+        // staat default op 7 omdat de EFFECTIEVE kleur pas bij runtime
+        // bekend is — `update_panel_preview` stuurt die meteen mee in een
+        // losse update (CadColor kan niet in dezelfde waarde-map, zie
+        // daar).
         .with_control(DialogControl::Fields {
             id: "eigenschappen".to_string(),
             title: Some("Eigenschappen".to_string()),
@@ -4271,6 +4581,29 @@ impl NlcsOpentoolPlugin {
                     align_h: None,
                     align_v: None,
                 },
+                DialogControl::Row {
+                    controls: vec![
+                        DialogControl::CadColorPicker {
+                            id: "eigenschap_kleur_kiezer".to_string(),
+                            label: "Kleur wijzigen".to_string(),
+                            default: CadColor::Index(7),
+                        },
+                        DialogControl::Label {
+                            id: "eigenschap_aangepast".to_string(),
+                            text: "AANGEPAST".to_string(),
+                            align_h: None,
+                        },
+                        DialogControl::Button {
+                            id: "eigenschap_kleur_reset".to_string(),
+                            label: "Terug naar NLCS-standaard".to_string(),
+                            action: Some(CMD_EIGENSCHAP_KLEUR_RESET.to_string()),
+                            align_h: None,
+                            width: None,
+                        },
+                    ],
+                    align_h: None,
+                    align_v: None,
+                },
             ],
             collapsed: false,
         })
@@ -4278,6 +4611,7 @@ impl NlcsOpentoolPlugin {
         .with_disabled("eigenschap_lw")
         .with_disabled("eigenschap_co")
         .with_disabled("eigenschap_lt")
+        .with_disabled("eigenschap_kleur_reset")
         .with_disabled("symbool_invoegen")
         .with_disabled("symbool_volgende")
         .with_disabled("symbool_object_invoegen")
@@ -4312,6 +4646,20 @@ impl NlcsOpentoolPlugin {
         .with_tooltip(
             "vlakvulling_kleur",
             "NLCS-kleur gebruikt de vulkleur uit de objecttabel voor de gekozen status; Eigen kleur laat u zelf een kleur kiezen.",
+        )
+        // STAP 5 (2026-12-22): de kleur-override-ui van de
+        // Eigenschappen-onderbalk.
+        .with_tooltip(
+            "eigenschap_kleur_kiezer",
+            "Kies een vaste kleur (ACI) als persoonlijke afwijking voor deze laag; geldt voor elke nieuwe tekening en is met de knop ernaast terug te zetten.",
+        )
+        .with_tooltip(
+            "eigenschap_aangepast",
+            "AANGEPAST: deze laag wijkt af van de NLCS-standaard (kleur, lijndikte of lijntype).",
+        )
+        .with_tooltip(
+            "eigenschap_kleur_reset",
+            "Verwijdert de opgeslagen afwijking (kleur, lijndikte én lijntype) voor deze laag: terug naar de NLCS-standaard.",
         )
         .with_tooltip(
             "maatvoering_start",
@@ -6490,6 +6838,20 @@ impl NlcsOpentoolPlugin {
         }
     }
 
+    /// STAP 5 van de Infradesign-indeling (2026-12-22): de kleurkiezer-
+    /// tegenhanger van `cadkleur_naar_vulkleur`, maar bewust strenger: het
+    /// override-model (`PropertyOverride.kleur`, zie `properties.rs':
+    /// "ACI color index for the contour") kent alléén een ACI-index — geen
+    /// RGB, geen ByLayer/ByBlock. Dat is een echte modelbeperking, geen
+    /// bug: een contourkleur-afwijking moet ook door `nlcs_zoek` en
+    /// toekomstige NLCS_CHECK-lezers interpreteerbaar blijven.
+    fn cadkleur_naar_aci(kleur: CadColor) -> Option<u16> {
+        match kleur {
+            CadColor::Index(index) => Some(u16::from(index)),
+            CadColor::ByLayer | CadColor::ByBlock | CadColor::Rgb(_) => None,
+        }
+    }
+
     fn vulkleur_naar_lagkleur(kleur: Vulkleur) -> Color {
         match kleur {
             Vulkleur::Aci(index) => Color::from_index(index as i16),
@@ -7541,6 +7903,19 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 }
                 true
             }
+            // STAP 5 van de Infradesign-indeling (2026-12-22): de
+            // reset-knop in de Eigenschappen-onderbalk — verwijdert de
+            // opgeslagen (globale) afwijking voor de laag die de huidige
+            // keuzes vormen, via hetzelfde pad als de rest van de plugin.
+            CMD_EIGENSCHAP_KLEUR_RESET => {
+                let mut state = self.state.lock().unwrap();
+                Self::eigenschap_kleur_reset_gekozen(
+                    &mut state,
+                    host,
+                    &override_store_path(),
+                );
+                true
+            }
             CMD_MAATVOERING_START => {
                 let mut state = self.state.lock().unwrap();
                 let selected_style = state
@@ -7869,7 +8244,33 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
             } => {
                 if panel_id == PANEL_ID {
                     let state = self.state.get_mut().unwrap();
+                    // STAP 5 (2026-12-22): de kleurkiezer van de
+                    // Eigenschappen-balk schrijft een override naar schijf —
+                    // géén PluginState-wijziging, dus geen arm in
+                    // `handle_panel_change` (die is bewust host-loos; zie
+                    // zijn eigen doc comment). De kleur wordt hier vóór de
+                    // move naar `handle_panel_change` uit `value` gehaald;
+                    // de eigenlijke afhandeling (compose_layer, conversie,
+                    // schrijven, fouten) zit in `eigenschap_kleur_gekozen`,
+                    // met het echte pad `override_store_path()`.
+                    let kleur_keuze =
+                        match (control_id.as_str(), action.as_str(), &value) {
+                            (
+                                "eigenschap_kleur_kiezer",
+                                "change",
+                                Some(DialogValue::CadColor(kleur)),
+                            ) => Some(*kleur),
+                            _ => None,
+                        };
                     Self::handle_panel_change(state, &control_id, &action, value);
+                    if let Some(kleur) = kleur_keuze {
+                        Self::eigenschap_kleur_gekozen(
+                            state,
+                            host,
+                            kleur,
+                            &override_store_path(),
+                        );
+                    }
                     if control_id == "status"
                         && action == "change"
                         && state.wizard.active_mode == Some(DrawMode::Symbolen)
@@ -8096,6 +8497,7 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nlcs_core::overrides::PropertyOverride;
     use ocs_plugin_api::host::{
         DocumentReader, ExtendedDataRecord, InteractiveCommand, ReaderEntity,
     };
@@ -8209,6 +8611,21 @@ mod tests {
                 .iter()
                 .rev()
                 .find_map(|(_, values)| values.get(control_id))
+        }
+
+        /// The most recent `Visible` sent for `control_id`, skipping later
+        /// non-Visible updates for the same id. STAP 5 (2026-12-22): de
+        /// kleurkiezer krijgt zijn CadColor in een losse tweede update NÁ
+        /// zijn Visible-entry, en de reset-knop zijn Enabled ná zijn
+        /// Visible — `last_value` alleen toont dan alleen de laatste.
+        fn last_visible(&self, control_id: &str) -> Option<bool> {
+            self.panel_updates
+                .iter()
+                .rev()
+                .find_map(|(_, values)| match values.get(control_id) {
+                    Some(DialogValue::Visible(zichtbaar)) => Some(*zichtbaar),
+                    _ => None,
+                })
         }
 
         /// Every value ever sent for `control_id`, in order (STAP 2 van de
@@ -12355,6 +12772,647 @@ mod tests {
             matches!(host.last_value("modus_compact"), Some(DialogValue::Text(t)) if t.contains("Kies een modus")),
             "got {:?}",
             host.last_value("modus_compact")
+        );
+    }
+
+    /// STAP 5 (2026-12-22): het standaardfixture van de
+    /// kleur-override-tests — KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP,
+    /// status Nieuw, discipline WE, variant G. `compose_layer` levert dan
+    /// N-WE-VH-KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP-G, met
+    /// NLCS-standaard lw 0.35 / kleur 210 / lt VH-TROTTOIRBAND-SO (zie de
+    /// STAP 3-test hierboven). Geeft de verwachte laagnaam terug.
+    fn selecteer_trottoirband_op_de_kop(plugin: &NlcsOpentoolPlugin) -> String {
+        let obj_id = object_tree()
+            .iter()
+            .find(|o| o.omschrijving == "KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP")
+            .expect("fixture object must exist")
+            .id
+            .clone();
+        let mut state = plugin.state.lock().unwrap();
+        state.wizard.status_index = 0; // Nieuw
+        state.wizard.discipline_index =
+            discipline_codes().iter().position(|c| c == "WE").unwrap();
+        state.wizard.object_ids = vec![obj_id];
+        state.wizard.object_index = 0;
+        state.wizard.variant_codes = vec!["G".to_string()];
+        state.wizard.variant_index = 0;
+        "N-WE-VH-KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP-G".to_string()
+    }
+
+    /// STAP 5: `cadkleur_naar_aci` is bewust strenger dan
+    /// `cadkleur_naar_vulkleur`: het override-model (`PropertyOverride.kleur`)
+    /// kent alléén een ACI-index voor de contourkleur, dus ByLayer, ByBlock
+    /// en RGB worden geweigerd.
+    #[test]
+    fn cadkleur_naar_aci_accepteert_alleen_een_aci_index() {
+        assert_eq!(
+            NlcsOpentoolPlugin::cadkleur_naar_aci(CadColor::Index(30)),
+            Some(30)
+        );
+        assert_eq!(
+            NlcsOpentoolPlugin::cadkleur_naar_aci(CadColor::Index(255)),
+            Some(255)
+        );
+        assert_eq!(
+            NlcsOpentoolPlugin::cadkleur_naar_aci(CadColor::Rgb([10, 20, 30])),
+            None
+        );
+        assert_eq!(NlcsOpentoolPlugin::cadkleur_naar_aci(CadColor::ByLayer), None);
+        assert_eq!(NlcsOpentoolPlugin::cadkleur_naar_aci(CadColor::ByBlock), None);
+    }
+
+    /// STAP 5: een kleurkeuze is een PARTIËLE override — alléén `kleur`
+    /// wordt gezet; een bestaande lijndikte/lijntype-afwijking blijft staan,
+    /// en een laag zonder entry krijgt een entry met alléén kleur. Schrijft
+    /// via `apply_kleur_override` naar een TIJDELIJK pad: geen enkele test
+    /// mag het echte `~/.config/open-nlcs-studio/overrides.json` van de
+    /// gebruiker aanraken — hetzelfde patroon als `overrides.rs`'s eigen
+    /// `global_store_save_and_load_round_trip_on_disk`.
+    #[test]
+    fn kleurkeuze_is_een_partiele_override() {
+        let laag = "N-WE-VH-KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP-G";
+        let pad = std::env::temp_dir().join(format!(
+            "nlcs_plugin_kleur_partieel_{}.json",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&pad);
+        let mut store = GlobalOverrideStore::default();
+        store.set(
+            laag,
+            PropertyOverride {
+                kleur: Some(3),
+                lijndikte: Some(0.5),
+                lijntype: Some("ZZ-HIDDEN-SO".to_string()),
+            },
+        );
+        store.save(&pad).unwrap();
+
+        let plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        {
+            let mut state = plugin.state.lock().unwrap();
+            assert!(NlcsOpentoolPlugin::apply_kleur_override(
+                &mut state, &mut host, &pad, laag, 30
+            ));
+        }
+        assert!(
+            host.info_messages
+                .iter()
+                .any(|m| m.contains(laag) && m.contains("ACI 30")),
+            "info: {:?}",
+            host.info_messages
+        );
+        let geladen = GlobalOverrideStore::load(&pad).unwrap();
+        let entry = geladen.get(laag).expect("de entry moet blijven bestaan");
+        assert_eq!(entry.kleur, Some(30), "kleur wordt vervangen");
+        assert_eq!(entry.lijndikte, Some(0.5), "lijndikte blijft staan");
+        assert_eq!(
+            entry.lijntype.as_deref(),
+            Some("ZZ-HIDDEN-SO"),
+            "lijntype blijft staan"
+        );
+
+        // Een laag zonder bestaande entry krijgt er een met alléén kleur.
+        {
+            let mut state = plugin.state.lock().unwrap();
+            assert!(NlcsOpentoolPlugin::apply_kleur_override(
+                &mut state,
+                &mut host,
+                &pad,
+                "B-VH-ASFALT-G",
+                8
+            ));
+        }
+        let geladen = GlobalOverrideStore::load(&pad).unwrap();
+        let vers = geladen.get("B-VH-ASFALT-G").unwrap();
+        assert_eq!(vers.kleur, Some(8));
+        assert_eq!(vers.lijndikte, None);
+        assert_eq!(vers.lijntype, None);
+
+        std::fs::remove_file(&pad).unwrap();
+    }
+
+    /// STAP 5: de volledige keuze-route (`eigenschap_kleur_gekozen`, wat de
+    /// PanelAction-dispatch aanroept) tegen een tijdelijk pad: een ACI wordt
+    /// opgeslagen voor de laag die `compose_layer` vormt; RGB/ByLayer wordt
+    /// geweigerd zónder iets te schrijven; zonder gekozen object komt de
+    /// bestaande compose_layer-foutmelding; in de Vlakvulling-modus wordt een
+    /// contourkleur-afwijking geweigerd (daar zet `create_layer` de vulkleur,
+    /// niet de contourkleur).
+    #[test]
+    fn kleurkeuze_route_schrijft_aci_en_weigert_rgb_bylayer_en_vlakvulling() {
+        let pad = std::env::temp_dir().join(format!(
+            "nlcs_plugin_kleur_route_{}.json",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&pad);
+
+        let plugin = NlcsOpentoolPlugin::default();
+        let laag = selecteer_trottoirband_op_de_kop(&plugin);
+        {
+            let mut state = plugin.state.lock().unwrap();
+            let mut host = RecordingHost::default();
+            NlcsOpentoolPlugin::eigenschap_kleur_gekozen(
+                &mut state,
+                &mut host,
+                CadColor::Index(30),
+                &pad,
+            );
+            assert!(
+                host.info_messages
+                    .iter()
+                    .any(|m| m.contains(&laag) && m.contains("ACI 30")),
+                "info: {:?}",
+                host.info_messages
+            );
+            // Geweigerde kleursoorten: een foutmelding, en geen schrijfactie.
+            NlcsOpentoolPlugin::eigenschap_kleur_gekozen(
+                &mut state,
+                &mut host,
+                CadColor::Rgb([10, 20, 30]),
+                &pad,
+            );
+            NlcsOpentoolPlugin::eigenschap_kleur_gekozen(
+                &mut state,
+                &mut host,
+                CadColor::ByLayer,
+                &pad,
+            );
+            assert_eq!(
+                host.error_messages.len(),
+                2,
+                "fouten: {:?}",
+                host.error_messages
+            );
+            assert!(
+                host.error_messages
+                    .iter()
+                    .all(|m| m.contains("ACI-kleur")),
+                "fouten: {:?}",
+                host.error_messages
+            );
+        }
+        let geladen = GlobalOverrideStore::load(&pad).unwrap();
+        let entry = geladen
+            .get(&laag)
+            .expect("alleen de ACI-keuze mag een entry maken");
+        assert_eq!(entry.kleur, Some(30));
+        assert!(entry.lijndikte.is_none() && entry.lijntype.is_none());
+        assert_eq!(geladen.len(), 1, "precies één laag in de store");
+
+        // Vlakvulling-modus: de -V-laag zet zijn kleur uit de vulkleur; een
+        // contourkleur-afwijking wordt geweigerd.
+        {
+            let mut state = plugin.state.lock().unwrap();
+            state.wizard.active_mode = Some(DrawMode::Vlakvulling);
+            let mut host = RecordingHost::default();
+            NlcsOpentoolPlugin::eigenschap_kleur_gekozen(
+                &mut state,
+                &mut host,
+                CadColor::Index(30),
+                &pad,
+            );
+            assert!(
+                host.error_messages
+                    .iter()
+                    .any(|m| m.contains("Vlakvulling-modus")),
+                "fouten: {:?}",
+                host.error_messages
+            );
+        }
+
+        // Zonder gekozen object: de bestaande compose_layer-foutmelding, en
+        // wederom geen schrijfactie.
+        let lege_plugin = NlcsOpentoolPlugin::default();
+        {
+            let mut state = lege_plugin.state.lock().unwrap();
+            let mut host = RecordingHost::default();
+            NlcsOpentoolPlugin::eigenschap_kleur_gekozen(
+                &mut state,
+                &mut host,
+                CadColor::Index(30),
+                &pad,
+            );
+            assert!(
+                host.error_messages
+                    .iter()
+                    .any(|m| m.contains("eerst een object")),
+                "fouten: {:?}",
+                host.error_messages
+            );
+        }
+        assert_eq!(
+            GlobalOverrideStore::load(&pad).unwrap().len(),
+            1,
+            "de geweigerde pogingen mogen niets hebben toegevoegd"
+        );
+
+        std::fs::remove_file(&pad).unwrap();
+    }
+
+    /// STAP 5: de reset-knop verwijdert de HELE entry (kleur én lijndikte
+    /// én lijntype) voor de huidige laagnaam — precies wat `nlcs_zoek
+    /// --override-clear` doet — en laat andere laagnamen staan. Zonder entry
+    /// volgt alleen een melding, geen wijziging op schijf. Alles tegen een
+    /// tijdelijk pad.
+    #[test]
+    fn reset_knop_verwijdert_de_hele_entry_van_de_huidige_laag() {
+        let laag = "N-WE-VH-KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP-G";
+        let pad = std::env::temp_dir().join(format!(
+            "nlcs_plugin_kleur_reset_{}.json",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&pad);
+        let mut store = GlobalOverrideStore::default();
+        store.set(
+            laag,
+            PropertyOverride {
+                kleur: Some(3),
+                lijndikte: Some(0.5),
+                lijntype: None,
+            },
+        );
+        store.set(
+            "B-VH-ASFALT-G",
+            PropertyOverride {
+                kleur: Some(9),
+                ..Default::default()
+            },
+        );
+        store.save(&pad).unwrap();
+
+        let plugin = NlcsOpentoolPlugin::default();
+        selecteer_trottoirband_op_de_kop(&plugin);
+        {
+            let mut state = plugin.state.lock().unwrap();
+            let mut host = RecordingHost::default();
+            NlcsOpentoolPlugin::eigenschap_kleur_reset_gekozen(&mut state, &mut host, &pad);
+            assert!(
+                host.info_messages
+                    .iter()
+                    .any(|m| m.contains("verwijderd") && m.contains(laag)),
+                "info: {:?}",
+                host.info_messages
+            );
+        }
+        let geladen = GlobalOverrideStore::load(&pad).unwrap();
+        assert!(geladen.get(laag).is_none(), "de hele entry is weg");
+        assert_eq!(
+            geladen.get("B-VH-ASFALT-G").unwrap().kleur,
+            Some(9),
+            "andere laagnamen blijven staan"
+        );
+
+        // Zonder entry: alleen een melding, geen wijziging op schijf.
+        {
+            let mut state = plugin.state.lock().unwrap();
+            let mut host = RecordingHost::default();
+            assert!(!NlcsOpentoolPlugin::reset_kleur_override(
+                &mut state, &mut host, &pad, laag
+            ));
+            assert!(
+                host.info_messages
+                    .iter()
+                    .any(|m| m.contains("geen afwijking")),
+                "info: {:?}",
+                host.info_messages
+            );
+        }
+        assert_eq!(
+            GlobalOverrideStore::load(&pad).unwrap().get("B-VH-ASFALT-G").unwrap().kleur,
+            Some(9),
+            "zonder entry wordt er niet geschreven"
+        );
+
+        std::fs::remove_file(&pad).unwrap();
+    }
+
+    /// STAP 5: de UI-feiten van de kleur-rij komen uit
+    /// `eigenschap_kleur_stand` tegen een tijdelijk pad: `aangepast` is
+    /// precies `EffectiveProperties::is_overridden()` (dus óók waar bij
+    /// alléén een lijndikte-afwijking), `reset_beschikbaar` is
+    /// `GlobalOverrideStore::get(...).is_some()` (ruimer dan kleur alleen),
+    /// de ACI is de effectieve contourkleur (picker-default), en de kiezer
+    /// verdwijnt voor een -V-laag.
+    #[test]
+    fn eigenschap_kleur_stand_volgt_de_override_en_de_modus() {
+        let obj = object_tree()
+            .iter()
+            .find(|o| o.omschrijving == "KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP")
+            .expect("fixture object must exist");
+        let laag = "N-WE-VH-KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP-G";
+        let spec = LayerSpec {
+            status_label: "Nieuw",
+            status_code: "N",
+            obj,
+            layer_name: laag.to_string(),
+            vlakvulling: false,
+        };
+        let pad = std::env::temp_dir().join(format!(
+            "nlcs_plugin_kleur_stand_{}.json",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&pad);
+
+        // Zonder override: de NLCS-standaard (kl 210 voor dit fixture).
+        let stand = NlcsOpentoolPlugin::eigenschap_kleur_stand(&spec, &pad);
+        assert!(stand.zichtbaar && stand.kiezer_zichtbaar);
+        assert!(!stand.aangepast);
+        assert!(!stand.reset_beschikbaar);
+        assert_eq!(stand.aci, 210);
+
+        // Kleur-override: aangepast + resetbaar + override-kleur als
+        // picker-default.
+        let mut store = GlobalOverrideStore::default();
+        store.set(
+            laag,
+            PropertyOverride {
+                kleur: Some(30),
+                ..Default::default()
+            },
+        );
+        store.save(&pad).unwrap();
+        let stand = NlcsOpentoolPlugin::eigenschap_kleur_stand(&spec, &pad);
+        assert!(stand.aangepast);
+        assert!(stand.reset_beschikbaar);
+        assert_eq!(stand.aci, 30);
+
+        // Alleen een lijndikte-afwijking: aangepast (is_overridden) én
+        // resetbaar (de knop reset de hele entry), kleur nog de standaard.
+        let mut store = GlobalOverrideStore::default();
+        store.set(
+            laag,
+            PropertyOverride {
+                lijndikte: Some(0.5),
+                ..Default::default()
+            },
+        );
+        store.save(&pad).unwrap();
+        let stand = NlcsOpentoolPlugin::eigenschap_kleur_stand(&spec, &pad);
+        assert!(stand.aangepast);
+        assert!(stand.reset_beschikbaar);
+        assert_eq!(stand.aci, 210);
+
+        // -V-laag (Vlakvulling): de kiezer verdwijnt (create_layer zet daar
+        // de vulkleur); indicator en reset-knop blijven — een
+        // lijndikte/lijntype-afwijking geldt wél voor een -V-laag.
+        let spec_v = LayerSpec {
+            status_label: "Nieuw",
+            status_code: "N",
+            obj,
+            layer_name: format!("{laag}-V"),
+            vlakvulling: true,
+        };
+        let stand = NlcsOpentoolPlugin::eigenschap_kleur_stand(&spec_v, &pad);
+        assert!(stand.zichtbaar);
+        assert!(!stand.kiezer_zichtbaar);
+
+        // Onbekende status: geen NLCS-eigenschappen bekend, dus is er
+        // niets om te tonen of af te wijken (zelfde grens als
+        // `eigenschappen_values`).
+        let spec_x = LayerSpec {
+            status_label: "???",
+            status_code: "Q",
+            obj,
+            layer_name: laag.to_string(),
+            vlakvulling: false,
+        };
+        let stand = NlcsOpentoolPlugin::eigenschap_kleur_stand(&spec_x, &pad);
+        assert!(!stand.zichtbaar);
+        assert!(!stand.kiezer_zichtbaar);
+        assert!(!stand.aangepast);
+        assert!(!stand.reset_beschikbaar);
+
+        std::fs::remove_file(&pad).unwrap();
+    }
+
+    /// STAP 5: de panel-definitie draagt de nieuwe rij — CadColorPicker,
+    /// AANGEPAST-`Label` (geen `StyledText`: dat heeft geen id-veld in dit
+    /// API en is dus niet te togglen) en een reset-`Button` met zijn eigen
+    /// commando — en de reset-knop opent disabled (`PanelDef.disabled`),
+    /// de kleurkiezer niet.
+    #[test]
+    fn panel_def_heeft_de_kleur_override_rij() {
+        let panel = NlcsOpentoolPlugin::panel_def();
+        let Some(DialogControl::Fields { controls, .. }) = panel.controls.last() else {
+            panic!("de Eigenschappen-groep moet nog steeds de laatste control zijn");
+        };
+        let Some(DialogControl::Row {
+            controls: rij, ..
+        }) = controls.get(2)
+        else {
+            panic!("rij 3 van de Eigenschappen-groep moet de kleur-override-rij zijn");
+        };
+        assert!(
+            matches!(
+                rij.first(),
+                Some(DialogControl::CadColorPicker { id, .. }) if id == "eigenschap_kleur_kiezer"
+            ),
+            "rij 3 moet met de kleurkiezer beginnen"
+        );
+        assert!(
+            matches!(
+                rij.get(1),
+                Some(DialogControl::Label { id, text, .. })
+                    if id == "eigenschap_aangepast" && text == "AANGEPAST"
+            ),
+            "daarna de AANGEPAST-indicator als Label"
+        );
+        assert!(
+            matches!(
+                rij.get(2),
+                Some(DialogControl::Button { id, action, .. })
+                    if id == "eigenschap_kleur_reset"
+                        && action.as_deref() == Some(CMD_EIGENSCHAP_KLEUR_RESET)
+            ),
+            "en de reset-knop met zijn eigen commando"
+        );
+        assert!(
+            panel.disabled.contains(&"eigenschap_kleur_reset".to_string()),
+            "de reset-knop opent disabled en wordt pas door een Enabled-update aangezet"
+        );
+        assert!(
+            !panel.disabled.contains(&"eigenschap_kleur_kiezer".to_string()),
+            "de kleurkiezer moet meteen bruikbaar zijn"
+        );
+        assert!(panel.tooltips.contains_key("eigenschap_kleur_kiezer"));
+        assert!(panel.tooltips.contains_key("eigenschap_kleur_reset"));
+    }
+
+    /// STAP 5: `update_panel_preview` spiegelt de kleur-rij: de
+    /// zichtbaarheid via de gewone waarde-map, de CadColor-default van de
+    /// kiezer en de Enabled-staat van de reset-knop in een losse tweede
+    /// update (één waarde per control per call, net als bij
+    /// `vlakvulling_kleur_kiezer`). Zonder laag is de hele rij verborgen; in
+    /// de Vlakvulling-modus verdwijnt alléén de kiezer. Leest hooguit het
+    /// echte overrides.json (onschuldig, zoals de bestaande
+    /// eigenschappen-tests dat al doen); schrijft nooit.
+    #[test]
+    fn update_panel_preview_spiegelt_de_kleur_override_rij() {
+        let plugin = NlcsOpentoolPlugin::default();
+        // Zonder object: geen laag, dus de hele rij verborgen.
+        {
+            let mut state = plugin.state.lock().unwrap();
+            let mut host = RecordingHost::default();
+            NlcsOpentoolPlugin::update_panel_preview(&mut state, &mut host);
+            for id in [
+                "eigenschap_kleur_kiezer",
+                "eigenschap_aangepast",
+                "eigenschap_kleur_reset",
+            ] {
+                assert_eq!(
+                    host.last_visible(id),
+                    Some(false),
+                    "{id} moet verborgen zijn zonder laag"
+                );
+            }
+        }
+        // Met het fixture-object: de kiezer zichtbaar, en de losse tweede
+        // update draagt de CadColor-default en de Enabled-staat.
+        selecteer_trottoirband_op_de_kop(&plugin);
+        {
+            let mut state = plugin.state.lock().unwrap();
+            let mut host = RecordingHost::default();
+            NlcsOpentoolPlugin::update_panel_preview(&mut state, &mut host);
+            assert_eq!(
+                host.last_visible("eigenschap_kleur_kiezer"),
+                Some(true),
+                "de kiezer is zichtbaar voor een gewone -G-laag"
+            );
+            assert_eq!(
+                host.last_visible("eigenschap_kleur_reset"),
+                Some(true),
+                "de reset-knop is zichtbaar zodra er een laag is (enabled-staat zit in de losse update)"
+            );
+            assert!(
+                matches!(
+                    host.last_value("eigenschap_kleur_kiezer"),
+                    Some(DialogValue::CadColor(_))
+                ),
+                "de losse update moet de CadColor-default dragen, got {:?}",
+                host.last_value("eigenschap_kleur_kiezer")
+            );
+            assert!(
+                matches!(
+                    host.last_value("eigenschap_kleur_reset"),
+                    Some(DialogValue::Enabled(_))
+                ),
+                "de losse update moet de Enabled-staat dragen, got {:?}",
+                host.last_value("eigenschap_kleur_reset")
+            );
+            assert!(
+                host.last_visible("eigenschap_aangepast").is_some(),
+                "de indicator krijgt altijd een expliciete zichtbaarheid"
+            );
+        }
+        // In de Vlakvulling-modus verdwijnt alléén de kiezer; indicator en
+        // reset-knop blijven (lijndikte/lijntype-afwijkingen gelden wél
+        // voor een -V-laag).
+        {
+            let mut state = plugin.state.lock().unwrap();
+            state.wizard.active_mode = Some(DrawMode::Vlakvulling);
+            let mut host = RecordingHost::default();
+            NlcsOpentoolPlugin::update_panel_preview(&mut state, &mut host);
+            assert_eq!(
+                host.last_visible("eigenschap_kleur_kiezer"),
+                Some(false),
+                "de contourkleur-kiezer is verborgen voor een -V-laag"
+            );
+            assert_eq!(
+                host.last_visible("eigenschap_kleur_reset"),
+                Some(true),
+                "de reset-knop blijft zichtbaar voor een -V-laag"
+            );
+        }
+    }
+
+    /// STAP 5: de PanelAction-route (`on_notification_with_host`) test de
+    /// gevallen die NIET schrijven — daarmee raakt geen test het echte
+    /// overrides.json aan. Het schrijvende succes-pad is via
+    /// `eigenschap_kleur_gekozen` met een tijdelijk pad gedekt (hierboven):
+    /// hier is een RGB-keuze geweigerd, is in de Vlakvulling-modus een
+    /// contourkleur-afwijking geweigerd, en komt zonder object de bestaande
+    /// compose_layer-foutmelding.
+    #[test]
+    fn kleurkeuze_notificatie_weigert_de_niet_schrijvende_gevallen() {
+        let mut plugin = NlcsOpentoolPlugin::default();
+        selecteer_trottoirband_op_de_kop(&plugin);
+        let mut host = RecordingHost::default();
+        plugin.on_notification_with_host(
+            &mut host,
+            None,
+            HostNotification::PanelAction {
+                panel_id: PANEL_ID.to_string(),
+                control_id: "eigenschap_kleur_kiezer".to_string(),
+                action: "change".to_string(),
+                value: Some(DialogValue::CadColor(CadColor::Rgb([10, 20, 30]))),
+            },
+        );
+        assert!(
+            host.error_messages.iter().any(|m| m.contains("ACI-kleur")),
+            "fouten: {:?}",
+            host.error_messages
+        );
+
+        // Vlakvulling-modus: contourkleur-afwijking geweigerd.
+        plugin.state.lock().unwrap().wizard.active_mode = Some(DrawMode::Vlakvulling);
+        host.error_messages.clear();
+        plugin.on_notification_with_host(
+            &mut host,
+            None,
+            HostNotification::PanelAction {
+                panel_id: PANEL_ID.to_string(),
+                control_id: "eigenschap_kleur_kiezer".to_string(),
+                action: "change".to_string(),
+                value: Some(DialogValue::CadColor(CadColor::Index(30))),
+            },
+        );
+        assert!(
+            host.error_messages
+                .iter()
+                .any(|m| m.contains("Vlakvulling-modus")),
+            "fouten: {:?}",
+            host.error_messages
+        );
+
+        // Zonder gekozen object: de bestaande compose_layer-foutmelding.
+        let mut lege_plugin = NlcsOpentoolPlugin::default();
+        let mut host2 = RecordingHost::default();
+        lege_plugin.on_notification_with_host(
+            &mut host2,
+            None,
+            HostNotification::PanelAction {
+                panel_id: PANEL_ID.to_string(),
+                control_id: "eigenschap_kleur_kiezer".to_string(),
+                action: "change".to_string(),
+                value: Some(DialogValue::CadColor(CadColor::Index(30))),
+            },
+        );
+        assert!(
+            host2.error_messages
+                .iter()
+                .any(|m| m.contains("eerst een object")),
+            "fouten: {:?}",
+            host2.error_messages
+        );
+    }
+
+    /// STAP 5: de reset-knop hangt aan zijn eigen commando, net als de
+    /// andere knoppen in dit paneel. Zonder gekozen object komt de bestaande
+    /// compose_layer-foutmelding en wordt er niets geschreven — het echte
+    /// overrides.json wordt dus ook hier nooit aangeraakt; het
+    /// verwijder-pad zelf is hierboven met een tijdelijk pad getest.
+    #[test]
+    fn reset_knop_commando_zonder_laag_geeft_de_bestaande_foutmelding() {
+        let plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        assert!(plugin.dispatch(&mut host, CMD_EIGENSCHAP_KLEUR_RESET));
+        assert!(
+            host.error_messages
+                .iter()
+                .any(|m| m.contains("eerst een object")),
+            "fouten: {:?}",
+            host.error_messages
         );
     }
 
