@@ -130,6 +130,24 @@ const PANEL_ID: &str = "nlcs_laag";
 const CMD_LAAG: &str = "NLCS_LAAG";
 const CMD_DIAG: &str = "NLCS_DIAG";
 const CMD_ZOEKEN: &str = "NLCS_ZOEKEN";
+/// "Wis" naast het compacte zoekveld in de middenkolom (STAP 2 van de
+/// Infradesign-indeling, 2026-12-21): leegt precies de staat die de
+/// "zoek"-change-arm van `handle_panel_change` bijhoudt (`search_text`)
+/// en spiegelt dat terug naar het veld — geen eigen zoekactie, niets
+/// verwijdert de resultatenlijst.
+const CMD_ZOEK_WIS: &str = "NLCS_ZOEK_WIS";
+/// STAP 4 van de Infradesign-indeling (2026-12-21): de vier "tabbladen"
+/// als eigen knoppen rechts van het paneel. Het dialoog-API kent geen
+/// verticale `Tabs` (geen oriëntatieveld — zie STAP 0), dus elke tab is
+/// een normaal/actief `StyledButton`-paar met een eigen commando, exact
+/// het patroon van de modusknoppen (`CMD_TEKEN_*`). Dit vervangt de
+/// tab-wissel-logica die de host intern voor de `Tabs`-control deed door
+/// evenwaardige eigen logica (`activate_tab`) — geen nieuwe
+/// functionaliteit.
+const CMD_TAB_OBJECTEN: &str = "NLCS_TAB_OBJECTEN";
+const CMD_TAB_ZOEKEN: &str = "NLCS_TAB_ZOEKEN";
+const CMD_TAB_BIBLIOTHEEK: &str = "NLCS_TAB_BIBLIOTHEEK";
+const CMD_TAB_VAKDISCIPLINES: &str = "NLCS_TAB_VAKDISCIPLINES";
 /// "Vakdisciplines" tab (v0.16.0): per discipline aan- en uitzetten welke
 /// hoofdgroepen de boom, het zoeken en de Symbolen-tab tonen.
 const CMD_VAKDISCIPLINE_ALLES: &str = "NLCS_VAKDISCIPLINE_ALLES";
@@ -176,6 +194,28 @@ const CMD_VLAKVULLING_START: &str = "NLCS_VLAKVULLING_START";
 /// dialoog-API kent geen aparte kolombreedte, alleen een breedte per knop —
 /// gebruikt voor de modusknoppen zodat ze gelijk en links uitgelijnd ogen).
 const LEFT_COLUMN_WIDTH: f32 = 200.0;
+/// NLCS-publicatieversie van de ingebedde data: de `*-5-2.csv`-tabellen en
+/// `NLCS-concept-5-2_linetypes.lin` uit de `data/nlcs`-submodule. Vaste
+/// tekenreeks, bewust: `NlcsSnapshot` draagt géén versieveld (gecontroleerd
+/// tegen `crates/nlcs_core/src/snapshot.rs`), dus er is niets programmatisch
+/// te leiden — bij een data-update moet deze string met de hand meebewegen.
+const NLCS_DATA_VERSIE: &str = "NLCS 5.2";
+/// Richtbreedte van de verticale tabknoppenkolom (STAP 4, 2026-12-21).
+/// Bewust smaller dan `LEFT_COLUMN_WIDTH`: de kolom staat aan de
+/// rechterrand en de breedste knoplabel ("Vakdisciplines", 14 tekens)
+/// past hier nog in. Net als bij de modusknoppen is dit de breedte per
+/// knop — het API kent geen kolombreedte (zie STAP 0).
+const TAB_COLUMN_WIDTH: f32 = 140.0;
+/// De vier "tabbladen" als knoppen (STAP 4 van de Infradesign-indeling,
+/// 2026-12-21): (knop-id-basis, label, commando). De host verbergt per
+/// tab het niet-actieve knopje via `DialogValue::Visible`, zoals bij de
+/// modusknoppen; `WizardState::tab_keuze` houdt bij welke actief is.
+const TABS: [(&str, &str, &str); 4] = [
+    ("tab_objecten", "NLCS-objecten", CMD_TAB_OBJECTEN),
+    ("tab_zoeken", "Zoeken", CMD_TAB_ZOEKEN),
+    ("tab_bibliotheek", "Bibliotheek", CMD_TAB_BIBLIOTHEEK),
+    ("tab_vakdisciplines", "Vakdisciplines", CMD_TAB_VAKDISCIPLINES),
+];
 const VLAKVULLING_KLEUR_OPTIES: [&str; 2] = ["NLCS-kleur", "Eigen kleur"];
 const VLAKVULLING_TOOLTIP: &str = "Vlakvulling — effen vulkleur (SOLID) op een eigen -V-laag";
 const MAX_SYMBOL_RESULTS: usize = 200;
@@ -2714,9 +2754,13 @@ struct WizardState {
     /// row on screen. Any click on a row clears it and redraws the full
     /// tree (see `render_tree`).
     tree_zoomed: bool,
-    /// Which tab the host currently shows; 0 is NLCS-objecten, 1 Zoeken,
-    /// 2 Bibliotheek, 3 Vakdisciplines.
-    active_tab: usize,
+    /// Which "tab" (page) is currently active (STAP 4 van de
+    /// Infradesign-indeling, 2026-12-21); 0 is NLCS-objecten, 1 Zoeken,
+    /// 2 Bibliotheek, 3 Vakdisciplines. Was `active_tab`, door de host's
+    /// `Tabs`-control bijgehouden; sinds de tabs eigen knoppen met eigen
+    /// commando's zijn, stelt alleen `activate_tab` hem nog in. Bewust
+    /// hernoemd i.p.v. een tweede, overlappend veld naast het oude.
+    tab_keuze: usize,
     /// Active drawing mode above the object tree (v0.18.0). None means
     /// normal browsing; a mode lets a click on a suitable object run it.
     /// Unsuitable objects are hidden by default (v0.18.2) and marked with
@@ -2780,7 +2824,7 @@ impl Default for WizardState {
             tree_node_ids: Vec::new(),
             tree_index: 0,
             tree_zoomed: false,
-            active_tab: 0,
+            tab_keuze: 0,
             active_mode: None,
             last_object_by_mode: vec![None; DrawMode::ALL.len()],
             show_unsupported: false,
@@ -3166,50 +3210,184 @@ impl NlcsOpentoolPlugin {
         state.wizard.weergave_index.min(WEERGAVE_UI.len() - 1)
     }
 
-    fn mode_status_text(state: &PluginState) -> String {
+    /// Compacte actieve-modustekst voor het label bovenaan de middenkolom
+    /// (STAP 2 van de Infradesign-indeling, 2026-12-21). Vervangt de oude
+    /// `modus_status`-statusregel boven de boom: de lange uitleg over
+    /// verborgen/n.v.t.-rijen is verplaatst naar de tooltip van de
+    /// `toon_niet_passend`-checkbox (statisch, geregistreerd in
+    /// `panel_def`); wat overblijft is alleen wélke modus actief is. De
+    /// onderliggende `active_mode`-logica is ongewijzigd.
+    fn modus_compact_text(state: &PluginState) -> String {
         let Some(mode) = state.wizard.active_mode else {
             return "Kies een modus of selecteer een object.".to_string();
-        };
-        let suffix = if state.wizard.show_unsupported {
-            "(n.v.t.) = niet van toepassing."
-        } else {
-            "niet-passende objecten zijn verborgen."
         };
         if mode == DrawMode::Symbolen {
             let weergave = WEERGAVE_UI
                 .get(Self::selected_weergave_index(state))
                 .map(|(label, _)| *label)
                 .unwrap_or("Bovenaanzicht");
-            format!("Modus: Symbolen ({weergave}) — {suffix}")
-        } else if mode == DrawMode::Maatvoering {
-            format!(
-                "Modus: Maatvoering — kies een object, een NLCS-stijl en start DIMLINEAR; {suffix}"
-            )
-        } else if mode == DrawMode::Tekst {
-            format!("Modus: Tekst — kies een object, een teksthoogte en start TEXT; {suffix}")
+            format!("Modus: Symbolen ({weergave})")
         } else {
-            format!("Modus: {} — {suffix}", mode.label())
+            format!("Modus: {}", mode.label())
         }
     }
 
-    /// Shows which layer the current choices will produce, the active mode
-    /// and legend, and hides the symbol preview controls outside the
-    /// Symbolen mode.
-    fn update_panel_preview(state: &mut PluginState, host: &mut dyn HostApi) {
-        let text = match Self::compose_layer(state) {
-            Ok(spec) => format!("Laag: {}", spec.layer_name),
-            Err(msg) => msg,
+    /// Rij 2 van de Eigenschappen-balk (STAP 3 van de Infradesign-indeling,
+    /// 2026-12-21): de lijndikte (lw), kleur (co) en lijntype (lt) die
+    /// `create_layer` voor deze zelfde laag zou zetten — exact dezelfde
+    /// resolventie (`Eigenschappen::for_status` op het gekozen object plus
+    /// het globale override-bestand, samengevoegd met
+    /// `effective_properties`), nu alleen getoond vóór het aanmaken. Voor
+    /// een -V-laag (Vlakvulling) is de kleur de vulkleur die `create_layer`
+    /// dan ook gebruikt (`resolved_vulkleur`).
+    ///
+    /// Bewust géén LtScale-veld: nergens in de plugin of de NLCS-data wordt
+    /// een lijntypeschaal berekend of opgeslagen (geen enkele LTSCALE-
+    /// referentie in de codebase — gecontroleerd), dus een bedachte waarde
+    /// zou nieuwe databerekening zijn in plaats van presentatie. Het
+    /// lijntype staat er als naam; een visueel lijntype-voorbeeld (een
+    /// getekende streep) heeft dit dialoog-API niet als eenvoudige
+    /// tekstweergave.
+    fn eigenschappen_values(state: &PluginState, spec: &LayerSpec) -> Vec<(String, String)> {
+        let mut rows = Vec::with_capacity(3);
+        let nlcs_default = status_by_code(spec.status_code)
+            .and_then(|entry| spec.obj.eigenschappen.for_status(&entry.weergave_als));
+        let Some(nlcs_default) = nlcs_default else {
+            // create_layer weigert deze combinatie ook ("geen
+            // eigenschappen bekend"); de balk blijft leeg in plaats van
+            // iets te verzinnen.
+            rows.push(("eigenschap_lw".to_string(), String::new()));
+            rows.push(("eigenschap_co".to_string(), String::new()));
+            rows.push(("eigenschap_lt".to_string(), String::new()));
+            return rows;
         };
+        let global_store = GlobalOverrideStore::load(&override_store_path()).unwrap_or_default();
+        let global_override = global_store.get(&spec.layer_name);
+        let effective = effective_properties(nlcs_default, global_override, None);
+        rows.push((
+            "eigenschap_lw".to_string(),
+            format!("{} mm", effective.lijndikte.value),
+        ));
+        let kleur = if spec.vlakvulling {
+            Self::resolved_vulkleur(state, spec.obj, spec.status_code)
+                .map(|kleur| kleur.to_string())
+                .unwrap_or_default()
+        } else {
+            format!("ACI {}", effective.kleur.value)
+        };
+        rows.push(("eigenschap_co".to_string(), kleur));
+        let lijntype = effective.lijntype.value.trim();
+        let lijntype = if lijntype.is_empty() {
+            // Zelfde betekenis als in `create_layer`: een lege kolom in de
+            // NLCS-tabel betekent "geen eigen lijntype, tekeningstandaard".
+            "(tekeningstandaard)".to_string()
+        } else {
+            lijntype.to_string()
+        };
+        rows.push(("eigenschap_lt".to_string(), lijntype));
+        rows
+    }
+
+    /// Shows which layer the current choices will produce, the active mode
+    /// and legend, hides the symbol preview controls outside the Symbolen
+    /// mode, and — STAP 4 (2026-12-21) — swaps the tab buttons and shows
+    /// only the active "page's" controls (`tab_keuze`), mirroring the
+    /// DrawMode visibility logic one-to-one.
+    fn update_panel_preview(state: &mut PluginState, host: &mut dyn HostApi) {
         let mut values = HashMap::new();
-        values.insert("resultaat".to_string(), DialogValue::Text(text));
+        // Rij 1 van de Eigenschappen-balk (STAP 3 van de
+        // Infradesign-indeling, 2026-12-21): zelfde `compose_layer`-logica
+        // als altijd; alleen de UI-tekst is nu "la: ..." i.p.v.
+        // "Laag: ...". Rij 2 (lw/co/lt) vult `eigenschappen_values` bij.
+        match Self::compose_layer(state) {
+            Ok(spec) => {
+                values.insert(
+                    "resultaat".to_string(),
+                    DialogValue::Text(format!("la: {}", spec.layer_name)),
+                );
+                for (id, text) in Self::eigenschappen_values(state, &spec) {
+                    values.insert(id, DialogValue::Text(text));
+                }
+            }
+            Err(msg) => {
+                values.insert("resultaat".to_string(), DialogValue::Text(msg));
+                for id in ["eigenschap_lw", "eigenschap_co", "eigenschap_lt"] {
+                    values.insert(id.to_string(), DialogValue::Text(String::new()));
+                }
+            }
+        }
+        // STAP 2 (2026-12-21): de vaste labels boven de boom — de gekozen
+        // vakdiscipline en de actieve modus, compact. De oude
+        // `modus_status`-statusregel is verwijderd; zijn uitleg over
+        // verborgen/n.v.t.-rijen zit nu in de tooltip van de
+        // `toon_niet_passend`-checkbox (zie `panel_def`).
         values.insert(
-            "modus_status".to_string(),
-            DialogValue::Text(Self::mode_status_text(state)),
+            "discipline_label".to_string(),
+            DialogValue::Text(discipline_label_for(discipline_code_at(
+                state.wizard.discipline_index,
+            ))),
         );
+        values.insert(
+            "modus_compact".to_string(),
+            DialogValue::Text(Self::modus_compact_text(state)),
+        );
+        // STAP 4 (2026-12-21): tabknoppen en pagina-zichtbaarheid. De
+        // boom-pagina en zijn modus-UI's zijn alleen zichtbaar op de
+        // "NLCS-objecten"-pagina (boom_tab) — wat de oude host-`Tabs`
+        // deed door alleen de actieve pagina te tonen, gespiegeld met
+        // hetzelfde Visible-mechanisme als de modusknoppen.
+        let boom_tab = state.wizard.tab_keuze == 0;
+        values.insert("boom".to_string(), DialogValue::Visible(boom_tab));
         values.insert(
             "toon_niet_passend".to_string(),
-            DialogValue::Visible(state.wizard.active_mode.is_some()),
+            DialogValue::Visible(boom_tab && state.wizard.active_mode.is_some()),
         );
+        for (index, (button_id, _, _)) in TABS.iter().enumerate() {
+            let active = state.wizard.tab_keuze == index;
+            values.insert(button_id.to_string(), DialogValue::Visible(!active));
+            values.insert(
+                format!("{button_id}_actief"),
+                DialogValue::Visible(active),
+            );
+        }
+        // De leaf-controls van de andere pagina's: alleen de actieve
+        // pagina is zichtbaar. (Een `Column` heeft geen id-veld in dit
+        // API en kan dus niet als geheel worden verborgen — zie
+        // `boom_page`'s doc comment.)
+        values.insert(
+            "object".to_string(),
+            DialogValue::Visible(state.wizard.tab_keuze == 1),
+        );
+        for id in [
+            "symbool_info",
+            "symbool_zoek",
+            "symbool_zoeken",
+            "symbool_lijst",
+            "symbool_invoegen",
+        ] {
+            values.insert(
+                id.to_string(),
+                DialogValue::Visible(state.wizard.tab_keuze == 2),
+            );
+        }
+        for id in [
+            "vakdiscipline_uitleg",
+            "vakdiscipline_keuze",
+            "vakdiscipline_alles",
+            "vakdiscipline_standaard",
+            "vakdiscipline_status",
+        ] {
+            values.insert(
+                id.to_string(),
+                DialogValue::Visible(state.wizard.tab_keuze == 3),
+            );
+        }
+        for (code, _) in HOOFDGROEP_CHECKBOXES {
+            values.insert(
+                discipline_checkbox_id(code),
+                DialogValue::Visible(state.wizard.tab_keuze == 3),
+            );
+        }
         for mode in DrawMode::ALL {
             let active = state.wizard.active_mode == Some(mode);
             values.insert(mode.button_id().to_string(), DialogValue::Visible(!active));
@@ -3218,7 +3396,7 @@ impl NlcsOpentoolPlugin {
                 DialogValue::Visible(active),
             );
         }
-        let symbol_mode = state.wizard.active_mode == Some(DrawMode::Symbolen);
+        let symbol_mode = boom_tab && state.wizard.active_mode == Some(DrawMode::Symbolen);
         for id in [
             "symbool_preview",
             "symbool_keuze",
@@ -3227,7 +3405,7 @@ impl NlcsOpentoolPlugin {
         ] {
             values.insert(id.to_string(), DialogValue::Visible(symbol_mode));
         }
-        let arcering_mode = state.wizard.active_mode == Some(DrawMode::Arcering);
+        let arcering_mode = boom_tab && state.wizard.active_mode == Some(DrawMode::Arcering);
         for id in [
             "arcering_info",
             "arcering_preview",
@@ -3236,11 +3414,14 @@ impl NlcsOpentoolPlugin {
         ] {
             values.insert(id.to_string(), DialogValue::Visible(arcering_mode));
         }
-        let tekst_mode = state.wizard.active_mode == Some(DrawMode::Tekst);
+        let tekst_mode = boom_tab && state.wizard.active_mode == Some(DrawMode::Tekst);
         for id in ["tekst_info", "tekst_hoogte", "tekst_cursief", "tekst_start"] {
             values.insert(id.to_string(), DialogValue::Visible(tekst_mode));
         }
-        let vlakvulling_mode = state.wizard.active_mode == Some(DrawMode::Vlakvulling);
+        // Ook de waarde-updates van de Vlakvulling-mode worden meegespiegeld
+        // aan boom_tab: `vlakvulling_control_values` overschrijft anders de
+        // Visible(false)-entries van diezelfde controls in deze map.
+        let vlakvulling_mode = boom_tab && state.wizard.active_mode == Some(DrawMode::Vlakvulling);
         for id in ["vlakvulling_info", "vlakvulling_kleur", "vlakvulling_start"] {
             values.insert(id.to_string(), DialogValue::Visible(vlakvulling_mode));
         }
@@ -3255,7 +3436,7 @@ impl NlcsOpentoolPlugin {
         if vlakvulling_mode {
             values.extend(Self::vlakvulling_control_values(state));
         }
-        let maatvoering_mode = state.wizard.active_mode == Some(DrawMode::Maatvoering);
+        let maatvoering_mode = boom_tab && state.wizard.active_mode == Some(DrawMode::Maatvoering);
         for id in [
             "maatvoering_info",
             "maatvoering_hoogte",
@@ -3469,29 +3650,78 @@ impl NlcsOpentoolPlugin {
         }
     }
 
-    fn panel_def() -> PanelDef {
-        // The version is shown passively in the panel title itself, not
-        // only via NLCS_DIAG - a stale-plugin-process incident (see
-        // DEVELOPMENT_CONTEXT.md, v0.5.2) showed the user has no way to
-        // tell which version is actually running without typing a command.
-        PanelDef::new(
-            PANEL_ID,
-            format!("NLCS laag kiezen — v{}", MANIFEST.version),
-        )
-        .with_style(PanelStyle::Form)
-        .with_width(460.0)
-        .with_command(CMD_LAAG)
-        // Linkerkolom (Infradesign-indeling, STAP 1 van de layout-opdracht
-        // 2026-12-21): Status als radiobuttons, Sub eronder, Elementcode en
-        // Schaal elk een volle-breedte combobox, de zes modusknoppen
-        // verticaal, dan "Laag automatisch meesturen" en "Drawing units".
-        // Vakdiscipline blijft voorlopig op zijn oude plek (middenkolom is
-        // een latere stap) — zie DEVELOPMENT_CONTEXT.md voor STAP 0.
-        .with_control(Self::left_column())
-        // Vakdiscipline direct na de linkerkolom (nog ongewijzigd t.o.v.
-        // v0.9.3; verhuist pas in de middenkolom-stap). De discipline-lijst
-        // zelf wordt gevuld vanuit CMD_LAAG (zie daar voor waarom niet in
-        // `on_load`).
+    /// Middenkolom (STAP 2+4 van de Infradesign-indeling, 2026-12-21):
+    /// vaste labels bovenaan — NLCS-versie, gekozen vakdiscipline en de
+    /// actieve modus — dan de discipline-keuze zelf, het compacte
+    /// zoekveld (Zoek + Wis) en de vier content-pagina's als gewone
+    /// Columns (de boom-pagina voorop). De boom-pagina is opgeschoond: de
+    /// losse "Modus: ..."-statusregel en de "boom_pad"-kruimelspoor boven
+    /// de lijst zijn verwijderd (de actieve modus staat nu compact in het
+    /// label bovenaan, de n.v.t.-uitleg in de tooltip van de checkbox) en
+    /// de "Toon objecten met (n.v.t.)"-checkbox staat nu ONDER de lijst.
+    /// De zichtbaarheid per pagina schakelt `update_panel_preview` om via
+    /// de tabknoppen rechts (`tab_button_column`).
+    fn middle_column() -> DialogControl {
+        let inner = PanelDef::new(PANEL_ID, String::new())
+        // Vaste labels bovenaan (STAP 2, 2026-12-21): de NLCS-publicatie-
+        // versie van de ingebedde data (vaste string — zie
+        // `NLCS_DATA_VERSIE`), de gekozen vakdiscipline en de actieve
+        // modus, alle drie klein op één rij. `discipline_label` en
+        // `modus_compact` worden bijgehouden door
+        // `update_panel_preview`; `nlcs_versie` is statisch.
+        .with_control(DialogControl::Row {
+            controls: vec![
+                DialogControl::Label {
+                    id: "nlcs_versie".to_string(),
+                    text: NLCS_DATA_VERSIE.to_string(),
+                    align_h: None,
+                },
+                DialogControl::Label {
+                    id: "discipline_label".to_string(),
+                    text: "(discipline laden...)".to_string(),
+                    align_h: None,
+                },
+                DialogControl::Label {
+                    id: "modus_compact".to_string(),
+                    text: "Kies een modus of selecteer een object.".to_string(),
+                    align_h: None,
+                },
+            ],
+            align_h: None,
+            align_v: None,
+        })
+        // Compacte zoekrij (STAP 2, 2026-12-21): het bestaande zoekveld
+        // (was het "Zoeken"-tabblad) staat nu altijd boven de boom, met
+        // de bestaande "Zoek"-knop (CMD_ZOEKEN, ongewijzigd) en een
+        // nieuwe "Wis"-knop (CMD_ZOEK_WIS) die alleen het veld leegt.
+        .with_control(DialogControl::Row {
+            controls: vec![
+                DialogControl::Text {
+                    id: "zoek".to_string(),
+                    label: "Zoek object".to_string(),
+                    default: String::new(),
+                },
+                DialogControl::Button {
+                    id: "zoeken".to_string(),
+                    label: "Zoek".to_string(),
+                    action: Some(CMD_ZOEKEN.to_string()),
+                    align_h: None,
+                    width: None,
+                },
+                DialogControl::Button {
+                    id: "zoek_wis".to_string(),
+                    label: "Wis".to_string(),
+                    action: Some(CMD_ZOEK_WIS.to_string()),
+                    align_h: None,
+                    width: None,
+                },
+            ],
+            align_h: None,
+            align_v: None,
+        })
+        // Vakdiscipline (STAP 2): verhuisd naar de middenkolom, direct
+        // onder de vaste labels. De discipline-lijst zelf wordt gevuld
+        // vanuit CMD_LAAG (zie daar voor waarom niet in `on_load`).
         .with_control(DialogControl::Choice {
             id: "discipline".to_string(),
             label: "Vakdiscipline".to_string(),
@@ -3505,418 +3735,549 @@ impl NlcsOpentoolPlugin {
             options: vec!["(laden...)".to_string()],
             default_index: 0,
         })
-        // Two ways to pick an object, as two real tabs (v0.9.0, review
-        // point 5): the dialog API has had `DialogControl::Tabs` since API
-        // 57 (dialog.rs:516-525). Both tabs converge on the same "object"
-        // Choice below. Tree FIRST, search SECOND (v0.7.0). No `Fields`
-        // group around either page any more (v0.9.2): the group's title bar
-        // carried a collapse arrow the user does not want — the tab label
-        // already names the page, and its contents are simply always
-        // visible.
-        .with_control(DialogControl::Tabs {
-            id: "tabs".to_string(),
-            labels: vec![
-                "NLCS-objecten".to_string(),
-                "Zoeken".to_string(),
-                "Bibliotheek".to_string(),
-                "Vakdisciplines".to_string(),
-            ],
-            pages: vec![
-                // v0.20.0: de zes modusknoppen wonen in de lintgroep
-                // "Tekenen" (buiten dit paneel); het paneel houdt de boom
-                // over de volle breedte en de statusregel toont de actieve
-                // modus. Zo zijn de iconen niet breed uitgerekt.
-                DialogControl::Column {
-                    controls: vec![
-                        DialogControl::Label {
-                            id: "modus_status".to_string(),
-                            text: "Kies een modus of selecteer een object.".to_string(),
-                            align_h: None,
-                        },
-                        DialogControl::Checkbox {
-                            id: "toon_niet_passend".to_string(),
-                            label: "Toon objecten met (n.v.t.)".to_string(),
-                            default: false,
-                        },
-                        DialogControl::Label {
-                            id: "boom_pad".to_string(),
-                            text: "(kies een hoofdgroep)".to_string(),
-                            align_h: None,
-                        },
-                        // No native tree/outline widget exists in this dialog
-                        // API (checked against the pinned host API version —
-                        // see DEVELOPMENT_CONTEXT.md). `ListBox` is the closest
-                        // list primitive. Its "change"/"double_click" events
-                        // exist as distinct actions (checked explicitly after a
-                        // user asked for double-click-to-expand); since v0.4.0
-                        // (API v66, `on_notification_with_host`) selecting a
-                        // row both toggles its expand state AND redraws the
-                        // tree in the same handler — see `handle_panel_change`
-                        // and `on_notification_with_host`. A real multi-level
-                        // expand/collapse tree is still built on top of this
-                        // single `ListBox`, though: it is re-rendered as one
-                        // FLATTENED, indented list (`Self::flatten_tree`)
-                        // covering every expanded branch at once — not a
-                        // single level at a time. Expand state
-                        // (`WizardState::tree_expanded`) persists per-node
-                        // independently, so expanding one branch never
-                        // collapses another, matching the InfraDesign NLCS
-                        // object browser a real user referenced as what they
-                        // expect (see DEVELOPMENT_CONTEXT.md).
-                        DialogControl::ListBox {
-                            id: "boom".to_string(),
-                            label: "Object".to_string(),
-                            options: vec!["(laden...)".to_string()],
-                            default_selected: vec![0],
-                            multi_select: false,
-                            // v0.24.6: 220 high so the compact Tekst options
-                            // (Cursief/START) and Maatvoering options fit
-                            // without the palette needing a scrollbar.
-                            height: Some(220.0),
-                        },
-                        // "Kies dit object" (CMD_BOOM_KIES) is gone (v0.8.0):
-                        // selecting ANY row that names a real object now picks it
-                        // immediately, on the same single click that used to only
-                        // toggle expand/collapse — "als ik hem selecteer, vind ik
-                        // al dat ik die kies" — see `on_notification_with_host`'s
-                        // "boom"/"change" handling. Real NLCS rows like
-                        // "KANTOPSLUITING_OPSLUITBAND" are both a complete,
-                        // drawable object and the parent of more specific size
-                        // variants, so having children still never disqualifies a
-                        // row from being picked, same as the removed button never
-                        // let it.
-                        DialogControl::Sketch {
-                            id: "symbool_preview".to_string(),
-                            width: SYMBOL_PREVIEW_WIDTH,
-                            height: SYMBOL_PREVIEW_HEIGHT,
-                            items: Vec::new(),
-                        },
-                        DialogControl::Label {
-                            id: "symbool_keuze".to_string(),
-                            text: "Kies een object in de boom.".to_string(),
-                            align_h: None,
-                        },
-                        DialogControl::Row {
-                            controls: vec![
-                                DialogControl::Button {
-                                    id: "symbool_volgende".to_string(),
-                                    label: "Volgende".to_string(),
-                                    action: Some(CMD_SYMBOOL_VOLGENDE.to_string()),
-                                    align_h: None,
-                                    width: None,
-                                },
-                                DialogControl::Button {
-                                    id: "symbool_object_invoegen".to_string(),
-                                    label: "Symbool invoegen".to_string(),
-                                    action: Some(CMD_SYMBOOL_OBJECT_INVOEGEN.to_string()),
-                                    align_h: None,
-                                    width: None,
-                                },
-                            ],
-                            align_h: None,
-                            align_v: None,
-                        },
-                        // v0.21.0: NLCS hatch patterns for the selected object.
-                        // Visible only while the Arcering mode is active.
-                        // v0.24.9: compact pattern keuze + Sketch preview
-                        // (replaces the tall ListBox so the palette still
-                        // fits without scrolling).
-                        DialogControl::Label {
-                            id: "arcering_info".to_string(),
-                            text: "Kies een object in de boom.".to_string(),
-                            align_h: None,
-                        },
-                        DialogControl::Sketch {
-                            id: "arcering_preview".to_string(),
-                            width: SYMBOL_PREVIEW_WIDTH,
-                            height: ARCERING_PREVIEW_HEIGHT,
-                            items: Vec::new(),
-                        },
-                        DialogControl::Choice {
-                            id: "arcering_lijst".to_string(),
-                            label: "Arcering".to_string(),
-                            options: vec!["(kies eerst een object)".to_string()],
-                            default_index: 0,
-                        },
-                        DialogControl::Button {
-                            id: "arcering_start".to_string(),
-                            label: "Start HATCH".to_string(),
-                            action: Some(CMD_ARCERING_START.to_string()),
-                            align_h: None,
-                            width: None,
-                        },
-                        // v0.25.0: Vlakvulling is a separate V layer per
-                        // object, filled by HATCH with a SOLID pattern. The
-                        // colour comes from the NLCS `kl_*_v` column or from
-                        // the user's own colour picker (like InfraDesign).
-                        DialogControl::Label {
-                            id: "vlakvulling_info".to_string(),
-                            text: "Kies een object in de boom.".to_string(),
-                            align_h: None,
-                        },
-                        DialogControl::Row {
-                            controls: vec![
-                                DialogControl::Choice {
-                                    id: "vlakvulling_kleur".to_string(),
-                                    label: "Kleur".to_string(),
-                                    options: VLAKVULLING_KLEUR_OPTIES
-                                        .iter()
-                                        .map(|optie| optie.to_string())
-                                        .collect(),
-                                    default_index: 0,
-                                },
-                                DialogControl::CadColorPicker {
-                                    id: "vlakvulling_kleur_kiezer".to_string(),
-                                    label: "Eigen kleur".to_string(),
-                                    default: CadColor::Index(253),
-                                },
-                            ],
-                            align_h: None,
-                            align_v: None,
-                        },
-                        DialogControl::Button {
-                            id: "vlakvulling_start".to_string(),
-                            label: "Start HATCH (vulling)".to_string(),
-                            action: Some(CMD_VLAKVULLING_START.to_string()),
-                            align_h: None,
-                            width: None,
-                        },
-                        // v0.23.0: NLCS dimension styles and explicit start.
-                        // Visible only while the Maatvoering mode is active.
-                        DialogControl::Label {
-                            id: "maatvoering_info".to_string(),
-                            text: "Kies een NLCS-maatvoeringsstijl.".to_string(),
-                            align_h: None,
-                        },
-                        DialogControl::Row {
-                            controls: vec![
-                                DialogControl::Choice {
-                                    id: "maatvoering_hoogte".to_string(),
-                                    label: "Teksthoogte".to_string(),
-                                    options: MAATVOERING_HOOGTE_OPTIONS
-                                        .iter()
-                                        .map(|option| option.to_string())
-                                        .collect(),
-                                    default_index: 0,
-                                },
-                                DialogControl::Choice {
-                                    id: "maatvoering_symbool".to_string(),
-                                    label: "Symbool".to_string(),
-                                    options: vec![
-                                        "Pijl".to_string(),
-                                        "Schrap".to_string(),
-                                        "Bol".to_string(),
-                                        "Open bol".to_string(),
-                                    ],
-                                    default_index: 0,
-                                },
-                            ],
-                            align_h: None,
-                            align_v: None,
-                        },
-                        DialogControl::Row {
-                            controls: vec![
-                                DialogControl::Choice {
-                                    id: "maatvoering_lengtedecimalen".to_string(),
-                                    label: "Decimalen lengte".to_string(),
-                                    options: vec![
-                                        "0".to_string(),
-                                        "1".to_string(),
-                                        "2".to_string(),
-                                        "3".to_string(),
-                                        "4".to_string(),
-                                    ],
-                                    default_index: 2,
-                                },
-                                DialogControl::Choice {
-                                    id: "maatvoering_hoekdecimalen".to_string(),
-                                    label: "Decimalen hoek".to_string(),
-                                    options: vec![
-                                        "0".to_string(),
-                                        "1".to_string(),
-                                        "2".to_string(),
-                                        "3".to_string(),
-                                        "4".to_string(),
-                                    ],
-                                    default_index: 2,
-                                },
-                            ],
-                            align_h: None,
-                            align_v: None,
-                        },
-                        DialogControl::Row {
-                            controls: vec![
-                                DialogControl::Checkbox {
-                                    id: "maatvoering_cursief".to_string(),
-                                    label: "Cursief".to_string(),
-                                    default: false,
-                                },
-                                DialogControl::Checkbox {
-                                    id: "maatvoering_maskeren".to_string(),
-                                    label: "Achtergrond maskeren".to_string(),
-                                    default: false,
-                                },
-                            ],
-                            align_h: None,
-                            align_v: None,
-                        },
-                        DialogControl::Button {
-                            id: "maatvoering_start".to_string(),
-                            label: "Start DIMLINEAR".to_string(),
-                            action: Some(CMD_MAATVOERING_START.to_string()),
-                            align_h: None,
-                            width: None,
-                        },
-                        // v0.24.5: InfraDesign text heights and explicit
-                        // start, visible only while the Tekst mode is active.
-                        // v0.24.6: Cursief shares the info row and Start
-                        // shares the height row, so the palette stays within
-                        // the same height and no longer needs a tiny scroll.
-                        DialogControl::Row {
-                            controls: vec![
-                                DialogControl::Label {
-                                    id: "tekst_info".to_string(),
-                                    text: "Kies een NLCS-teksthoogte.".to_string(),
-                                    align_h: None,
-                                },
-                                DialogControl::Checkbox {
-                                    id: "tekst_cursief".to_string(),
-                                    label: "Cursief".to_string(),
-                                    default: false,
-                                },
-                            ],
-                            align_h: None,
-                            align_v: None,
-                        },
-                        DialogControl::Row {
-                            controls: vec![
-                                DialogControl::Choice {
-                                    id: "tekst_hoogte".to_string(),
-                                    label: "Teksthoogte".to_string(),
-                                    options: TEKST_HOOGTE_OPTIES
-                                        .iter()
-                                        .map(|optie| optie.label.to_string())
-                                        .collect(),
-                                    default_index: TEKST_HOOGTE_DEFAULT_INDEX,
-                                },
-                                DialogControl::Button {
-                                    id: "tekst_start".to_string(),
-                                    label: "Start TEXT".to_string(),
-                                    action: Some(CMD_TEKST_START.to_string()),
-                                    align_h: None,
-                                    width: None,
-                                },
-                            ],
-                            align_h: None,
-                            align_v: None,
-                        },
-                    ],
-                    align_h: None,
-                    align_v: None,
-                },
-                DialogControl::Column {
-                    controls: vec![
-                        DialogControl::Text {
-                            id: "zoek".to_string(),
-                            label: "Zoek object".to_string(),
-                            default: String::new(),
-                        },
-                        DialogControl::Button {
-                            id: "zoeken".to_string(),
-                            label: "Zoek".to_string(),
-                            action: Some(CMD_ZOEKEN.to_string()),
-                            align_h: None,
-                            width: None,
-                        },
-                    ],
-                    align_h: None,
-                    align_v: None,
-                },
-                // v0.10.0: free search over all NLCS symbols plus the user's
-                // own DWGs. Kept as its own tab so the Symbolen tab above can
-                // stay object-driven; insertion here does not change the
-                // active layer (the object-bound path above does).
-                DialogControl::Column {
-                    controls: vec![
-                        DialogControl::Label {
-                            id: "symbool_info".to_string(),
-                            text: "(symbolen laden...)".to_string(),
-                            align_h: None,
-                        },
-                        DialogControl::Row {
-                            controls: vec![
-                                DialogControl::Text {
-                                    id: "symbool_zoek".to_string(),
-                                    label: "Zoek symbool".to_string(),
-                                    default: String::new(),
-                                },
-                                DialogControl::Button {
-                                    id: "symbool_zoeken".to_string(),
-                                    label: "Zoek".to_string(),
-                                    action: Some(CMD_SYMBOOL_ZOEKEN.to_string()),
-                                    align_h: None,
-                                    width: None,
-                                },
-                            ],
-                            align_h: None,
-                            align_v: None,
-                        },
-                        DialogControl::ListBox {
-                            id: "symbool_lijst".to_string(),
-                            label: "Symbool".to_string(),
-                            options: vec!["(symbolen laden...)".to_string()],
-                            default_selected: vec![0],
-                            multi_select: false,
-                            height: Some(250.0),
-                        },
-                        DialogControl::Button {
-                            id: "symbool_invoegen".to_string(),
-                            label: "Symbool invoegen".to_string(),
-                            action: Some(CMD_SYMBOOL_INVOEGEN.to_string()),
-                            align_h: None,
-                            width: None,
-                        },
-                    ],
-                    align_h: None,
-                    align_v: None,
-                },
-                // v0.16.0: per Vakdiscipline aanvinken welke hoofdgroepen de
-                // boom, het zoeken en de Symbolen-tab tonen. Opgeslagen in
-                // `vakdisciplines.txt` naast `overrides.json`; de vaste tabel
-                // hierboven blijft de standaard voor disciplines zonder eigen
-                // keuze.
-                Self::vakdiscipline_settings_page(),
-            ],
-            default_index: 0,
-        })
-        // "Variant" (G/A/S/M/T**) is no longer a visible control here
-        // (v0.7.1 — see the module doc comment's "Variant/Elementcode"
-        // note): the underlying `nlcs_core`/`WizardState` concept is real
-        // and unchanged, `create_layer` still reads it, it just isn't
-        // something a user needs to manually pick any more — the six
-        // "direct tekenen" buttons below force their own, and starting a
-        // matching native command (v0.8.0, see
-        // `Self::variant_family_for_native_command`) resolves it from the
-        // selected object's own first-listed variant.
-        .with_control(DialogControl::Choice {
-            id: "object".to_string(),
-            label: "Object".to_string(),
-            options: vec!["(zoek eerst een object)".to_string()],
-            default_index: 0,
-        })
+        // STAP 4 van de Infradesign-indeling (2026-12-21): de vier
+        // content-pagina's als gewone Columns, altijd aanwezig in de
+        // middenkolom — geen `Tabs`-wrapper meer. Een `Column` heeft geen
+        // id-veld in dit API (geverifieerd tegen de gepinde bron,
+        // dialog.rs:299-306) en kan dus niet als geheel worden verborgen;
+        // `update_panel_preview` schakelt daarom per pagina de
+        // leaf-controls via `DialogValue::Visible` om, en de tabknoppen
+        // rechts (`tab_button_column`) wisselen via eigen commando's
+        // (`activate_tab`).
+        .with_control(Self::boom_page())
+        .with_control(Self::zoeken_page())
+        .with_control(Self::bibliotheek_page())
+        // v0.16.0: per Vakdiscipline aanvinken welke hoofdgroepen de
+        // boom, het zoeken en de Symbolen-tab tonen. Opgeslagen in
+        // `vakdisciplines.txt` naast `overrides.json`; de vaste tabel
+        // hierboven blijft de standaard voor disciplines zonder eigen
+        // keuze.
+        .with_control(Self::vakdiscipline_settings_page())
         // "Laag aanmaken" (CMD_AANMAKEN) is gone (v0.8.0): it was a
         // generic trigger for exactly what the six "direct tekenen"
-        // buttons below now each do more specifically (create+activate
-        // one particular variant's layer), and what starting a matching
+        // buttons now each do more specifically (create+activate one
+        // particular variant's layer), and what starting a matching
         // native command does automatically with no button at all. No
         // real NLCS variant is reachable only through the removed
         // button — `create_layer` itself is unchanged and still the
         // single function every one of those paths calls.
-        .with_control(DialogControl::Label {
-            id: "resultaat".to_string(),
-            text: String::new(),
+        //
+        // Het oude `resultaat`-label (onder de tabs, laatste control van
+        // deze kolom) is vervangen door de "Eigenschappen"-balk onder
+        // het paneel (STAP 3 van de Infradesign-indeling, 2026-12-21)
+        // — zie `panel_def`, waar de groep als laatste control van het
+        // paneel staat en het label (zelfde id `resultaat`) als eerste
+        // rij is opgenomen.
+        ;
+        DialogControl::Column {
+            controls: inner.controls,
             align_h: None,
+            align_v: None,
+        }
+    }
+
+    /// "NLCS-objecten"-pagina (STAP 4 van de Infradesign-indeling,
+    /// 2026-12-21): was `Tabs.pages[0]`, inhoud ongewijzigd. Een gewone
+    /// `Column`, altijd aanwezig in de middenkolom; de zichtbaarheid van
+    /// de leaf-controls schakelt `update_panel_preview` om per
+    /// `tab_keuze` — een `Column` heeft geen id-veld in dit API
+    /// (geverifieerd tegen de gepinde bron, dialog.rs:299-306) en kan dus
+    /// niet als geheel via `DialogValue::Visible` worden verborgen.
+    fn boom_page() -> DialogControl {
+        // v0.20.0: de zes modusknoppen wonen in de lintgroep
+        // "Tekenen" (buiten dit paneel); het paneel houdt de boom
+        // over de volle breedte. STAP 2 (2026-12-21): de losse
+        // statusregel en de "boom_pad"-kruimelspoor boven de lijst
+        // zijn verwijderd — de actieve modus staat compact in het
+        // label bovenaan de middenkolom, en de checkbox staat nu
+        // ONDER de lijst.
+        DialogControl::Column {
+            controls: vec![
+                // No native tree/outline widget exists in this dialog
+                // API (checked against the pinned host API version —
+                // see DEVELOPMENT_CONTEXT.md). `ListBox` is the closest
+                // list primitive. Its "change"/"double_click" events
+                // exist as distinct actions (checked explicitly after a
+                // user asked for double-click-to-expand); since v0.4.0
+                // (API v66, `on_notification_with_host`) selecting a
+                // row both toggles its expand state AND redraws the
+                // tree in the same handler — see `handle_panel_change`
+                // and `on_notification_with_host`. A real multi-level
+                // expand/collapse tree is still built on top of this
+                // single `ListBox`, though: it is re-rendered as one
+                // FLATTENED, indented list (`Self::flatten_tree`)
+                // covering every expanded branch at once — not a
+                // single level at a time. Expand state
+                // (`WizardState::tree_expanded`) persists per-node
+                // independently, so expanding one branch never
+                // collapses another, matching the InfraDesign NLCS
+                // object browser a real user referenced as what they
+                // expect (see DEVELOPMENT_CONTEXT.md).
+                DialogControl::ListBox {
+                    id: "boom".to_string(),
+                    label: "Object".to_string(),
+                    options: vec!["(laden...)".to_string()],
+                    default_selected: vec![0],
+                    multi_select: false,
+                    // v0.24.6: 220 high so the compact Tekst options
+                    // (Cursief/START) and Maatvoering options fit
+                    // without the palette needing a scrollbar.
+                    height: Some(220.0),
+                },
+                // STAP 2 (2026-12-21): ONDER de lijst (was erboven).
+                // Alleen zichtbaar in een actieve modus
+                // (`update_panel_preview`), ongewijzigd.
+                DialogControl::Checkbox {
+                    id: "toon_niet_passend".to_string(),
+                    label: "Toon objecten met (n.v.t.)".to_string(),
+                    default: false,
+                },
+                // "Kies dit object" (CMD_BOOM_KIES) is gone (v0.8.0):
+                // selecting ANY row that names a real object now picks it
+                // immediately, on the same single click that used to only
+                // toggle expand/collapse — "als ik hem selecteer, vind ik
+                // al dat ik die kies" — see `on_notification_with_host`'s
+                // "boom"/"change" handling. Real NLCS rows like
+                // "KANTOPSLUITING_OPSLUITBAND" are both a complete,
+                // drawable object and the parent of more specific size
+                // variants, so having children still never disqualifies a
+                // row from being picked, same as the removed button never
+                // let it.
+                DialogControl::Sketch {
+                    id: "symbool_preview".to_string(),
+                    width: SYMBOL_PREVIEW_WIDTH,
+                    height: SYMBOL_PREVIEW_HEIGHT,
+                    items: Vec::new(),
+                },
+                DialogControl::Label {
+                    id: "symbool_keuze".to_string(),
+                    text: "Kies een object in de boom.".to_string(),
+                    align_h: None,
+                },
+                DialogControl::Row {
+                    controls: vec![
+                        DialogControl::Button {
+                            id: "symbool_volgende".to_string(),
+                            label: "Volgende".to_string(),
+                            action: Some(CMD_SYMBOOL_VOLGENDE.to_string()),
+                            align_h: None,
+                            width: None,
+                        },
+                        DialogControl::Button {
+                            id: "symbool_object_invoegen".to_string(),
+                            label: "Symbool invoegen".to_string(),
+                            action: Some(CMD_SYMBOOL_OBJECT_INVOEGEN.to_string()),
+                            align_h: None,
+                            width: None,
+                        },
+                    ],
+                    align_h: None,
+                    align_v: None,
+                },
+                // v0.21.0: NLCS hatch patterns for the selected object.
+                // Visible only while the Arcering mode is active.
+                // v0.24.9: compact pattern keuze + Sketch preview
+                // (replaces the tall ListBox so the palette still
+                // fits without scrolling).
+                DialogControl::Label {
+                    id: "arcering_info".to_string(),
+                    text: "Kies een object in de boom.".to_string(),
+                    align_h: None,
+                },
+                DialogControl::Sketch {
+                    id: "arcering_preview".to_string(),
+                    width: SYMBOL_PREVIEW_WIDTH,
+                    height: ARCERING_PREVIEW_HEIGHT,
+                    items: Vec::new(),
+                },
+                DialogControl::Choice {
+                    id: "arcering_lijst".to_string(),
+                    label: "Arcering".to_string(),
+                    options: vec!["(kies eerst een object)".to_string()],
+                    default_index: 0,
+                },
+                DialogControl::Button {
+                    id: "arcering_start".to_string(),
+                    label: "Start HATCH".to_string(),
+                    action: Some(CMD_ARCERING_START.to_string()),
+                    align_h: None,
+                    width: None,
+                },
+                // v0.25.0: Vlakvulling is a separate V layer per
+                // object, filled by HATCH with a SOLID pattern. The
+                // colour comes from the NLCS `kl_*_v` column or from
+                // the user's own colour picker (like InfraDesign).
+                DialogControl::Label {
+                    id: "vlakvulling_info".to_string(),
+                    text: "Kies een object in de boom.".to_string(),
+                    align_h: None,
+                },
+                DialogControl::Row {
+                    controls: vec![
+                        DialogControl::Choice {
+                            id: "vlakvulling_kleur".to_string(),
+                            label: "Kleur".to_string(),
+                            options: VLAKVULLING_KLEUR_OPTIES
+                                .iter()
+                                .map(|optie| optie.to_string())
+                                .collect(),
+                            default_index: 0,
+                        },
+                        DialogControl::CadColorPicker {
+                            id: "vlakvulling_kleur_kiezer".to_string(),
+                            label: "Eigen kleur".to_string(),
+                            default: CadColor::Index(253),
+                        },
+                    ],
+                    align_h: None,
+                    align_v: None,
+                },
+                DialogControl::Button {
+                    id: "vlakvulling_start".to_string(),
+                    label: "Start HATCH (vulling)".to_string(),
+                    action: Some(CMD_VLAKVULLING_START.to_string()),
+                    align_h: None,
+                    width: None,
+                },
+                // v0.23.0: NLCS dimension styles and explicit start.
+                // Visible only while the Maatvoering mode is active.
+                DialogControl::Label {
+                    id: "maatvoering_info".to_string(),
+                    text: "Kies een NLCS-maatvoeringsstijl.".to_string(),
+                    align_h: None,
+                },
+                DialogControl::Row {
+                    controls: vec![
+                        DialogControl::Choice {
+                            id: "maatvoering_hoogte".to_string(),
+                            label: "Teksthoogte".to_string(),
+                            options: MAATVOERING_HOOGTE_OPTIONS
+                                .iter()
+                                .map(|option| option.to_string())
+                                .collect(),
+                            default_index: 0,
+                        },
+                        DialogControl::Choice {
+                            id: "maatvoering_symbool".to_string(),
+                            label: "Symbool".to_string(),
+                            options: vec![
+                                "Pijl".to_string(),
+                                "Schrap".to_string(),
+                                "Bol".to_string(),
+                                "Open bol".to_string(),
+                            ],
+                            default_index: 0,
+                        },
+                    ],
+                    align_h: None,
+                    align_v: None,
+                },
+                DialogControl::Row {
+                    controls: vec![
+                        DialogControl::Choice {
+                            id: "maatvoering_lengtedecimalen".to_string(),
+                            label: "Decimalen lengte".to_string(),
+                            options: vec![
+                                "0".to_string(),
+                                "1".to_string(),
+                                "2".to_string(),
+                                "3".to_string(),
+                                "4".to_string(),
+                            ],
+                            default_index: 2,
+                        },
+                        DialogControl::Choice {
+                            id: "maatvoering_hoekdecimalen".to_string(),
+                            label: "Decimalen hoek".to_string(),
+                            options: vec![
+                                "0".to_string(),
+                                "1".to_string(),
+                                "2".to_string(),
+                                "3".to_string(),
+                                "4".to_string(),
+                            ],
+                            default_index: 2,
+                        },
+                    ],
+                    align_h: None,
+                    align_v: None,
+                },
+                DialogControl::Row {
+                    controls: vec![
+                        DialogControl::Checkbox {
+                            id: "maatvoering_cursief".to_string(),
+                            label: "Cursief".to_string(),
+                            default: false,
+                        },
+                        DialogControl::Checkbox {
+                            id: "maatvoering_maskeren".to_string(),
+                            label: "Achtergrond maskeren".to_string(),
+                            default: false,
+                        },
+                    ],
+                    align_h: None,
+                    align_v: None,
+                },
+                DialogControl::Button {
+                    id: "maatvoering_start".to_string(),
+                    label: "Start DIMLINEAR".to_string(),
+                    action: Some(CMD_MAATVOERING_START.to_string()),
+                    align_h: None,
+                    width: None,
+                },
+                // v0.24.5: InfraDesign text heights and explicit
+                // start, visible only while the Tekst mode is active.
+                // v0.24.6: Cursief shares the info row and Start
+                // shares the height row, so the palette stays within
+                // the same height and no longer needs a tiny scroll.
+                DialogControl::Row {
+                    controls: vec![
+                        DialogControl::Label {
+                            id: "tekst_info".to_string(),
+                            text: "Kies een NLCS-teksthoogte.".to_string(),
+                            align_h: None,
+                        },
+                        DialogControl::Checkbox {
+                            id: "tekst_cursief".to_string(),
+                            label: "Cursief".to_string(),
+                            default: false,
+                        },
+                    ],
+                    align_h: None,
+                    align_v: None,
+                },
+                DialogControl::Row {
+                    controls: vec![
+                        DialogControl::Choice {
+                            id: "tekst_hoogte".to_string(),
+                            label: "Teksthoogte".to_string(),
+                            options: TEKST_HOOGTE_OPTIES
+                                .iter()
+                                .map(|optie| optie.label.to_string())
+                                .collect(),
+                            default_index: TEKST_HOOGTE_DEFAULT_INDEX,
+                        },
+                        DialogControl::Button {
+                            id: "tekst_start".to_string(),
+                            label: "Start TEXT".to_string(),
+                            action: Some(CMD_TEKST_START.to_string()),
+                            align_h: None,
+                            width: None,
+                        },
+                    ],
+                    align_h: None,
+                    align_v: None,
+                },
+            ],
+            align_h: None,
+            align_v: None,
+        }
+    }
+
+    /// "Zoeken"-pagina (STAP 4): was `Tabs.pages[1]`, inhoud ongewijzigd
+    /// (de zoekresultaat-kiezer; het zoekveld zelf staat in de compacte
+    /// rij bovenaan de middenkolom — zie STAP 2).
+    fn zoeken_page() -> DialogControl {
+        // "Zoeken"-pagina (STAP 2, 2026-12-21): het zoekveld en de
+        // Zoek/Wis-knoppen zijn verhuisd naar de compacte rij
+        // bovenaan de middenkolom (altijd zichtbaar, ook boven de
+        // boom). Wat overblijft en hier thuishoort, is de
+        // zoekresultaat-kiezer: de bestaande "object"-Choice
+        // (was onder de tabs, buiten alle pagina's) die
+        // `do_search` vult en waar `handle_panel_change`'s
+        // "object"-change-arm nog steeds op reageert — een echte
+        // keuzelijst, niet alleen een weergave, dus bewust
+        // behouden i.p.v. verwijderd.
+        DialogControl::Column {
+            controls: vec![
+                // "Variant" (G/A/S/M/T**) is no longer a visible
+                // control (v0.7.1 — see the module doc comment's
+                // "Variant/Elementcode" note): the underlying
+                // `nlcs_core`/`WizardState` concept is real and
+                // unchanged, `create_layer` still reads it, it
+                // just isn't something a user needs to manually
+                // pick any more — the six "direct tekenen"
+                // buttons force their own, and starting a
+                // matching native command (v0.8.0, see
+                // `Self::variant_family_for_native_command`)
+                // resolves it from the selected object's own
+                // first-listed variant.
+                DialogControl::Choice {
+                    id: "object".to_string(),
+                    label: "Object".to_string(),
+                    options: vec!["(zoek eerst een object)".to_string()],
+                    default_index: 0,
+                },
+            ],
+            align_h: None,
+            align_v: None,
+        }
+    }
+
+    /// "Bibliotheek"-pagina (STAP 4): was `Tabs.pages[2]`, inhoud
+    /// ongewijzigd.
+    fn bibliotheek_page() -> DialogControl {
+        // v0.10.0: free search over all NLCS symbols plus the user's
+        // own DWGs. Kept as its own tab so the Symbolen tab above can
+        // stay object-driven; insertion here does not change the
+        // active layer (the object-bound path above does).
+        DialogControl::Column {
+            controls: vec![
+                DialogControl::Label {
+                    id: "symbool_info".to_string(),
+                    text: "(symbolen laden...)".to_string(),
+                    align_h: None,
+                },
+                DialogControl::Row {
+                    controls: vec![
+                        DialogControl::Text {
+                            id: "symbool_zoek".to_string(),
+                            label: "Zoek symbool".to_string(),
+                            default: String::new(),
+                        },
+                        DialogControl::Button {
+                            id: "symbool_zoeken".to_string(),
+                            label: "Zoek".to_string(),
+                            action: Some(CMD_SYMBOOL_ZOEKEN.to_string()),
+                            align_h: None,
+                            width: None,
+                        },
+                    ],
+                    align_h: None,
+                    align_v: None,
+                },
+                DialogControl::ListBox {
+                    id: "symbool_lijst".to_string(),
+                    label: "Symbool".to_string(),
+                    options: vec!["(symbolen laden...)".to_string()],
+                    default_selected: vec![0],
+                    multi_select: false,
+                    height: Some(250.0),
+                },
+                DialogControl::Button {
+                    id: "symbool_invoegen".to_string(),
+                    label: "Symbool invoegen".to_string(),
+                    action: Some(CMD_SYMBOOL_INVOEGEN.to_string()),
+                    align_h: None,
+                    width: None,
+                },
+            ],
+            align_h: None,
+            align_v: None,
+        }
+    }
+
+    /// Verticale tabknoppenkolom (STAP 4 van de Infradesign-indeling,
+    /// 2026-12-21), aan de rechterrand van het paneel: per tab een
+    /// normaal/actief `StyledButton`-paar, geïnterleaved zoals de
+    /// modusknoppen (`mode_column`); de host verbergt het niet-actieve
+    /// knopje via `DialogValue::Visible` die `update_panel_preview`
+    /// stuurt. Vervangt de horizontale `DialogControl::Tabs` (id
+    /// "tabs"), die geen verticale stand kent in dit API.
+    fn tab_button_column() -> DialogControl {
+        let mut controls = Vec::with_capacity(TABS.len() * 2);
+        for (button_id, label, command) in TABS {
+            controls.push(DialogControl::StyledButton {
+                id: button_id.to_string(),
+                label: label.to_string(),
+                style: ButtonStyle::Normal,
+                action: Some(command.to_string()),
+                align_h: Some(HorizontalAlign::Left),
+                width: Some(TAB_COLUMN_WIDTH),
+            });
+            controls.push(DialogControl::StyledButton {
+                id: format!("{button_id}_actief"),
+                label: label.to_string(),
+                style: ButtonStyle::Primary,
+                action: Some(command.to_string()),
+                align_h: Some(HorizontalAlign::Left),
+                width: Some(TAB_COLUMN_WIDTH),
+            });
+        }
+        DialogControl::Column {
+            controls,
+            align_h: None,
+            align_v: None,
+        }
+    }
+
+    fn panel_def() -> PanelDef {
+        // The version is shown passively in the panel title itself, not
+        // only via NLCS_DIAG - a stale-plugin-process incident (see
+        // DEVELOPMENT_CONTEXT.md, v0.5.2) showed the user has no way to
+        // tell which version is actually running without typing a command.
+        PanelDef::new(
+            PANEL_ID,
+            format!("NLCS laag kiezen — v{}", MANIFEST.version),
+        )
+        .with_style(PanelStyle::Form)
+        .with_width(460.0)
+        .with_command(CMD_LAAG)
+        // STAP 2+4 van de Infradesign-indeling (2026-12-21): drie kolommen
+        // naast elkaar in één Row — links de instellingen/modusknoppen,
+        // in het midden de labels, de compacte zoekrij, de discipline-
+        // keuze en de vier content-pagina's (boom voorop), en rechts de
+        // verticale tabknoppenkolom die de host-`Tabs` vervangt (geen
+        // verticale stand in dit API — zie STAP 0).
+        .with_control(DialogControl::Row {
+            controls: vec![
+                Self::left_column(),
+                Self::middle_column(),
+                Self::tab_button_column(),
+            ],
+            align_h: None,
+            align_v: None,
         })
+        // STAP 3 van de Infradesign-indeling (2026-12-21): de
+        // Eigenschappen-onderbalk, als LAATSTE control van het paneel. Eén
+        // `Fields`-groep met titel (het enige control met een titelveld —
+        // zie STAP 0; of de host er een zichtbare rand om tekent moet in
+        // een echte host worden nagekeken, met een gewone Column/Row als
+        // terugval). Rij 1 is de laagnaam (bestaand control-id
+        // `resultaat`, zelfde waarde-logica; alleen de UI-tekst is nu "la:
+        // ..." i.p.v. "Laag: ..."), rij 2 de kleine eigenschapvelden lw/co/
+        // lt — puur presentatie van wat `create_layer` al berekent via
+        // `effective_properties` (zie `eigenschappen_values`). Alle vier de
+        // velden zijn disabled `Text`-controls (STAP 0: dat geeft het
+        // ingekaderde invoerveld-uiterlijk van InfraDesign; een plat
+        // `Label` doet dat niet).
+        .with_control(DialogControl::Fields {
+            id: "eigenschappen".to_string(),
+            title: Some("Eigenschappen".to_string()),
+            controls: vec![
+                DialogControl::Text {
+                    id: "resultaat".to_string(),
+                    label: "la".to_string(),
+                    default: String::new(),
+                },
+                DialogControl::Row {
+                    controls: vec![
+                        DialogControl::Text {
+                            id: "eigenschap_lw".to_string(),
+                            label: "lw".to_string(),
+                            default: String::new(),
+                        },
+                        DialogControl::Text {
+                            id: "eigenschap_co".to_string(),
+                            label: "co".to_string(),
+                            default: String::new(),
+                        },
+                        DialogControl::Text {
+                            id: "eigenschap_lt".to_string(),
+                            label: "lt".to_string(),
+                            default: String::new(),
+                        },
+                    ],
+                    align_h: None,
+                    align_v: None,
+                },
+            ],
+            collapsed: false,
+        })
+        .with_disabled("resultaat")
+        .with_disabled("eigenschap_lw")
+        .with_disabled("eigenschap_co")
+        .with_disabled("eigenschap_lt")
         .with_disabled("symbool_invoegen")
         .with_disabled("symbool_volgende")
         .with_disabled("symbool_object_invoegen")
@@ -3925,6 +4286,13 @@ impl NlcsOpentoolPlugin {
         .with_disabled("maatvoering_start")
         .with_disabled("tekst_start")
         // Tooltips (API 59, dialog.rs:1209-1212) explain what a click does.
+        // STAP 2 (2026-12-21): de (n.v.t.)-uitleg uit de verwijderde
+        // "Modus: ..."-statusregel boven de boom, nu als tooltip op de
+        // checkbox zelf.
+        .with_tooltip(
+            "toon_niet_passend",
+            "Onvink: niet-passende objecten zijn verborgen. Vink: ze verschijnen met (n.v.t.) = niet van toepassing.",
+        )
         .with_tooltip(
             "object",
             "Gekozen NLCS-object; typ om de lijst te filteren.",
@@ -4260,14 +4628,11 @@ impl NlcsOpentoolPlugin {
             ("drawing_units", "change", Some(DialogValue::Choice { index, .. })) => {
                 state.wizard.drawing_units_index = index;
             }
-            // Switching back to the "NLCS-objecten" tab with an object
-            // chosen (v0.9.1): show only the path to that object so the
-            // selected row is visible again (the host starts a fresh
-            // ListBox at the top after every tab switch).
-            ("tabs", "change", Some(DialogValue::Choice { index, .. })) => {
-                state.wizard.active_tab = index;
-                state.wizard.tree_zoomed = index == 0 && Self::selected_object(state).is_some();
-            }
+            // De oude ("tabs", "change")-arm is weg (STAP 4 van de
+            // Infradesign-indeling, 2026-12-21): de host-`Tabs`-control is
+            // vervangen door eigen tabknoppen met eigen commando's; wat
+            // dit deed (tab_keuze zetten en tree_zoomed bij terugkeer naar
+            // "NLCS-objecten") doet nu `activate_tab` in de dispatch.
             ("auto_layer", "change", Some(DialogValue::Bool(on))) => {
                 state.wizard.auto_layer = on;
             }
@@ -4476,12 +4841,21 @@ impl NlcsOpentoolPlugin {
     /// (show the full name) still exists for robustness against a future
     /// NLCS data update that breaks the pattern, not because it's
     /// currently reachable.
+    ///
+    /// STAP 2 van de Infradesign-indeling (2026-12-21): het label wordt
+    /// gehoofdletterd weergegeven (`.to_uppercase()`), alléén hier in de
+    /// presentatielaag — de onderliggende `omschrijving`-data niet (die
+    /// is niet volledig uppercase: 10 echte objectnamen bevatten een
+    /// eenheid als "kV", en de hoofdgroepnamen zijn gemengd, bijv.
+    /// "KunstWerken"). Zo klopt de boom met de Infradesign-referentie
+    /// zonder dat zoek/laagnaam-logica meebeweegt: die lezen de
+    /// oorspronkelijke data.
     fn tree_node_label(id: &str, parent_id: Option<&str>) -> String {
         if Self::is_hoofdgroep_id(id) {
-            return hoofdgroep_label_for(id);
+            return hoofdgroep_label_for(id).to_uppercase();
         }
         let Some(obj) = object_tree().get(id) else {
-            return id.to_string();
+            return id.to_string().to_uppercase();
         };
         let full = obj.omschrijving.as_str();
         if let Some(parent_id) = parent_id {
@@ -4490,13 +4864,13 @@ impl NlcsOpentoolPlugin {
                     let prefix = format!("{}{separator}", parent.omschrijving);
                     if let Some(rest) = full.strip_prefix(prefix.as_str()) {
                         if !rest.is_empty() {
-                            return rest.to_string();
+                            return rest.to_uppercase();
                         }
                     }
                 }
             }
         }
-        full.to_string()
+        full.to_uppercase()
     }
 
     /// `id`'s children in the tree: a hoofdgroep's root objects, or an
@@ -4520,30 +4894,9 @@ impl NlcsOpentoolPlugin {
         }
     }
 
-    /// Breadcrumb for `id`, e.g. "VH — VerHardingen (bullet) KANTOPSLUITING
-    /// (bullet) KANTOPSLUITING_OPSLUITBAND" — walks `kind_van` up to the
-    /// root, then the hoofdgroep. Purely for orientation; nothing
-    /// downstream reads it.
-    fn tree_node_breadcrumb(id: &str) -> String {
-        if Self::is_hoofdgroep_id(id) {
-            return hoofdgroep_label_for(id);
-        }
-        let Some(start) = object_tree().get(id) else {
-            return id.to_string();
-        };
-        let mut parts = vec![start.omschrijving.clone()];
-        let mut parent_id = start.kind_van.clone();
-        while let Some(pid) = parent_id {
-            let Some(parent) = object_tree().get(&pid) else {
-                break;
-            };
-            parts.push(parent.omschrijving.clone());
-            parent_id = parent.kind_van.clone();
-        }
-        parts.push(hoofdgroep_label_for(&start.hoofdgroep));
-        parts.reverse();
-        parts.join(" \u{25B8} ")
-    }
+    // Breadcrumb-helper ("boom_pad") verwijderd met de tekstregel zelf (STAP
+    // 2 van de Infradesign-indeling, 2026-12-21): `tree_node_breadcrumb`
+    // had geen enkele andere aanroeper en niets downstream las de tekst.
 
     /// Builds the full flattened, indented tree for `expanded`: every
     /// hoofdgroep as a root row, recursively expanding any node (at any
@@ -5639,11 +5992,14 @@ impl NlcsOpentoolPlugin {
     }
 
     /// Re-renders the "boom" ListBox (the full flattened tree for the
-    /// current `tree_expanded` set) and the "boom_pad" breadcrumb. When
-    /// `focus_id` names a row still present after the rebuild (e.g. the
-    /// node that was just toggled), the selection cursor follows it there
-    /// instead of resetting to the top — expanding a branch should keep
-    /// showing you that branch, not jump you away from it.
+    /// current `tree_expanded` set). When `focus_id` names a row still
+    /// present after the rebuild (e.g. the node that was just toggled),
+    /// the selection cursor follows it there instead of resetting to the
+    /// top — expanding a branch should keep showing you that branch, not
+    /// jump you away from it. The old "boom_pad" breadcrumb is gone
+    /// (STAP 2 van de Infradesign-indeling, 2026-12-21): de losse
+    /// tekstregel boven de lijst is verwijderd, niets downstream las
+    /// hem.
     fn render_tree(state: &mut PluginState, host: &mut dyn HostApi, focus_id: Option<&str>) {
         state.wizard.tree_zoomed = false;
         let discipline = discipline_code_at(state.wizard.discipline_index);
@@ -5669,12 +6025,6 @@ impl NlcsOpentoolPlugin {
         } else {
             rows.into_iter().map(|(_, label, _)| label).collect()
         };
-        let breadcrumb = state
-            .wizard
-            .tree_node_ids
-            .get(selected_index)
-            .map(|id| Self::tree_node_breadcrumb(id))
-            .unwrap_or_else(|| "(kies een rij)".to_string());
 
         let mut values = HashMap::new();
         values.insert(
@@ -5684,7 +6034,6 @@ impl NlcsOpentoolPlugin {
                 selected_index,
             },
         );
-        values.insert("boom_pad".to_string(), DialogValue::Text(breadcrumb));
         host.update_panel(PANEL_ID, values);
     }
 
@@ -5744,10 +6093,6 @@ impl NlcsOpentoolPlugin {
         state.wizard.tree_node_ids = node_ids;
         state.wizard.tree_index = selected_index;
         state.wizard.tree_zoomed = true;
-        let breadcrumb = format!(
-            "{} \u{2014} klik een rij voor de hele boom",
-            Self::tree_node_breadcrumb(&obj.id)
-        );
 
         let mut values = HashMap::new();
         values.insert(
@@ -5757,7 +6102,6 @@ impl NlcsOpentoolPlugin {
                 selected_index,
             },
         );
-        values.insert("boom_pad".to_string(), DialogValue::Text(breadcrumb));
         host.update_panel(PANEL_ID, values);
     }
 
@@ -6515,6 +6859,39 @@ impl NlcsOpentoolPlugin {
         Self::update_panel_preview(state, host);
     }
 
+    /// One click on a tab button (STAP 4 van de Infradesign-indeling,
+    /// 2026-12-21): sets `tab_keuze` and mirrors EXACTLY what the old
+    /// host-`Tabs` switch did (v0.9.1/v0.16.0) — re-render the tree
+    /// (zoomed to the chosen object when switching back to
+    /// "NLCS-objecten"), and on "Vakdisciplines" start the tab on the
+    /// currently active discipline with fresh values. `update_panel_preview`
+    /// then swaps the tab buttons and shows/hides the page's controls.
+    fn activate_tab(state: &mut PluginState, host: &mut dyn HostApi, tab: usize) {
+        state.wizard.tab_keuze = tab;
+        // v0.9.1: terug naar "NLCS-objecten" met een gekozen object →
+        // alleen het pad ernaar tonen, zodat de gekozen rij weer in
+        // beeld is zonder te scrollen.
+        state.wizard.tree_zoomed = tab == 0 && Self::selected_object(state).is_some();
+        if state.wizard.tree_zoomed {
+            Self::render_tree_zoomed(state, host);
+        } else {
+            let focus_id = state
+                .wizard
+                .tree_node_ids
+                .get(state.wizard.tree_index)
+                .cloned();
+            Self::render_tree(state, host, focus_id.as_deref());
+        }
+        // v0.16.0: de "Vakdisciplines"-pagina start op de actieve
+        // discipline; op de pagina kan de gebruiker die daarna wijzigen.
+        if tab == 3 {
+            state.wizard.visibility_discipline_index = state.wizard.discipline_index;
+            let values = Self::vakdiscipline_full_values(state);
+            host.update_panel(PANEL_ID, values);
+        }
+        Self::update_panel_preview(state, host);
+    }
+
     /// Applies the active mode to the object just picked from the tree.
     fn apply_active_mode_after_tree_pick(state: &mut PluginState, host: &mut dyn HostApi) {
         let Some(mode) = state.wizard.active_mode else {
@@ -6959,6 +7336,19 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 Self::do_search(&mut self.state.lock().unwrap(), host);
                 true
             }
+            // "Wis" naast het compacte zoekveld (STAP 2, 2026-12-21):
+            // leegt precies wat de "zoek"-change-arm van
+            // `handle_panel_change` bijhoudt, en spiegelt het terug naar
+            // het veld zelf — de zoekresultaten en de gekozen objecten
+            // blijven staan.
+            CMD_ZOEK_WIS => {
+                let mut state = self.state.lock().unwrap();
+                state.wizard.search_text = String::new();
+                let mut values = HashMap::new();
+                values.insert("zoek".to_string(), DialogValue::Text(String::new()));
+                host.update_panel(PANEL_ID, values);
+                true
+            }
             CMD_TEKEN_GEOMETRIE => {
                 Self::activate_draw_mode(
                     &mut self.state.lock().unwrap(),
@@ -6993,6 +7383,26 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                     host,
                     DrawMode::Maatvoering,
                 );
+                true
+            }
+            // STAP 4 (2026-12-21): de vier tabknoppen. Elk zet `tab_keuze`
+            // via `activate_tab` (spiegel van de oude host-`Tabs`-logica)
+            // en `update_panel_preview` wisselt de knoppen en de pagina-
+            // zichtbaarheid.
+            CMD_TAB_OBJECTEN => {
+                Self::activate_tab(&mut self.state.lock().unwrap(), host, 0);
+                true
+            }
+            CMD_TAB_ZOEKEN => {
+                Self::activate_tab(&mut self.state.lock().unwrap(), host, 1);
+                true
+            }
+            CMD_TAB_BIBLIOTHEEK => {
+                Self::activate_tab(&mut self.state.lock().unwrap(), host, 2);
+                true
+            }
+            CMD_TAB_VAKDISCIPLINES => {
+                Self::activate_tab(&mut self.state.lock().unwrap(), host, 3);
                 true
             }
             CMD_ARCERING_START => {
@@ -7633,27 +8043,12 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                         } else {
                             Self::render_tree(state, host, None);
                         }
-                    } else if control_id == "tabs" && action == "change" {
-                        // v0.9.1: returning to "NLCS-objecten" with an object
-                        // chosen shows only the path to it, so the chosen
-                        // row is visible without scrolling down again.
-                        if state.wizard.tree_zoomed {
-                            Self::render_tree_zoomed(state, host);
-                        } else {
-                            let focus_id = state
-                                .wizard
-                                .tree_node_ids
-                                .get(state.wizard.tree_index)
-                                .cloned();
-                            Self::render_tree(state, host, focus_id.as_deref());
-                        }
-                        if state.wizard.active_tab == 3 {
-                            state.wizard.visibility_discipline_index =
-                                state.wizard.discipline_index;
-                            let values = Self::vakdiscipline_full_values(state);
-                            host.update_panel(PANEL_ID, values);
-                        }
                     }
+                    // Het oude control_id == "tabs"-blok is weg (STAP 4 van
+                    // de Infradesign-indeling, 2026-12-21): tabwissel loopt
+                    // nu via de eigen tabknop-commando's (`activate_tab`),
+                    // die exact dezelfde boom-herkening en
+                    // vakdiscipline-sync doen.
                 }
             }
             // v0.8.0: "zodra ik een geometrie-commando geef moet de laag
@@ -7814,6 +8209,36 @@ mod tests {
                 .iter()
                 .rev()
                 .find_map(|(_, values)| values.get(control_id))
+        }
+
+        /// Every value ever sent for `control_id`, in order (STAP 2 van de
+        /// Infradesign-indeling, 2026-12-21: gebruikt om te bewijzen dat
+        /// een uit de layout verwijderde control geen dode updates meer
+        /// krijgt).
+        fn updates_for(&self, control_id: &str) -> Vec<&DialogValue> {
+            self.panel_updates
+                .iter()
+                .filter_map(|(_, values)| values.get(control_id))
+                .collect()
+        }
+
+        /// The most recent `ChoiceOptions` sent for `control_id`, as
+        /// (options, selected_index). STAP 4 (2026-12-21):
+        /// `update_panel_preview` stuurt sinds de tabknoppen óók
+        /// `Visible`-updates voor "boom"/"object", dus de laatst gestuurde
+        /// waarde is niet meer per definitie de optieslijst — deze helper
+        /// vindt de laatste optieslijst zelf.
+        fn last_options(&self, control_id: &str) -> Option<(Vec<String>, usize)> {
+            self.panel_updates
+                .iter()
+                .rev()
+                .find_map(|(_, values)| match values.get(control_id) {
+                    Some(DialogValue::ChoiceOptions {
+                        options,
+                        selected_index,
+                    }) => Some((options.clone(), *selected_index)),
+                    _ => None,
+                })
         }
     }
 
@@ -8105,7 +8530,10 @@ mod tests {
             !state.wizard.object_ids.is_empty(),
             "'kantopsluiting' must be found (all real hits are hoofdgroep VH)"
         );
-        let Some(DialogValue::ChoiceOptions { options, .. }) = host.last_value("object") else {
+        // STAP 4: "object" krijgt na de zoekactie ook Visible-updates van
+        // `update_panel_preview` (tabknoppen), dus de laatste OPTIESLIJST
+        // wordt opgevraagd, niet de letterlijk laatste waarde.
+        let Some((options, _)) = host.last_options("object") else {
             panic!("do_search must send ChoiceOptions for \"object\"");
         };
         assert!(
@@ -8616,6 +9044,7 @@ mod tests {
                         return Some(found);
                     }
                 }
+                DialogControl::Tabs { id: tid, .. } if tid == id => return Some(c),
                 DialogControl::Tabs { pages, .. } => {
                     for page in pages {
                         if let Some(found) = find_control(std::slice::from_ref(page), id) {
@@ -8630,23 +9059,34 @@ mod tests {
         None
     }
 
-    /// Infradesign-indeling (STAP 1, 2026-12-21): de linkerkolom is de
-    /// eerste top-level control, een `Column` met in volgorde Status
-    /// (RadioGroup), Sub, Elementcode, Schaal, de zes modusknoppen (als
-    /// geneste Column), "Laag automatisch meesturen" en "Drawing units".
-    /// Vakdiscipline blijft erna op zijn oude plek (verhuist pas in de
-    /// middenkolom-stap). Vervangt de oude v0.9.3-indeling (Status/Sub/
-    /// Elementcode/Schaal in één horizontale Row, modusknoppen in een
-    /// tweede horizontale Row).
+    /// Infradesign-indeling (STAP 1+2, 2026-12-21): de eerste top-level
+    /// control is een `Row` van precies twee kolommen — de linkerkolom
+    /// (Status als RadioGroup, Sub, Elementcode, Schaal, de zes
+    /// modusknoppen, "Laag automatisch meesturen", "Drawing units") en de
+    /// middenkolom (`middle_column`: vaste labels, compacte zoekrij met
+    /// Wis, discipline-keuze, de tabs, resultaat-label). Vervangt de
+    /// STAP-1-stand (linkerkolom los op top-niveau, Vakdiscipline erna).
     #[test]
     fn layout_puts_the_left_column_first_with_status_as_a_radio_group() {
         let panel = NlcsOpentoolPlugin::panel_def();
 
-        let Some(DialogControl::Column {
-            controls: left, ..
+        let Some(DialogControl::Row {
+            controls: columns, ..
         }) = panel.controls.first()
         else {
-            panic!("expected the left column as the first top-level control");
+            panic!("expected the outer Row as the first top-level control");
+        };
+        assert_eq!(
+            columns.len(),
+            3,
+            "STAP 2+4: exactly a left, a middle and a tab-button column, got {}",
+            columns.len()
+        );
+        let Some(DialogControl::Column {
+            controls: left, ..
+        }) = columns.first()
+        else {
+            panic!("expected the left column as the Row's first element");
         };
         assert!(
             matches!(
@@ -8706,50 +9146,258 @@ mod tests {
             matches!(left.get(6), Some(DialogControl::Choice { id, .. }) if id == "drawing_units"),
             "drawing_units must be last in the left column"
         );
+
+        // STAP 2: de middenkolom — vaste labels bovenaan, dan de compacte
+        // zoekrij (Zoek + Wis), dan de verhuisde discipline-keuze, dan de
+        // tabs, en het resultaat-label als sluitstuk van de kolom.
+        let Some(DialogControl::Column {
+            controls: middle, ..
+        }) = columns.get(1)
+        else {
+            panic!("expected the middle column as the Row's second element");
+        };
+        assert!(
+            find_control(&panel.controls, "modus_status").is_none()
+                && find_control(&panel.controls, "boom_pad").is_none(),
+            "STAP 2: the loose Modus/boom_pad text rows are gone"
+        );
+        let Some(DialogControl::Row {
+            controls: top_labels, ..
+        }) = middle.first()
+        else {
+            panic!("expected the fixed labels row on top of the middle column");
+        };
         assert!(
             matches!(
-                panel.controls.get(1),
-                Some(DialogControl::Choice { id, .. }) if id == "discipline"
+                top_labels.first(),
+                Some(DialogControl::Label { id, text, .. })
+                    if id == "nlcs_versie" && text == NLCS_DATA_VERSIE
             ),
-            "expected Vakdiscipline directly after the left column"
+            "the NLCS data version must be the first fixed label"
         );
         assert!(
             matches!(
-                panel.controls.last(),
-                Some(DialogControl::Label { id, .. }) if id == "resultaat"
+                top_labels.get(1),
+                Some(DialogControl::Label { id, .. }) if id == "discipline_label"
+            ) && matches!(
+                top_labels.get(2),
+                Some(DialogControl::Label { id, .. }) if id == "modus_compact"
             ),
-            "expected the result label as the last control now"
+            "the chosen-discipline and active-mode labels follow it"
+        );
+        let Some(DialogControl::Row {
+            controls: search_row, ..
+        }) = middle.get(1)
+        else {
+            panic!("expected the compact search row in the middle column");
+        };
+        assert!(
+            matches!(search_row.first(), Some(DialogControl::Text { id, .. }) if id == "zoek"),
+            "the existing search field leads the compact search row"
+        );
+        assert!(
+            search_row.iter().any(|c| matches!(c,
+                DialogControl::Button { id, action, .. }
+                    if id == "zoek_wis" && action.as_deref() == Some(CMD_ZOEK_WIS))),
+            "the Wis button must clear the search field via CMD_ZOEK_WIS"
+        );
+        assert!(
+            matches!(middle.get(2), Some(DialogControl::Choice { id, .. }) if id == "discipline"),
+            "the discipline choice must follow the search row (moved off the top level)"
+        );
+        assert!(
+            panel.tooltips.contains_key("toon_niet_passend"),
+            "the (n.v.t.) legend must live on the checkbox tooltip now"
         );
 
-        // Two real tabs, no collapsible Fields sections anymore.
-        let Some(DialogControl::Tabs { labels, pages, .. }) = panel
-            .controls
-            .iter()
-            .find(|c| matches!(c, DialogControl::Tabs { id, .. } if id == "tabs"))
+        // STAP 3: de Eigenschappen-balk is de laatste top-level control,
+        // mét de oude `resultaat`-rij erin (als disabled Text, geen Label
+        // meer) en de lw/co/lt-rij daarnaast.
+        let Some(DialogControl::Fields {
+            title, controls, ..
+        }) = panel.controls.last()
         else {
-            panic!("expected a DialogControl::Tabs with id \"tabs\"");
+            panic!("expected the Eigenschappen Fields group as the last control");
         };
         assert_eq!(
-            labels,
-            &vec![
-                "NLCS-objecten".to_string(),
-                "Zoeken".to_string(),
-                "Bibliotheek".to_string(),
-                "Vakdisciplines".to_string()
-            ]
+            title.as_deref(),
+            Some("Eigenschappen"),
+            "the properties bar carries its title"
         );
         assert!(
-            pages.len() == 4,
-            "v0.18.0: the separate Symbolen tab is gone, got {} pages",
-            pages.len()
+            matches!(
+                controls.first(),
+                Some(DialogControl::Text { id, label, .. })
+                    if id == "resultaat" && label == "la"
+            ),
+            "row 1 must be the layer name under its existing id, as a Text field"
         );
-        for (_, id) in [
-            ("Geometrie", "teken_geometrie"),
-            ("Symbolen", "teken_symbolen"),
-            ("Arcering", "teken_arcering"),
-            ("Vlakvulling", "teken_vlakvulling"),
-            ("Tekst", "teken_tekst"),
-            ("Maatvoering", "teken_maatvoering"),
+        let Some(DialogControl::Row {
+            controls: small, ..
+        }) = controls.get(1)
+        else {
+            panic!("row 2 must be the compact lw/co/lt fields in one Row");
+        };
+        let small_ids: Vec<&str> = small
+            .iter()
+            .filter_map(|c| match c {
+                DialogControl::Text { id, .. } => Some(id.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            small_ids,
+            vec!["eigenschap_lw", "eigenschap_co", "eigenschap_lt"],
+            "row 2 must hold exactly the lw/co/lt fields"
+        );
+        for id in [
+            "resultaat",
+            "eigenschap_lw",
+            "eigenschap_co",
+            "eigenschap_lt",
+        ] {
+            assert!(
+                panel.disabled.contains(&id.to_string()),
+                "{id} must be registered read-only via PanelDef.disabled (STAP 0's framed look)"
+            );
+        }
+
+        // STAP 4 (2026-12-21): géén `Tabs`-control meer — de vier pagina's
+        // zijn gewone Columns in de middenkolom (positie 3 t/m 6), en de
+        // derde kolom van de buitenste Row is de verticale tabknoppenkolom.
+        assert!(
+            find_control(&panel.controls, "tabs").is_none(),
+            "the horizontal Tabs control is gone; the tab buttons own the switching now"
+        );
+        let DialogControl::Column {
+            controls: first_tab,
+            ..
+        } = middle.get(3).expect("the boom page must follow the discipline choice")
+        else {
+            panic!("the boom page must be a plain Column");
+        };
+        assert!(
+            matches!(first_tab.first(), Some(DialogControl::ListBox { id, .. }) if id == "boom"),
+            "STAP 2: the tree ListBox leads the boom page (no text rows above it)"
+        );
+        assert!(
+            matches!(
+                first_tab.get(1),
+                Some(DialogControl::Checkbox { id, .. }) if id == "toon_niet_passend"
+            ),
+            "STAP 2: the (n.v.t.) checkbox sits directly under the tree"
+        );
+        assert!(
+            !first_tab
+                .iter()
+                .any(|c| matches!(c, DialogControl::ImageButton { .. })),
+            "no mode icon button may remain at the top of the tree page"
+        );
+        assert!(
+            find_control(first_tab, "symbool_preview").is_some()
+                && find_control(first_tab, "symbool_keuze").is_some()
+                && find_control(first_tab, "symbool_volgende").is_some()
+                && find_control(first_tab, "symbool_object_invoegen").is_some(),
+            "the symbol preview controls must live under the object tree"
+        );
+        let DialogControl::Column {
+            controls: zoeken_page,
+            ..
+        } = middle.get(4).expect("the Zoeken page")
+        else {
+            panic!("the Zoeken page must be a Column");
+        };
+        assert!(
+            find_control(zoeken_page, "object").is_some(),
+            "STAP 2: the Zoeken page holds the search-result picker (object Choice); the search box itself lives in the compact row above"
+        );
+        let DialogControl::Column {
+            controls: bibliotheek_page,
+            ..
+        } = middle.get(5).expect("the Bibliotheek page")
+        else {
+            panic!("the Bibliotheek page must be a Column");
+        };
+        assert!(
+            find_control(bibliotheek_page, "symbool_lijst").is_some(),
+            "the Bibliotheek page must hold the free symbol library list"
+        );
+        let DialogControl::Column {
+            controls: vakdiscipline_page,
+            ..
+        } = middle.get(6).expect("the Vakdisciplines page")
+        else {
+            panic!("the Vakdisciplines page must be a Column");
+        };
+        assert!(
+            find_control(vakdiscipline_page, "vakdiscipline_keuze").is_some()
+                && find_control(vakdiscipline_page, "hg_AL").is_some()
+                && find_control(vakdiscipline_page, "vakdiscipline_alles").is_some(),
+            "the Vakdisciplines page must hold the settings"
+        );
+        // De tabknoppenkolom: 8 knoppen (4× normaal + 4× actief/Primary,
+        // geïnterleaved), dezelfde ids als `TABS` plus "_actief".
+        let Some(DialogControl::Column {
+            controls: tab_buttons, ..
+        }) = columns.get(2)
+        else {
+            panic!("expected the tab-button column as the Row's third element");
+        };
+        let tab_ids: Vec<&str> = tab_buttons
+            .iter()
+            .filter_map(|c| match c {
+                DialogControl::StyledButton { id, .. } => Some(id.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            tab_ids,
+            vec![
+                "tab_objecten",
+                "tab_objecten_actief",
+                "tab_zoeken",
+                "tab_zoeken_actief",
+                "tab_bibliotheek",
+                "tab_bibliotheek_actief",
+                "tab_vakdisciplines",
+                "tab_vakdisciplines_actief",
+            ],
+            "each tab must keep its normal/active pair in its own slot"
+        );
+        for (button_id, label, command) in TABS {
+            assert!(
+                matches!(
+                    find_control(&panel.controls, button_id),
+                    Some(DialogControl::StyledButton { label: button_label, action, width: Some(w), .. })
+                        if button_label == label && action.as_deref() == Some(command) && *w == TAB_COLUMN_WIDTH
+                ),
+                "{button_id} must dispatch {command}"
+            );
+            let active_id = format!("{button_id}_actief");
+            assert!(
+                matches!(
+                    find_control(&panel.controls, &active_id),
+                    Some(DialogControl::StyledButton { style: ButtonStyle::Primary, width: Some(w), .. })
+                        if *w == TAB_COLUMN_WIDTH
+                ),
+                "{active_id} must be the Primary selected button"
+            );
+        }
+        assert!(
+            find_control(&panel.controls, "groep_boom").is_none()
+                && find_control(&panel.controls, "groep_zoeken").is_none()
+                && find_control(&panel.controls, "groep_tekenen").is_none(),
+            "no collapsible Fields groups may wrap the tree, search or teken buttons"
+        );
+        // De zes modusknoppen (STAP 1): breedte, tooltip en het
+        // normaal/actief-paar blijven ongewijzigd.
+        for id in [
+            "teken_geometrie",
+            "teken_symbolen",
+            "teken_arcering",
+            "teken_vlakvulling",
+            "teken_tekst",
+            "teken_maatvoering",
         ] {
             assert!(
                 matches!(
@@ -8773,51 +9421,6 @@ mod tests {
                 "{active_id} must be the Primary selected button"
             );
         }
-        let DialogControl::Column {
-            controls: first_tab,
-            ..
-        } = &pages[0]
-        else {
-            panic!("v0.20.0: the first tab must be a plain full-width column");
-        };
-        assert!(
-            find_control(first_tab, "boom").is_some(),
-            "the first tab must hold the tree ListBox"
-        );
-        assert!(
-            !first_tab
-                .iter()
-                .any(|c| matches!(c, DialogControl::ImageButton { .. })),
-            "no mode icon button may remain at the top of the tree tab"
-        );
-        assert!(
-            find_control(std::slice::from_ref(&pages[0]), "symbool_preview").is_some()
-                && find_control(std::slice::from_ref(&pages[0]), "symbool_keuze").is_some()
-                && find_control(std::slice::from_ref(&pages[0]), "symbool_volgende").is_some()
-                && find_control(std::slice::from_ref(&pages[0]), "symbool_object_invoegen")
-                    .is_some(),
-            "the symbol preview controls must live under the object tree"
-        );
-        assert!(
-            find_control(std::slice::from_ref(&pages[1]), "zoek").is_some(),
-            "the second tab must hold the search box directly"
-        );
-        assert!(
-            find_control(std::slice::from_ref(&pages[2]), "symbool_lijst").is_some(),
-            "the third tab must hold the free symbol library list"
-        );
-        assert!(
-            find_control(std::slice::from_ref(&pages[3]), "vakdiscipline_keuze").is_some()
-                && find_control(std::slice::from_ref(&pages[3]), "hg_AL").is_some()
-                && find_control(std::slice::from_ref(&pages[3]), "vakdiscipline_alles").is_some(),
-            "the fourth tab must hold the Vakdisciplines settings"
-        );
-        assert!(
-            find_control(&panel.controls, "groep_boom").is_none()
-                && find_control(&panel.controls, "groep_zoeken").is_none()
-                && find_control(&panel.controls, "groep_tekenen").is_none(),
-            "no collapsible Fields groups may wrap the tree, search or teken buttons"
-        );
         let Some(DialogControl::ListBox { height, .. }) = find_control(&panel.controls, "boom")
         else {
             panic!("expected the boom ListBox");
@@ -8884,7 +9487,7 @@ mod tests {
             state.wizard.search_text = "kantopsluiting".to_string();
         }
         plugin.dispatch(&mut host, CMD_ZOEKEN);
-        let Some(DialogValue::ChoiceOptions { options, .. }) = host.last_value("object") else {
+        let Some((options, _)) = host.last_options("object") else {
             panic!("expected search options");
         };
         assert!(
@@ -8911,15 +9514,17 @@ mod tests {
         );
         assert_eq!(plugin.state.lock().unwrap().wizard.discipline_index, co);
         plugin.dispatch(&mut host, CMD_ZOEKEN);
-        let Some(DialogValue::ChoiceOptions { options, .. }) = host.last_value("object") else {
+        let Some((options, _)) = host.last_options("object") else {
             panic!("expected search options after switching to CO");
         };
         assert_eq!(
             options,
-            &vec!["(geen objecten gevonden)".to_string()],
+            vec!["(geen objecten gevonden)".to_string()],
             "a VH object must not be found under CO"
         );
-        let Some(DialogValue::ChoiceOptions { options, .. }) = host.last_value("boom") else {
+        // STAP 4: "boom" krijgt na de herkening ook een Visible-update van
+        // `update_panel_preview`; de laatste OPTIESLIJST is de herkening.
+        let Some((options, _)) = host.last_options("boom") else {
             panic!("expected redrawn tree");
         };
         assert!(
@@ -8955,15 +9560,27 @@ mod tests {
             );
         }
         let panel = NlcsOpentoolPlugin::panel_def();
-        let Some(DialogControl::Tabs { pages, .. }) = panel
-            .controls
-            .iter()
-            .find(|c| matches!(c, DialogControl::Tabs { id, .. } if id == "tabs"))
+        // STAP 4 (2026-12-21): de pagina's zijn gewone Columns zonder
+        // eigen id (dit API heeft geen id-veld op Column — geverifieerd
+        // tegen de gepinde bron, dialog.rs:299-306), dus de pagina wordt
+        // gevonden via de control die erin zit.
+        let Some(DialogControl::Column { controls, .. }) =
+            panel.controls.iter().find_map(|control| match control {
+                DialogControl::Row { controls, .. } => controls
+                    .iter()
+                    .find_map(|column| match column {
+                        DialogControl::Column { controls: middle, .. } => middle
+                            .iter()
+                            .find(|page| {
+                                matches!(page, DialogControl::Column { controls, .. }
+                                    if controls.iter().any(|c| c.id() == Some("vakdiscipline_keuze")))
+                            }),
+                        _ => None,
+                    }),
+                _ => None,
+            })
         else {
-            panic!("expected tabs");
-        };
-        let DialogControl::Column { controls, .. } = &pages[3] else {
-            panic!("the fourth tab must be a Column");
+            panic!("expected the Vakdisciplines page Column in the middle column");
         };
         let checkboxes: Vec<&String> = controls
             .iter()
@@ -11657,10 +12274,17 @@ mod tests {
             "got {:?}",
             host.last_value("resultaat")
         );
+        // STAP 2: de modus staat compact in het label bovenaan de
+        // middenkolom (`modus_compact`), niet meer in de losse statusregel.
         assert!(
-            matches!(host.last_value("modus_status"), Some(DialogValue::Text(t)) if t.contains("Kies een modus")),
+            matches!(host.last_value("modus_compact"), Some(DialogValue::Text(t)) if t.contains("Kies een modus")),
             "got {:?}",
-            host.last_value("modus_status")
+            host.last_value("modus_compact")
+        );
+        assert!(
+            matches!(host.last_value("discipline_label"), Some(DialogValue::Text(t)) if t.contains("—")),
+            "the fixed labels row must name the chosen discipline, got {:?}",
+            host.last_value("discipline_label")
         );
         for id in [
             "symbool_preview",
@@ -11694,9 +12318,28 @@ mod tests {
             NlcsOpentoolPlugin::update_panel_preview(&mut state, &mut host);
         }
         assert!(
-            matches!(host.last_value("resultaat"), Some(DialogValue::Text(t)) if t.contains("N-WE-VH-KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP-G")),
-            "got {:?}",
+            matches!(host.last_value("resultaat"), Some(DialogValue::Text(t)) if t.contains("la: N-WE-VH-KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP-G")),
+            "STAP 3: the layer-name row must carry the new la: prefix, got {:?}",
             host.last_value("resultaat")
+        );
+        // STAP 3: rij 2 van de Eigenschappen-balk — de waarden die
+        // `create_layer` voor deze zelfde laag zou zetten, recht uit de
+        // NLCS-tabel (all-objects-5-2.csv, status Nieuw van dit object:
+        // lw 0.35, kl 210, lt VH-TROTTOIRBAND-SO).
+        assert!(
+            matches!(host.last_value("eigenschap_lw"), Some(DialogValue::Text(t)) if t == "0.35 mm"),
+            "got {:?}",
+            host.last_value("eigenschap_lw")
+        );
+        assert!(
+            matches!(host.last_value("eigenschap_co"), Some(DialogValue::Text(t)) if t == "ACI 210"),
+            "got {:?}",
+            host.last_value("eigenschap_co")
+        );
+        assert!(
+            matches!(host.last_value("eigenschap_lt"), Some(DialogValue::Text(t)) if t == "VH-TROTTOIRBAND-SO"),
+            "got {:?}",
+            host.last_value("eigenschap_lt")
         );
         assert!(
             matches!(
@@ -11709,9 +12352,9 @@ mod tests {
             "without an active mode the normal button shows and the selected one is hidden"
         );
         assert!(
-            matches!(host.last_value("modus_status"), Some(DialogValue::Text(t)) if t.contains("Kies een modus")),
+            matches!(host.last_value("modus_compact"), Some(DialogValue::Text(t)) if t.contains("Kies een modus")),
             "got {:?}",
-            host.last_value("modus_status")
+            host.last_value("modus_compact")
         );
     }
 
@@ -11743,25 +12386,12 @@ mod tests {
             }
         }
 
-        plugin.on_notification_with_host(
-            &mut host,
-            None,
-            HostNotification::PanelAction {
-                panel_id: PANEL_ID.to_string(),
-                control_id: "tabs".to_string(),
-                action: "change".to_string(),
-                value: Some(DialogValue::Choice {
-                    index: 0,
-                    text: String::new(),
-                }),
-            },
-        );
+        // STAP 4 (2026-12-21): de oude host-`Tabs`-wissel (PanelAction op
+        // control "tabs") is een eigen commando geworden; de oude test
+        // klikte "terug naar NLCS-objecten", hier is dat CMD_TAB_OBJECTEN.
+        plugin.dispatch(&mut host, CMD_TAB_OBJECTEN);
 
-        let Some(DialogValue::ChoiceOptions {
-            options,
-            selected_index,
-        }) = host.last_value("boom")
-        else {
+        let Some((options, selected_index)) = host.last_options("boom") else {
             panic!(
                 "expected a fresh boom ChoiceOptions, got {:?}",
                 host.last_value("boom")
@@ -11771,24 +12401,43 @@ mod tests {
             options.len() <= 5,
             "zoomed tree should be a short path, got {options:?}"
         );
-        assert_eq!(*selected_index, options.len() - 1);
+        assert_eq!(selected_index, options.len() - 1);
         assert!(
             options.last().unwrap().contains("OP DE KOP"),
             "selected row must be the chosen object, got {options:?}"
         );
+        // STAP 2: de "boom_pad"-kruimelspoor is verwijderd uit de layout;
+        // de geselecteerde rij zelf benoemt het object (hierboven).
         assert!(
-            matches!(host.last_value("boom_pad"), Some(DialogValue::Text(t)) if t.contains("KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP")),
-            "breadcrumb must name the chosen object, got {:?}",
-            host.last_value("boom_pad")
+            host.updates_for("boom_pad").is_empty(),
+            "no dead updates may target the removed boom_pad control"
         );
         assert_eq!(
             plugin.state.lock().unwrap().wizard.tree_node_ids.last(),
             Some(&obj_id)
         );
+        // STAP 4: de tabknop wisselt naar de actieve stand en de boom-
+        // pagina is de zichtbare; de Zoeken-pagina (object-kiezer) niet.
+        assert_eq!(plugin.state.lock().unwrap().wizard.tab_keuze, 0);
+        assert!(
+            matches!(
+                host.last_value("tab_objecten"),
+                Some(DialogValue::Visible(false))
+            ) && matches!(
+                host.last_value("tab_objecten_actief"),
+                Some(DialogValue::Visible(true))
+            ),
+            "the active tab must swap to the Primary selected button"
+        );
+        assert!(
+            matches!(host.last_value("boom"), Some(DialogValue::Visible(true)))
+                && matches!(host.last_value("object"), Some(DialogValue::Visible(false))),
+            "the tree page shows and the Zoeken page hides"
+        );
 
         // Clicking a row (the selected one) leaves zoom mode and draws the
         // full tree again.
-        let row_index = *selected_index;
+        let row_index = selected_index;
         plugin.on_notification_with_host(
             &mut host,
             None,
@@ -12173,12 +12822,16 @@ mod tests {
                 "tree_node_label must never be empty for a real object (id {})",
                 obj.id
             );
-            if label == obj.omschrijving {
+            // STAP 2 (2026-12-21): het boomlabel is presentatie en wordt
+            // gehoofdletterd; de invariant geldt dus tegen de
+            // gehoofdletterde volnaam, niet tegen de ruwe data.
+            let full = obj.omschrijving.to_uppercase();
+            if label == full {
                 fell_back_to_full_name += 1;
             } else {
                 shortened += 1;
                 assert!(
-                    obj.omschrijving.ends_with(&label),
+                    full.ends_with(&label),
                     "a shortened label must always be a real trailing segment of the full \
                      name, got label {label:?} for {:?}",
                     obj.omschrijving
@@ -12707,9 +13360,18 @@ mod tests {
             assert!(!state.wizard.show_unsupported);
         }
         assert!(
-            matches!(host.last_value("modus_status"), Some(DialogValue::Text(t)) if t.contains("Modus: Geometrie") && t.contains("verborgen")),
+            matches!(host.last_value("modus_compact"), Some(DialogValue::Text(t)) if t.contains("Modus: Geometrie")),
             "got {:?}",
-            host.last_value("modus_status")
+            host.last_value("modus_compact")
+        );
+        // STAP 2: de "niet-passende objecten zijn verborgen"-uitleg uit de
+        // oude statusregel staat nu in de tooltip op de checkbox zelf.
+        assert!(
+            NlcsOpentoolPlugin::panel_def()
+                .tooltips
+                .get("toon_niet_passend")
+                .is_some_and(|tip| tip.contains("verborgen")),
+            "the hidden-rows legend must live on the checkbox tooltip now"
         );
         assert!(
             matches!(
@@ -12728,9 +13390,11 @@ mod tests {
             ),
             "the checkbox is offered in an active mode"
         );
-        let options = match host.last_value("boom") {
-            Some(DialogValue::ChoiceOptions { options, .. }) => options,
-            other => panic!("expected tree options, got {other:?}"),
+        // STAP 4: "boom" krijgt na de herkening ook een Visible-update van
+        // `update_panel_preview`; de laatste OPTIESLIJST is de herkening.
+        let (options, _) = match host.last_options("boom") {
+            Some(options) => options,
+            None => panic!("expected tree options"),
         };
         assert!(
             options.iter().any(|row| row.contains("OG")),
@@ -12776,9 +13440,11 @@ mod tests {
         );
         assert!(plugin.state.lock().unwrap().wizard.show_unsupported);
         assert!(
-            matches!(host.last_value("modus_status"), Some(DialogValue::Text(t)) if t.contains("(n.v.t.)")),
-            "turning the checkbox on explains the suffix: {:?}",
-            host.last_value("modus_status")
+            NlcsOpentoolPlugin::panel_def()
+                .tooltips
+                .get("toon_niet_passend")
+                .is_some_and(|tip| tip.contains("(n.v.t.)")),
+            "turning the checkbox on: the (n.v.t.) legend must still be reachable, via the checkbox tooltip"
         );
     }
 
