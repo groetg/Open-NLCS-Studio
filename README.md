@@ -95,9 +95,9 @@ bewuste positionering, geen claim dat ze nu al samenwerken.
   Symbolen met `-D` in de naam zijn doorsnede-symbolen: ze verschijnen alleen
   bij Elementcode **Doorsnede**, niet bij **Bovenaanzicht** of **Niet
   zichtbaar** (NLCS 5.2 noemt dit `SD`, tegenover `S` in bovenaanzichten).
-  Bij invoegen wordt de ingestelde schaal omgerekend als scale factor
-  (`1000 / schaalnoemer`: `S 5` bij 1:200, `S 10` bij 1:100, `S 2` bij
-  1:500); bij Annotatief blijft de factor 1. De schaal komt niet in de
+  Bij invoegen volgt de schaalfactor uit de naam (Formele beschrijving NLCS
+  §5.2.3): `-SO` heeft een vaste maat op papier (0,2 bij 1:200 in meters),
+  de rest is op ware grootte getekend (factor 1). De schaal komt niet in de
   laagnaam: een symboollaag eindigt op `-S` (NLCS §5.1.6/§5.1.7 maakt het
   schaalsegment optioneel). De symbolenlijst volgt de
   gekozen **Status**: Nieuw toont de onvoorvoegde symbolen, Bestaand/

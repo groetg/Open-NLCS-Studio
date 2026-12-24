@@ -89,6 +89,25 @@ In gewone taal, nieuwste bovenaan.
     commando loopt.
   - **Actief/Inactief** is een losse knop geworden, rechtsboven naast het
     tandwiel.
+  - **Symbolen krijgen de juiste schaal**, volgens de NLCS zelf. Symbolen op
+    `-SO` hebben een vaste maat op papier: 0,2 bij 1:200 (was 5). Alle andere
+    symbolen zijn op ware grootte getekend en worden niet meer vergroot.
+  - **Arceringen krijgen dezelfde schaal**: `-SO` 0,2 bij 1:200 en 0,1 bij
+    1:100. Patronen zonder `-SO`, zoals `AVH-TEGEL_300X300_BLOK`, zijn op ware
+    grootte (tegels van 30 cm) en houden schaal 1.
+  - **Kleurvakje bij Eigenschappen**: naast het kleurnummer staat altijd een
+    vakje met de kleur van de laag, standaard of gewijzigd.
+  - **Zoeken op symboolnaam**: in de Symbool-modus vindt het zoekveld nu ook
+    de namen van de symbolen zelf, bijvoorbeeld bord "A01" of "A01 050". Kiest u
+    daarna het object, dan staan de passende symbolen bovenaan in de lijst.
+  - **Het paneel opent vanzelf** als Open CAD Studio start.
+  - **Startknoppen** ("Start TEXT", "Start HATCH", "Symbool invoegen" enz.)
+    zijn blauw als u kunt starten en grijs als er nog iets ontbreekt.
+  - **Kleur in Eigenschappen**: volgens de standaard een rustige knop "Kleur
+    wijzigen"; aangepast de blauwe kiezer, AANGEPAST en de herstelknop.
+  - **Schaal staat nu vóór Elementcode**, het Sub-veld is smal en de pipet en
+    "eigenschappen uitlezen" (nog zonder functie) staan ernaast. De boom is
+    daardoor iets langer.
   - **Tekst vraagt geen draaihoek meer**: klik het punt en typ (hoek 0).
   - **Tekst: "Achtergrond maskeren"**. Start MTEXT in plaats van TEXT en
     zet bij het plaatsen een vlak in de achtergrondkleur achter de tekst.

@@ -3810,3 +3810,52 @@ lopen), maar dan met venster.
 
 **Actief** (`auto_layer`) is een knoppenpaar naast het tandwiel in plaats van
 een checkbox met stip in Eigenschappen, die je kon dichtklappen.
+
+**Boom op resthoogte, Eigenschappen onderin: kan niet op deze host.** Een
+Form-paneel is één `scroll_area` (plugin_panel.rs `view`), waarin niets de
+resthoogte kan vullen of onderaan kan blijven staan; `ListBox.height` is vast en
+maximaal 360 (form_view.rs), de plugin kent de paneelhoogte niet en krijgt geen
+melding als Eigenschappen in- of uitklapt (`SectionToggle` geeft `Ok(None)`).
+Opnieuw registreren met een andere hoogte wist alle ingevulde waarden.
+
+Aangevraagd als HakanSeven12/OpenCADStudio#5767 (2026-12-24).
+
+**Symboolschaal: `1000 / noemer` (v0.11.2) was omgekeerd.** Aanleiding:
+SGR-BOLLEN-SO kwam 25x te groot binnen. De regel staat in de Formele
+beschrijving NLCS 5.0 §5.2.3 (data/nlcs/docs): `SO` krijgt de plotschaal, "bij
+1:200 in meters 0.2x, bij 1:20 in millimeters 20x"; al het andere gaat 1:1.
+Nagemeten op alle 5910 DWG's: 3935 `-SO`, 1344 zonder achtervoegsel en 452 `-D`,
+158 `-MM` en 18 `-DMM`. Die laatste twee hebben INSUNITS 4, maar 110
+SIS-symbolen zonder achtervoegsel ook: die zijn óók in millimeters, dus de
+eenheid van het bestand telt mee. INSERTFILE (terugval) rekent eenheden zelf om,
+daar gaat die factor eraf.
+
+**Arceringen: zelfde regel** (§5.2.2). HPSCALE was altijd de tabelkolom `schaal`,
+en die is overal 1; de gebruiker zag tegels van 3 m. De patronen bevestigen de
+regel: elke tegel staat er twee keer in, `AVH-TEGEL_300X300_BLOK-SO` met afstand
+3.0 en `AVH-TEGEL_300X300_BLOK` met 0.3 (ware grootte in meters). HPSCALE is nu
+`schaal` maal `nlcs_schaalfactor`.
+
+Bevestigd voor InfraCAD: de schermafbeelding in nl-digigo/NLCS#96 (2023-09-20)
+toont `AVH-TEGEL_300X300_HALFST` even groot op 1:100, 1:200 en 1:500, en de
+`-SO`-versie op 1:100 gelijk daaraan, op 1:200 2x en op 1:500 5x zo groot. Dat is
+factor 0,1 / 0,2 / 0,5. Infradesign wijkt af: de gebruiker ziet daar voor beide
+versies tegels van 3 m met factor 1 (2026-12-24). Wij volgen InfraCAD en de NLCS.
+
+**Paneel opent vanzelf** bij de eerste `TabActivated` (API v65), die de host na
+het laden van de plugins altijd stuurt. Niet in `on_load`, zie "Fase 2 hang". Een
+tekening zonder eenheid krijgt die nu pas bij het tekenen, niet bij het openen.
+
+**Blauw = accentkleur van de host.** `StyledButton::Primary` blijft ook
+uitgeschakeld blauw en `CadColorPicker` is altijd blauw (iced-standaardstijl,
+`color_selector_with_indicator`). Daarom wisselen er steeds twee controls.
+
+34 symbolen zonder `-SO` lijken toch een vaste papiermaat te hebben (30
+`SAL-SCHAALBALK_*`, 4 `SIE-…HEKWERK_DOORGANG_*`): gevraagd in nl-digigo/NLCS#981.
+Tot er antwoord is geen uitzondering in de plugin. De betekenis van `-SO` zelf
+staat ter discussie in nl-digigo/NLCS#445; `-SO` blijft voorlopig bestaan.
+
+**Zoeken op symboolnaam** (alleen Symbool-modus): `tree_row_matches_self` kijkt
+ook in de officieel gekoppelde symboolnamen (`object_symbolen.tsv`, dekt alle
+5909 symbolen uit de 5.2-tabel). In andere modi niet: daar zou het ruis geven.
+Eigen symbolen in `symbolen/eigen` vallen er buiten, die hebben geen koppeling.
