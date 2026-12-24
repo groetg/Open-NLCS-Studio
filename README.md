@@ -312,6 +312,8 @@ ingelezen — niet met de hand overgetypt.)
 - **[SEGSO-InfraBuild](https://www.segso.nl/)** — ontwerp van de huisstijl en
   hosting van de website [nlcstool.nl](https://www.nlcstool.nl).
 - **Hermes Agent** — AI-assistent voor onderzoek, code, tests en documentatie.
+- **[Claude](https://claude.com/claude-code)** (Anthropic) — AI-assistent voor
+  onderzoek, code, tests en documentatie.
 - **Feedback en testervaringen** zijn welkom via de
   [issues](https://github.com/groetg/Open-NLCS-Studio/issues).
 
