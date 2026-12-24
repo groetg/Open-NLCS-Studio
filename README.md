@@ -309,6 +309,8 @@ ingelezen — niet met de hand overgetypt.)
 
 - **Initiatief, eisen, praktijktests en beheer** — de maker van Open NLCS
   Studio.
+- **[SEGSO-InfraBuild](https://www.segso.nl/)** — ontwerp van de huisstijl en
+  hosting van de website [nlcstool.nl](https://www.nlcstool.nl).
 - **Hermes Agent** — AI-assistent voor onderzoek, code, tests en documentatie.
 - **Feedback en testervaringen** zijn welkom via de
   [issues](https://github.com/groetg/Open-NLCS-Studio/issues).
