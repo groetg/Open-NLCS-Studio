@@ -10,6 +10,7 @@
 
 <p align="center">
   <a href="https://www.nlcstool.nl"><img alt="Website" src="https://img.shields.io/badge/website-nlcstool.nl-15393b?style=flat-square"></a>
+  <a href="https://matrix.to/#/%23opennlcs-studio:matrix.groet-infra.nl"><img alt="Matrix" src="https://img.shields.io/badge/Matrix-%23opennlcs--studio%3Amatrix.groet--infra.nl-15393b?logo=matrix&logoColor=white&style=flat-square"></a>
   <a href="https://github.com/groetg/Open-NLCS-Studio/releases"><img alt="Release" src="https://img.shields.io/github/v/release/groetg/Open-NLCS-Studio?style=flat-square&color=15393b&label=release"></a>
   <a href="https://github.com/groetg/Open-NLCS-Studio/issues"><img alt="Issues" src="https://img.shields.io/github/issues/groetg/Open-NLCS-Studio?style=flat-square&color=15393b"></a>
   <img alt="NLCS 5.2" src="https://img.shields.io/badge/NLCS-5.2-15393b?style=flat-square">
@@ -315,7 +316,9 @@ ingelezen — niet met de hand overgetypt.)
 - **[Claude](https://claude.com/claude-code)** (Anthropic) — AI-assistent voor
   onderzoek, code, tests en documentatie.
 - **Feedback en testervaringen** zijn welkom via de
-  [issues](https://github.com/groetg/Open-NLCS-Studio/issues).
+  [issues](https://github.com/groetg/Open-NLCS-Studio/issues) of in de
+  openbare Matrix-kamer
+  [#opennlcs-studio:matrix.groet-infra.nl](https://matrix.to/#/%23opennlcs-studio:matrix.groet-infra.nl).
 
 ## Over het initiatief
 
