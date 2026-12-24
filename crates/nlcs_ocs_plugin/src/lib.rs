@@ -2463,6 +2463,99 @@ fn render_arcering_preview(pattern: &str) -> Result<Vec<SketchItem>, String> {
     ))
 }
 
+/// Breedte en hoogte van de gekleurde laagnaam; past in het paneel van 460 px.
+const LAAGNAAM_BREEDTE: f32 = 410.0;
+const LAAGNAAM_HOOGTE: f32 = 26.0;
+/// Kleur per deel van de laagnaam, als op www.nlcstool.nl: status, discipline,
+/// hoofdgroep, object, element (met eventuele schaal).
+const LAAGNAAM_KLEUREN: [[u8; 3]; 5] = [
+    [0xe5, 0x53, 0x3d],
+    [0x2f, 0x86, 0xd6],
+    [0x2f, 0x9e, 0x62],
+    [0xe0, 0xa8, 0x00],
+    [0x1a, 0xa5, 0xa5],
+];
+
+/// Splitst een laagnaam in de vijf delen. Een objectnaam kan zelf een
+/// koppelteken bevatten ("130X150-OP DE KOP"), vandaar `object`.
+fn laagnaam_delen<'a>(naam: &'a str, object: &str) -> Option<[&'a str; 5]> {
+    let mut kop = naam.splitn(4, '-');
+    let (status, discipline, hoofdgroep, rest) =
+        (kop.next()?, kop.next()?, kop.next()?, kop.next()?);
+    let (object, element) = match rest
+        .strip_prefix(object)
+        .and_then(|staart| staart.strip_prefix('-'))
+    {
+        Some(element) => (&rest[..object.len()], element),
+        None => rest.rsplit_once('-')?,
+    };
+    Some([status, discipline, hoofdgroep, object, element])
+}
+
+/// Breedte van een teken bij lettergrootte 1. De host tekent in het lettertype
+/// van het systeem en geeft geen maten; dit is per teken het breedste van
+/// Adwaita Sans (Inter) en DejaVu Sans. Hoofdletters schelen daar nauwelijks.
+fn teken_breedte(teken: char) -> f32 {
+    match teken {
+        'I' => 0.29,
+        '.' | ' ' => 0.32,
+        '/' | '(' | ')' => 0.39,
+        '-' => 0.46,
+        '_' => 0.50,
+        'J' | 'L' => 0.57,
+        'F' => 0.59,
+        'E' | 'P' | 'S' | '0'..='9' => 0.64,
+        'T' => 0.65,
+        'K' => 0.67,
+        'A' | 'B' | 'R' | 'V' | 'X' | 'Y' | 'Z' => 0.69,
+        'C' => 0.73,
+        'H' | 'N' | 'U' => 0.75,
+        'D' | 'G' => 0.77,
+        'O' | 'Q' => 0.79,
+        'M' => 0.90,
+        'W' => 0.99,
+        _ => 0.75,
+    }
+}
+
+/// De laagnaam met onder elk deel een streep in zijn eigen kleur. De
+/// koppeltekens zijn getekende lijntjes, zodat elk deel op een vaste plek
+/// begint. Een lange naam krijgt kleinere letters.
+fn render_laagnaam(delen: [&str; 5]) -> Vec<SketchItem> {
+    const TUSSEN: f32 = 14.0;
+    let breedte = |deel: &str| deel.chars().map(teken_breedte).sum::<f32>();
+    let totaal: f32 = delen.iter().map(|deel| breedte(deel)).sum();
+    let grootte = ((LAAGNAAM_BREEDTE - 4.0 * TUSSEN) / totaal.max(1.0)).min(13.0);
+    let mut items = Vec::new();
+    let mut x = 0.0;
+    for (i, (deel, kleur)) in delen.iter().zip(LAAGNAAM_KLEUREN).enumerate() {
+        if i > 0 {
+            items.push(SketchItem::Line {
+                from: [x + 4.0, 10.5],
+                to: [x + TUSSEN - 4.0, 10.5],
+                color: None,
+            });
+            x += TUSSEN;
+        }
+        items.push(SketchItem::Text {
+            at: [x, 10.0 - grootte * 0.65],
+            text: deel.to_string(),
+            size: grootte,
+            color: None,
+        });
+        let eind = x + breedte(deel) * grootte;
+        for y in [20.5, 21.5, 22.5] {
+            items.push(SketchItem::Line {
+                from: [x, y],
+                to: [eind, y],
+                color: Some(kleur),
+            });
+        }
+        x = eind;
+    }
+    items
+}
+
 /// Zijde van het kleurvakje in de Eigenschappen-balk, in pixels.
 const KLEUR_VAKJE: f32 = 22.0;
 
@@ -4088,12 +4181,18 @@ impl NlcsOpentoolPlugin {
         let mut kleur_stand = EigenschapKleurStand::leeg();
         let mut kiezer_open = false;
         let mut kleur = None;
+        let mut laagnaam = None;
         match Self::compose_layer(state) {
             Ok(spec) => {
                 values.insert(
                     "resultaat".to_string(),
                     DialogValue::Text(format!("la: {}", spec.layer_name)),
                 );
+                // Bij tekst en maatvoering is `spec.obj` de ZZ-markering; de
+                // objectnaam komt daarom van het gekozen object.
+                let object =
+                    Self::selected_object(state).map_or("", |obj| obj.omschrijving.as_str());
+                laagnaam = laagnaam_delen(&spec.layer_name, object).map(render_laagnaam);
                 for (id, text) in Self::eigenschappen_values(state, &spec) {
                     values.insert(id, DialogValue::Text(text));
                 }
@@ -4115,6 +4214,18 @@ impl NlcsOpentoolPlugin {
                 }
             }
         }
+        values.insert(
+            "laagnaam:visible".to_string(),
+            DialogValue::Visible(laagnaam.is_some()),
+        );
+        values.insert(
+            "resultaat:visible".to_string(),
+            DialogValue::Visible(laagnaam.is_none()),
+        );
+        values.insert(
+            "laagnaam".to_string(),
+            DialogValue::Sketch(laagnaam.unwrap_or_default()),
+        );
         values.insert(
             "eigenschap_kleur_vakje".to_string(),
             DialogValue::Sketch(kleur.map(render_kleur_vakje).unwrap_or_default()),
@@ -5266,6 +5377,14 @@ impl NlcsOpentoolPlugin {
             id: "eigenschappen".to_string(),
             title: Some("Eigenschappen".to_string()),
             controls: vec![
+                // De laagnaam in kleur; `resultaat` staat er alleen als er
+                // nog geen laag is en legt dan uit waarom.
+                DialogControl::Sketch {
+                    id: "laagnaam".to_string(),
+                    width: LAAGNAAM_BREEDTE,
+                    height: LAAGNAAM_HOOGTE,
+                    items: Vec::new(),
+                },
                 DialogControl::Text {
                     id: "resultaat".to_string(),
                     label: "la".to_string(),
@@ -11581,16 +11700,23 @@ mod tests {
         assert!(
             matches!(
                 controls.first(),
+                Some(DialogControl::Sketch { id, .. }) if id == "laagnaam"
+            ),
+            "row 1 is de gekleurde laagnaam"
+        );
+        assert!(
+            matches!(
+                controls.get(1),
                 Some(DialogControl::Text { id, label, .. })
                     if id == "resultaat" && label == "la"
             ),
-            "row 1 must be the layer name under its existing id, as a Text field"
+            "row 2 must be the layer name under its existing id, as a Text field"
         );
         let Some(DialogControl::Row {
             controls: small, ..
-        }) = controls.get(1)
+        }) = controls.get(2)
         else {
-            panic!("row 2 must be the compact lw/co/lt fields in one Row");
+            panic!("row 3 must be the compact lw/co/lt fields in one Row");
         };
         let small_ids: Vec<&str> = small
             .iter()
@@ -11616,7 +11742,11 @@ mod tests {
             );
         }
 
-        assert_eq!(controls.len(), 3, "Eigenschappen: la, lw/co/lt en kleur");
+        assert_eq!(
+            controls.len(),
+            4,
+            "Eigenschappen: laagnaam, la, lw/co/lt en kleur"
+        );
 
         assert_eq!(
             panel.controls.len(),
@@ -15478,8 +15608,8 @@ mod tests {
         let Some(DialogControl::Fields { controls, .. }) = panel.controls.last() else {
             panic!("de Eigenschappen-groep moet nog steeds de laatste control zijn");
         };
-        let Some(DialogControl::Row { controls: rij, .. }) = controls.get(2) else {
-            panic!("rij 3 van de Eigenschappen-groep moet de kleur-override-rij zijn");
+        let Some(DialogControl::Row { controls: rij, .. }) = controls.get(3) else {
+            panic!("de laatste rij van de Eigenschappen-groep moet de kleur-override-rij zijn");
         };
         assert!(matches!(
             rij.first(),
@@ -15599,6 +15729,56 @@ mod tests {
                 "de contourkleur-kiezer is verborgen voor een -V-laag"
             );
             assert_eq!(host.last_visible("eigenschap_kleur_wijzigen"), Some(false));
+        }
+    }
+
+    #[test]
+    fn laagnaam_krijgt_een_kleur_per_deel() {
+        assert_eq!(
+            laagnaam_delen(
+                "N01-WE-VH-BAND_130X150-OP DE KOP-S-200",
+                "BAND_130X150-OP DE KOP"
+            ),
+            Some(["N01", "WE", "VH", "BAND_130X150-OP DE KOP", "S-200"])
+        );
+        assert_eq!(
+            laagnaam_delen("N-WE-GW-BAGGERVAK-G", ""),
+            Some(["N", "WE", "GW", "BAGGERVAK", "G"])
+        );
+        assert_eq!(laagnaam_delen("0", ""), None);
+        // Ook de langste laagnaam uit de tabellen past, zonder overlap.
+        let lang = "GELEIDECONSTRUCTIE_GELEIDEBARRIER_STEPBARRIER_BETON_PREFABVERANKERD";
+        for object in ["BAGGERVAK", lang] {
+            let mut vorige = -1.0;
+            for item in render_laagnaam(["N", "WE", "BV", object, "G"]) {
+                if let SketchItem::Line { from, to, .. } = item {
+                    assert!(from[0] >= vorige || from[1] > 20.5, "{object}");
+                    assert!(to[0] <= LAAGNAAM_BREEDTE + 0.1, "{object}: {to:?}");
+                    vorige = to[0];
+                }
+            }
+        }
+
+        // Het paneel wisselt tussen de uitleg en de laagnaam.
+        let plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        NlcsOpentoolPlugin::update_panel_preview(&mut plugin.state.lock().unwrap(), &mut host);
+        assert_eq!(host.last_visible("resultaat:visible"), Some(true));
+        assert_eq!(host.last_visible("laagnaam:visible"), Some(false));
+        selecteer_trottoirband_op_de_kop(&plugin);
+        for mode in [DrawMode::Geometrie, DrawMode::Tekst] {
+            let mut state = plugin.state.lock().unwrap();
+            state.wizard.active_mode = Some(mode);
+            NlcsOpentoolPlugin::update_panel_preview(&mut state, &mut host);
+            assert_eq!(host.last_visible("laagnaam:visible"), Some(true));
+            let Some(DialogValue::Sketch(items)) = host.last_value("laagnaam") else {
+                panic!("geen laagnaam");
+            };
+            assert!(items.iter().any(|item| matches!(
+                item,
+                SketchItem::Text { text, .. }
+                    if text == "KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP"
+            )));
         }
     }
 

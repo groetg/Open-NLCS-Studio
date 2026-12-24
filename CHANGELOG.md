@@ -95,6 +95,9 @@ In gewone taal, nieuwste bovenaan.
   - **Arceringen krijgen dezelfde schaal**: `-SO` 0,2 bij 1:200 en 0,1 bij
     1:100. Patronen zonder `-SO`, zoals `AVH-TEGEL_300X300_BLOK`, zijn op ware
     grootte (tegels van 30 cm) en houden schaal 1.
+  - **Laagnaam in kleur**: onder Eigenschappen heeft elk deel van de laagnaam
+    (status, discipline, hoofdgroep, object, element) een eigen kleur, dezelfde
+    als op de website.
   - **Nieuwe iconen in de huisstijl van www.nlcstool.nl**: groene tegels met
     gele lijnen en witte greeppunten, in het paneel en in het lint. De gekozen
     tekenknop is geel. Het N-logo opent het paneel, en het instellingenvenster

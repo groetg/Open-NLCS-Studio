@@ -3867,3 +3867,9 @@ zonder tegel vallen weg op een licht thema. In het lint vervangt de host onder
 meer `#ffffff` door de tekstkleur (ocs_ui icons.rs, `semantic_color`), vandaar
 `HUISSTIJL_WIT` = `#fefefe`. Startknoppen, boomselectie en keuzelijsten houden de
 accentkleur van de host. `assets/kop.svg` is `assets/logo.svg` op een groene balk.
+
+**Gekleurde laagnaam**: een `Sketch` (`render_laagnaam`), want tekstvelden en
+labels hebben geen kleur per deel. De host meet geen tekst voor ons en gebruikt
+het systeemlettertype; `teken_breedte` benadert dat met gemeten maten van Adwaita
+Sans en DejaVu Sans. Een Sketch heeft een vaste breedte (410 px): in een smaller
+gesleept paneel valt het einde van een lange naam weg.
