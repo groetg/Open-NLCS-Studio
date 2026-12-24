@@ -2,6 +2,110 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## v0.31.0 — Terug naar een permanente objectenboom, grijze n.v.t.-rijen, icoonknoppen
+
+- **De vaste objectenboom is TERUG** (na één versie popup-werken): één
+  permanente, altijd zichtbare boom met schuifbalk direct in het paneel,
+  met de zes modusknoppen als simpele schakelaars erboven — naar de
+  schets van de gebruiker (2026-12-24). Een object kiezen laat de boom
+  gewoon staan op zijn plek ("ik wil ook niet meer dat
+  als je dubbelklikt de rest van de boom uit gaat"); de inklap-staat en
+  de laatst-aangeklikte rij blijven bewaard, ook als u tussentijds het
+  instellingenscherm opent of het paneel sluit en heropent.
+- **Onbruikbare rijen zijn grijs in plaats van verborgen of "(n.v.t.)"**:
+  in een actieve modus staat de hele boom er nog, maar objecten zonder
+  die variant (en takken waaronder niets bruikbaars zit) zijn grijs en
+  niet aanklikbaar; een tak met minstens één bruikbaar object blijft
+  altijd doorklikbaar. Daarmee is de "Toon objecten met (n.v.t.)"-
+  checkbox afgeschaft (gecheckt tegen de echte plugin-API-bron: rijen
+  kunnen per-rij worden uitgeschakeld via `list_row_id`, API v78).
+- **Zoeken met "Volgende"-knop**: één gedeeld "Zoek object"-veld boven
+  de boom filtert live terwijl u typt, en de eerste treffer krijgt
+  meteen focus; de knop "Volgende" ernaast stapt door de treffers
+  (cyclisch, na de laatste weer terug naar de eerste). Dit is de bewuste
+  benadering van "Enter loopt door de treffers": dit dialoog-API heeft
+  géén Enter-toets-event op een tekstveld (gecheckt tegen de gepinde
+  bron).
+- **De zes modusknoppen zijn iconen geworden** (zelfgetekend, in dezelfde
+  stijl als het tandwiel): OCS-pline, insert-block, hatch, hatch met
+  grijze vulling, linear dimension en tekst. Hover toont de titel van de
+  knop als tooltip, en de actieve modus krijgt een blauw gemarkeerde
+  icoonvariant (OCS' eigen "Studio Dark"-accentkleur `#3EA6FF`, niet
+  langer een zelfbedachte groene kleur — zie hieronder). De knoppen
+  versturen dezelfde commando's als voorheen, dus de lintgroep "Tekenen"
+  blijft ook ongewijzigd werken.
+- **Instellingen met tabbladen, eenheden erbij**: het modale
+  "NLCS Instellingen"-venster heeft nu echte tabbladen — tab
+  "Vakdisciplines" (de bestaande hoofdgroep-configuratie, ongewijzigd)
+  en tab "Eenheden" met de meter/millimeter-keuze (INSUNITS), verhuisd
+  vanuit het hoofdpaneel. Er is ruimte voor een derde tab voor toekomstige
+  instellingingen.
+- **Eigenschappen-balk: ACTIEF + twee plaatsjes.** De schakelaar
+  "ACTIEF" (was "Aut. meesturen", zelfde werking): aan = de tool zet
+  altijd de laag van het gekozen object actief (groen stipje), uit = u
+  kiest zelf de laag (rood stipje). Daarnaast twee uitgeschakelde
+  icoonknoppen als plaatsje voor wat er straks bijkomt: een "pipet"
+  (eigenschappen van een getekend object uitlezen) en "match
+  properties" (eigenschappen naar een ander object overzetten) — de
+  tooltips leggen uit wat ze gaan doen.
+- *Bekende onzekere punten voor de echte host* (zelfde categorie als het
+  tandwiel-icoon eerder): of zes icoonknoppen precies gelijk uitvallen
+  (ImageButton heeft geen breedte-veld in dit API), en of het
+  kleurstipje goed leest — beide zijn bewust gebenchmarked en moeten op
+  een echte schermafbeelding gecontroleerd worden.
+- **Achtste ronde (2026-12-24, op twee nieuwe echte schermafdrukken):**
+  - **Terug naar één kolom**: de linker- en middenkolom naast elkaar zijn
+    weg — alles staat nu onder elkaar, zoals de schets altijd al toonde.
+  - **OCS' eigen blauwtint** (`#3EA6FF`, "Studio Dark"-accentkleur uit
+    de echte OCS-hostbron) vervangt de zelfbedachte groene kleur overal
+    in de UI — op de ACTIEF-schakelaar na, die blijft bewust groen/rood.
+  - **Status is een pulldown** (`Choice`) geworden, niet langer
+    aanvinkpunten (`RadioGroup`).
+  - **Het zoekfilter slaat modus-ongeschikte treffers over**: zoeken
+    tijdens bijv. Arcering laat geen objecten meer zien die wél op naam
+    matchen maar grijs staan omdat ze die modus niet ondersteunen.
+  - **Het tandwiel deelt nu een rij met Status/Sub** in plaats van zijn
+    eigen volle rij, en Vakdiscipline/Elementcode/Schaal staan weer op
+    één rij (een eerder mislukte aanpak, nu met de volle breedte van de
+    ene kolom opnieuw geprobeerd) — samen om het blok boven de
+    objectboom korter te maken, zodat de boom niet meer hoeft te
+    scrollen.
+  - **Geometrie markeert zich nu ook blauw** als actieve modus, net als
+    de andere vijf — vroeger tekende Geometrie bijna altijd meteen (de
+    knop was een 1-klik-snelkoppeling), waardoor de highlight nooit
+    zichtbaar werd. Dat kost de 1-klik-snelkoppeling: Geometrie wacht nu
+    net als Arcering op een boomkeuze (zie de negende ronde hieronder
+    voor hoe u daarna tekent).
+- **Negende ronde (2026-12-24):**
+  - **De boom blijft altijd volledig zichtbaar.** Na het kiezen van een
+    object verdwijnen de andere objecten niet meer uit de boom.
+  - **Paneel lager gemaakt** om scrollen te voorkomen: lege ruimte boven
+    Eigenschappen weg, objectenboom korter, iconen iets kleiner. Bij Symbolen,
+    Arcering en Vlakvulling staat een kleiner voorbeeld nu naast de keuzelijst
+    en startknop; bij Tekst en Maatvoering is het voorbeeld weg.
+  - **Symbolen: dropdown** in plaats van een scrollijst, net als bij Arcering.
+  - **Arcering en Vlakvulling starten direct**: klik in de contour en druk op
+    Enter. Het Hatch-venster van Open CAD Studio blijft alleen weg zolang dit
+    commando loopt.
+  - **Actief/Inactief** is een losse knop geworden, rechtsboven naast het
+    tandwiel.
+  - **Tekst vraagt geen draaihoek meer**: klik het punt en typ (hoek 0).
+  - **Tekst: "Achtergrond maskeren"**. Start MTEXT in plaats van TEXT en
+    zet bij het plaatsen een vlak in de achtergrondkleur achter de tekst.
+  - **Vlakvulling-knoppen** bleven verborgen nadat een andere modus actief
+    was geweest; hersteld.
+  - **Geometrie staat bij het openen meteen aan**, met de knoppen Line, Pline,
+    Circle en Arc in beeld.
+  - **Eén klik kiest een object én klapt de tak open**; nog een klik klapt
+    hem weer dicht. Dubbelklikken hoeft niet meer.
+  - **Kiezen maakt nog geen laag aan**; dat gebeurt zodra u gaat tekenen.
+  - **Knoppen Line, Pline, Circle en Arc onder de boom** in
+    Geometrie-modus, met de iconen van Open CAD Studio zelf. Ze starten het
+    commando op de laag van het gekozen object (of op uw eigen laag als
+    ACTIEF uit staat).
+  - **Testfout opgelost:** `test-install` zette bij elke run de zichtbare
+    hoofdgroepen van Wegenbouw op "Alles aan" in uw eigen instellingen.
+
 ## v0.30.0 — Paneel-herindeling ronde 2+3, popup-boom, kleur wijzigen
 
 - **De vaste objectenboom is vervangen door zes boom-popups, één per

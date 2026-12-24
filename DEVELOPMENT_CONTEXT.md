@@ -3546,3 +3546,267 @@ klik-regio waarschijnlijk; het tandwiel zelf blijft vierkant dankzij
 host's invoervelden (de plugin reageert per "change" zoals die komt), en
 of `MODE_BUTTON_WIDTH = 135` "↔ Maatvoering" in de echte host op één regel
 houdt.
+
+## Terug naar een permanente boom, grijze n.v.t.-rijen, icoonknoppen — 2026-12-24 (zevende ronde, v0.31.0)
+
+**Waarom.** De gebruiker leverde een schets (wireframe) in van hoe het
+paneel eruit moet zien, en die draaide de popup-architectuur van de
+vijfde/zesde ronde grotendeels terug. Letterlijke citaten: "als het
+goed is kun je nu in de objectenboom zaken grijs maken die geen objecten
+bevatten, dan hoeven we niet meer n.v.t. toe te passen" (de
+(n.v.t.)-checkbox + tekstsuffix moesten wijken voor per-rij grijs), en
+"ik wil ook niet meer dat als je dubbelklikt de rest van de boom uit
+gaat, als het goed is blijft de geselecteerde object altijd in beeld
+ook als de tool in een anders schermpje komt" (de boom verdween omdat
+hij in een Popup woonde die na een keuze sloot). Verder vroeg de schets:
+één permanente boom met scrollbar, de modusknoppen als simpele
+schakelaars erboven, een zoekveld bovenin, instellingen als venster MET
+TABBLADEN (met daarin de eenheden), en in de Eigenschappen-balk een
+ACTIEF-schakelaar (aan=groen/uit=rood) plus twee knoppen "pipet" en
+"match properties". De afbakening voor die laatste twee is uitdrukkelijk
+met de gebruiker afgestemd: deze ronde bouwt ALLEEN twee uitgeschakelde
+placeholder-icoonknoppen; de echte functionaliteit (tekening lezen/
+schrijven, interactieve pick via `HostApi::selection()`/`entities_batch()`
+/`update_entity`/`start_interactive`) komt in een latere, aparte ronde.
+
+**Over de zesde ronde.** Die is nooit gecommit en kreeg daardoor ook
+geen eigen sectie hier; zijn wijzigingen reizen mee met deze commit.
+Blijvend: "één klik navigeert, dubbelklik kiest" (per rij), de
+symboolkandidaten als directe ListBox (`symbool_kandidaten`), en de
+per-modus voorbeeld-Sketches die de Eigenschappen-balk op vaste hoogte
+houden. Teruggedraaid met de popups zelf: de zes boom-ListBoxen
+`boom_<mode>` met eigen zoekveld en (n.v.t.)-checkbox, en de popup-open-
+gebeurtenis als modus-activatiepad.
+
+**Drie expliciet benoemde API-grenzen** (alle drie nagekeken tegen de
+gepine bron, `~/.cargo/git/checkouts/opencadstudio-ecea3a436bea2706/
+a9f1cba/crates/ocs_plugin_api/src/dialog.rs` en `ocs_ui`):
+
+1. **Geen enkel control kan zijn eigen SVG/stijl na aanmaak dynamisch
+   wijzigen.** `DialogValue` heeft `Enabled`/`Visible`/`ChoiceOptions`/
+   `Sketch`, maar géén Svg- of Style-variant. Gevolgen in deze ronde:
+   de "actieve modus"-indicator is weer het oude trucje van vóór de
+   popup-ronde — twéé overlappende ImageButtons per modus
+   (`teken_<mode>` + `teken_<mode>_actief`, de actieve met een groen
+   achtergrondvlak in zijn SVG), omgeruild met `DialogValue::Visible`;
+   de host slaat verborgen controls over, dus het paar blijft in zijn
+   eigen slot (interleaved binnen één Column, precies als de oude
+   normaal/Primary-paren). En de "ACTIEF aan=groen/uit=rood"-schakelaar
+   is de bestaande `auto_layer`-checkbox (zelfde id/semantiek) met een
+   `Sketch`-stipje ernaast — een `Sketch` is het énige control dat zijn
+   inhoud live kan vervangen (`DialogValue::Sketch`). Nog een
+   subgrens, gevonden tegen `ocs_ui/src/ui/window/plugin_dialog/
+   sketch.rs:139-148`: de host tekent elke niet-tekst-Sketch-mark als
+   1px-CONTOUR (`frame.stroke ... with_width(1.0)`), nooit gevuld — dus
+   het "gevulde" stipje is geëmuleerd met concentrische ringen
+   (`actief_stip_items`). Beide bewuste benaderingen moeten op een
+   echte screenshot gecontroleerd worden.
+2. **Geen Enter-toets-event.** Een `Text`-control meldt alleen
+   "change" per bewerking — een letterlijke "Enter loopt de treffers
+   één voor één door" bestaat niet. Benadering (met codecommentaar bij
+   `boom_page`): (a) bij elke zoekwoordwijziging krijgt de EERSTE
+   treffer automatisch focus (`eerste_zoek_treffer`, hergebruikt via
+   het bestaande `focus_id`-mechanisme van `render_tree`), en (b) de
+   knop "Volgende" (`CMD_ZOEK_VOLGENDE`) springt naar de eerstvolgende
+   treffer ná de huidige focus, cyclisch terug naar de eerste
+   (`volgende_zoek_treffer`, leest de huidige weergave uit
+   `tree_node_ids`).
+3. **Geen gegarandeerd gelijke icoonbreedte.** `ImageButton` heeft geen
+   width-veld en rekt uit over zijn container (al eerder vastgesteld
+   tegen `ocs_ui`). Zes gelijke iconen naast elkaar is zonder echte
+   host onzeker; zelfde workaround als het tandwiel: elke knop in zijn
+   eigen kleine `Column`, de zes kolommen in één `Row`
+   (`mode_column`). Op een echte host-screenshot controleren; de
+   fallback is het oude label-plus-glyph-ontwerp.
+
+**Grijze rijen i.p.v. (n.v.t.)** — het nieuwe kernmechanisme. API v78
+(al in onze pin v81): een rij van een ListBox is uit te schakelen via
+`list_row_id(&list, row)` (format `"{list}#{row}"`) als sleutel van een
+`DialogValue::Enabled`-update, óf via het `disabled`-veld van de def.
+Belangrijk detail uit de doc: "A row's id follows its index" — de
+index-sleutels schuiven mee zodra de rijen van volgorde/antal
+veranderen (in-/uitklappen, zoeken, mode-wissel), dus stuurt
+`tree_row_enabled_values` bij ELKE her-render Enabled-entries voor
+ALLE zichtbare rij-indices mee (never alleen de gewijzigde: een
+vergeten Enabled(true) blijft als grijs-stand hangen). De grijs-criteria
+zelf vallen precies samen met het bestaande `tree_subtree_supported`
+(self-OF-afstammeling ondersteund): een blad zonder de variant is
+uitgeschakeld, een ouder waar de HELE subtree niets ondersteunt ook,
+en een ouder met minstens één ondersteunde afstammeling NOOIT
+(doorklikbaar naar het bruikbare kind). Daarmee zijn vervallen:
+`WizardState::show_unsupported`, de zes
+`toon_niet_passend_<mode>`-checkboxen (+ zes tooltips), en
+`tree_row_suffix` (" (n.v.t.)"); `tree_row_visible` filtert nu
+alléén nog op het zoekwoord. De disabled-rij clicked niet en rapporteert
+niets (API-doc), dus één-klik-navigatie en de dubbelklik-keuze hebben er
+geen extra bewaking voor nodig.
+
+**Permanente boom, één gedeeld zoekveld.** `BOOM_ID = "boom"` is het
+enige boom-id weer (de per-modus-ids `boom_<mode>`/`zoek_<mode>`/
+`popup_<mode>` en hun `from_*`-mappers zijn weg); `tree_search_by_mode`
+(6 slots) werd één gedeeld `tree_search`-veld. De boom woont weer
+BOVENAAN in `boom_page` (icoonknoppenrij → zoekrij → ListBox met
+`BOOM_TREE_HEIGHT` = 360, de host-clamp-maximum; `BOOM_POPUP_WIDTH` is
+met zijn reden — popup-breedte — verdwenen). De sub-UI's schoven één
+plek op en zijn inhoudelijk ongewijzigd. De modusknoppen zijn verhuisd
+van de linkerkolom naar direct boven de boom ("de modusknoppen als
+simpele schakelaars erboven"); de linkerkolom houdt Status+Sub over.
+De dubbelklik stuurt GEEN `Bool(false)` meer (er is geen popup) — de
+boom blijft staan, en zijn scroll-/inklap-staat blijft bewaard omdat er
+geen volledige her-registratie van het paneel plaatsvindt (CMD_LAAG
+herrendert de bestaande ListBox met focus/herken, zoals hij altijd al
+deed).
+
+**Modusknoppen als iconen.** Zes zelfgetekende inline SVG's
+(`DrawMode::icoon_markup`, 24x24, stroke-based, in de stijl van
+`instellingen_tandwiel_svg`; let op `r##`-scheidingstekens want de
+markup bevat `="#..."`-sequenties waarin een `r#"..."#` voortijdig
+eindigt): pline-zigzag met knooppuntjes, blokje met invoegpuntkruis,
+hatch-kader met diagonalen, hetzelfde kader met grijze SOLID-vulling,
+maatlijn met pijlen en uitlijningslijnen, en een "A"-glyph. Elke knop
+stuurt zijn bestaande `CMD_TEKEN_*` (`DrawMode::command_id()`,
+teruggehaald zoals hij vóór de popup-ronde bestond) — de dispatch-arms
+en de lintgroep "Tekenen" zijn ongewijzigd. Hover-tooltip per knop-id =
+`mode.tooltip()`, die al met de knop-titel ("Geometrie", ...) BEGINT,
+dus de gevraagde "titel bij hover" staat er letterlijk vooraan; de
+`_actief`-varianten krijgen dezelfde tekst (het paar deelt één plek).
+
+**Instellingen met tabbladen.** `instellingen_dialog_def` bevat nu een
+echt `DialogControl::Tabs` (API v57, al in de pin): "Vakdisciplines"
+(de ongewijzigde oude inhoud, nu `instellingen_vakdisciplines_tab`) en
+"Eenheden" (`instellingen_eenheden_tab`) met daarin de `drawing_units`-
+Choice, VERHUISD uit de vaste-plek-groep van de middenkolom — zelfde
+id/opties/`apply_drawing_units`-logica, alleen een nieuwe plek. Per de
+Tabs-doc blijven alle pagina-controls deel van het formulie
+("whichever tab shows"), dus de `__event_value__`-routering in
+`on_notification_with_host` blijft staan; de dialoog-tak routeert een
+`drawing_units`-"change" nu naar `apply_drawing_units` plus de
+Tekst/Maatvoering-preview-verversingen (spiegel van de oude PANEL_ID-
+afhandeling). `vakdiscipline_full_values` spiegelt de eenheden-keuze
+mee naar de open dialoog (zelfde "stale dropdown"-principe), en CMD_LAAG
+zet alléén nog de interne state (hij duwde de ChoiceOptions voorheen
+naar het hoofdpaneel). Een derde tab is bewust nog niet gebouwd; de
+`labels`/`pages`-lijsten zijn de enige plek om er later één aan toe te
+voegen.
+
+**Eigenschappen-balk.** Rij 4: de ACTIEF-schakelaar (de bestaande
+`auto_layer`-checkbox, label nu "ACTIEF", default aan) met het
+`Sketch`-stipje in DEZELFDE `Row` — de eerdere kleurvlakjes-poging uit
+de derde ronde ging dát mis (los van zijn label, zie
+`left_column`'s geschiedenis). Daarnaast de twee placeholder-knoppen
+"pipet" (`pipet_svg`) en "match properties" (`match_svg`), beide
+zichtbaar maar uitgeschakeld via `.with_disabled` (zelfde patroon als
+"resultaat" e.d.) en met een "Binnenkort: ..."-tooltip; `action: None`,
+nul logica erachter.
+
+**Tests.** 135 groen in `nlcs_ocs_plugin` (61 in de rest van de
+workspace), clippy `-D warnings` schoon. Aangepast aan de nieuwe
+structuur: de boom-test-helpers (`select_tree_row`/
+`double_click_tree_row`) verloren hun `mode`-parameter en leveren af op
+"boom"; `open_mode_popup` werd `klik_modusknop` (echte dispatch van het
+CMD_TEKEN_*-commando, zoals de host een knop-klik aflevert);
+`popup_zoekveld_filtert...` werd `zoekveld_filtert_de_bomen_live...`
+(gedeeld veld, focus-op-eerste-treffer, woord blijft over moduswissels
+staan i.p.v. de oude per-popup-lekkage-check);
+`active_mode_hides_unsuitable_rows...` werd
+`active_mode_grijst_ongeschikte_rijen...` (per-rij Enabled via
+list_row_id, geen verbergen, geen (n.v.t.), alles weer klikbaar na de
+one-shot); `mode_buttons_are_a_left_aligned...` en de layout-test
+pinnen de icoonknoppenparen, de zoekrij, de permanente boom, de
+ACTIEF-rij met de groene stip en de twee disabled placeholders;
+`drawing_units_control_defaults_to_meters` leest de Tabs uit het
+instellingenscherm; de dubbelklik-tests missen de popup-sluitings-
+asserts en pinnen juist dat GEEN `Bool(false)` meer wordt gestuurd.
+Nieuw: `zoek_volgende_knop_stapt_cyclisch_door_de_treffers`,
+`drawing_units_uit_het_instellingenscherm_zet_insunits` en
+`actief_schakelaar_wisselt_het_kleurstipje_van_groen_naar_rood`.
+
+**Nog niet live getest.** (1) Of zes ImageButtons in zes smalle
+Columns op de echte host inderdaad gelijke, niet-uitgerekte breedtes
+krijgen (API-grens 3 hierboven). (2) Of het concentrische-ringenstipje
+op 16px als "massaal" leest, en of de groene actieve-icoonvariant
+voldoende afsteekt (API-grens 1). (3) De echte host-vorm van
+`DialogControl::Tabs` in een modaal plugin-dialoogvenster (de API-doc
+belooft dat alleen de geselecteerde pagina toont; de pin heeft de
+decoder, maar het paneel is hier nooit mee gerenderd). (4) De per-keystroke
+timing van het gedeelde zoekveld op de echte host, net als bij de
+vijfde ronde. (5) Of een disabled boomrij op de echte host zich inderdaad
+zo gedraagt als de API-doc belooft (grijs, geen selectie, geen
+melding) — de RecordingHost kan dat gedrag niet nabootsen.
+
+## Boomgebaren en tekenknoppen — 2026-12-24 (negende en tiende ronde, v0.31.0)
+
+**Rechtermuisknop kan niet.** Gevraagd was "rechtermuis op een object
+betekent selecteren". Gecheckt tegen de gepinde host
+(`ocs_ui/src/ui/window/plugin_panel.rs`, de `ListBox`-arm): een rij is een
+`button` met alleen `on_press`, en `dialog.rs` documenteert alleen
+`"change"` en `"double_click"`. `on_context_menu` (API v53) geldt voor
+entiteiten in de tekening, niet voor paneelrijen. Aangevraagd als
+HakanSeven12/OpenCADStudio#5762.
+
+**Tiende ronde.** Eerst koos één klik; dezelfde dag draaide de gebruiker dat
+om: één klik klapt open/dicht, dubbelklik kiest. De eerste klik van een
+dubbelklik kan een open tak dichtklappen, dus de dubbelklik zet hem weer
+open. Los op het driehoekje klikken kan niet: de host meldt niet waar op de
+rij geklikt is.
+
+**Gevolgen.** Kiezen maakt geen laag; dat doen de tekenknoppen. Een
+ouder-rij die de actieve modus zelf niet kan tekenen wordt niet gekozen en
+geeft een melding. `render_tree_zoomed`/`tree_zoomed` (v0.9.1)
+zijn verwijderd; prijs: verbergt de host het paneel, dan kan de lijst weer
+bovenaan beginnen, want er is geen scroll-API.
+
+**Tekenknoppen.** `GEOMETRIE_KNOPPEN`; iconen zijn ongewijzigde kopieën uit
+de gepinde OCS-bron (`assets/icons/`, GPL-3.0-or-later) in
+`assets/icons/ocs/`. Nog niet op een echte host bekeken.
+
+**Tests raakten echte gebruikersdata.**
+`vakdiscipline_preset_knoppen_verversen_de_open_dialoog` schreef
+`WE = alles` naar het echte `vakdisciplines.txt`, en
+`maatvoering_toont_objecten_...` slaagde alleen dankzij dat bestand.
+`settings_dir()` wijst onder `cfg(test)` nu naar een tijdelijke map per
+thread.
+
+## Paneelhoogte — 2026-12-24 (elfde ronde, v0.31.0)
+
+Screenshots van de gebruiker (schaal 1,25): 812 logische pixels zichtbaar,
+156 te weinig in Geometrie. Het gat van 80 px boven Eigenschappen kwam van
+zes `Row`s van andere modi plus een marge-label. Een `Row` heeft geen id, kan
+dus niet verborgen worden en kost ook leeg 8 px tussenruimte (host-`spacing`).
+
+- Die rijen zitten nu per modus in een `Fields`-groep zonder titel
+  (`vlakvulling_groep`, `maatvoering_groep`, `tekst_groep`): die heeft wel een id.
+- Boom 360 -> 292, label "Object" weg, modus-iconen 30 -> 24, pipet/match 30 -> 18.
+- Voorbeelden gehalveerd; die van Tekst en Maatvoering zijn verwijderd.
+- `geometrie_info`/`geometrie_preview` verwijderd: hun waarde overschreef
+  `Visible(true)` in dezelfde update-map, dus ze bleven onzichtbaar na één
+  keer verbergen. Zichtbaar zouden ze 232 px kosten.
+- Dezelfde fout trof de Vlakvulling-controls; hun waarden gaan nu in een
+  aparte `update_panel`.
+
+De andere modi zijn hoger dan Geometrie en scrollen naar berekening nog iets.
+
+**Tekst maskeren.** TEXT heeft in DWG geen achtergrondvulling, MTEXT wel. De
+host-opdracht TEXTMASK legt een losse WIPEOUT achter TEXT; niet gebruikt, een
+eigenschap van de tekst zelf is eenvoudiger. De plugin start MTEXT en zet
+`background_fill_flags` 0x03 zodra `DocumentChangedDelta` (API v27) een nieuwe
+MTEXT in de gekozen NLCS-stijl meldt. Per start één tekst; een ander commando
+annuleert het wachten.
+
+**Twaalfde ronde, zelfde dag.** Dubbelklikken om te kiezen bleek verwarrend:
+één klik kiest nu én klapt open/dicht. Kan de modus het object niet tekenen,
+dan klapt de rij alleen open; pas een dubbelklik geeft een melding. Voorbeeld
+(150 breed) naast lijst en startknop in een `Fields`-groep per modus, boom 240,
+en de infotekst alleen zichtbaar als die een melding bevat.
+
+**HATCH zonder venster.** De startknoppen sturen `SETVAR HPDLGMODE 0` en
+`-HATCH`. HPDLGMODE is een voorkeur van de host en gaat na afloop
+(`CommandStateChanged` zonder commando, zelfde tekening) terug naar 2, de
+standaard; de oude waarde is niet op te vragen via `system_variable`. Dat
+gebeurt met `run_command(RunQuiet)`, want die weigert zolang er een commando
+loopt, terwijl `execute_command` de woorden daaraan zou voeren. Enter herhaalt
+daarna gewoon `-HATCH` (`finish_dispatch` onthoudt alleen commando's die blijven
+lopen), maar dan met venster.
+
+**Actief** (`auto_layer`) is een knoppenpaar naast het tandwiel in plaats van
+een checkbox met stip in Eigenschappen, die je kon dichtklappen.

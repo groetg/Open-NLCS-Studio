@@ -90,6 +90,37 @@
 //! and `CMD_LAAG`'s dispatch arm (which also got a real, independent bug
 //! fix this round: reopening the panel used to always reset the tree's
 //! scroll position to the top).
+//!
+//! **Zesde ronde (2026-12-22) — één klik navigeert, dubbelklik kiest.**
+//! De v0.8.0-"selecting a row IS choosing it"-zet hierboven is deels
+//! teruggedraaid, op expliciete wens van de gebruiker: "soms klik ik op
+//! kantopsluiting en wil ik nog verder afdalen, dus hij moet hem pas
+//! selecteren als ik dubbelklik." Een enkele boomklik doet sindsdien
+//! alléén navigatiewerk (uit-/inklappen + rij in focus); de dubbelklik is
+//! de echte keuze — en werkt nu op ELKE object-rij, ook eentje mét
+//! kinderen (was: alléén bladrijen). Zie `on_notification_with_host`'s
+//! doc comment.
+//!
+//! **Negende t/m twaalfde ronde (2026-12-24) — één klik kiest én klapt
+//! open of dicht.** Een `ListBox`-rij meldt alleen linkerklikken
+//! (`"change"`/`"double_click"`, gecheckt tegen de gepinde bron) en niet
+//! waar op de rij: los op het driehoekje of met rechts klikken kan niet.
+//! Kiezen tekent niets en maakt geen laag; dat doen de startknoppen.
+//!
+//! **Zevende ronde (2026-12-24) — terug naar een permanente boom.** De
+//! popup-architectuur van de vijfde/zesde ronde (zes `boom_<mode>`-popups)
+//! is op een schets van de gebruiker teruggedraaid: ÉÉN vaste boom met
+//! schuifbalk (id "boom"), de zes modusknoppen als icoon-schakelaars
+//! erboven, één gedeeld "Zoek object"-veld, en een dubbelklik die de
+//! boom laat STAAN in plaats van een popup te sluiten. Ongeschikte rijen
+//! zijn per-rij grijs (`list_row_id` + `DialogValue::Enabled`, API v78)
+//! i.p.v. verborgen of "(n.v.t.)". Drie bewuste API-grenzen (niet te
+//! omzeilen, gecheckt tegen de gepine bron): geen dynamische Svg/Style-
+//! update (dus _actief-knoppenparen + een Sketch-stipje voor ACTIEF
+//! groen/rood), geen Enter-event (dus focus-op-eerste-treffer + een
+//! "Volgende"-knop), en geen gegarandeerd gelijke icoonbreedtes (dus
+//! zes smalle Column-wrappers, net als het tandwiel). Zie
+//! DEVELOPMENT_CONTEXT.md voor de volledige motivering.
 
 use acadrust::entities::{AttributeEntity, EntityCommon, Insert};
 use acadrust::objects::ObjectType;
@@ -103,15 +134,15 @@ use nlcs_core::properties::Vulkleur;
 use nlcs_core::snapshot::NlcsSnapshot;
 use nlcs_core::status::Status;
 use ocs_plugin_api::dialog::{
-    ButtonStyle, CadColor, DialogControl, DialogValue, HorizontalAlign, PanelDef, PanelStyle,
-    SketchItem, VerticalAlign,
+    list_row_id, CadColor, DialogControl, DialogDef, DialogValue, HorizontalAlign, PanelDef,
+    PanelStyle, SketchItem, VerticalAlign,
 };
 use ocs_plugin_api::host::document::types::{Color, LineWeight};
 use ocs_plugin_api::host::{
     document::entities::{Circle, Line, LwPolyline, LwVertex},
-    BuiltinPlugin, CommandStep, EntityType, Handle, HostApi, HostNotification, HostSettingValue,
-    InteractiveCommand, InteractiveInputKind, LayerConfig, PreviewWire, TableOperation,
-    TableStyleKind, TextStyleConfig,
+    BuiltinPlugin, CommandRequest, CommandStep, EntityType, Handle, HostApi, HostNotification,
+    HostSettingValue, InteractiveCommand, InteractiveInputKind, LayerConfig, PreviewWire,
+    TableOperation, TableStyleKind, TextStyleConfig,
 };
 use ocs_plugin_api::manifest::{ApiVersion, PluginManifest};
 use ocs_plugin_api::ribbon::{CadModule, IconKind, ModuleEvent, RibbonGroup, RibbonItem, ToolDef};
@@ -132,14 +163,28 @@ static MANIFEST: PluginManifest = PluginManifest {
 };
 
 const PANEL_ID: &str = "nlcs_laag";
-/// Tweede ronde van de Infradesign-indeling (2026-12-22): het aparte
-/// instellingenpaneel ("NLCS Instellingen") met de Vakdisciplines-config
-/// (tot 34 aanvinkvakjes per discipline — voorheen de vierde tab-pagina
-/// inline in de middenkolom). `HostApi::register_panel` registreert per
-/// paneel-id (meerdere ids per plugin zijn toegestaan — gecheckt tegen de
-/// gepinde bron, host.rs:3088), dus dit tweede paneel leeft naast
-/// `PANEL_ID`, niet in plaats daarvan.
-const PANEL_ID_INSTELLINGEN: &str = "nlcs_instellingen";
+/// Het id van de ENE permanente objectenboom-ListBox (zevende ronde,
+/// 2026-12-24). Was in de vijfde/zesde ronde (2026-12-22) zes keer
+/// afgeleid (`boom_<mode>`, één per modus-popup); de schets van de
+/// gebruiker draaide dat terug naar één altijd-zichtbare boom. De
+/// per-rij disabled-sleutels (`list_row_id`) leiden hier van af.
+const BOOM_ID: &str = "boom";
+/// Zesde ronde (2026-12-22): de Vakdisciplines-config is geen tweede
+/// dock-paneel meer ("de instellingen zijn nu een nieuw palet die vrij
+/// onzichtbaar aan de rechterzijde oppopt, kan dat geen scherm worden die
+/// midden op je scherm verschijnt?") maar een ECHT, gecentreerd modaal
+/// scherm via `HostApi::show_dialog` + `DialogDef` (API v7). Dit is de
+/// dialoog-TITEL en daarmee ook het routerings-id: de host matcht
+/// `update_panel`-updates op een open modale dialoog op exact deze titel
+/// (gecheckt tegen de gepine bron, src/app/plugin_host/host_api.rs rond
+/// `fn update_panel`: `state.def.title == panel_id ||
+/// eq_ignore_ascii_case`), en dialoog-events komen bij de eigenaar-plugin
+/// terug als `PanelAction` met díe titel als `panel_id` en de
+/// gebeurteniswaarde verpakt in `DialogValue::Fields` onder de sleutel
+/// `__event_value__` (src/app/mod.rs rond
+/// `dispatch_plugin_dialog_action`). Een `DialogDef` heeft géén
+/// apart id-veld, alleen de titel — vandaar deze ene constante.
+const INSTELLINGEN_DIALOOG_TITEL: &str = "NLCS Instellingen";
 const CMD_LAAG: &str = "NLCS_LAAG";
 /// Opent het aparte instellingenpaneel (tweede ronde, 2026-12-22). Vijfde
 /// ronde (2026-12-22): de tekstknop "Instellingen ▸" is een vierkant
@@ -149,19 +194,31 @@ const CMD_LAAG: &str = "NLCS_LAAG";
 /// ongewijzigd; `plugin.toml`'s `command_prefixes = ["NLCS_"]` dekt het
 /// automatisch af.
 const CMD_INSTELLINGEN: &str = "NLCS_INSTELLINGEN";
+/// Zet "Laag automatisch meesturen" (`auto_layer`) aan of uit.
+const CMD_ACTIEF: &str = "NLCS_ACTIEF";
 const CMD_DIAG: &str = "NLCS_DIAG";
-/// "Vakdisciplines" tab (v0.16.0): per discipline aan- en uitzetten welke
-/// hoofdgroepen de boom, het zoeken en de Symbolen-tab tonen.
+/// "Vakdisciplines" (v0.16.0): per discipline aan- en uitzetten welke
+/// hoofdgroepen de boom, het zoeken en de Symbolen-modus tonen. Deze
+/// knoppen leven ín het modale instellingenscherm; een dialoog-knop met
+/// een `action` wordt door de host als commando gedispatcht (gecheckt
+/// tegen de gepinde bron, src/app/update/plugins.rs rond
+/// `PluginDialogMsg::ButtonClick`: "A button whose action names a command
+/// runs it, as panel buttons do"), dus deze arms blijven via `dispatch`
+/// werken terwijl de dialoog open staat — hun waarde-updates richting
+/// `after_visibility_change` moeten dan de dialoog-TITEL als doel-id
+/// gebruiken om de open dialoog te verversen.
 const CMD_VAKDISCIPLINE_ALLES: &str = "NLCS_VAKDISCIPLINE_ALLES";
 const CMD_VAKDISCIPLINE_STANDAARD: &str = "NLCS_VAKDISCIPLINE_STANDAARD";
 /// "Direct tekenen" buttons (Fase 3, v0.7.0): the user selects an object
 /// (tree or search) and picks one of these instead of a separate NLCS_LAAG
 /// trip, exactly the `docs/opencad/FASE0.md` §5 flow
 /// (`LayerSetCurrent` then the user's own native command) — see
-/// `Self::draw_trigger`. Issue #5262 (2026-12-22): de zes PANEEKNOPPEN
-/// zijn popup-triggers geworden en bereiken deze commando's niet meer;
-/// ze blijven geregistreerd voor de lintgroep "Tekenen" (zie
-/// `ribbon_groups` en de `CMD_TEKEN_*`-arms in `dispatch`).
+/// `Self::draw_trigger`. Zevende ronde (2026-12-24): de zes paneelknoppen
+/// zijn weer GEWOONE knoppen geworden (icoonknoppen boven de permanente
+/// boom, `action: mode.command_id()`) en bereiken deze arms dus wéér,
+/// naast de lintgroep "Tekenen" (zie `ribbon_groups`) — precies als
+/// vóór de popup-ronde (issue #5262, 2026-12-22, was de tussentijdse
+/// uitzondering: een Popup-trigger bereikt de plugin niet).
 const CMD_TEKEN_GEOMETRIE: &str = "NLCS_TEKEN_GEOMETRIE";
 const CMD_TEKEN_SYMBOLEN: &str = "NLCS_TEKEN_SYMBOLEN";
 const CMD_TEKEN_ARCERING: &str = "NLCS_TEKEN_ARCERING";
@@ -176,8 +233,11 @@ const CMD_TEKEN_MAATVOERING: &str = "NLCS_TEKEN_MAATVOERING";
 /// lijst + "Symbool invoegen" zonder laagkeuze) is in de vijfde ronde
 /// (2026-12-22) bewust verwijderd — de gebruiker accepteerde dat
 /// functieverlies nu het zoeken per modus-popup bestaat; zie
-/// DEVELOPMENT_CONTEXT.md.
-const CMD_SYMBOOL_VOLGENDE: &str = "NLCS_SYMBOOL_VOLGENDE";
+/// DEVELOPMENT_CONTEXT.md. Zesde ronde (2026-12-22):
+/// `CMD_SYMBOOL_VOLGENDE` ("Volgende") is verwijderd — de
+/// symboolkandidaten staan nu als dropdown (`symbool_kandidaten`)
+/// in het paneel, dus doorcyclen is overbodig. Wat blijft is de
+/// object-gebonden invoeg-knop.
 const CMD_SYMBOOL_OBJECT_INVOEGEN: &str = "NLCS_SYMBOOL_OBJECT_INVOEGEN";
 /// v0.21.0: start HATCH for the selected Arcering pattern. The pattern
 /// itself still has to be picked in the Hatch panel until the host offers
@@ -200,31 +260,56 @@ const CMD_VLAKVULLING_START: &str = "NLCS_VLAKVULLING_START";
 /// --override-clear` ook doet; per-veld resetten bestaat niet op
 /// `GlobalOverrideStore` en is buiten scope van deze stap.
 const CMD_EIGENSCHAP_KLEUR_RESET: &str = "NLCS_EIGENSCHAP_KLEUR_RESET";
+/// Zevende ronde (2026-12-24): de "Volgende"-knop naast het gedeelde
+/// "Zoek object"-veld boven de permanente boom. Dit API kent GEEN
+/// afzonderlijk Enter-toets-event (een tekstveld meldt alleen "change"
+/// per bewerking), dus de gevraagde "stap met Enter door de treffers"-
+/// ervaring wordt bewust benaderd: de eerste treffer krijgt automatisch
+/// focus zodra het zoekwoord verandert, en deze knop springt naar de
+/// eerstvolgende treffer ná de huidige focus (cyclisch). Zie het
+/// commentaar bij de dispatch-arm.
+const CMD_ZOEK_VOLGENDE: &str = "NLCS_ZOEK_VOLGENDE";
 /// v0.25.0: the two ways a Vlakvulling layer gets its colour, matching
 /// InfraDesign: the NLCS table fill colour, or a colour chosen by the user.
-/// Breedte van de zes modusknoppen (tweede ronde, 2026-12-22): de
-/// gebruiker vroeg ze smaller dan de linkerkolom-richtbreedte van 200
-/// die ze voorheen deelden (`LEFT_COLUMN_WIDTH`, verwijderd — de
-/// overige linkerkolom-controls (RadioGroup/Text/Checkbox/Choice) hebben
-/// geen breedte-veld in dit API, dus zonder de knoppen was er niets meer
-/// dat de constante kon zetten). Derde ronde (2026-12-22): verder verkleind
-/// naar 100 (was 130) — de linkerkolom bleek nog altijd even breed als de
-/// middenkolom, deels doordat de langste `status`-radiolabel
-/// ("Onafhankelijk van status/fase") de kolombreedte opeiste (nu
-/// ingekort voor de UI, zie `left_column`'s RadioGroup) en deels doordat
-/// deze knoppen zelf nog breder dan nodig waren. Vijfde ronde
-/// (2026-12-22, op een echte schermafdruk): bij 100 brak het langste
-/// label ("↔ Maatvoering") af naar een tweede regel; naar 135 (binnen
-/// het gevraagde 130-140) zodat elk glyph+label op één regel past,
-/// accepterend dat de middenkolom dienovereenkomstig iets smaller is.
-const MODE_BUTTON_WIDTH: f32 = 135.0;
-/// Popupbreedte (logische pixels) van de zes modus-popups (issue #5262,
-/// 2026-12-22): de API default is 240, maar objectlabels als
-/// "BV — BERMBEVEILIGINGSVOORZIENINGEN" zijn Nederlands en lang; 320
-/// laat de boomrijen net als voorheen teruglopen i.p.v. afgebroken
-/// worden. Boven de 320 heeft een popup naast de 460-px breedte van het
-/// paneel zelf weinig meer zin.
-const BOOM_POPUP_WIDTH: f32 = 320.0;
+/// Zevende ronde (2026-12-24): `MODE_BUTTON_WIDTH` (135) en
+/// `BOOM_POPUP_WIDTH` (440) zijn verwijderd — de zes tekstknoppen met
+/// vaste breedte zijn iconen zonder width-veld geworden (zie
+/// `MODE_ICON_HOOGTE`'s commentaar over de Column-wrapper-gok), en een
+/// permanente boom heeft geen popup-`width`-veld meer nodig (een
+/// `ListBox` heeft er geen in dit API; de boom neemt de kolombreedte).
+///
+/// Boomhoogte (logische pixels) van de permanente "boom"-ListBox.
+/// Zesde ronde (2026-12-22): de gevraagde 400-450 is op déze host
+/// onhaalbaar — de host clampt een ListBox-`height` hard op maximaal
+/// 360 logische pixels (gecheckt tegen de gepinde bron,
+/// ocs_ui/src/ui/window/plugin_dialog/form_view.rs:942:
+/// `.clamp(48.0, 360.0)`), dus alles daarboven wordt stilletjes 360.
+/// 360 is daarmee de hoogste écht werkende waarde: de boom vult een
+/// flink deel van het paneel (de schets van de gebruiker vroeg om een
+/// boom "met scrollbar" die een flink deel van het scherm vult) en
+/// scrolt daarna zelf.
+///
+/// Elfde/twaalfde ronde (2026-12-24): 240 i.p.v. 360, zodat het paneel
+/// zonder scrollen past op het scherm van de gebruiker
+/// (812 logische pixels zichtbaar, 156 te weinig, gemeten op screenshot).
+const BOOM_TREE_HEIGHT: f32 = 240.0;
+/// Hoogte (logische pixels) van de zes modus-`ImageButton`s (zevende
+/// ronde, 2026-12-24). `ImageButton` heeft géén width-veld in dit API
+/// (gecheckt tegen de gepine bron, dialog.rs) en rekt zich uit over de
+/// volle breedte van zijn eigen container, dus "zes iconen naast elkaar
+/// in precies gelijke breedtes" is zonder echte host NIET te
+/// garanderen — net als bij het tandwiel-icoontje
+/// (`instellingen_bovenaan`) is de gok: elke knop zit in zijn EIGEN
+/// kleine `Column` (de host mat de kolom eerder naar de content), en
+/// de zes kolommen in één `Row`. Dit moet op een echte host-screenshot
+/// gecontroleerd worden; als de knoppen alsnog uitrekken is de fallback
+/// het oude label-plus-glyph-ontwerp. Zie DEVELOPMENT_CONTEXT.md voor
+/// deze ronde.
+const MODE_ICON_HOOGTE: f32 = 24.0;
+/// Pipet en match in de Eigenschappen-balk: lager, om hoogte te sparen.
+const BALK_ICON_HOOGTE: f32 = 18.0;
+/// Met het label eronder even hoog als het Status-veld ernaast.
+const ACTIEF_ICON_HOOGTE: f32 = 14.0;
 /// NLCS-publicatieversie van de ingebedde data: de `*-5-2.csv`-tabellen en
 /// `NLCS-concept-5-2_linetypes.lin` uit de `data/nlcs`-submodule. Vaste
 /// tekenreeks, bewust: `NlcsSnapshot` draagt géén versieveld (gecontroleerd
@@ -241,10 +326,15 @@ const INSTELLINGEN_KNOP_HOOGTE: f32 = 28.0;
 const VLAKVULLING_KLEUR_OPTIES: [&str; 2] = ["NLCS-kleur", "Eigen kleur"];
 const VLAKVULLING_TOOLTIP: &str = "Vlakvulling — effen vulkleur (SOLID) op een eigen -V-laag";
 /// Size of the Sketch preview control (logical pixels) and its inner margin.
-const SYMBOL_PREVIEW_WIDTH: f32 = 320.0;
-const SYMBOL_PREVIEW_HEIGHT: f32 = 150.0;
+/// Voorbeelden staan naast de keuzelijst en startknop.
+const SYMBOL_PREVIEW_WIDTH: f32 = 150.0;
+const SYMBOL_PREVIEW_HEIGHT: f32 = 78.0;
 const SYMBOL_PREVIEW_PAD: f32 = 10.0;
-const ARCERING_PREVIEW_HEIGHT: f32 = 110.0;
+/// Voorbeeldhoogtes per modus. Elfde ronde (2026-12-24, op verzoek):
+/// gehalveerd, om scrollen in het paneel te beperken. Het eerdere streven
+/// om elke modus even hoog te maken is daarmee vervallen.
+const ARCERING_PREVIEW_HEIGHT: f32 = 78.0;
+const VLAKVULLING_PREVIEW_HEIGHT: f32 = 78.0;
 /// Sketch caps a drawing at 4096 marks; keep a little room for text labels.
 const MAX_SYMBOL_PREVIEW_ITEMS: usize = 3800;
 const MAX_SYMBOL_PREVIEW_POINTS: usize = 24000;
@@ -258,12 +348,54 @@ const MAX_SYMBOL_CANDIDATES: usize = 50;
 /// history like InfraCAD. Vlakvulling shares HATCH with Arcering: a
 /// solid-fill hatch is still the HATCH command (same reasoning as
 /// `variant_family_for_native_command`'s doc comment).
-const DRAW_CMD_GEOMETRIE: &str = "PLINE";
-const DRAW_CMD_SYMBOLEN: &str = "INSERT";
 const DRAW_CMD_ARCERING: &str = "HATCH";
 const DRAW_CMD_VLAKVULLING: &str = "HATCH";
 const DRAW_CMD_TEKST: &str = "TEXT";
+/// Voor gemaskeerde tekst: TEXT heeft in DWG geen achtergrondvulling.
+const DRAW_CMD_TEKST_MASKER: &str = "MTEXT";
 const DRAW_CMD_MAATVOERING: &str = "DIMLINEAR";
+
+/// Een tekenknop onder de objectenboom in Geometrie-modus. De iconen in
+/// `assets/icons/ocs/` zijn ongewijzigde kopieën uit Open CAD Studio.
+struct GeometrieKnop {
+    id: &'static str,
+    label: &'static str,
+    command_id: &'static str,
+    native: &'static str,
+    svg: &'static str,
+}
+
+const GEOMETRIE_KNOPPEN: [GeometrieKnop; 4] = [
+    GeometrieKnop {
+        id: "geometrie_line",
+        label: "Line",
+        command_id: "NLCS_GEOMETRIE_LINE",
+        native: "LINE",
+        svg: include_str!("../assets/icons/ocs/line.svg"),
+    },
+    GeometrieKnop {
+        id: "geometrie_pline",
+        label: "Pline",
+        command_id: "NLCS_GEOMETRIE_PLINE",
+        native: "PLINE",
+        svg: include_str!("../assets/icons/ocs/polyline.svg"),
+    },
+    GeometrieKnop {
+        id: "geometrie_circle",
+        label: "Circle",
+        command_id: "NLCS_GEOMETRIE_CIRCLE",
+        native: "CIRCLE",
+        svg: include_str!("../assets/icons/ocs/circle.svg"),
+    },
+    GeometrieKnop {
+        id: "geometrie_arc",
+        label: "Arc",
+        command_id: "NLCS_GEOMETRIE_ARC",
+        native: "ARC",
+        svg: include_str!("../assets/icons/ocs/arc.svg"),
+    },
+];
+const GEOMETRIE_KNOP_HOOGTE: f32 = 24.0;
 
 /// The six status labels shown in the UI, in the order the opdracht asks
 /// for (Nieuw/Bestaand/Vervallen/Tijdelijk/Revisie/Onafhankelijk), each
@@ -318,9 +450,8 @@ const WEERGAVE_UI: [(&str, &str); 3] = [
 
 /// The six drawing modes above the object tree. Choosing one first lets the
 /// tree show all visible objects and mark the ones that cannot contain that
-/// element (InfraDesign-style working). A mode is a one-shot action when an
-/// object is already selected; otherwise it stays active until the user
-/// picks a suitable object.
+/// element (InfraDesign-style working). A mode stays active until another
+/// one is chosen; its own start button(s) do the drawing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DrawMode {
     Geometrie,
@@ -375,69 +506,110 @@ impl DrawMode {
         }
     }
 
-    /// Issue #5262 (2026-12-22, plugin-API v79 `DialogControl::Popup`):
-    /// de drie id's die bij één modus horen sinds de modusknop een
-    /// popup-trigger is — de Popup zelf, de boom-ListBox erin en de
-    /// (n.v.t.)-checkbox. Alle afgeleid van `button_id()`, zodat de
-    /// trigger en zijn popup-inhoud systematisch dezelfde naamstam
-    /// delen en geen enkele id met een ander paneel-onderdeel kan
-    /// botsen (ids moeten over het HELE paneel uniek zijn, niet alleen
-    /// binnen één popup — `update_panel` routeert globaal, zie
-    /// host.rs rond `update_panel`/`PanelAction`).
-    fn tree_id(self) -> String {
-        format!("boom_{}", self.button_id())
-    }
-
-    fn toon_id(self) -> String {
-        format!("toon_niet_passend_{}", self.button_id())
-    }
-
-    /// Het per-modus "Zoek object"-veld (vijfde ronde, 2026-12-22): elk
-    /// van de zes popups heeft zijn eigen tekstveld dat de boom van die
-    ///zelfde popup live filtert. Net als `tree_id`/`toon_id` afgeleid van
-    /// `button_id()`, zodat trigger en popup-inhoud dezelfde naamstam
-    /// delen.
-    fn zoek_id(self) -> String {
-        format!("zoek_{}", self.button_id())
-    }
-
-    fn popup_id(self) -> String {
-        format!("popup_{}", self.button_id())
-    }
-
-    /// Keert een control-id terug naar de modus waar hij bij hoort
-    /// (`None` voor elk ander id). `on_notification_with_host` en
-    /// `handle_panel_change` herkennen hiermee de zes boom-ids (en de
-    /// checkbox- en popup-ids) zonder zes keer een arm uit te schrijven.
-    fn from_tree_id(id: &str) -> Option<DrawMode> {
-        Self::ALL.into_iter().find(|m| m.tree_id() == id)
-    }
-
-    fn from_toon_id(id: &str) -> Option<DrawMode> {
-        Self::ALL.into_iter().find(|m| m.toon_id() == id)
-    }
-
-    fn from_zoek_id(id: &str) -> Option<DrawMode> {
-        Self::ALL.into_iter().find(|m| m.zoek_id() == id)
-    }
-
-    fn from_popup_id(id: &str) -> Option<DrawMode> {
-        Self::ALL.into_iter().find(|m| m.popup_id() == id)
-    }
-
-    /// Compact glyph for the fixed-width panel buttons (v0.20.1). The
-    /// host's ImageButton fills all available width and stretches its SVG,
-    /// so plain StyledButtons with a fixed width keep the rail small.
-    fn glyph(self) -> &'static str {
+    /// Zevende ronde (2026-12-24): de popup-architectuur van issues
+    /// #5262/zesde ronde is teruggedraaid — de boom bestaat weer als
+    /// ÉÉN permanent control met id "boom" (plus één gedeeld zoekveld
+    /// "zoek_object"), dus de per-modus-ids `boom_<mode>`,
+    /// `toon_niet_passend_<mode>`, `zoek_<mode>` en `popup_<mode>` (en
+    /// hun `from_*`-tegenhangers) bestaan niet meer. De modus zelf blijft
+    /// wél per-knop: `button_id()` is nu de id van de icoonknop, en dit
+    /// is het commando dat die knop verstuurt — het bestaande
+    /// `CMD_TEKEN_*`, ongewijzigd hergebruikt door de lintgroep
+    /// "Tekenen"; een klik op de icoonknop bereikt `dispatch` er mee,
+    /// precies zoals de oude tekstknoppen dat deden (zie de module-doc).
+    fn command_id(self) -> &'static str {
         match self {
-            DrawMode::Geometrie => "△",
-            DrawMode::Symbolen => "◆",
-            DrawMode::Arcering => "▨",
-            DrawMode::Vlakvulling => "■",
-            DrawMode::Tekst => "T",
-            DrawMode::Maatvoering => "↔",
+            DrawMode::Geometrie => CMD_TEKEN_GEOMETRIE,
+            DrawMode::Symbolen => CMD_TEKEN_SYMBOLEN,
+            DrawMode::Arcering => CMD_TEKEN_ARCERING,
+            DrawMode::Vlakvulling => CMD_TEKEN_VLAKVULLING,
+            DrawMode::Tekst => CMD_TEKEN_TEKST,
+            DrawMode::Maatvoering => CMD_TEKEN_MAATVOERING,
         }
     }
+
+    /// De id van de "_actief"-variant van de icoonknop (zevende ronde):
+    /// twee overlappende ImageButtons per modus, de actieve variant
+    /// verborgen tot `DialogValue::Visible` hem omruilt met de gewone —
+    /// hetzelfde trucje als de oude normaal/Primary-knoppenparen vóór de
+    /// popup-ronde, want een ImageButton kan zijn eigen svg/stijl niet
+    /// dynamisch wisselen (gecheckt tegen de gepine bron: `DialogValue`
+    /// heeft geen Svg- of Style-variant).
+    fn actief_button_id(self) -> String {
+        format!("{}_actief", self.button_id())
+    }
+
+    /// De binnenkant (24x24-markup) van het modus-icoon, in de stijl van
+    /// `instellingen_tandwiel_svg`: stroke-based, stroke-width 1.6, round
+    /// caps. Zevende ronde (2026-12-24): de zes OCS-tekencommando's als
+    /// zelfgetekende icoontjes, naar de schets van de gebruiker (pline /
+    /// insert block / hatch / hatch met grijze vulling / linear dimension
+    /// / single line tekst). `r##`-scheidingstekens: de markup bevat
+    /// `="#..."`-sequenties waarin een `r#"..."#`-string voortijdig zou
+    /// eindigen (zelfde reden als het tandwiel `r##` gebruikt).
+    fn icoon_markup(self) -> &'static str {
+        match self {
+            // OCS-pline: een zigzag-polylijn met knooppuntjes.
+            DrawMode::Geometrie => {
+                r##"<polyline points="3,17 8,7 13,14 21,5"/><circle cx="3" cy="17" r="1.7"/><circle cx="8" cy="7" r="1.7"/><circle cx="13" cy="14" r="1.7"/><circle cx="21" cy="5" r="1.7"/>"##
+            }
+            // OCS-insert block: een blokje met de markering van het
+            // invoegpunt (kruis door het middelpunt, net zoals de host
+            // een INSERT-basispunt markeert).
+            DrawMode::Symbolen => {
+                r##"<rect x="5" y="7" width="14" height="10"/><path d="M12 4v16M4 12h16"/>"##
+            }
+            // OCS-hatch: een kader met diagonale arcering-lijntjes.
+            DrawMode::Arcering => {
+                r##"<rect x="4" y="4" width="16" height="16"/><path d="M4 12l8-8M4 20L20 4M12 20l8-8"/>"##
+            }
+            // Vlakvulling: hetzelfde hatch-kader, maar met een grijze
+            // solid fill (SOLID) i.p.v. arcering.
+            DrawMode::Vlakvulling => {
+                r##"<rect x="4" y="4" width="16" height="16" fill="#8A9096" fill-opacity="0.75" stroke="none"/><rect x="4" y="4" width="16" height="16"/>"##
+            }
+            // OCS-linear dimension: maatlijn met pijlen en
+            // uitlijningslijntjes.
+            DrawMode::Maatvoering => {
+                r##"<path d="M4 5v14M20 5v14M7 12h10"/><path d="M6.8 12l3.2-2v4z" fill="#3EA6FF" stroke="none"/><path d="M17.2 12l-3.2-2v4z" fill="#3EA6FF" stroke="none"/>"##
+            }
+            // OCS-single line tekst: een "A"-glyph.
+            DrawMode::Tekst => r##"<path d="M5 19L12 5l7 14M7.8 14h8.4"/>"##,
+        }
+    }
+
+    /// Het volledige SVG-document van de gewone (niet-actieve)
+    /// icoonknop, met `preserveAspectRatio="xMidYMid meet"` om het
+    /// 24x24-vierkant aspect-vast te houden als de host de knop breder
+    /// tekent (zelfde reden als bij `instellingen_tandwiel_svg`).
+    fn icoon_svg(self) -> String {
+        Self::icoon_svg_met(self.icoon_markup(), false)
+    }
+
+    /// De actieve variant: hetzelfde icoon op een blauw achtergrondvlak
+    /// (OCS' eigen `#3EA6FF`, achtste ronde) met rand — de enige manier
+    /// om "deze modus is actief" aan de knop te tonen, omdat een control
+    /// zijn eigen svg niet kan vervangen
+    /// (twee overlappende knoppen + `DialogValue::Visible`, zie
+    /// `actief_button_id`).
+    fn icoon_svg_actief(self) -> String {
+        Self::icoon_svg_met(self.icoon_markup(), true)
+    }
+
+    fn icoon_svg_met(markup: &str, actief: bool) -> String {
+        let achtergrond = if actief {
+            r##"<rect x="1" y="1" width="22" height="22" rx="4" fill="#3EA6FF" fill-opacity="0.3" stroke="none"/><rect x="1" y="1" width="22" height="22" rx="4" stroke-width="1.8"/>"##
+        } else {
+            ""
+        };
+        format!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" preserveAspectRatio="xMidYMid meet" fill="none" stroke="#3EA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">{achtergrond}{markup}</svg>"##
+        )
+    }
+
+    // Zevende ronde (2026-12-24): de `glyph()`-tekens ("△"/"◆"/...) zijn
+    // met de tekstknoppen weg — de icoonknoppen dragen hun beeld in
+    // `icoon_markup`.
 
     fn tooltip(self) -> &'static str {
         match self {
@@ -482,17 +654,6 @@ impl DrawMode {
             DrawMode::Vlakvulling => vlakvulling,
             DrawMode::Tekst => tekst,
             DrawMode::Maatvoering => maatvoering,
-        }
-    }
-
-    fn command(self) -> &'static str {
-        match self {
-            DrawMode::Geometrie => DRAW_CMD_GEOMETRIE,
-            DrawMode::Symbolen => DRAW_CMD_SYMBOLEN,
-            DrawMode::Arcering => DRAW_CMD_ARCERING,
-            DrawMode::Vlakvulling => DRAW_CMD_VLAKVULLING,
-            DrawMode::Tekst => DRAW_CMD_TEKST,
-            DrawMode::Maatvoering => DRAW_CMD_MAATVOERING,
         }
     }
 }
@@ -932,8 +1093,25 @@ fn config_dir() -> PathBuf {
     }
 }
 
+#[cfg(not(test))]
+fn settings_dir() -> PathBuf {
+    config_dir()
+}
+
+/// Tests mogen de echte instellingen van de gebruiker niet lezen of
+/// overschrijven. Elke test draait op zijn eigen thread, dus een map per
+/// thread houdt ze ook onderling gescheiden.
+#[cfg(test)]
+fn settings_dir() -> PathBuf {
+    std::env::temp_dir().join(format!(
+        "open-nlcs-studio-test-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ))
+}
+
 fn override_store_path() -> PathBuf {
-    config_dir().join("overrides.json")
+    settings_dir().join("overrides.json")
 }
 
 /// Personal choice of visible hoofdgroepen per Vakdiscipline (v0.16.0).
@@ -943,7 +1121,7 @@ fn override_store_path() -> PathBuf {
 const VAKDISCIPLINE_FILE: &str = "vakdisciplines.txt";
 
 fn vakdiscipline_store_path() -> PathBuf {
-    config_dir().join(VAKDISCIPLINE_FILE)
+    settings_dir().join(VAKDISCIPLINE_FILE)
 }
 
 fn load_vakdiscipline_overrides(path: &Path) -> HashMap<String, Vec<String>> {
@@ -2206,6 +2384,63 @@ fn render_arcering_preview(pattern: &str) -> Result<Vec<SketchItem>, String> {
     ))
 }
 
+/// Tekent een gearceerd "vulling"-vlak in de gegeven kleur plus
+/// bijschrift. Zesde ronde (2026-12-22): de Vlakvulling-preview. De
+/// sketch-renderer van de host vult GEEN gesloten polylijnen (gecheckt
+/// tegen de gepinde bron, ocs_ui/src/ui/window/plugin_dialog/sketch.rs:
+/// alleen `frame.stroke`, nooit `frame.fill`), dus een SOLID-vulling
+/// wordt als dichte diagonale streping benaderd — het bijschrift
+/// benoemt de echte kleur die HATCH zal gebruiken.
+fn render_vlakvulling_preview(
+    kleur: Option<[u8; 3]>,
+    width: f32,
+    height: f32,
+    caption: &str,
+) -> Vec<SketchItem> {
+    let pad = 10.0;
+    let top = pad;
+    let bottom = height - 34.0;
+    let x0 = pad;
+    let x1 = width - 2.0 * pad;
+    let mut items = vec![SketchItem::Polyline {
+        points: vec![[x0, top], [x1, top], [x1, bottom], [x0, bottom]],
+        closed: true,
+        color: kleur.or(Some([130, 140, 150])),
+    }];
+    // Dichte diagonalen (linksboven → rechtsonder), geclipt op de doos:
+    // elke diagonaal start op de boven- of linkerrand en loopt zo ver
+    // mogelijk richting rechtsonder tot de rechter- of onderrand.
+    let w_box = x1 - x0;
+    let h_box = bottom - top;
+    let step = 7.0_f32;
+    let mut offset = 0.0_f32;
+    while offset <= w_box + h_box {
+        let start = if offset <= w_box {
+            [x0 + offset, top]
+        } else {
+            [x0, top + (offset - w_box)]
+        };
+        let length = (x1 - start[0]).min(bottom - start[1]);
+        if length > 0.5 {
+            items.push(SketchItem::Polyline {
+                points: vec![start, [start[0] + length, start[1] + length]],
+                closed: false,
+                color: kleur,
+            });
+        }
+        offset += step;
+    }
+    if !caption.is_empty() {
+        items.push(SketchItem::Text {
+            at: [pad, height - 22.0],
+            text: caption.to_string(),
+            size: 12.0,
+            color: Some([110, 118, 126]),
+        });
+    }
+    items
+}
+
 /// The NLCS text style used by dimensions (§4.6.1/§4.6.7, NLCS-ISO). The
 /// installer puts NLCS-ISO.ttf in Open CAD Studio's fonts folder; the host
 /// resolves it by this file name.
@@ -2757,6 +2992,15 @@ struct WizardState {
     tekst_hoogte_index: usize,
     /// v0.24.6: Tekst 'Cursief' checkbox; selects the _ITALIC text style.
     tekst_cursief: bool,
+    /// Tekst 'Achtergrond maskeren' (v0.31.0).
+    tekst_maskeren: bool,
+    /// Stijlnaam van de MTEXT die nog een masker moet krijgen zodra de host
+    /// hem als toegevoegd meldt; zie `masker_nieuwe_tekst`.
+    tekst_masker_wacht: Option<String>,
+    /// Het Hatch-venster staat uit voor onze HATCH en moet daarna terug;
+    /// `hatch_tab` is de tekening waarin die loopt.
+    hatch_venster_uit: bool,
+    hatch_tab: Option<u64>,
     /// v0.25.0: Vlakvulling colour source (index into VLAKVULLING_KLEUR_OPTIES).
     /// 0 = the NLCS fill colour for the object's current status; 1 = a colour
     /// picked by the user. The chosen custom colour persists while the panel
@@ -2809,44 +3053,32 @@ struct WizardState {
     /// up or down a level.
     tree_expanded: HashSet<String>,
     /// Node ids for the CURRENT flattened, indented rendering of the tree
-    /// (`Self::flatten_tree`), parallel to the options of whichever
-    /// `boom_<mode>` ListBox was rendered last (issue #5262, 2026-12-22:
-    /// de zes modus-popups delen deze ene "huidige weergave"-state, want
-    /// er is altijd maar één boom tegelijk in beeld).
+    /// (`Self::flatten_tree`), parallel to the options of the permanent
+    /// "boom" ListBox that was rendered last (zevende ronde, 2026-12-24:
+    /// weer één vaste boom — was in de popup-ronde gedeeld over zes
+    /// `boom_<mode>`-ListBoxen, wat met dezelfde reden werkte: er is
+    /// altijd maar één boom tegelijk in beeld).
     tree_node_ids: Vec<String>,
     tree_index: usize,
-    /// v0.9.1: true while the rendered tree shows only the path from the
-    /// hoofdgroep down to the selected object, instead of the whole tree.
-    /// Set when reopening the panel with a chosen object: the host has no
-    /// way to restore the scroll position of a ListBox after the pane was
-    /// hidden (no scroll API in the plugin surface), so the list is
-    /// shortened to that one path, keeping the selected row on screen.
-    /// Any click on a row clears it and redraws the full tree (see
-    /// `render_tree`).
-    tree_zoomed: bool,
     /// Active drawing mode above the object tree (v0.18.0). None means
     /// normal browsing; a mode lets a click on a suitable object run it.
-    /// Unsuitable objects are hidden by default (v0.18.2) and marked with
-    /// a trailing `(n.v.t.)` when `show_unsupported` is on.
+    /// Zevende ronde (2026-12-24): ongeschikte rijen zijn niet langer
+    /// verborgen/aan-vinkbaar met `(n.v.t.)` — de boom toont ALLES
+    /// altijd en kleurt ongeschikte rijen grijs per-rij
+    /// (`list_row_id` + `DialogValue::Enabled`, API v78).
     active_mode: Option<DrawMode>,
-    /// Vijfde ronde (2026-12-22): het zoekwoord van het "Zoek object"-
-    /// tekstveld per modus-popup, geïndexeerd met `DrawMode::index()`
-    /// (zelfde patroon als `last_object_by_mode`). Iedere popup heeft zijn
-    /// eigen veld, dus ook zijn eigen filterwaarde — een lege string betekent
-    /// "niet filteren". Per-modus i.p.v. één gedeeld veld, anders zou een
-    /// zoekwoord dat in de ene popup is getypt de boom van een andere
-    /// popup filteren terwijl diens eigen veld er leeg uitziet.
-    tree_search_by_mode: Vec<String>,
+    /// Zevende ronde (2026-12-24): het ENE gedeelde "Zoek object"-filterwoord
+    /// van de permanente boom (was in de vijfde/zesde ronde een zes-slot
+    /// `tree_search_by_mode`, één per modus-popup — er is nu nog maar één
+    /// boom, dus één veld). Een lege string betekent "niet filteren";
+    /// `render_tree` trimt en lowercase't het woord vóór gebruik.
+    tree_search: String,
     /// v0.19.0: the last object chosen in each mode, indexed by
     /// `DrawMode::index()` (None = not chosen yet in this plugin session).
     /// Clicking a mode when the current selection cannot use it restores
     /// that object so the same layer can be repeated without hunting in
     /// the tree again.
     last_object_by_mode: Vec<Option<String>>,
-    /// When an active mode hides unsuitable rows, this checkbox shows the
-    /// whole tree instead, with `(n.v.t.)` after rows that cannot be used
-    /// in that mode. Default false (hybrid v0.18.2).
-    show_unsupported: bool,
     /// v0.16.0: which Vakdiscipline the "Vakdisciplines" tab is editing.
     /// Kept separate from `discipline_index` so the user can inspect or
     /// change another discipline without changing what the object tree uses.
@@ -2874,6 +3106,10 @@ impl Default for WizardState {
             maatvoering_symbool_index: 0,
             tekst_hoogte_index: TEKST_HOOGTE_DEFAULT_INDEX,
             tekst_cursief: false,
+            tekst_maskeren: false,
+            tekst_masker_wacht: None,
+            hatch_venster_uit: false,
+            hatch_tab: None,
             vlakvulling_kleur_index: 0,
             vlakvulling_eigen_kleur: None,
             maatvoering_cursief: false,
@@ -2890,11 +3126,11 @@ impl Default for WizardState {
             tree_expanded: HashSet::new(),
             tree_node_ids: Vec::new(),
             tree_index: 0,
-            tree_zoomed: false,
-            active_mode: None,
-            tree_search_by_mode: vec![String::new(); DrawMode::ALL.len()],
+            // Er is altijd een modus actief: uitzetten kan niet, dus een start
+            // zonder modus zou een stand zijn waar je nooit meer in terugkomt.
+            active_mode: Some(DrawMode::Geometrie),
+            tree_search: String::new(),
             last_object_by_mode: vec![None; DrawMode::ALL.len()],
-            show_unsupported: false,
             visibility_discipline_index: 0,
         }
     }
@@ -3176,22 +3412,33 @@ impl EigenschapKleurStand {
     }
 }
 
-/// The parts of `flatten_tree_for_mode`'s input that stay the same across a
+/// The parts of `flatten_tree_filtered`'s input that stay the same across a
 /// whole recursive tree walk, bundled so `push_tree_node` doesn't need one
 /// argument per invariant (clippy's `too_many_arguments`).
+///
+/// Zevende ronde (2026-12-24): de `mode`/`weergave_index`/
+/// `show_unsupported`-velden waren weg — zonder zoekwoord hangt de
+/// zichtbaarheid nog steeds niet van de modus af (ongeschikte rijen worden
+/// per-rij grijs i.p.v. verborgen of "(n.v.t.)"; die disabled-berekening
+/// gebeurt nog steeds pas ná het flattenen, per zichtbare rij-index, in
+/// `render_tree`).
+///
+/// **Achtste ronde (2026-12-24, op het verzoek van de gebruiker)**: `mode`
+/// en `weergave_index` zijn TERUG, maar alléén voor gebruik tijdens een
+/// actief zoekwoord. De gebruiker zocht in Arcering-modus op
+/// "betonstraatsteen" en zag ook "DREMPEL - BETONSTRAATSTEEN" tussen de
+/// treffers, terwijl die rij grijs staat omdat hij geen arcering heeft —
+/// "zorg dat het zoekfilter deze overslaat". Dat is geen trendbreuk met de
+/// zevende ronde: zónder zoekwoord blijft ALLES zichtbaar (zie
+/// `tree_row_visible`), alleen tijdens het filteren op tekst telt een
+/// tekst-match die de actieve modus niet ondersteunt niet meer mee als
+/// treffer. Het ENE gedeelde zoekwoord blijft `WizardState::tree_search`
+/// (getrimd; `None` = niet filteren).
 struct TreeRenderCtx<'a> {
     expanded: &'a HashSet<String>,
+    needle: Option<&'a str>,
     mode: Option<DrawMode>,
     weergave_index: usize,
-    show_unsupported: bool,
-    /// Vijfde ronde (2026-12-22): het per-modus zoekwoord van de popup
-    /// waarvoor gerenderd wordt (`tree_search_by_mode[mode]`, getrimd;
-    /// `None` = niet filteren). Zelfde matching als
-    /// `NlcsObjectTree::search` (case-insensitive substring op
-    /// `omschrijving`): een object matcht als zijn eigen omschrijving het
-    /// woord bevat, of als een afstammeling dat doet (dan blijft de tak
-    /// zichtbaar én open zodat de match bereikbaar is).
-    needle: Option<&'a str>,
 }
 
 impl NlcsOpentoolPlugin {
@@ -3343,40 +3590,6 @@ impl NlcsOpentoolPlugin {
     /// De éne compacte statusregel van de hoofd-palette (tweede ronde
     /// van de Infradesign-indeling, 2026-12-22): de actieve modus op één
     /// regel, bijgehouden door `update_panel_preview` op het
-    /// `modus_compact`-label rechtsboven in de middenkolom. Vervangt de
-    /// drie losse labels (`nlcs_versie`, `discipline_label`,
-    /// `modus_compact`) die met elk eigen kader en witruimte bovenin als
-    /// rommelig werden ervaren — de vakdiscipline-naam staat eenmalig in
-    /// de Vakdiscipline-dropdown ernaast en is hier dus bewust weggelaten.
-    /// De onderliggende `active_mode`-logica is ongewijzigd; de uitleg
-    /// over verborgen/n.v.t.-rijen blijft in de tooltip van de
-    /// `toon_niet_passend_<mode>`-checkboxes (statisch, in `panel_def`;
-    /// zesstuks sinds issue #5262, 2026-12-22). Dit label is sindsdien
-    /// de ENIGE doorlopende aanwijzing welke modus actief is — de
-    /// modusknoppen zijn popup-triggers zonder `_actief`-stijlwissel.
-    ///
-    /// Vijfde ronde (2026-12-22): de `NLCS_DATA_VERSIE`-prefix is hier
-    /// afgehaald — de versie staat nu in de paneeltitel (zie
-    /// `panel_def`), dus hier dubbel zou overbodig zijn. De
-    /// geen-actieve-modus-tak is een lege string geworden: "Kies een
-    /// modus of selecteer een object" was alleen zinvol als de regel de
-    /// versie droeg; zonder versie is een lege, visueel stille regel
-    /// netter dan een extra instructie bovenin.
-    fn modus_compact_text(state: &PluginState) -> String {
-        let Some(mode) = state.wizard.active_mode else {
-            return String::new();
-        };
-        if mode == DrawMode::Symbolen {
-            let weergave = WEERGAVE_UI
-                .get(Self::selected_weergave_index(state))
-                .map(|(label, _)| *label)
-                .unwrap_or("Bovenaanzicht");
-            format!("Modus: Symbolen ({weergave})")
-        } else {
-            format!("Modus: {}", mode.label())
-        }
-    }
-
     /// Rij 2 van de Eigenschappen-balk (STAP 3 van de Infradesign-indeling,
     /// 2026-12-21): de lijndikte (lw), kleur (co) en lijntype (lt) die
     /// `create_layer` voor deze zelfde laag zou zetten — exact dezelfde
@@ -3687,63 +3900,98 @@ impl NlcsOpentoolPlugin {
             "eigenschap_kleur_reset".to_string(),
             DialogValue::Visible(kleur_stand.zichtbaar),
         );
-        // Tweede ronde (2026-12-22): het ene compacte statuslabel
-        // rechtsboven in de middenkolom — de actieve modus op één regel
-        // (de losse `nlcs_versie`- en `discipline_label`-labels zijn
-        // verwijderd; de versie staat in de paneeltitel, de discipline in
-        // de Vakdiscipline-dropdown). De oude `modus_status`-uitleg over
-        // verborgen/n.v.t.-rijen zit nog steeds in de tooltip van de
-        // `toon_niet_passend`-checkbox.
+        // Het vroegere compacte statuslabel (`modus_compact`, tweede
+        // ronde, 2026-12-22) is in de tweede helft van de achtste ronde
+        // (2026-12-24) geschrapt samen met zijn eigen rij bovenin —
+        // "dat deel in hoogte beperken", en de schets had het label
+        // sowieso nooit; de actieve modus is al zichtbaar via het blauwe
+        // icoon (zie `mode_column`). `modus_compact_text` blijft bestaan
+        // als pure functie (ongebruikt hier, maar nog getest) — zie zijn
+        // eigen doc comment.
         values.insert(
-            "modus_compact".to_string(),
-            DialogValue::Text(Self::modus_compact_text(state)),
+            "actief_aan".to_string(),
+            DialogValue::Visible(state.wizard.auto_layer),
+        );
+        values.insert(
+            "actief_uit".to_string(),
+            DialogValue::Visible(!state.wizard.auto_layer),
         );
         // Vijfde ronde (2026-12-22): het hele tabbladen-mechanisme
         // (TABS/tabknoppen/`tab_keuze`/"Zoeken"-pagina/"Bibliotheek"-
-        // pagina) is verwijderd — de zes modus-popups bevatten hun eigen
-        // boom en hun eigen "Zoek object"-filter, dus er is nog maar één
-        // inhoudspagina over en niets om zichtbaar te schakelen. De
-        // modus-gebonden sub-UI's hieronder zijn dus niet meer op
-        // `boom_tab` gegt maar puur op `active_mode`.
+        // pagina) is verwijderd — er is nog maar één inhoudspagina over
+        // en niets om zichtbaar te schakelen. De modus-gebonden sub-UI's
+        // hieronder zijn dus niet meer op `boom_tab` gegt maar puur op
+        // `active_mode`. (Zevende ronde, 2026-12-24: de boom zelf woont
+        // weer permanent bovenaan in `boom_page`; het per-popup zoekveld
+        // is het ENE gedeelde `zoek_object` geworden.)
         //
-        // De voormalige "Vakdisciplines"-pagina (tab 3) leeft al in het
-        // aparte instellingenpaneel (`PANEL_ID_INSTELLINGEN`); zijn
-        // waarden stuurt `vakdiscipline_full_values`, gericht op dat
-        // eigen paneel-id.
+        // De voormalige "Vakdisciplines"-pagina (tab 3) leeft in het
+        // modale instellingenscherm (`INSTELLINGEN_DIALOOG_TITEL`,
+        // geopend via `show_dialog`); zijn waarden stuurt
+        // `vakdiscipline_full_values`, gericht op die dialoog-titel.
         //
-        // Issue #5262 (2026-12-22): de normaal/`_actief`-zichtbaarheids-
-        // wissel van de twaalf modusknoppen is weg — de zes triggers zijn
-        // altijd zichtbaar (een Popup-trigger kan zijn stijl niet via een
-        // waarde-update wisselen; zie `mode_column`). Het `modus_compact`-
-        // label hierboven is de doorlopende "welke modus is actief"-
-        // aanwijzing gebleven.
+        // Zevende ronde (2026-12-24): de popup-architectuur is
+        // teruggedraaid en daarmee is het normaal/`_actief`-knoppenpaar
+        // per modus TERUG (zie `mode_column`): de gewone icoonknop is
+        // zichtbaar behalve wanneer juist die modus actief is, de
+        // actieve variant (met blauw achtergrondvlak) precies dan.
+        for mode in DrawMode::ALL {
+            let is_actief = state.wizard.active_mode == Some(mode);
+            values.insert(
+                mode.button_id().to_string(),
+                DialogValue::Visible(!is_actief),
+            );
+            values.insert(mode.actief_button_id(), DialogValue::Visible(is_actief));
+        }
         let symbol_mode = state.wizard.active_mode == Some(DrawMode::Symbolen);
         for id in [
+            "symbool_groep",
             "symbool_preview",
-            "symbool_keuze",
-            "symbool_volgende",
+            "symbool_kandidaten",
             "symbool_object_invoegen",
         ] {
             values.insert(id.to_string(), DialogValue::Visible(symbol_mode));
         }
+        values.insert(
+            "symbool_keuze".to_string(),
+            DialogValue::Visible(Self::symbool_melding_zichtbaar(state)),
+        );
+        let geometrie_mode = state.wizard.active_mode == Some(DrawMode::Geometrie);
+        for knop in &GEOMETRIE_KNOPPEN {
+            values.insert(knop.id.to_string(), DialogValue::Visible(geometrie_mode));
+        }
         let arcering_mode = state.wizard.active_mode == Some(DrawMode::Arcering);
         for id in [
-            "arcering_info",
+            "arcering_groep",
             "arcering_preview",
             "arcering_lijst",
             "arcering_start",
         ] {
             values.insert(id.to_string(), DialogValue::Visible(arcering_mode));
         }
+        values.insert(
+            "arcering_info".to_string(),
+            DialogValue::Visible(Self::arcering_melding_zichtbaar(state)),
+        );
         let tekst_mode = state.wizard.active_mode == Some(DrawMode::Tekst);
-        for id in ["tekst_info", "tekst_hoogte", "tekst_cursief", "tekst_start"] {
+        for id in [
+            "tekst_groep",
+            "tekst_info",
+            "tekst_hoogte",
+            "tekst_cursief",
+            "tekst_maskeren",
+            "tekst_start",
+        ] {
             values.insert(id.to_string(), DialogValue::Visible(tekst_mode));
         }
-        // Ook de waarde-updates van de Vlakvulling-mode spiegelen puur aan
-        // `active_mode`: `vlakvulling_control_values` overschrijft anders
-        // de Visible(false)-entries van diezelfde controls in deze map.
         let vlakvulling_mode = state.wizard.active_mode == Some(DrawMode::Vlakvulling);
-        for id in ["vlakvulling_info", "vlakvulling_kleur", "vlakvulling_start"] {
+        for id in [
+            "vlakvulling_groep",
+            "vlakvulling_info",
+            "vlakvulling_preview",
+            "vlakvulling_kleur",
+            "vlakvulling_start",
+        ] {
             values.insert(id.to_string(), DialogValue::Visible(vlakvulling_mode));
         }
         // The palette only appears once "Eigen kleur" is selected (like
@@ -3754,11 +4002,9 @@ impl NlcsOpentoolPlugin {
             "vlakvulling_kleur_kiezer".to_string(),
             DialogValue::Visible(vlakvulling_mode && state.wizard.vlakvulling_kleur_index == 1),
         );
-        if vlakvulling_mode {
-            values.extend(Self::vlakvulling_control_values(state));
-        }
         let maatvoering_mode = state.wizard.active_mode == Some(DrawMode::Maatvoering);
         for id in [
+            "maatvoering_groep",
             "maatvoering_info",
             "maatvoering_hoogte",
             "maatvoering_symbool",
@@ -3771,6 +4017,26 @@ impl NlcsOpentoolPlugin {
             values.insert(id.to_string(), DialogValue::Visible(maatvoering_mode));
         }
         host.update_panel(PANEL_ID, values);
+        // Apart: één waarde per control per update. In dezelfde map zouden
+        // deze waarden de Visible(true) hierboven overschrijven en bleven de
+        // Vlakvulling-controls na één keer verbergen voorgoed onzichtbaar.
+        if vlakvulling_mode {
+            let waarden = Self::vlakvulling_control_values(state);
+            // De infotekst herhaalt laag en kleur; alleen tonen als er iets
+            // ontbreekt.
+            let startbaar = matches!(
+                waarden.get("vlakvulling_start"),
+                Some(DialogValue::Enabled(true))
+            );
+            host.update_panel(PANEL_ID, waarden);
+            host.update_panel(
+                PANEL_ID,
+                HashMap::from([(
+                    "vlakvulling_info".to_string(),
+                    DialogValue::Visible(!startbaar),
+                )]),
+            );
+        }
         // STAP 5 (2026-12-22): de kiezer-default (de HUIDIGE effectieve
         // contourkleur) en de enabled-staat van de reset-knop gaan in één
         // losse tweede update — CadColor kan niet in dezelfde waarde-map
@@ -3849,7 +4115,39 @@ impl NlcsOpentoolPlugin {
             },
         );
         values.insert("vlakvulling_start".to_string(), DialogValue::Enabled(valid));
+        // Zesde ronde (2026-12-22): de vulling-voorbereiding — een vlak in
+        // de EFFECTIEVE vulkleur (NLCS-tabel of eigen kleur) die
+        // "Start vlakvulling" zal zetten, met die kleur als bijschrift.
+        let preview_kleur = chosen.map(Self::vulkleur_rgb);
+        let preview_caption = match chosen {
+            Some(fill) => format!("vulkleur: {fill}"),
+            None => "geen vulkleur bekend".to_string(),
+        };
+        values.insert(
+            "vlakvulling_preview".to_string(),
+            DialogValue::Sketch(render_vlakvulling_preview(
+                preview_kleur,
+                SYMBOL_PREVIEW_WIDTH,
+                VLAKVULLING_PREVIEW_HEIGHT,
+                &preview_caption,
+            )),
+        );
         values
+    }
+
+    /// Zesde ronde (2026-12-22): een `Vulkleur` als RGB-bits voor een
+    /// SketchItem, via acadrust's eigen ACI-tabel (`Color::from_index`
+    /// en `Color::rgb`, gecheckt tegen de gepinde bron,
+    /// acadrust/src/types/color.rs). Een `Rgb`-vulkleur gaat er
+    /// rechtstreeks door.
+    fn vulkleur_rgb(kleur: Vulkleur) -> [u8; 3] {
+        match kleur {
+            Vulkleur::Aci(index) => match Color::from_index(index as i16).rgb() {
+                Some((r, g, b)) => [r, g, b],
+                None => [130, 140, 150],
+            },
+            Vulkleur::Rgb(r, g, b) => [r, g, b],
+        }
     }
 
     /// Initialises the custom Vlakvulling colour with the selected object's
@@ -3872,159 +4170,114 @@ impl NlcsOpentoolPlugin {
             .unwrap_or(CadColor::Index(253))
     }
 
-    /// v0.20.1: six compact fixed-width mode buttons in one row above the
-    /// tabs. Each mode has a normal and a Primary (selected) StyledButton,
-    /// swapped with DialogValue::Visible; width 38 px is about 20% of the
-    /// old stretched ImageButton and sits outside the object-tree box.
-    /// Zes modusknoppen verticaal onder elkaar, icoon (glyph) en label in
-    /// dezelfde tekst (`StyledButton` heeft geen los icoonveld — zie STAP 0,
-    /// 2026-12-21), de actieve modus als gemarkeerde (Primary) rij. Was een
-    /// horizontale `Row` met smalle vierkante knoppen (v0.20.1); de
-    /// Infradesign-indeling wil een brede, links-uitgelijnde kolom. Tweede
-    /// ronde (2026-12-22): de knoppen zijn smaller (`MODE_BUTTON_WIDTH`,
-    /// 130 i.p.v. de oude kolombreedte 200) zodat de middenkolom de
-    /// vrijgekomen breedte krijgt — puur cosmetisch, de twaalf knoppen
-    /// zelf (label/ids/style/action) zijn ongewijzigd.
+    // De popup-architectuur van issue #5262 (vijfde/zesde ronde, zes
+    // `DialogControl::Popup`s met per-modus boom/zoekveld/(n.v.t.)-checkbox)
+    // is in de zevende ronde (2026-12-24) volledig teruggedraaid, op de
+    // schets van de gebruiker — zie hieronder en DEVELOPMENT_CONTEXT.md.
+    //
+    /// Zevende ronde (2026-12-24): de zes modusknoppen als ICOONknoppen —
+    /// simpele schakelaars, geen popup/flyout meer (de schets van de
+    /// gebruiker draaide de vorige twee rondes terug: één permanente boom,
+    /// de schakelaars erboven). Elke knop is een `ImageButton` met een
+    /// zelfgetekend inline SVG (`DrawMode::icoon_markup`) en stuurt het
+    /// bestaande `CMD_TEKEN_*`-commando (`command_id`), dus de dispatch-
+    /// arms én de lintgroep "Tekenen" blijven ongewijzigd werken.
     ///
-    /// Issue #5262 (2026-12-22, plugin-API v79): de permanente objectenboom
-    /// is vervangen door ZES popups, één per modus — exact de InfraCAD-flow
-    /// uit het issue: "one small ImageButton per element; clicking an
-    /// element opens a popup containing its own tree". De modusknop zelf is
-    /// de popup-trigger: de eerste control in `controls` toont ter plekke
-    /// en een klik erop opent/sluit de popup ("Clicking it opens or closes
-    /// the popup; its own action does not reach the plugin" — de
-    /// maintainer's oplossingscommentaar bij #5262), dus de trigger krijgt
-    /// `action: None` en is altijd `ButtonStyle::Normal`: `DialogValue`
-    /// kent geen Style-variant, dus het oude normaal/`_actief`-knoppenpaar
-    /// kan niet meer wisselen. Geaccepteerd gevolg (met de gebruiker
-    /// afgestemd): na een objectkeuze klapt de popup dicht en toont de
-    /// knop geen blijvend "actief"-uiterlijk; het `modus_compact`-label
-    /// bovenin blijft de enige doorlopende aanwijzing welke modus actief
-    /// is. De overige controls (het "Zoek object"-tekstveld `zoek_<mode>`,
-    /// de boom-ListBox `boom_<mode>` en de `toon_niet_passend_<mode>`-
-    /// checkbox) leven in de popup en houden hun eigen, over het hele
-    /// paneel unieke ids.
+    /// **Breedte-gok (host-gedrag-onzeker, net als bij het tandwiel):**
+    /// `ImageButton` heeft geen width-veld in dit API en rekt zich uit
+    /// over de volle breedte van zijn container, dus "zes iconen naast
+    /// elkaar in precies gelijke breedtes" is zonder echte host niet te
+    /// garanderen. Zelfde workaround als `instellingen_bovenaan`: elke
+    /// knop zit in zijn eigen kleine `Column`, en de zes kolommen in één
+    /// `Row`. Op een echte host-screenshot controleren; zie
+    /// `MODE_ICON_HOOGTE`'s commentaar en DEVELOPMENT_CONTEXT.md.
     ///
-    /// Vijfde ronde (2026-12-22): elke popup begint met zijn EIGEN
-    /// "Zoek object"-veld (`zoek_<mode>`) dat de boom van diezelfde popup
-    /// live filtert terwijl je typt (case-insensitive substring op
-    /// `omschrijving`, zelfde matching als `NlcsObjectTree::search`).
-    /// Dit vervangt de oude compacte zoekrij + losse "Zoeken"-pagina:
-    /// die zette `selected_index: 0` op een ándere lijst dan de boom die
-    /// de gebruiker open had ("ik type kantopsluiting en hij kiest gewoon
-    /// de hoofdcode") — nu staan álle matches (hoofdcode ÉN varianten)
-    /// zichtbaar in de boom zelf, gecombineerd met het bestaande
-    /// per-modusfilter (`flatten_tree_for_mode`/`object_supports_mode`)
-    /// en het disciplinefilter. Bewust geen aparte "Zoek"- of "Wis"-knop
-    /// meer: het `Text`-control stuurt per typslag een "change" (het
-    ///zelfde event-patroon als het "substatus"-veld al gebruikte), en
-    /// leegmaken is gewoon backspace.
+    /// **Actieve modus tonen:** twee overlappende ImageButtons per modus
+    /// (`teken_<mode>` + `teken_<mode>_actief`), de actieve variant met
+    /// een blauw achtergrondvlak in zijn SVG en verborgen tot
+    /// `update_panel_preview` hem via `DialogValue::Visible` omruilt met
+    /// de gewone — hetzelfde trucje als de oude normaal/Primary-knoppen-
+    /// paren vóór de popup-ronde (de host slaat verborgen controls over,
+    /// dus het paar blijft in zijn eigen slot staan). Noodzakelijk omdat
+    /// een control zijn eigen svg-tekst niet dynamisch kan vervangen
+    /// (gecheckt tegen de gepine bron: `DialogValue` heeft geen Svg- of
+    /// Style-variant).
     fn mode_column() -> DialogControl {
-        let mut controls = Vec::with_capacity(DrawMode::ALL.len());
+        let mut kolommen = Vec::with_capacity(DrawMode::ALL.len());
         for mode in DrawMode::ALL {
-            controls.push(DialogControl::Popup {
-                id: mode.popup_id(),
+            // Interleave het normaal/actief-paar binnen ÉÉN kolom, zodat
+            // de gewone en de actieve knop dezelfde positie delen en het
+            // wisselen van Visible geen rijen laat opschuiven.
+            kolommen.push(DialogControl::Column {
                 controls: vec![
-                    // De trigger: de HUIDIGE knopvorm (glyph+label, vaste
-                    // breedte, links uitgelijnd), één StyledButton zonder
-                    // `_actief`-tegenhanger. `action: None` — de knop-actie
-                    // bereikt de plugin toch niet meer; hem op een bestaand
-                    // commando laten wijzen zou alleen verwarring scheppen.
-                    DialogControl::StyledButton {
+                    DialogControl::ImageButton {
                         id: mode.button_id().to_string(),
-                        label: format!("{} {}", mode.glyph(), mode.label()),
-                        style: ButtonStyle::Normal,
-                        action: None,
-                        align_h: Some(HorizontalAlign::Left),
-                        width: Some(MODE_BUTTON_WIDTH),
+                        label: None,
+                        svg: mode.icoon_svg(),
+                        height: Some(MODE_ICON_HOOGTE),
+                        action: Some(mode.command_id().to_string()),
                     },
-                    // Het zoekveld van déze popup (vijfde ronde): filtert
-                    // alleen de boom hieronder, niet die van een andere
-                    // modus (per-modus state: `tree_search_by_mode`).
-                    DialogControl::Text {
-                        id: mode.zoek_id(),
-                        label: "Zoek object".to_string(),
-                        default: String::new(),
-                    },
-                    // De boom van deze modus — zelfde vorm als de oude
-                    // permanente "boom"-ListBox (options "(laden...)",
-                    // hoogte 220), alleen nu met een per-modus-id.
-                    DialogControl::ListBox {
-                        id: mode.tree_id(),
-                        label: "Object".to_string(),
-                        options: vec!["(laden...)".to_string()],
-                        default_selected: vec![0],
-                        multi_select: false,
-                        // v0.24.6: 220 high so the compact Tekst options
-                        // (Cursief/START) and Maatvoering options fit
-                        // without the palette needing a scrollbar.
-                        height: Some(220.0),
-                    },
-                    // Het (n.v.t.)-filter hoort bij het browsen van déze
-                    // modus' boom, dus het staat in dezelfde popup.
-                    // `WizardState::show_unsupported` blijft één gedeeld
-                    // bool-veld: het filter geldt per keer dat je een boom
-                    // opent, niet per modus apart onthouden.
-                    DialogControl::Checkbox {
-                        id: mode.toon_id(),
-                        label: "Toon objecten met (n.v.t.)".to_string(),
-                        default: false,
+                    DialogControl::ImageButton {
+                        id: mode.actief_button_id(),
+                        label: None,
+                        svg: mode.icoon_svg_actief(),
+                        height: Some(MODE_ICON_HOOGTE),
+                        action: Some(mode.command_id().to_string()),
                     },
                 ],
-                width: Some(BOOM_POPUP_WIDTH),
+                align_h: None,
+                align_v: None,
             });
         }
-        DialogControl::Column {
-            controls,
+        DialogControl::Row {
+            controls: kolommen,
             align_h: None,
             align_v: None,
         }
     }
 
-    /// Linkerkolom (tweede ronde van de Infradesign-indeling,
-    /// 2026-12-22): Status als radiobuttons + Sub, dan de zes (smallere)
-    /// modusknoppen — precies de vaste volgorde die de gebruiker bedoelde
-    /// met "Status is prima zo, die moet altijd linksbovenin staan".
-    /// Elementcode (`weergave`) en Schaal (`schaal`) zijn verhuisd naar de
-    /// vaste-plek-groep in de middenkolom (zelfde ids/opties, andere plek
-    /// in de paneelboom). Issue #5262 (2026-12-22): de zes modusknoppen
-    /// zijn popup-triggers geworden (`mode_column`) — de vaste plek in
-    /// de kolom is ongewijzigd.
+    /// Status + Sub + het tandwiel, in ÉÉN rij bovenaan de hoofdkolom.
+    /// Was de aparte, smallere "linkerkolom" naast een "middenkolom"
+    /// (tweede ronde van de Infradesign-indeling, 2026-12-22); de achtste
+    /// ronde (2026-12-24, op de nieuwe schets van de gebruiker) droeg die
+    /// twee-kolommen-naast-elkaar-indeling af — "ik zie nog steeds 2
+    /// kolommen over de volledige lengte van de palette, in mijn schets
+    /// zie ik dat helemaal niet meer terugkomen".
     ///
-    /// Derde ronde (2026-12-22) voegde kleurvlakjes uit het nlcstool.nl-
-    /// palet toe naast Status en boven de modusknoppen; vierde ronde
-    /// (zelfde dag, op echte schermafdrukken) haalde ze weer weg — los van
-    /// hun label, zonder enige verbinding ermee, omdat deze API geen
-    /// manier heeft om een kleurindicator echt aan een stuk tekst te
-    /// hechten (geen rich text, geen kleurveld op Label/RadioGroup/Choice).
+    /// **Status is een `Choice`-dropdown geworden, geen `RadioGroup`
+    /// meer** (ook achtste ronde, letterlijk uit de schets: "STATUS —
+    /// dropdown met alle statussen"). Functioneel onveranderd: een
+    /// `Choice`'s waarde is net als bij `RadioGroup` een
+    /// `DialogValue::Choice`, dus `handle_panel_change` hoeft niet te
+    /// veranderen. De eerdere verkorting van "Onafhankelijk van
+    /// status/fase" naar "Onafh." (derde ronde, om de RadioGroup-kolom
+    /// smal te houden) blijft staan: zonder een echte host-screenshot is
+    /// niet geverifieerd dat een `Choice`'s uitklaplijst die lange tekst
+    /// wél zonder afkappen toont, en het kost niets om hem voorzichtig
+    /// kort te houden. De volledige tekst staat nog steeds als tooltip.
     ///
-    /// Vijfde ronde (2026-12-22): "Aut. meesturen" (`auto_layer`) en
-    /// "Drawing units" (`drawing_units`) zijn verhuisd naar de
-    /// vaste-plek-groep in de middenkolom (zelfde ids/labels/gedrag,
-    /// alleen hun plek in de paneelboom), en de "Instellingen ▸"-tekstknop
-    /// is het tandwiel-`ImageButton` rechtsboven in de middenkolom
-    /// geworden (`instellingen_bovenaan`) — deze kolom houdt alleen
-    /// Status, Sub en de modusknoppen over.
-    fn left_column() -> DialogControl {
-        DialogControl::Column {
+    /// **Het tandwiel zit hier óók in** (achtste ronde): "de instellingen
+    /// knop... kan een klein knopje worden ergens in een beschikbaar
+    /// plekje, zorg dat het zo min mogelijk ruimte kost" — vroeger had het
+    /// tandwiel zijn EIGEN volle rij (`instellingen_bovenaan` in zijn
+    /// eigen rechts-uitgelijnde Column, bovenaan de hoofdkolom); nu deelt
+    /// het die Column met Status en Sub, zodat het geen aparte regel meer
+    /// kost. `instellingen_bovenaan`'s smalle-Column-workaround (geen
+    /// width-veld op `ImageButton`) blijft hetzelfde, alleen de plek in de
+    /// rij is nieuw.
+    ///
+    /// Samen met de vaste-plek-groep (`discipline`/`weergave`/`schaal`,
+    /// nu ook een Row — zie `hoofdkolom`) brengt dit het blok boven de
+    /// boom van zeven losse regels terug naar twee, op uitdrukkelijk
+    /// verzoek van de gebruiker ("dat deel in hoogte beperken... dan komt
+    /// de objectboom in zijn geheel omhoog"). De vroegere `modus_compact`-
+    /// regel (een los "Modus: ..."-label) is daarbij HELEMAAL vervallen:
+    /// de actieve modus is al zichtbaar via het blauwe icoon zelf (zie
+    /// `mode_column`) en de schets had sowieso nooit zo'n los label.
+    fn status_rij() -> DialogControl {
+        DialogControl::Row {
             controls: vec![
-                // Was een `Choice`-dropdown; `RadioGroup`'s waarde is net als
-                // bij `Choice` een `DialogValue::Choice`, dus
-                // `handle_panel_change` hoeft niet te veranderen (zie STAP 0).
-                //
-                // Derde ronde (2026-12-22): de UI-tekst van de langste
-                // optie ("Onafhankelijk van status/fase") is hier ingekort
-                // naar "Onafh." — dat was de belangrijkste reden dat de
-                // linkerkolom even breed als de middenkolom bleef. Dit
-                // raakt alleen de weergave: `STATUS_UI` zelf (de bron voor
-                // `status_code`/`status_label` in `compose_layer`, dat
-                // laatste ook als NLCS-opzoeksleutel in
-                // `Eigenschappen::for_status` — zie regels rond 6664/6850)
-                // blijft ONGEWIJZIGD, dus geen functionele kant hiervan
-                // breekt. De volledige tekst staat als tooltip op de hele
-                // RadioGroup (de API kent geen per-optie-tooltip, zie
-                // `dialog.rs`'s `RadioGroup`/`PanelDef::tooltips`).
-                DialogControl::RadioGroup {
+                DialogControl::Choice {
                     id: "status".to_string(),
                     label: "Status".to_string(),
                     options: STATUS_UI
@@ -4038,7 +4291,6 @@ impl NlcsOpentoolPlugin {
                         })
                         .collect(),
                     default_index: 0, // "Nieuw" (v0.9.1; was "Bestaand")
-                    horizontal: false,
                 },
                 // §5.1.1: optional 01-99 glued onto the status letter at
                 // creation time ("N03"). A `Text` field with an EMPTY
@@ -4051,7 +4303,11 @@ impl NlcsOpentoolPlugin {
                     label: "Sub".to_string(),
                     default: String::new(),
                 },
-                Self::mode_column(),
+                DialogControl::Row {
+                    controls: vec![Self::instellingen_bovenaan(), Self::actief_knop()],
+                    align_h: None,
+                    align_v: None,
+                },
             ],
             align_h: None,
             align_v: None,
@@ -4062,9 +4318,12 @@ impl NlcsOpentoolPlugin {
     /// ronde, 2026-12-22): volledig inline SVG-markup, geen extern asset
     /// — een ring met acht tandjes en een middelgat, in dezelfde stijl
     /// (24x24 viewBox, stroke-based, stroke-width 1.6, round caps) als de
-    /// zes lint-iconen in `assets/icons/`, en in dezelfde Groet-Infra-
-    /// kleur `#03C001` zodat het tandwiel naast de rest van de
-    /// plugin-huisstijl staat.
+    /// zes lint-iconen in `assets/icons/`. Achtste ronde (2026-12-24, op
+    /// verzoek van de gebruiker): `#3EA6FF`, de eigen blauwtint van OCS'
+    /// "Studio Dark"-thema (`studio_theme.rs`'s `primary`) i.p.v. de
+    /// eerder zelfbedachte Groet-Infra-groene kleur `#03C001` — zo oogt
+    /// het tandwiel als onderdeel van de host-stijl i.p.v. als eigen
+    /// huisstijl.
     ///
     /// `preserveAspectRatio="xMidYMid meet"` is bewust gezet: het
     /// host-renderpad tekent een `DialogControl::ImageButton` als een
@@ -4077,11 +4336,62 @@ impl NlcsOpentoolPlugin {
     /// ronde in DEVELOPMENT_CONTEXT.md voor wat ik tegen de echte
     /// host-bron vond.
     fn instellingen_tandwiel_svg() -> &'static str {
-        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" preserveAspectRatio="xMidYMid meet" fill="none" stroke="#03C001" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" preserveAspectRatio="xMidYMid meet" fill="none" stroke="#3EA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
   <circle cx="12" cy="12" r="6.4"/>
   <circle cx="12" cy="12" r="2.8"/>
   <path d="M12 1.6v3M12 19.4v3M1.6 12h3M19.4 12h3M4.6 4.6l2.1 2.1M17.3 17.3l2.1 2.1M19.4 4.6l-2.1 2.1M6.7 17.3l-2.1 2.1"/>
 </svg>"##
+    }
+
+    /// Zevende ronde (2026-12-24): het pipet-icoon van de EERSTE
+    /// placeholder-knop in de Eigenschappen-balk — een pipetvorm met
+    /// druppel, in dezelfde stijl (24x24, stroke-based) als het tandwiel
+    /// en de zes modus-iconen. De knop zelf is uitgeschakeld
+    /// (`.with_disabled("eigenschap_pipet")`) en krijgt in een latere
+    /// ronde pas echte functionaliteit (uitdrukkelijke afbakening van de
+    /// gebruiker: deze ronde bougt alléén de zichtbare placeholder).
+    fn pipet_svg() -> &'static str {
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" preserveAspectRatio="xMidYMid meet" fill="none" stroke="#5A6068" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M4 20l1-4L16.5 4.5a1.8 1.8 0 0 1 2.5 0l.5.5a1.8 1.8 0 0 1 0 2.5L8 19z"/>
+  <path d="M13.5 7.5l3 3"/>
+  <path d="M4 20l3.5-1"/>
+</svg>"##
+    }
+
+    /// Zevende ronde (2026-12-24): het roller/match-icoon van de TWEEDE
+    /// placeholder-knop ("match properties") — een verfroller die
+    /// eigenschappen "overrolt" van het ene naar het andere object.
+    /// Zelfde stijl en dezelfde afbakening als `pipet_svg`: alleen een
+    /// zichtbare, uitgeschakelde knop.
+    fn match_svg() -> &'static str {
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" preserveAspectRatio="xMidYMid meet" fill="none" stroke="#5A6068" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+  <rect x="3" y="3" width="8" height="8" rx="1"/>
+  <rect x="13" y="13" width="8" height="8" rx="1"/>
+  <path d="M11 7h4a2 2 0 0 1 2 2v4"/>
+</svg>"##
+    }
+
+    /// De schakelaar "Actief" naast het tandwiel (`auto_layer`): twee
+    /// knoppen op één plek, waarvan `update_panel_preview` er één toont. Een
+    /// ImageButton kan zijn eigen icoon niet wisselen.
+    fn actief_knop() -> DialogControl {
+        let knop = |id: &str, label: &str, kleur: &str| DialogControl::ImageButton {
+            id: id.to_string(),
+            label: Some(label.to_string()),
+            svg: format!(
+                r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" preserveAspectRatio="xMidYMid meet"><circle cx="12" cy="12" r="10" fill="{kleur}"/></svg>"##
+            ),
+            height: Some(ACTIEF_ICON_HOOGTE),
+            action: Some(CMD_ACTIEF.to_string()),
+        };
+        DialogControl::Column {
+            controls: vec![
+                knop("actief_aan", "Actief", "#00AA00"),
+                knop("actief_uit", "Inactief", "#C82828"),
+            ],
+            align_h: None,
+            align_v: None,
+        }
     }
 
     /// De tandwiel-instellingenknop rechtsboven in de middenkolom (vijfde
@@ -4111,54 +4421,76 @@ impl NlcsOpentoolPlugin {
         }
     }
 
-    /// Middenkolom (tweede ronde van de Infradesign-indeling, 2026-12-22,
-    /// naar aanleiding van schermafdrukken uit de draaiende host): bovenin
-    /// het tandwiel-icoontje (vaste plek rechtsboven, `instellingen_
-    /// bovenaan`) en het ene compacte statuslabel (`modus_compact`),
-    /// dan de vaste-plek-groep (Vakdiscipline, Elementcode, Schaal —
-    /// en sinds de vijfde ronde ook "Aut. meesturen" en "Drawing units"),
-    /// dan de enige overgebleven inhouds-"pagina" (`boom_page`).
+    /// De ENE hoofdkolom van het paneel (achtste ronde, 2026-12-24).
+    /// Verving de "linkerkolom + middenkolom naast elkaar in een Row"-
+    /// indeling van de tweede ronde van de Infradesign-indeling
+    /// (2026-12-22): de gebruiker's nieuwe schets toont nergens twee
+    /// kolommen over de volledige paneelhoogte naast elkaar — "ik zie
+    /// nog steeds 2 kolommen over de volledige lengte van de palette, in
+    /// mijn schets zie ik dat helemaal niet meer terugkomen" — dus alles
+    /// staat nu gewoon ONDER elkaar: eerst `status_rij()` (Status, Sub en
+    /// het tandwiel in één rij), dan de vaste-plek-groep (Vakdiscipline,
+    /// Elementcode, Schaal — ook in één rij, zie hieronder), dan de enige
+    /// overgebleven inhouds-"pagina" (`boom_page`).
     ///
     /// Vijfde ronde (2026-12-22): de tabknoppenrij, de compacte zoekrij
     /// (Zoek object + Zoek + Wis) en de "Zoeken"- en "Bibliotheek"-
-    /// pagina's zijn verwijderd — zoeken leeft nu per modus-popup
-    /// (`mode_column`'s `zoek_<mode>`-velden), de vrije symbolenlijst is
-    /// met de Bibliotheek-pagina bewust opgeheven (de gebruiker accepteerde
+    /// pagina's zijn verwijderd — de vrije symbolenlijst is met de
+    /// Bibliotheek-pagina bewust opgeheven (de gebruiker accepteerde
     /// dat functieverlies), en zonder die pagina's had het
     /// tabbladen-mechanisme geen functie meer. De Vakdisciplines-config
-    /// is al eerder het aparte instellingenpaneel geworden
-    /// (`instellingen_panel_def`).
-    fn middle_column() -> DialogControl {
+    /// is inmiddels het modale instellingenscherm geworden
+    /// (`instellingen_dialog_def`).
+    ///
+    /// Zevende ronde (2026-12-24): `boom_page` begint weer met de
+    /// PERMANENTE boom (icoonknoppen + gedeelde zoekrij + boom-ListBox,
+    /// boven de modus-sub-UI's), en uit de vaste-plek-groep zijn
+    /// "Aut. meesturen" (→ ACTIEF-schakelaar in de Eigenschappen-balk) en
+    /// "Drawing units" (→ Eenheden-tab van het instellingenscherm)
+    /// vertrokken.
+    ///
+    /// **Achtste ronde, tweede helft (2026-12-24)**: het blok boven de
+    /// boom was na de eerste helft van deze ronde (alles in losse,
+    /// gestapelde regels) zeven regels hoog — de gebruiker zag dat op een
+    /// echte screenshot en vroeg expliciet om het "in hoogte te beperken
+    /// met 75%, dan komt de objectboom in zijn geheel omhoog... ik wil
+    /// voorkomen dat je moet scrollen". Twee dingen maakten dat mogelijk:
+    /// (1) het tandwiel kreeg een plek IN de Status/Sub-rij in plaats van
+    /// zijn eigen rij (zie `status_rij`, ook zelf al apart gevraagd: "een
+    /// klein knopje... zo min mogelijk ruimte"), en (2) het lege
+    /// `modus_compact`-label is helemaal geschrapt (de schets had het
+    /// nooit, en de actieve modus is al zichtbaar via het blauwe icoon).
+    /// Dat bracht het blok van zeven naar vier regels. Om ook de laatste
+    /// stap te zetten — van vier naar twee — is de vaste-plek-groep NU
+    /// ALSNOG een `Row` geworden (zie hieronder), een eerder mislukte
+    /// aanpak opnieuw geprobeerd omdat de omstandigheden zijn veranderd.
+    fn hoofdkolom() -> DialogControl {
         let inner = PanelDef::new(PANEL_ID, String::new())
-        // Rij 0 (vijfde ronde): het tandwiel-icoontje op zijn eigen
-        // vaste plek rechtsboven — `instellingen_bovenaan`.
-        .with_control(Self::instellingen_bovenaan())
-        // Het ene compacte statuslabel, rechts uitgelijnd direct onder
-        // het tandwiel (was het slot van de tabknoppenrij).
-        .with_control(DialogControl::Label {
-            id: "modus_compact".to_string(),
-            text: String::new(),
-            align_h: Some(HorizontalAlign::Right),
-        })
+        // Rij 0: Status, Sub en het tandwiel samen — zie `status_rij`.
+        .with_control(Self::status_rij())
         // De vaste-plek-groep: Vakdiscipline, Elementcode (`weergave`)
         // en Schaal (`schaal`) — "altijd bij elkaar in de buurt en ook
-        // op een vaste plek" — plus sinds de vijfde ronde "Aut.
-        // meesturen" (`auto_layer`) en "Drawing units" (`drawing_units`),
-        // die hiernaartoe zijn verhuisd vanuit de onderkant van de
-        // linkerkolom (zelfde ids/labels/defaults, alleen hun plek in de
-        // paneelboom is nieuw, dus `handle_panel_change` en elke
-        // `find_control`-test blijven werken). De discipline-lijst zelf
-        // wordt gevuld vanuit CMD_LAAG (zie daar voor waarom niet in
-        // `on_load`).
+        // op een vaste plek". De discipline-lijst zelf wordt gevuld
+        // vanuit CMD_LAAG (zie daar voor waarom niet in `on_load`).
+        // Zevende ronde (2026-12-24): "Aut. meesturen" (`auto_layer`) is
+        // verhuisd naar de Eigenschappen-balk (als ACTIEF-schakelaar) en
+        // "Drawing units" (`drawing_units`) naar het Instellingen-venster
+        // (tab "Eenheden") — beide met hun eigen id/gedrag, alleen een
+        // andere plek in de controleboom.
         //
-        // Vierde ronde (2026-12-22, op echte schermafdrukken): een `Row`
-        // van drie `Choice`-labels bleek zonder tussenruimte aan elkaar
-        // te plakken ("VakdisciplinÉlementcodSchaal", onleesbaar) en de
-        // waarden zelf vielen weg door plaatsgebrek ("WE ...", "Bove..").
-        // Terug naar een `Column` (één per regel) — minder compact, maar
-        // leesbaar; dat weegt zwaarder dan "altijd bij elkaar" letterlijk
-        // op één rij.
-        .with_control(DialogControl::Column {
+        // **Opnieuw geprobeerd, achtste ronde, tweede helft (2026-12-24)**:
+        // de vierde ronde (2026-12-22, op echte schermafdrukken) zag een
+        // `Row` van drie `Choice`-labels zonder tussenruimte aan elkaar
+        // plakken ("VakdisciplinÉlementcodSchaal", onleesbaar) en de
+        // waarden zelf wegvallen door plaatsgebrek — MAAR die Row deelde
+        // toen de smalle "middenkolom" met een losse linkerkolom ernaast
+        // (ongeveer de halve paneelbreedte). Nu heeft deze Row de VOLLE
+        // breedte van de ene hoofdkolom (±460px, bijna het dubbele) —
+        // dus een nieuwe poging, expliciet op verzoek van de gebruiker om
+        // het blok korter te maken. ONGEVERIFIEERD op een echte
+        // screenshot: als de labels weer in elkaar overlopen, is de vorige
+        // `Column`-vorm (één per regel) de bekende terugval.
+        .with_control(DialogControl::Row {
             controls: vec![
                 DialogControl::Choice {
                     id: "discipline".to_string(),
@@ -4195,31 +4527,6 @@ impl NlcsOpentoolPlugin {
                         .collect(),
                     default_index: DEFAULT_SCHAAL_INDEX,
                 },
-                // "Laag automatisch meesturen" (v0.9.0, review point 3): a
-                // plain Checkbox, default on — see `WizardState::auto_layer`.
-                // Vijfde ronde (2026-12-22): verhuisd vanuit de linkerkolom
-                // naar deze vaste-plek-groep. Het label kon zijn oude
-                // ingekorte vorm ("Aut. meesturen") behouden; de volledige
-                // tekst staat al als tooltip (zie `panel_def`'s
-                // `.with_tooltip("auto_layer", ...)`).
-                DialogControl::Checkbox {
-                    id: "auto_layer".to_string(),
-                    label: "Aut. meesturen".to_string(),
-                    default: true,
-                },
-                // "Drawing units" (v0.9.5): choose meters or millimeters for
-                // the drawing's INSUNITS; default meters. See
-                // `apply_drawing_units`. Vijfde ronde (2026-12-22): eveneens
-                // verhuisd vanuit de linkerkolom.
-                DialogControl::Choice {
-                    id: "drawing_units".to_string(),
-                    label: "Drawing units".to_string(),
-                    options: UNITS_UI
-                        .iter()
-                        .map(|(label, _)| label.to_string())
-                        .collect(),
-                    default_index: DEFAULT_UNITS_INDEX,
-                },
             ],
             align_h: None,
             align_v: None,
@@ -4255,68 +4562,51 @@ impl NlcsOpentoolPlugin {
         }
     }
 
-    /// De enige inhoudspagina van de middenkolom (was de
-    /// "NLCS-objecten"-pagina van het oude tabbladen-mechanisme; vijfde
-    /// ronde, 2026-12-22: de "Zoeken"- en "Bibliotheek"-pagina's zijn
-    /// verdwenen, dus deze Column is geen "pagina" meer maar gewoon de
-    /// inhoud). Een `Column` heeft geen id-veld in dit API (geverifieerd
-    /// tegen de gepine bron, dialog.rs:299-306) en kan dus niet als
-    /// geheel via `DialogValue::Visible` worden verborgen — de
-    /// leaf-controls schakelt `update_panel_preview` om op `active_mode`.
-    ///
-    /// Issue #5262 (2026-12-22): de permanente "boom"-ListBox en de
-    /// "toon_niet_passend"-checkbox staan hier NIET meer — de boom
-    /// leeft nu per modus in de zes popups in de linkerkolom (zie
-    /// `mode_column`). Wat blijft zijn de mode-gebonden sub-UI's
-    /// (symbool/arcering/vlakvulling/tekst/maatvoering), gegated op
-    /// `active_mode` via `update_panel_preview`: die tonen zich in de
-    /// middenkolom, los van welke popup je net gebruikte.
+    /// De enige inhoudspagina van de middenkolom. Zevende ronde
+    /// (2026-12-24): BOVENAAN woont weer de PERMANENTE objectenboom —
+    /// de zes icoonknoppen (`mode_column`, "de modusknoppen als simpele
+    /// schakelaars erboven" volgens de schets), dan het gedeelde
+    /// "Zoek object"-veld met de "Volgende"-knop, dan de "boom"-ListBox
+    /// zelf (altijd zichtbaar, ongeacht de modus — de modus kleurt
+    /// ongeschikte rijen grijs i.p.v. ze te verbergen). Wat daaronder
+    /// volgt zijn de mode-gebonden sub-UI's (geometrie/symbool/arcering/
+    /// vlakvulling/tekst/maatvoering), gegated op `active_mode` via
+    /// `update_panel_preview` — hun plek in de controleboom is daardoor
+    /// een positie opgeschoven ten opzichte van de zesde ronde, maar
+    /// inhoudelijk zijn ze ongewijzigd (zie de opdracht: "alleen hun
+    /// plek in de boom kan verschuiven").
     fn boom_page() -> DialogControl {
-        // v0.20.0: de zes modusknoppen wonen in de lintgroep
-        // "Tekenen" (buiten dit paneel); het paneel houdt de boom
-        // over de volle breedte. STAP 2 (2026-12-21): de losse
-        // statusregel en de "boom_pad"-kruimelspoor boven de lijst
-        // zijn verwijderd — de actieve modus staat compact in het
-        // label bovenaan de middenkolom. Issue #5262 (2026-12-22):
-        // óók de boom zelf is uit deze pagina verdwenen; wat rest
-        // zijn de sub-UI's per actieve modus.
         DialogControl::Column {
             controls: vec![
-                // "Kies dit object" (CMD_BOOM_KIES) is gone (v0.8.0):
-                // selecting ANY row that names a real object now picks it
-                // immediately, on the same single click that used to only
-                // toggle expand/collapse — "als ik hem selecteer, vind ik
-                // al dat ik die kies" — see `on_notification_with_host`'s
-                // boom_<mode> "change" handling. Real NLCS rows like
-                // "KANTOPSLUITING_OPSLUITBAND" are both a complete,
-                // drawable object and the parent of more specific size
-                // variants, so having children still never disqualifies a
-                // row from being picked, same as the removed button never
-                // let it.
-                DialogControl::Sketch {
-                    id: "symbool_preview".to_string(),
-                    width: SYMBOL_PREVIEW_WIDTH,
-                    height: SYMBOL_PREVIEW_HEIGHT,
-                    items: Vec::new(),
-                },
-                DialogControl::Label {
-                    id: "symbool_keuze".to_string(),
-                    text: "Kies een object in de boom.".to_string(),
-                    align_h: None,
-                },
+                // De zes modus-icoonknoppen, direct boven de boom.
+                Self::mode_column(),
+                // Het ENE gedeelde "Zoek object"-veld (was zes keer, één
+                // per popup): live filteren terwijl je typt blijft —
+                // elke typslag levert een "change" op `zoek_object`
+                // (hetzelfde event-patroon als het "substatus"-veld),
+                // waarop `on_notification_with_host` de boom herrendert
+                // en de EERSTE treffer in focus zet. Dit API kent GEEN
+                // afzonderlijk Enter-toets-event (een tekstveld meldt
+                // alleen "change" per bewerking, gecheckt tegen de
+                // gepine bron, dialog.rs' `Text`-doc), dus de gevraagde
+                // "Enter loopt de treffers één voor één door" is bewust
+                // een BENADERING: (a) automatisch naar de eerste treffer
+                // springen zodra het zoekwoord verandert, en (b) met de
+                // "Volgende"-knop ernaast naar de eerstvolgende treffer
+                // ná de huidige focus springen, cyclisch terug naar de
+                // eerste na de laatste. Een letterlijke Enter-afhandeling
+                // bestaat hier niet.
                 DialogControl::Row {
                     controls: vec![
+                        DialogControl::Text {
+                            id: "zoek_object".to_string(),
+                            label: "Zoek object".to_string(),
+                            default: String::new(),
+                        },
                         DialogControl::Button {
-                            id: "symbool_volgende".to_string(),
+                            id: "zoek_volgende".to_string(),
                             label: "Volgende".to_string(),
-                            action: Some(CMD_SYMBOOL_VOLGENDE.to_string()),
-                            align_h: None,
-                            width: None,
-                        },
-                        DialogControl::Button {
-                            id: "symbool_object_invoegen".to_string(),
-                            label: "Symbool invoegen".to_string(),
-                            action: Some(CMD_SYMBOOL_OBJECT_INVOEGEN.to_string()),
+                            action: Some(CMD_ZOEK_VOLGENDE.to_string()),
                             align_h: None,
                             width: None,
                         },
@@ -4324,70 +4614,171 @@ impl NlcsOpentoolPlugin {
                     align_h: None,
                     align_v: None,
                 },
-                // v0.21.0: NLCS hatch patterns for the selected object.
-                // Visible only while the Arcering mode is active.
-                // v0.24.9: compact pattern keuze + Sketch preview
-                // (replaces the tall ListBox so the palette still
-                // fits without scrolling).
-                DialogControl::Label {
-                    id: "arcering_info".to_string(),
-                    text: "Kies een object in de boom.".to_string(),
-                    align_h: None,
+                // De PERMANENTE boom zelf (id "boom"): dezelfde vorm als
+                // vóór de popup-ronde, hoogte `BOOM_TREE_HEIGHT` (360 —
+                // de host-clamp-maximum, zie die constante). Ongeschikte
+                // rijen in de actieve modus worden hierin per-rij grijs
+                // gezet (`list_row_id` + `DialogValue::Enabled`, zie
+                // `tree_row_enabled_values`) — de boom verbergt ze niet
+                // meer en plakt er geen "(n.v.t.)" achter.
+                DialogControl::ListBox {
+                    id: BOOM_ID.to_string(),
+                    label: String::new(),
+                    options: vec!["(laden...)".to_string()],
+                    default_selected: vec![0],
+                    multi_select: false,
+                    height: Some(BOOM_TREE_HEIGHT),
                 },
-                DialogControl::Sketch {
-                    id: "arcering_preview".to_string(),
-                    width: SYMBOL_PREVIEW_WIDTH,
-                    height: ARCERING_PREVIEW_HEIGHT,
-                    items: Vec::new(),
-                },
-                DialogControl::Choice {
-                    id: "arcering_lijst".to_string(),
-                    label: "Arcering".to_string(),
-                    options: vec!["(kies eerst een object)".to_string()],
-                    default_index: 0,
-                },
-                DialogControl::Button {
-                    id: "arcering_start".to_string(),
-                    label: "Start HATCH".to_string(),
-                    action: Some(CMD_ARCERING_START.to_string()),
-                    align_h: None,
-                    width: None,
-                },
-                // v0.25.0: Vlakvulling is a separate V layer per
-                // object, filled by HATCH with a SOLID pattern. The
-                // colour comes from the NLCS `kl_*_v` column or from
-                // the user's own colour picker (like InfraDesign).
-                DialogControl::Label {
-                    id: "vlakvulling_info".to_string(),
-                    text: "Kies een object in de boom.".to_string(),
-                    align_h: None,
-                },
+                // Elke knop in een eigen `Column`, zelfde breedte-aanpak als
+                // `mode_column`.
                 DialogControl::Row {
-                    controls: vec![
-                        DialogControl::Choice {
-                            id: "vlakvulling_kleur".to_string(),
-                            label: "Kleur".to_string(),
-                            options: VLAKVULLING_KLEUR_OPTIES
-                                .iter()
-                                .map(|optie| optie.to_string())
-                                .collect(),
-                            default_index: 0,
-                        },
-                        DialogControl::CadColorPicker {
-                            id: "vlakvulling_kleur_kiezer".to_string(),
-                            label: "Eigen kleur".to_string(),
-                            default: CadColor::Index(253),
-                        },
-                    ],
+                    controls: GEOMETRIE_KNOPPEN
+                        .iter()
+                        .map(|knop| DialogControl::Column {
+                            controls: vec![DialogControl::ImageButton {
+                                id: knop.id.to_string(),
+                                label: Some(knop.label.to_string()),
+                                svg: knop.svg.to_string(),
+                                height: Some(GEOMETRIE_KNOP_HOOGTE),
+                                action: Some(knop.command_id.to_string()),
+                            }],
+                            align_h: None,
+                            align_v: None,
+                        })
+                        .collect(),
                     align_h: None,
                     align_v: None,
                 },
-                DialogControl::Button {
-                    id: "vlakvulling_start".to_string(),
-                    label: "Start HATCH (vulling)".to_string(),
-                    action: Some(CMD_VLAKVULLING_START.to_string()),
-                    align_h: None,
-                    width: None,
+                DialogControl::Fields {
+                    id: "symbool_groep".to_string(),
+                    title: None,
+                    controls: vec![DialogControl::Row {
+                        controls: vec![
+                            DialogControl::Column {
+                                controls: vec![
+                                    DialogControl::Label {
+                                        id: "symbool_keuze".to_string(),
+                                        text: "Kies een object in de boom.".to_string(),
+                                        align_h: None,
+                                    },
+                                    DialogControl::Choice {
+                                        id: "symbool_kandidaten".to_string(),
+                                        label: "Symbool".to_string(),
+                                        options: vec!["(kies eerst een object)".to_string()],
+                                        default_index: 0,
+                                    },
+                                    DialogControl::Button {
+                                        id: "symbool_object_invoegen".to_string(),
+                                        label: "Symbool invoegen".to_string(),
+                                        action: Some(CMD_SYMBOOL_OBJECT_INVOEGEN.to_string()),
+                                        align_h: None,
+                                        width: None,
+                                    },
+                                ],
+                                align_h: None,
+                                align_v: None,
+                            },
+                            DialogControl::Sketch {
+                                id: "symbool_preview".to_string(),
+                                width: SYMBOL_PREVIEW_WIDTH,
+                                height: SYMBOL_PREVIEW_HEIGHT,
+                                items: Vec::new(),
+                            },
+                        ],
+                        align_h: None,
+                        align_v: Some(VerticalAlign::Top),
+                    }],
+                    collapsed: false,
+                },
+                DialogControl::Fields {
+                    id: "arcering_groep".to_string(),
+                    title: None,
+                    controls: vec![DialogControl::Row {
+                        controls: vec![
+                            DialogControl::Column {
+                                controls: vec![
+                                    DialogControl::Label {
+                                        id: "arcering_info".to_string(),
+                                        text: "Kies een object in de boom.".to_string(),
+                                        align_h: None,
+                                    },
+                                    DialogControl::Choice {
+                                        id: "arcering_lijst".to_string(),
+                                        label: "Arcering".to_string(),
+                                        options: vec!["(kies eerst een object)".to_string()],
+                                        default_index: 0,
+                                    },
+                                    DialogControl::Button {
+                                        id: "arcering_start".to_string(),
+                                        label: "Start HATCH".to_string(),
+                                        action: Some(CMD_ARCERING_START.to_string()),
+                                        align_h: None,
+                                        width: None,
+                                    },
+                                ],
+                                align_h: None,
+                                align_v: None,
+                            },
+                            DialogControl::Sketch {
+                                id: "arcering_preview".to_string(),
+                                width: SYMBOL_PREVIEW_WIDTH,
+                                height: ARCERING_PREVIEW_HEIGHT,
+                                items: Vec::new(),
+                            },
+                        ],
+                        align_h: None,
+                        align_v: Some(VerticalAlign::Top),
+                    }],
+                    collapsed: false,
+                },
+                DialogControl::Fields {
+                    id: "vlakvulling_groep".to_string(),
+                    title: None,
+                    controls: vec![DialogControl::Row {
+                        controls: vec![
+                            DialogControl::Column {
+                                controls: vec![
+                                    DialogControl::Label {
+                                        id: "vlakvulling_info".to_string(),
+                                        text: "Kies een object in de boom.".to_string(),
+                                        align_h: None,
+                                    },
+                                    DialogControl::Choice {
+                                        id: "vlakvulling_kleur".to_string(),
+                                        label: "Kleur".to_string(),
+                                        options: VLAKVULLING_KLEUR_OPTIES
+                                            .iter()
+                                            .map(|optie| optie.to_string())
+                                            .collect(),
+                                        default_index: 0,
+                                    },
+                                    DialogControl::CadColorPicker {
+                                        id: "vlakvulling_kleur_kiezer".to_string(),
+                                        label: "Eigen kleur".to_string(),
+                                        default: CadColor::Index(253),
+                                    },
+                                    DialogControl::Button {
+                                        id: "vlakvulling_start".to_string(),
+                                        label: "Start vlakvulling".to_string(),
+                                        action: Some(CMD_VLAKVULLING_START.to_string()),
+                                        align_h: None,
+                                        width: None,
+                                    },
+                                ],
+                                align_h: None,
+                                align_v: None,
+                            },
+                            DialogControl::Sketch {
+                                id: "vlakvulling_preview".to_string(),
+                                width: SYMBOL_PREVIEW_WIDTH,
+                                height: VLAKVULLING_PREVIEW_HEIGHT,
+                                items: Vec::new(),
+                            },
+                        ],
+                        align_h: None,
+                        align_v: Some(VerticalAlign::Top),
+                    }],
+                    collapsed: false,
                 },
                 // v0.23.0: NLCS dimension styles and explicit start.
                 // Visible only while the Maatvoering mode is active.
@@ -4396,127 +4787,140 @@ impl NlcsOpentoolPlugin {
                     text: "Kies een NLCS-maatvoeringsstijl.".to_string(),
                     align_h: None,
                 },
-                DialogControl::Row {
+                DialogControl::Fields {
+                    id: "maatvoering_groep".to_string(),
+                    title: None,
                     controls: vec![
-                        DialogControl::Choice {
-                            id: "maatvoering_hoogte".to_string(),
-                            label: "Teksthoogte".to_string(),
-                            options: MAATVOERING_HOOGTE_OPTIONS
-                                .iter()
-                                .map(|option| option.to_string())
-                                .collect(),
-                            default_index: 0,
-                        },
-                        DialogControl::Choice {
-                            id: "maatvoering_symbool".to_string(),
-                            label: "Symbool".to_string(),
-                            options: vec![
-                                "Pijl".to_string(),
-                                "Schrap".to_string(),
-                                "Bol".to_string(),
-                                "Open bol".to_string(),
+                        DialogControl::Row {
+                            controls: vec![
+                                DialogControl::Choice {
+                                    id: "maatvoering_hoogte".to_string(),
+                                    label: "Teksthoogte".to_string(),
+                                    options: MAATVOERING_HOOGTE_OPTIONS
+                                        .iter()
+                                        .map(|option| option.to_string())
+                                        .collect(),
+                                    default_index: 0,
+                                },
+                                DialogControl::Choice {
+                                    id: "maatvoering_symbool".to_string(),
+                                    label: "Symbool".to_string(),
+                                    options: vec![
+                                        "Pijl".to_string(),
+                                        "Schrap".to_string(),
+                                        "Bol".to_string(),
+                                        "Open bol".to_string(),
+                                    ],
+                                    default_index: 0,
+                                },
+                                DialogControl::Choice {
+                                    id: "maatvoering_lengtedecimalen".to_string(),
+                                    label: "Decimalen lengte".to_string(),
+                                    options: vec![
+                                        "0".to_string(),
+                                        "1".to_string(),
+                                        "2".to_string(),
+                                        "3".to_string(),
+                                        "4".to_string(),
+                                    ],
+                                    default_index: 2,
+                                },
+                                DialogControl::Choice {
+                                    id: "maatvoering_hoekdecimalen".to_string(),
+                                    label: "Decimalen hoek".to_string(),
+                                    options: vec![
+                                        "0".to_string(),
+                                        "1".to_string(),
+                                        "2".to_string(),
+                                        "3".to_string(),
+                                        "4".to_string(),
+                                    ],
+                                    default_index: 2,
+                                },
                             ],
-                            default_index: 0,
+                            align_h: None,
+                            align_v: None,
+                        },
+                        DialogControl::Row {
+                            controls: vec![
+                                DialogControl::Checkbox {
+                                    id: "maatvoering_cursief".to_string(),
+                                    label: "Cursief".to_string(),
+                                    default: false,
+                                },
+                                DialogControl::Checkbox {
+                                    id: "maatvoering_maskeren".to_string(),
+                                    label: "Achtergrond maskeren".to_string(),
+                                    default: false,
+                                },
+                                DialogControl::Button {
+                                    id: "maatvoering_start".to_string(),
+                                    label: "Start DIMLINEAR".to_string(),
+                                    action: Some(CMD_MAATVOERING_START.to_string()),
+                                    align_h: None,
+                                    width: None,
+                                },
+                            ],
+                            align_h: None,
+                            align_v: None,
                         },
                     ],
-                    align_h: None,
-                    align_v: None,
-                },
-                DialogControl::Row {
-                    controls: vec![
-                        DialogControl::Choice {
-                            id: "maatvoering_lengtedecimalen".to_string(),
-                            label: "Decimalen lengte".to_string(),
-                            options: vec![
-                                "0".to_string(),
-                                "1".to_string(),
-                                "2".to_string(),
-                                "3".to_string(),
-                                "4".to_string(),
-                            ],
-                            default_index: 2,
-                        },
-                        DialogControl::Choice {
-                            id: "maatvoering_hoekdecimalen".to_string(),
-                            label: "Decimalen hoek".to_string(),
-                            options: vec![
-                                "0".to_string(),
-                                "1".to_string(),
-                                "2".to_string(),
-                                "3".to_string(),
-                                "4".to_string(),
-                            ],
-                            default_index: 2,
-                        },
-                    ],
-                    align_h: None,
-                    align_v: None,
-                },
-                DialogControl::Row {
-                    controls: vec![
-                        DialogControl::Checkbox {
-                            id: "maatvoering_cursief".to_string(),
-                            label: "Cursief".to_string(),
-                            default: false,
-                        },
-                        DialogControl::Checkbox {
-                            id: "maatvoering_maskeren".to_string(),
-                            label: "Achtergrond maskeren".to_string(),
-                            default: false,
-                        },
-                    ],
-                    align_h: None,
-                    align_v: None,
-                },
-                DialogControl::Button {
-                    id: "maatvoering_start".to_string(),
-                    label: "Start DIMLINEAR".to_string(),
-                    action: Some(CMD_MAATVOERING_START.to_string()),
-                    align_h: None,
-                    width: None,
+                    collapsed: false,
                 },
                 // v0.24.5: InfraDesign text heights and explicit
                 // start, visible only while the Tekst mode is active.
                 // v0.24.6: Cursief shares the info row and Start
                 // shares the height row, so the palette stays within
                 // the same height and no longer needs a tiny scroll.
-                DialogControl::Row {
+                DialogControl::Fields {
+                    id: "tekst_groep".to_string(),
+                    title: None,
                     controls: vec![
-                        DialogControl::Label {
-                            id: "tekst_info".to_string(),
-                            text: "Kies een NLCS-teksthoogte.".to_string(),
+                        DialogControl::Row {
+                            controls: vec![
+                                DialogControl::Label {
+                                    id: "tekst_info".to_string(),
+                                    text: "Kies een NLCS-teksthoogte.".to_string(),
+                                    align_h: None,
+                                },
+                                DialogControl::Checkbox {
+                                    id: "tekst_cursief".to_string(),
+                                    label: "Cursief".to_string(),
+                                    default: false,
+                                },
+                                DialogControl::Checkbox {
+                                    id: "tekst_maskeren".to_string(),
+                                    label: "Achtergrond maskeren".to_string(),
+                                    default: false,
+                                },
+                            ],
                             align_h: None,
+                            align_v: None,
                         },
-                        DialogControl::Checkbox {
-                            id: "tekst_cursief".to_string(),
-                            label: "Cursief".to_string(),
-                            default: false,
+                        DialogControl::Row {
+                            controls: vec![
+                                DialogControl::Choice {
+                                    id: "tekst_hoogte".to_string(),
+                                    label: "Teksthoogte".to_string(),
+                                    options: TEKST_HOOGTE_OPTIES
+                                        .iter()
+                                        .map(|optie| optie.label.to_string())
+                                        .collect(),
+                                    default_index: TEKST_HOOGTE_DEFAULT_INDEX,
+                                },
+                                DialogControl::Button {
+                                    id: "tekst_start".to_string(),
+                                    label: "Start TEXT".to_string(),
+                                    action: Some(CMD_TEKST_START.to_string()),
+                                    align_h: None,
+                                    width: None,
+                                },
+                            ],
+                            align_h: None,
+                            align_v: None,
                         },
                     ],
-                    align_h: None,
-                    align_v: None,
-                },
-                DialogControl::Row {
-                    controls: vec![
-                        DialogControl::Choice {
-                            id: "tekst_hoogte".to_string(),
-                            label: "Teksthoogte".to_string(),
-                            options: TEKST_HOOGTE_OPTIES
-                                .iter()
-                                .map(|optie| optie.label.to_string())
-                                .collect(),
-                            default_index: TEKST_HOOGTE_DEFAULT_INDEX,
-                        },
-                        DialogControl::Button {
-                            id: "tekst_start".to_string(),
-                            label: "Start TEXT".to_string(),
-                            action: Some(CMD_TEKST_START.to_string()),
-                            align_h: None,
-                            width: None,
-                        },
-                    ],
-                    align_h: None,
-                    align_v: None,
+                    collapsed: false,
                 },
             ],
             align_h: None,
@@ -4531,10 +4935,12 @@ impl NlcsOpentoolPlugin {
     // verwijderd, samen met `tab_button_row`, `TABS`, `activate_tab`,
     // `CMD_TAB_*`, `CMD_ZOEKEN`, `CMD_ZOEK_WIS`, `CMD_SYMBOOL_ZOEKEN`,
     // `CMD_SYMBOOL_INVOEGEN`, `do_search`, `refresh_symbols` en
-    // `filter_symbol_entries`. Zoeken leeft nu per modus-popup
-    // (`mode_column`'s `zoek_<mode>`-velden + `flatten_tree_for_mode`'s
-    // needle-filter), de objectkeuze leeft in de boom zelf (een boomklik
-    // kiest), en de VRIJE, object-onafhankelijke zoektocht over alle
+    // `filter_symbol_entries`. Zoeken leeft in het ENE gedeelde veld
+    // boven de permanente boom (zevende ronde, 2026-12-24:
+    // `zoek_object` + `flatten_tree_filtered`'s needle-filter; was
+    // tussen 2026-12-22 en deze ronde per modus-popup), de objectkeuze
+    // leeft in de boom zelf (een boom-DUBBELKLIK kiest), en de VRIJE,
+    // object-onafhankelijke zoektocht over alle
     // geïnstalleerde symboolbestanden (ook symbolen die aan geen enkel
     // NLCS-object gekoppeld zijn, plus de `eigen`-map) is een bewust,
     // door de gebruiker geaccepteerd functieverlies — zie
@@ -4559,40 +4965,15 @@ impl NlcsOpentoolPlugin {
         .with_command(CMD_LAAG)
         // Tweede ronde van de Infradesign-indeling (2026-12-22): precies
         // TWEE kolommen naast elkaar in één Row — links de (smallere)
-        // status/modus-kolom (modusknoppen met vaste `MODE_BUTTON_WIDTH`)
-        // en in het midden alles over de volle vrijgekomen breedte.
-        // Vijfde ronde (2026-12-22): de middenkolom is opgeschoond tot
-        // het tandwiel + statuslabel, de vaste-plek-groep
-        // (Vakdiscipline/Elementcode/Schaal/Aut. meesturen/Drawing
-        // units) en de enige overgebleven inhouds-"pagina"; de
-        // tabknoppenrij, de losse zoekrij en de Zoeken/Bibliotheek-
-        // pagina's bestaan niet meer.
-        //
-        // Derde ronde (2026-12-22): `align_v: Some(Top)` i.p.v. `None`
-        // (= `VerticalAlign::Middle`, de default — zie dialog.rs:26-30).
-        // Met de default centreerde de host de kortere linkerkolom
-        // verticaal binnen de hoogte van de langere middenkolom: een grote
-        // lege grijze strook boven "Status" én eenzelfde strook onder
-        // de onderste kolomcontrol vlak voor de Eigenschappen-balk.
-        // Top-uitlijnen laat beide kolommen gewoon bovenaan beginnen.
-        .with_control(DialogControl::Row {
-            controls: vec![Self::left_column(), Self::middle_column()],
-            align_h: None,
-            align_v: Some(VerticalAlign::Top),
-        })
-        // Vijfde ronde (2026-12-22): een kleine, expliciete verticale
-        // marge tussen de kolommen en de Eigenschappen-onderbalk. De
-        // opdracht merkte dat de balk met de kortere kolommen van de
-        // nieuwe indeling te weinig "lucht" erboven kon krijgen; dit
-        // dialoog-API heeft geen spacer-control, dus een `Label` met
-        // alleen spaties (de door de opdracht zelf gesuggereerde vorm).
-        // Renderde de host hem als hoogte-0, dan is de schade nihil en
-        // valt de scheiding terug op de natuurlijke kolomafstand.
-        .with_control(DialogControl::Label {
-            id: "eigenschappen_marge".to_string(),
-            text: " ".to_string(),
-            align_h: None,
-        })
+        // status-kolom en in het midden alles over de volle vrijgekomen
+        // breedte. Achtste ronde (2026-12-24, op de nieuwe schets van de
+        // gebruiker): die twee-kolommen-Row is WEG — de schets toont geen
+        // twee kolommen over de volledige paneelhoogte naast elkaar, dus
+        // alles staat nu in `hoofdkolom()`, één enkele `Column` van
+        // bovenaf naar beneden. `VerticalAlign::Top` (derde ronde) en de
+        // bijbehorende centreer-correctie zijn daarmee ook vervallen: een
+        // enkele Column heeft geen buur om tegen uit te lijnen.
+        .with_control(Self::hoofdkolom())
         // STAP 3 van de Infradesign-indeling (2026-12-21): de
         // Eigenschappen-onderbalk, als LAATSTE control van het paneel. Eén
         // `Fields`-groep met titel (het enige control met een titelveld —
@@ -4677,6 +5058,44 @@ impl NlcsOpentoolPlugin {
                     align_h: None,
                     align_v: None,
                 },
+                // De twee PLACEHOLDER-icoonknoppen uit de
+                // schets, "pipet" en "match properties": zichtbaar maar
+                // uitgeschakeld (`.with_disabled`), zonder enige
+                // functie — de echte interactieve implementatie komt in
+                // een latere, aparte ronde (expliciete afbakening van de
+                // gebruiker). De tooltip van elk legt uit wat de knop
+                // STRAKS gaat doen. Zelfde Column-wrapper-gok als bij de
+                // modus-iconen (`MODE_ICON_HOOGTE`'s commentaar): de
+                // ImageButtons hebben geen width-veld en vullen hun
+                // container.
+                DialogControl::Row {
+                    controls: vec![
+                        DialogControl::Column {
+                            controls: vec![DialogControl::ImageButton {
+                                id: "eigenschap_pipet".to_string(),
+                                label: None,
+                                svg: Self::pipet_svg().to_string(),
+                                height: Some(BALK_ICON_HOOGTE),
+                                action: None,
+                            }],
+                            align_h: None,
+                            align_v: None,
+                        },
+                        DialogControl::Column {
+                            controls: vec![DialogControl::ImageButton {
+                                id: "eigenschap_match".to_string(),
+                                label: None,
+                                svg: Self::match_svg().to_string(),
+                                height: Some(BALK_ICON_HOOGTE),
+                                action: None,
+                            }],
+                            align_h: None,
+                            align_v: None,
+                        },
+                    ],
+                    align_h: None,
+                    align_v: None,
+                },
             ],
             collapsed: false,
         })
@@ -4685,7 +5104,11 @@ impl NlcsOpentoolPlugin {
         .with_disabled("eigenschap_co")
         .with_disabled("eigenschap_lt")
         .with_disabled("eigenschap_kleur_reset")
-        .with_disabled("symbool_volgende")
+        // De twee placeholder-knoppen uit de schets: zichtbaar maar NIET
+        // klikbaar (zelfde patroon als "resultaat" hierboven) — ze
+        // worden pas in een latere ronde functioneel.
+        .with_disabled("eigenschap_pipet")
+        .with_disabled("eigenschap_match")
         .with_disabled("symbool_object_invoegen")
         .with_disabled("arcering_start")
         .with_disabled("vlakvulling_start")
@@ -4703,65 +5126,36 @@ impl NlcsOpentoolPlugin {
         // tooltip, dus "status" toont de volledige tekst van de ene
         // ingekorte optie bij hover op de hele groep.
         .with_tooltip("status", "Onafhankelijk van status/fase")
-        .with_tooltip("auto_layer", "Laag automatisch meesturen")
-        // STAP 2 (2026-12-21): de (n.v.t.)-uitleg uit de verwijderde
-        // "Modus: ..."-statusregel boven de boom, nu als tooltip op de
-        // checkbox zelf. Issue #5262 (2026-12-22): de checkbox bestaat
-        // zes keer (één per modus-popup), dus de uitleg staat op al die
-        // zes ids — de tekst zelf is ongewijzigd.
         .with_tooltip(
-            "toon_niet_passend_teken_geometrie",
-            "Onvink: niet-passende objecten zijn verborgen. Vink: ze verschijnen met (n.v.t.) = niet van toepassing.",
+            "actief_aan",
+            "ACTIEF: de tool zet altijd de laag van het gekozen object actief. Klik om uit te zetten.",
         )
         .with_tooltip(
-            "toon_niet_passend_teken_symbolen",
-            "Onvink: niet-passende objecten zijn verborgen. Vink: ze verschijnen met (n.v.t.) = niet van toepassing.",
+            "actief_uit",
+            "INACTIEF: u kiest zelf de laag; de tool bemoeit zich er niet mee. Klik om aan te zetten.",
+        )
+        // De zes (n.v.t.)-checkbox-tooltips zijn in de zevende ronde
+        // (2026-12-24) verdwenen met de checkboxes zelf — ongeschikte
+        // rijen zijn nu per-rij grijs, niet aan/uit-vinkbaar.
+        // Zevende ronde (2026-12-24): het ENE gedeelde "Zoek object"-veld
+        // boven de permanente boom (was zes keer, één per popup) en de
+        // "Volgende"-knop die door de treffers stapt — de bewuste
+        // benadering van het gevraagde Enter-gedrag (dit API kent geen
+        // Enter-event op een tekstveld; zie `boom_page`'s commentaar).
+        .with_tooltip(
+            "zoek_object",
+            "Filtert live de objectenboom op omschrijving (hoofdletterongevoelig); \
+             de eerste treffer krijgt meteen focus.",
         )
         .with_tooltip(
-            "toon_niet_passend_teken_arcering",
-            "Onvink: niet-passende objecten zijn verborgen. Vink: ze verschijnen met (n.v.t.) = niet van toepassing.",
+            "zoek_volgende",
+            "Springt naar de volgende treffer van het zoekwoord (cyclisch, terug \
+             naar de eerste na de laatste).",
         )
-        .with_tooltip(
-            "toon_niet_passend_teken_vlakvulling",
-            "Onvink: niet-passende objecten zijn verborgen. Vink: ze verschijnen met (n.v.t.) = niet van toepassing.",
-        )
-        .with_tooltip(
-            "toon_niet_passend_teken_tekst",
-            "Onvink: niet-passende objecten zijn verborgen. Vink: ze verschijnen met (n.v.t.) = niet van toepassing.",
-        )
-        .with_tooltip(
-            "toon_niet_passend_teken_maatvoering",
-            "Onvink: niet-passende objecten zijn verborgen. Vink: ze verschijnen met (n.v.t.) = niet van toepassing.",
-        )
-        // Vijfde ronde (2026-12-22): per-modus "Zoek object"-veld (de
-        // oude tooltip op het verwijderde "object"-Choice is mee
-        // verdwenen). Zelfde uitleg op alle zes, want het filtergedrag
-        // is per popup identiek — alleen de boom waarop het filtert
-        // verschilt.
-        .with_tooltip(
-            "zoek_teken_geometrie",
-            "Filtert live de boom van deze modus op objectomschrijving (hoofdletterongevoelig).",
-        )
-        .with_tooltip(
-            "zoek_teken_symbolen",
-            "Filtert live de boom van deze modus op objectomschrijving (hoofdletterongevoelig).",
-        )
-        .with_tooltip(
-            "zoek_teken_arcering",
-            "Filtert live de boom van deze modus op objectomschrijving (hoofdletterongevoelig).",
-        )
-        .with_tooltip(
-            "zoek_teken_vlakvulling",
-            "Filtert live de boom van deze modus op objectomschrijving (hoofdletterongevoelig).",
-        )
-        .with_tooltip(
-            "zoek_teken_tekst",
-            "Filtert live de boom van deze modus op objectomschrijving (hoofdletterongevoelig).",
-        )
-        .with_tooltip(
-            "zoek_teken_maatvoering",
-            "Filtert live de boom van deze modus op objectomschrijving (hoofdletterongevoelig).",
-        )
+        .with_tooltip("geometrie_line", "Start LINE op de NLCS-laag van het gekozen object.")
+        .with_tooltip("geometrie_pline", "Start PLINE op de NLCS-laag van het gekozen object.")
+        .with_tooltip("geometrie_circle", "Start CIRCLE op de NLCS-laag van het gekozen object.")
+        .with_tooltip("geometrie_arc", "Start ARC op de NLCS-laag van het gekozen object.")
         .with_tooltip(
             "arcering_start",
             "Start HATCH op de NLCS-arceringlaag met het gekozen NLCS-patroon.",
@@ -4788,6 +5182,16 @@ impl NlcsOpentoolPlugin {
             "eigenschap_kleur_reset",
             "Verwijdert de opgeslagen afwijking (kleur, lijndikte én lijntype) voor deze laag: terug naar de NLCS-standaard.",
         )
+        // Zevende ronde (2026-12-24): de twee placeholder-knoppen uit de
+        // schets — uitgeschakeld, de tooltip legt uit wat ze STRAKS doen.
+        .with_tooltip(
+            "eigenschap_pipet",
+            "Binnenkort: eigenschappen van een geselecteerd tekeningobject uitlezen en de tool daarop instellen.",
+        )
+        .with_tooltip(
+            "eigenschap_match",
+            "Binnenkort: de huidige laag/eigenschappen overzetten naar een ander object in de tekening.",
+        )
         .with_tooltip(
             "maatvoering_start",
             "Maakt de NLCS-maatvoeringsstijl actief en start DIMLINEAR; met Laag automatisch meesturen uit blijft de huidige laag staan.",
@@ -4801,68 +5205,137 @@ impl NlcsOpentoolPlugin {
             "Cursief: gebruikt de cursieve NLCS-tekststijl met _ITALIC in de naam.",
         )
         .with_tooltip(
+            "tekst_maskeren",
+            "Zet een vlak in de achtergrondkleur achter de tekst. Start MTEXT in plaats van TEXT, want alleen MTEXT kent een achtergrondmasker.",
+        )
+        .with_tooltip(
             "tekst_start",
             "Maakt de NLCS-tekststijl (bijv. NLCS-ISO-M200-T25) actief en start TEXT op de laag van het gekozen object.",
         )
-        // Hints for empty text fields (API v56, dialog.rs:1274). De
-        // placeholder van het verwijderde "symbool_zoek"-veld is mee
-        // verdwenen met de Bibliotheek-pagina; de zes per-modus
-        // zoekvelden (vijfde ronde, 2026-12-22) hebben er elk één.
+        // Hints for empty text fields (API v56, dialog.rs:1274). De zes
+        // per-modus zoekvelden zijn één gedeeld veld geworden (zevende
+        // ronde, 2026-12-24) met één placeholder.
         .with_placeholder("substatus", "01-99")
-        .with_placeholder("zoek_teken_geometrie", "typ om te filteren")
-        .with_placeholder("zoek_teken_symbolen", "typ om te filteren")
-        .with_placeholder("zoek_teken_arcering", "typ om te filteren")
-        .with_placeholder("zoek_teken_vlakvulling", "typ om te filteren")
-        .with_placeholder("zoek_teken_tekst", "typ om te filteren")
-        .with_placeholder("zoek_teken_maatvoering", "typ om te filteren")
-        // Issue #5262 (2026-12-22): de zes `*_actief`-tooltips zijn weg
-        // met de knoppenparen zelf; de trigger-knoppen heten nog steeds
-        // teken_<mode> en dragen hun modus-uitleg.
+        .with_placeholder("zoek_object", "typ om te filteren")
+        // Zevende ronde (2026-12-24): hover op een modus-icoon toont de
+        // titel van de knop — de korte naam ("Geometrie", ...) staat als
+        // eerste woord van de tooltip, de langere uitleg erachter. De
+        // `*_actief`-varianten krijgen dezelfde tekst: het paar deelt één
+        // plek, dus de hover mag niet van de actieve stand afhangen.
         .with_tooltip("teken_geometrie", DrawMode::Geometrie.tooltip())
+        .with_tooltip(
+            "teken_geometrie_actief",
+            DrawMode::Geometrie.tooltip(),
+        )
         .with_tooltip("teken_symbolen", DrawMode::Symbolen.tooltip())
+        .with_tooltip(
+            "teken_symbolen_actief",
+            DrawMode::Symbolen.tooltip(),
+        )
         .with_tooltip("teken_arcering", DrawMode::Arcering.tooltip())
+        .with_tooltip(
+            "teken_arcering_actief",
+            DrawMode::Arcering.tooltip(),
+        )
         .with_tooltip("teken_vlakvulling", DrawMode::Vlakvulling.tooltip())
+        .with_tooltip(
+            "teken_vlakvulling_actief",
+            DrawMode::Vlakvulling.tooltip(),
+        )
         .with_tooltip("teken_tekst", DrawMode::Tekst.tooltip())
+        .with_tooltip(
+            "teken_tekst_actief",
+            DrawMode::Tekst.tooltip(),
+        )
         .with_tooltip("teken_maatvoering", DrawMode::Maatvoering.tooltip())
+        .with_tooltip(
+            "teken_maatvoering_actief",
+            DrawMode::Maatvoering.tooltip(),
+        )
     }
 
-    /// Het aparte instellingenpaneel (tweede ronde van de
-    /// Infradesign-indeling, 2026-12-22): "NLCS Instellingen", als ECHT
-    /// tweede paneel geregistreerd in `on_load` naast de hoofd-palette —
-    /// geen los OS-venster buiten de host om (dat bestaat niet in dit
-    /// API), maar een eigen `PanelDef` met eigen paneel-id
-    /// (`PANEL_ID_INSTELLINGEN`). De gebruiker vroeg zich expliciet af of
-    /// de vakdiscipline-config niet een eigen scherm kon zijn ("om de
-    /// vakdisciplines in te kunnen vullen kunnen we ook een knop maken
-    /// met een nieuw scherm he") — dit is precies dat, en het haalt
-    /// tegelijk de hoogste pagina (tot 34 aanvinkvakjes, ~39
-    /// controlrijen) uit de paneelboom van de hoofd-palette, de
-    /// werkingshypothese voor het verspringen van de layout bij de
-    /// oude "Vakdisciplines"-tab. Te openen via de "Instellingen ▸"-knop
-    /// (`CMD_INSTELLINGEN`, `host.toggle_panel`) of de commandoregel
-    /// (`.with_command`; `plugin.toml`'s `command_prefixes = ["NLCS_"]`
-    /// dekt het af).
-    fn instellingen_panel_def() -> PanelDef {
-        PanelDef::new(PANEL_ID_INSTELLINGEN, "NLCS Instellingen".to_string())
-            .with_style(PanelStyle::Form)
-            .with_command(CMD_INSTELLINGEN)
+    /// Zesde ronde (2026-12-22): het instellingenscherm als ECHT modaal,
+    /// gecentreerd dialoogvenster (`HostApi::show_dialog`, API v7) i.p.v.
+    /// het tweede dock-palet van de tweede ronde — "de instellingen zijn
+    /// nu een nieuw palet die vrij onzichtbaar aan de rechterzijde
+    /// oppopt, kan dat geen scherm worden die midden op je scherm
+    /// verschijnt?" De host tekent een `DialogDef` als centraal modaal
+    /// venster over de applicatie (ModalKind::PluginDialog, gecheckt
+    /// tegen de gepine bron, src/app/mod.rs rond
+    /// `open_plugin_dialog_on_tab`).
+    ///
+    /// **Architectuurkeuze — per-klik opslaan, knoppen als "klaar":** de
+    /// API-doc van `show_dialog` noemt zich blokkerend ("wait for user
+    /// submission"), maar de GEPIGNE host geeft dat al niet: zijn
+    /// implementatie opent de dialoog en geeft meteen
+    /// `DialogResponse::Cancelled` terug (src/app/plugin_host/
+    /// host_api.rs rond `fn show_dialog`: `open_plugin_dialog_on_tab`;
+    /// `Cancelled`). De reacties komen asynchroon terug als gewone
+    /// `PanelAction`-notifications naar deze plugin (owner-gericht, met
+    /// de dialoogtitel als `panel_id`), en `update_panel` bereikt de
+    /// open dialoog LIVE via zijn titel — daarmee blijft het huidige
+    /// per-toggle-meteen-opslaan-gedrag (elke `hg_*`-wijziging schrijft
+    /// zodra je 'm maakt) exact intact, en zijn de
+    /// `submit_label`/`cancel_label`-knoppen puur "Gereed"/"Sluiten":
+    /// er is niets om terug te draaien, dus ook "Sluiten"/Esc sluit
+    /// zonder gevolg — geen echte annuleer-functie nodig of mogelijk.
+    /// Bufferen tot "OK" zou het bestaande gedrag onnodig breken en de
+    /// plugin-state tegen de dialoog-state moeten synchroniseren die de
+    /// host al zelf bijhoudt.
+    ///
+    /// `validate_on_submit` blijft daardoor uit (niets te valideren).
+    ///
+    /// Zevende ronde (2026-12-24): de inhoud is een ECHT
+    /// `DialogControl::Tabs`-control geworden (API v57, al in onze pin):
+    /// "Instellingen: geen los paneel maar een apart venster/menu MET
+    /// TABBLADEN" volgens de schets. Tab 1 "Vakdisciplines" is de
+    /// ongewijzigde oude inhoud (`instellingen_vakdisciplines_tab`); tab
+    /// 2 "Eenheden" neemt de `drawing_units`-Choice over uit de
+    /// vaste-plek-groep van de middenkolom — zelfde id/gedrag, alleen
+    /// een nieuwe plek in de controleboom. Per de API-doc blijven alle
+    /// tabblad-controls deel van het formulie "whichever tab shows",
+    /// dus hun waarden komen terug zoals bij een Row/Column en de
+    /// bestaande `__event_value__`-routering hoeft niet te veranderen.
+    /// Een derde tab ("in de toekomst andere instellingen") is bewust
+    /// nog NIET gebouwd — de `labels`/`pages`-lijsten hieronder zijn
+    /// de enige plek om er later een aan toe te voegen.
+    fn instellingen_dialog_def() -> DialogDef {
+        DialogDef::new(INSTELLINGEN_DIALOOG_TITEL)
+            .submit_label("Gereed")
+            .cancel_label("Sluiten")
             .with_control(Self::instellingen_pagina())
     }
 
-    /// De inhoud van het instellingenpaneel — was `vakdiscipline_settings_page`
-    /// (v0.16.0), de vierde tab-pagina inline in de middenkolom; inhoud en
-    /// gedrag ongewijzigd. Bewust gebouwd uit alleen de statische
-    /// `HOOFDGROEP_CHECKBOXES`-tabel zodat `instellingen_panel_def()` nooit
-    /// de ingebedde NLCS-snapshot parseert tijdens de init-handshake van de
-    /// host (zelfde garantie als `panel_def()` — zie de Fase 2-hang).
-    /// De Vakdiscipline-Choice hier heet `vakdiscipline_keuze` en dus NIET
-    /// als de `discipline`-Choice in de middenkolom: de host routeert
-    /// `update_panel`/`PanelAction` per paneel-id (gecheckt tegen de
-    /// gepinde bron, host.rs:3103-3114), dus alleen ids binnen één paneel
-    /// moeten uniek zijn — en deze twee zijn dat al, dus de bestaande id
-    /// blijft staan (geen rename-churn in `handle_panel_change`/tests
-    /// zonder winst).
+    /// De inhoud van het instellingenscherm: het tabbladen-control met
+    /// (voorlopig) twee pagina's. Was vóór de zevende ronde (2026-12-24)
+    /// één platte Column met alleen de vakdiscipline-configuratie.
     fn instellingen_pagina() -> DialogControl {
+        DialogControl::Tabs {
+            id: "instellingen_tabs".to_string(),
+            labels: vec!["Vakdisciplines".to_string(), "Eenheden".to_string()],
+            pages: vec![
+                Self::instellingen_vakdisciplines_tab(),
+                Self::instellingen_eenheden_tab(),
+            ],
+            default_index: 0,
+        }
+    }
+
+    /// De Vakdisciplines-tab van het instellingenscherm — was
+    /// `vakdiscipline_settings_page` (v0.16.0) en daarna de hele inhoud
+    /// van `instellingen_pagina`; inhoud en gedrag ongewijzigd. Bewust
+    /// gebouwd uit alleen de statische `HOOFDGROEP_CHECKBOXES`-tabel zodat
+    /// `instellingen_dialog_def()` nooit de ingebedde NLCS-snapshot
+    /// parseert tijdens de init-handshake van de host (zelfde garantie
+    /// als `panel_def()` — zie de Fase 2-hang). De Vakdiscipline-Choice
+    /// hier heet `vakdiscipline_keuze` en dus NIET als de
+    /// `discipline`-Choice in de middenkolom: de host routeert
+    /// `update_panel`/`PanelAction` per paneel-id of dialoog-titel
+    /// (gecheckt tegen de gepine bron), dus alleen ids binnen één
+    /// oppervlak uniek hoeven te zijn — en deze twee zijn dat al, dus de
+    /// bestaande id blijft staan (geen rename-churn in
+    /// `handle_panel_change`/tests zonder winst).
+    fn instellingen_vakdisciplines_tab() -> DialogControl {
         let mut controls = vec![
             DialogControl::Label {
                 id: "vakdiscipline_uitleg".to_string(),
@@ -4916,6 +5389,41 @@ impl NlcsOpentoolPlugin {
         }
     }
 
+    /// De Eenheden-tab van het instellingenscherm (zevende ronde,
+    /// 2026-12-24): de "Drawing units"-Choice (meters/mm voor de
+    /// INSUNITS van de tekening), VERHUISD vanuit de vaste-plek-groep in
+    /// `middle_column` — zelfde id (`drawing_units`), zelfde opties
+    /// (`UNITS_UI`) en zelfde gedrag (`handle_panel_change`-arm +
+    /// `apply_drawing_units`), alleen een nieuwe plek in de
+    /// controleboom. De "change" op dit id komt binnen via de
+    /// `INSTELLINGEN_DIALOOG_TITEL`-tak van
+    /// `on_notification_with_host`, die hem naar exact diezelfde
+    /// bestaande logica routeert.
+    fn instellingen_eenheden_tab() -> DialogControl {
+        DialogControl::Column {
+            controls: vec![
+                DialogControl::Label {
+                    id: "eenheden_uitleg".to_string(),
+                    text: "Tekeneenheid van de tekening (INSUNITS): meters of millimeters. \
+                           Maatvoerings- en tekststijlen volgen deze keuze."
+                        .to_string(),
+                    align_h: None,
+                },
+                DialogControl::Choice {
+                    id: "drawing_units".to_string(),
+                    label: "Drawing units".to_string(),
+                    options: UNITS_UI
+                        .iter()
+                        .map(|(label, _)| label.to_string())
+                        .collect(),
+                    default_index: DEFAULT_UNITS_INDEX,
+                },
+            ],
+            align_h: None,
+            align_v: None,
+        }
+    }
+
     /// Values for the Vakdisciplines config (was de gelijknamige tab; nu
     /// de inhoud van het aparte instellingenpaneel): every checkbox plus
     /// the status line. Used when the settings panel opens, and after
@@ -4954,7 +5462,11 @@ impl NlcsOpentoolPlugin {
 
     /// The visibility values plus the discipline dropdown, so opening the
     /// settings panel (or refreshing it from `CMD_LAAG`) keeps both in
-    /// sync.
+    /// sync. Zevende ronde (2026-12-24): de set waarden voor het HELE
+    /// instellingenscherm — sinds de `drawing_units`-Choice in de
+    /// Eenheden-tab woont, spiegelt ook hij hier mee (zelfde
+    /// "stale dropdown"-principe: het scherm opent met de huidige stand
+    /// in plaats van zijn statische default).
     fn vakdiscipline_full_values(state: &PluginState) -> HashMap<String, DialogValue> {
         let mut values = Self::vakdiscipline_visibility_values(state);
         let last = discipline_codes().len().saturating_sub(1);
@@ -4964,6 +5476,16 @@ impl NlcsOpentoolPlugin {
             DialogValue::ChoiceOptions {
                 options: discipline_labels(),
                 selected_index: index,
+            },
+        );
+        values.insert(
+            "drawing_units".to_string(),
+            DialogValue::ChoiceOptions {
+                options: UNITS_UI
+                    .iter()
+                    .map(|(label, _)| label.to_string())
+                    .collect(),
+                selected_index: state.wizard.drawing_units_index,
             },
         );
         values
@@ -4997,10 +5519,10 @@ impl NlcsOpentoolPlugin {
 
     /// Rebuilds the main tree and the Symbolen tree only when the edited
     /// discipline is also the active one; editing another discipline should
-    /// not disturb the current selections. Issue #5262 (2026-12-22): de
-    /// "main tree" is de boom van de actieve modus-popup — zonder actieve
-    /// modus is er geen zichtbare boom om te verversen (het popup-open-
-    /// event herrendert zelf), dus dan slaat de render over.
+    /// not disturb the current selections. Zevende ronde (2026-12-24): de
+    /// boom is weer permanent en altijd zichtbaar, dus hij wordt óók
+    /// zonder actieve modus ververst (was in de popup-ronde dan geen
+    /// zichtbaar doel).
     fn refresh_views_after_visibility_change(state: &mut PluginState, host: &mut dyn HostApi) {
         let edited = {
             let last = discipline_codes().len().saturating_sub(1);
@@ -5010,28 +5532,25 @@ impl NlcsOpentoolPlugin {
         if edited != active {
             return;
         }
-        if let Some(mode) = state.wizard.active_mode {
-            if Self::selected_object(state).is_some() {
-                Self::render_tree_zoomed(state, host, mode);
-            } else {
-                Self::render_tree(state, host, mode, None);
-            }
-        }
+        Self::render_tree_op_keuze(state, host);
         if state.wizard.active_mode == Some(DrawMode::Symbolen) {
             Self::refresh_symbol_candidates_for_selected(state, host);
             Self::update_panel_preview(state, host);
         }
     }
 
-    /// Saves, refreshes the settings panel's own values, and updates the
-    /// visible trees when the edited discipline is the active one. De
-    /// waarden gaan naar `PANEL_ID_INSTELLINGEN` (tweede ronde,
-    /// 2026-12-22): de vakdiscipline-controls leven in het aparte
-    /// instellingenpaneel, niet meer in de hoofd-palette.
+    /// Saves, refreshes the open settings dialog's own values, and updates
+    /// the visible trees when the edited discipline is the active one.
+    /// Zesde ronde (2026-12-22): de waarden gaan naar de
+    /// instellingen-DIALAOG-titel — `update_panel` matcht die op de open
+    /// modale dialoog (gecheckt tegen de gepine bron); staat hij niet
+    /// open, dan dropt de update geruisloos (false), precies wat een
+    /// "`Alles aan` via de commandoregel zonder open scherm"-geval
+    /// nodig heeft.
     fn after_visibility_change(state: &mut PluginState, host: &mut dyn HostApi) {
         Self::persist_vakdisciplines(state, host);
         let values = Self::vakdiscipline_full_values(state);
-        host.update_panel(PANEL_ID_INSTELLINGEN, values);
+        host.update_panel(INSTELLINGEN_DIALOOG_TITEL, values);
         Self::refresh_views_after_visibility_change(state, host);
     }
 
@@ -5078,26 +5597,25 @@ impl NlcsOpentoolPlugin {
                     toggle_visibility_override(&mut state.vakdiscipline_overrides, code, hg, on);
                 }
             }
-            // Vijfde ronde (2026-12-22): het "Zoek object"-veld bestaat
-            // zes keer (één per modus-popup, id `zoek_<mode>`) en elke
-            // modus houdt zijn eigen filterwoord bij in
-            // `tree_search_by_mode` — het filter van de ene popup mag de
-            // boom van een andere niet meebewegen terwijl diens veld er
-            // leeg uitziet. De oude `("zoek", "change")`-arm (één gedeeld
-            // `search_text`-veld voor de verwijderde Zoeken-pagina) en
-            // de `symbool_zoek`/`symbool_lijst`-arms (Bibliotheek-pagina)
-            // zijn mee verwijderd.
-            (id, "change", Some(DialogValue::Text(text)))
-                if DrawMode::from_zoek_id(id).is_some() =>
-            {
-                if let Some(mode) = DrawMode::from_zoek_id(id) {
-                    if let Some(slot) = state.wizard.tree_search_by_mode.get_mut(mode.index()) {
-                        *slot = text;
-                    }
-                }
+            // Zevende ronde (2026-12-24): het ENE gedeelde "Zoek object"-
+            // veld boven de permanente boom (was zes keer `zoek_<mode>`,
+            // één per modus-popup). Elke typslag zet het woord in
+            // `tree_search`; `on_notification_with_host` herrendert de
+            // boom er direct mee (live filteren).
+            ("zoek_object", "change", Some(DialogValue::Text(text))) => {
+                state.wizard.tree_search = text;
             }
             ("arcering_lijst", "change", Some(DialogValue::Choice { index, .. })) => {
                 state.wizard.arcering_index = index;
+            }
+            // Zesde ronde (2026-12-22): een klik op een rij van de
+            // `symbool_kandidaten`-dropdown kiest die kandidaat — het
+            // directe equivalent van wat "Volgende" cyclisch deed.
+            // `on_notification_with_host` ververst daarna (buiten deze
+            // host-loze functie om) de preview via `refresh_symbol_preview`.
+            ("symbool_kandidaten", "change", Some(DialogValue::Choice { index, .. })) => {
+                let count = state.wizard.symbol_candidates.len();
+                state.wizard.symbol_candidate_index = index.min(count.saturating_sub(1));
             }
             ("vlakvulling_kleur", "change", Some(DialogValue::Choice { index, .. })) => {
                 state.wizard.vlakvulling_kleur_index = index.min(1);
@@ -5133,6 +5651,9 @@ impl NlcsOpentoolPlugin {
             ("tekst_cursief", "change", Some(DialogValue::Bool(on))) => {
                 state.wizard.tekst_cursief = on;
             }
+            ("tekst_maskeren", "change", Some(DialogValue::Bool(on))) => {
+                state.wizard.tekst_maskeren = on;
+            }
             // De oude ("object", "change")-arm is weg (vijfde ronde,
             // 2026-12-22): de "object"-Choice was de zoekresultaat-kiezer
             // van de verwijderde "Zoeken"-pagina. De stale-`variant_codes`-
@@ -5156,41 +5677,13 @@ impl NlcsOpentoolPlugin {
             // werd eerst eigen tabknoppen met eigen commando's, en de
             // vijfde ronde (2026-12-22) verwijderde die met het hele
             // tabbladen-mechanisme — er is nog maar één inhoudspagina.
-            ("auto_layer", "change", Some(DialogValue::Bool(on))) => {
-                state.wizard.auto_layer = on;
-            }
-            // Issue #5262 (2026-12-22): de (n.v.t.)-checkbox bestaat zes
-            // keer (één per modus-popup), maar `show_unsupported` blijft
-            // één gedeeld veld — het filter geldt per keer dat je een
-            // boom opent, niet per modus apart onthouden.
-            (id, "change", Some(DialogValue::Bool(on)))
-                if DrawMode::from_toon_id(id).is_some() =>
-            {
-                state.wizard.show_unsupported = on;
-            }
-            // Toggles a branch's expand state the instant it's selected.
-            // `on_notification_with_host` (v0.4.0+) also redraws the tree
-            // right after calling this, for the same "change" notification
-            // — but ONLY for "change", never for "double_click": a real
-            // double-click delivers BOTH a "change" (the first of its two
-            // clicks) and a separate "double_click" (the second) to the
-            // notification handler (confirmed against the pinned host's
-            // own `ListSelect` handler — `list_double_click` is called
-            // once per physical click, not once per gesture). Toggling on
-            // both would flip the same row twice for one double-click and
-            // cancel itself out net; toggling (and redrawing) only on
-            // "change" means a double-click still toggles, and redraws,
-            // exactly once (via its first constituent click), matching a
-            // single click's own effect, instead of silently doing nothing
-            // or flickering twice.
-            //
-            // Issue #5262 (2026-12-22): de boom-ListBox met id "boom" is
-            // zes ListBoxen `boom_<mode>` geworden; deze arm
-            // herkent ze alle zes via `DrawMode::from_tree_id`. Het
-            // expand/collapse-gedrag zelf is per rij identiek gebleven.
-            (id, "change", Some(DialogValue::Choice { index, .. }))
-                if DrawMode::from_tree_id(id).is_some() =>
-            {
+            // Zevende ronde (2026-12-24): de (n.v.t.)-checkbox-arms zijn
+            // weg met de checkboxes zelf (één per popup, ids
+            // `toon_niet_passend_<mode>`) — `WizardState::show_unsupported`
+            // bestaat niet meer; ongeschikte rijen zijn per-rij grijs.
+            // Eén klik klapt een tak open of dicht. Kiezen (en de tak daarbij
+            // open laten) doet `on_notification_with_host`.
+            ("boom", "change", Some(DialogValue::Choice { index, .. })) => {
                 state.wizard.tree_index = index;
                 if let Some(id) = state.wizard.tree_node_ids.get(index).cloned() {
                     if !Self::tree_children_ids(&id).is_empty()
@@ -5200,9 +5693,7 @@ impl NlcsOpentoolPlugin {
                     }
                 }
             }
-            (id, "double_click", Some(DialogValue::Choice { index, .. }))
-                if DrawMode::from_tree_id(id).is_some() =>
-            {
+            ("boom", "double_click", Some(DialogValue::Choice { index, .. })) => {
                 state.wizard.tree_index = index;
             }
             _ => {}
@@ -5215,7 +5706,7 @@ impl NlcsOpentoolPlugin {
     // (CMD_SYMBOOL_ZOEKEN/CMD_ZOEKEN). De essentiële zoeksemantiek die
     // `do_search` droeg — zoeken over ALLE hoofdgroepen, dus NIET
     // gescoped op de actuele Vakdiscipline-keuze van het paneel — leeft
-    // voort in het per-popup zoekfilter (`flatten_tree_for_mode`'s
+    // voort in het gedeelde zoekfilter (`flatten_tree_filtered`'s
     // needle-filter zoekt per rij over de volledige omschrijving, en de
     // discipline-gating valt weg zodra de gebruiker naar een andere
     // vakdiscipline schakelt, net als bij de oude losse zoekpagina):
@@ -5358,94 +5849,158 @@ impl NlcsOpentoolPlugin {
         expanded: &HashSet<String>,
         allowed: Option<&[String]>,
     ) -> Vec<(String, String, usize)> {
-        Self::flatten_tree_for_mode(expanded, allowed, None, 0, true, None)
+        Self::flatten_tree_filtered(expanded, allowed, None, None, 0)
     }
 
-    /// Vijfde ronde (2026-12-22): de nieuwe `needle`-parameter is het
-    /// per-modus "Zoek object"-filterwoord (None = niet filteren). Een
-    /// rij blijft dan alleen zichtbaar als hij ZELF matcht (case-
-    /// insensitive substring op `omschrijving`, zoals
-    /// `NlcsObjectTree::search`) of naar een matchende afstammeling leidt
-    /// — hetzelfde subtree-patroon dat het bestaande discipline-filter
-    /// al gebruikte (`tree_subtree_supported`), dus de
-    /// boomstructuur/inspringing blijft intact en een hoofdgroep-header
-    /// verdwijnt pas als er nergens onder hem een match zit. Het filter
-    /// combineert met het bestaande per-modus-filter (EN, niet OF): met
-    /// een actieve modus zonder de (n.v.t.)-checkbox zie je dus alleen
-    /// rijen die nóg beide filters doorstaan.
-    fn flatten_tree_for_mode(
+    /// Zevende ronde (2026-12-24): de flatten-stap filtert alléén nog op
+    /// de vakdiscipline (`allowed`) en het ENE gedeelde zoekwoord
+    /// (`needle`, None = niet filteren). Zonder zoekwoord is de modus hier
+    /// nog steeds niet van toepassing: ongeschikte rijen worden niet
+    /// VERBORGEN — de boom toont alles altijd, en `render_tree` kleurt
+    /// per-rij de ongeschikte rijen grijs via `list_row_id` +
+    /// `DialogValue::Enabled` (API v78; de disabled-berekening heet
+    /// `tree_row_supported` en draait pas na het flattennen, per
+    /// zichtbare rij-index).
+    ///
+    /// **Achtste ronde (2026-12-24)**: `mode`/`weergave_index` zijn terug
+    /// als parameters, maar gebruikt ze ALLEEN wanneer er ook een
+    /// zoekwoord is — zie `tree_row_visible`. Een rij blijft bij een
+    /// actief zoekwoord zichtbaar als hij ZELF matcht (case-insensitive
+    /// substring op `omschrijving`, zoals `NlcsObjectTree::search`) ÉN (als
+    /// er een modus actief is) die modus ondersteunt, of naar zo'n
+    /// matchende-en-ondersteunde afstammeling leidt — hetzelfde
+    /// subtree-patroon als altijd, dus de boomstructuur/inspringing blijft
+    /// intact en een hoofdgroep-header verdwijnt pas als er nergens onder
+    /// hem een bruikbare match zit.
+    fn flatten_tree_filtered(
         expanded: &HashSet<String>,
         allowed: Option<&[String]>,
+        needle: Option<&str>,
         mode: Option<DrawMode>,
         weergave_index: usize,
-        show_unsupported: bool,
-        needle: Option<&str>,
     ) -> Vec<(String, String, usize)> {
         let ctx = TreeRenderCtx {
             expanded,
+            needle,
             mode,
             weergave_index,
-            show_unsupported,
-            needle,
         };
         let mut rows = Vec::new();
         for code in hoofdgroep_codes() {
             if allowed.is_some_and(|list| !list.contains(code)) {
                 continue;
             }
-            if Self::tree_row_visible(code, mode, weergave_index, show_unsupported, needle) {
+            if Self::tree_row_visible(code, needle, mode, weergave_index) {
                 Self::push_tree_node(&mut rows, code, None, 0, &ctx);
             }
         }
         rows
     }
 
-    /// In an active mode without the checkbox only rows that can be used or
-    /// lead to a usable descendant remain in the tree (v0.18.2). With a
-    /// search needle (fifth round) the row must ALSO match it itself or
-    /// lead to a matching descendant.
+    /// Zevende ronde (2026-12-24): zonder zoekwoord is een rij altijd
+    /// zichtbaar, ongeacht de modus (live filteren terwijl je typt — nog
+    /// steeds gewenst; de oude `mode_ok`-tak die modus-ongeschikte rijen
+    /// VERBORG, met de `(n.v.t.)`-checkbox als tegengif, is bewust weg —
+    /// de schets van de gebruiker vraagt om "zaken grijs maken die geen
+    /// objecten bevatten" i.p.v. verbergen).
+    ///
+    /// **Achtste ronde (2026-12-24)**: MET een actief zoekwoord telt een
+    /// tekst-match die de actieve modus niet ondersteunt niet meer mee —
+    /// de gebruiker zag bij zoeken op "betonstraatsteen" in Arcering-modus
+    /// ook de grijze, niet-arcerbare "DREMPEL - BETONSTRAATSTEEN" tussen
+    /// de treffers en wilde dat die werd overgeslagen. Zie
+    /// `tree_subtree_matches_and_supported`.
     fn tree_row_visible(
         id: &str,
+        needle: Option<&str>,
         mode: Option<DrawMode>,
         weergave_index: usize,
-        show_unsupported: bool,
-        needle: Option<&str>,
     ) -> bool {
-        let mode_ok = match mode {
-            Some(mode) if !show_unsupported => {
-                Self::tree_subtree_supported(id, mode, weergave_index)
-            }
-            _ => true,
-        };
-        mode_ok
-            && needle
-                .map(|needle| Self::tree_subtree_matches(id, needle))
-                .unwrap_or(true)
+        needle
+            .map(|needle| {
+                Self::tree_subtree_matches_and_supported(id, needle, mode, weergave_index)
+            })
+            .unwrap_or(true)
     }
 
-    /// Whether `id`'s row matches `needle` itself (case-insensitive
-    /// substring on the object's `omschrijving`, hoofdgroepen never match
-    /// on their own label) or has a descendant that does. Used by the
-    /// per-popup "Zoek object" filter (fifth round, 2026-12-22) — the same
-    /// subtree-or-self pattern as `tree_subtree_supported`, so a
-    /// hoofdgroep header stays visible as long as any match lives below
-    /// it, and a parent object stays visible so its matching child stays
-    /// reachable.
-    fn tree_subtree_matches(id: &str, needle: &str) -> bool {
-        if Self::is_hoofdgroep_id(id) {
-            return Self::tree_children_ids(id)
-                .iter()
-                .any(|child| Self::tree_subtree_matches(child, needle));
+    /// Whether `id`'s row itself is a usable search hit: it matches
+    /// `needle` (case-insensitive substring on `omschrijving`) AND, if a
+    /// mode is active, that object actually supports it — a textual match
+    /// on an object the active mode greys out (no arcering/symbol/etc. for
+    /// it) is not a useful hit. Hoofdgroepen never match on their own
+    /// label. Achtste ronde (2026-12-24) helper, shared by the tree
+    /// filter (`tree_subtree_matches_and_supported`) and the jump-to-match
+    /// helpers (`zoek_treffer_in_subtree`).
+    fn tree_row_matches_self_and_supported(
+        id: &str,
+        needle: &str,
+        mode: Option<DrawMode>,
+        weergave_index: usize,
+    ) -> bool {
+        if !Self::tree_row_matches_self(id, needle) {
+            return false;
         }
-        let matches_self = object_tree()
-            .get(id)
-            .is_some_and(|obj| obj.omschrijving.to_lowercase().contains(needle));
-        if matches_self {
+        match mode {
+            None => true,
+            Some(mode) => object_tree()
+                .get(id)
+                .is_some_and(|obj| object_supports_mode(obj, mode, weergave_index)),
+        }
+    }
+
+    /// Whether `id`'s row matches `needle` AND supports `mode` (see
+    /// `tree_row_matches_self_and_supported`), or has a descendant that
+    /// does. Used by the gedeelde "Zoek object"-filter — the same
+    /// subtree-or-self pattern as `tree_subtree_supported`, so a
+    /// hoofdgroep header stays visible as long as any USABLE match lives
+    /// below it, and a parent object stays visible so its matching child
+    /// stays reachable.
+    fn tree_subtree_matches_and_supported(
+        id: &str,
+        needle: &str,
+        mode: Option<DrawMode>,
+        weergave_index: usize,
+    ) -> bool {
+        if Self::is_hoofdgroep_id(id) {
+            return Self::tree_children_ids(id).iter().any(|child| {
+                Self::tree_subtree_matches_and_supported(child, needle, mode, weergave_index)
+            });
+        }
+        if Self::tree_row_matches_self_and_supported(id, needle, mode, weergave_index) {
             return true;
         }
-        Self::tree_children_ids(id)
-            .iter()
-            .any(|child| Self::tree_subtree_matches(child, needle))
+        Self::tree_children_ids(id).iter().any(|child| {
+            Self::tree_subtree_matches_and_supported(child, needle, mode, weergave_index)
+        })
+    }
+
+    /// Zevende ronde (2026-12-24): of een zichtbare rij KLIKBaar moet
+    /// blijven in de actieve modus — de grijs-criteria uit de opdracht,
+    /// letterlijk: (a) een bladrij die de modus niet ondersteunt is
+    /// uitgeschakeld, (b) een ouder-rij mét kinderen maar een HELE
+    /// subtree zonder één bruikbaar object is ook uitgeschakeld, en (c)
+    /// een ouder met minstens één ondersteunde afstammeling is NOOIT
+    /// uitgeschakeld (doorklikbaar naar het bruikbare kind). Alledrie
+    /// vallen samen op precies `tree_subtree_supported` (self-OF-
+    /// afstammeling ondersteund), want voor een bladrij is dat
+    /// equivalent met "het object zelf ondersteunt de modus". Zonder
+    /// actieve modus is alles gewoon enabled.
+    fn tree_row_supported(id: &str, mode: Option<DrawMode>, weergave_index: usize) -> bool {
+        match mode {
+            Some(mode) => Self::tree_subtree_supported(id, mode, weergave_index),
+            None => true,
+        }
+    }
+
+    /// Of een rij ZELF op het zoekwoord matcht (bijv. voor het vinden van
+    /// "treffers" om naar te springen): een object matcht op zijn eigen
+    /// `omschrijving`, een hoofdgroep-rij matcht nooit zelf (alleen zijn
+    /// afstammelingen kunnen dat — zie `tree_subtree_matches`).
+    fn tree_row_matches_self(id: &str, needle: &str) -> bool {
+        !Self::is_hoofdgroep_id(id)
+            && object_tree()
+                .get(id)
+                .is_some_and(|obj| obj.omschrijving.to_lowercase().contains(needle))
     }
 
     fn tree_subtree_supported(id: &str, mode: DrawMode, weergave_index: usize) -> bool {
@@ -5465,28 +6020,12 @@ impl NlcsOpentoolPlugin {
             .any(|child| Self::tree_subtree_supported(child, mode, weergave_index))
     }
 
-    /// Trailing ` (n.v.t.)` for a row that cannot be used in the active
-    /// mode: an object that lacks the element, or a hoofdgroep with no
-    /// usable object anywhere below it. Empty when no mode is active or the
-    /// row is usable. (v0.18.2 replaces the `⊘` prefix; the host API still
-    /// has no per-row text colour.)
-    fn tree_row_suffix(id: &str, mode: Option<DrawMode>, weergave_index: usize) -> &'static str {
-        let Some(mode) = mode else {
-            return "";
-        };
-        let supported = if Self::is_hoofdgroep_id(id) {
-            Self::tree_subtree_supported(id, mode, weergave_index)
-        } else {
-            object_tree()
-                .get(id)
-                .is_some_and(|obj| object_supports_mode(obj, mode, weergave_index))
-        };
-        if supported {
-            ""
-        } else {
-            " (n.v.t.)"
-        }
-    }
+    // De oude `tree_row_suffix` (" (n.v.t.)" achter het label) is in de
+    // zevende ronde (2026-12-24) verwijderd: de schets van de gebruiker
+    // draait dat mechanisme om — "grijs maken die geen objecten
+    // bevatten, dan hoeven we niet meer n.v.t. toe te passen" — dus het
+    // label is altijd het kale rijlabel en de modus-ondersteuning leeft
+    // alléén in de per-rij disabled-state (`tree_row_supported`).
 
     fn push_tree_node(
         rows: &mut Vec<(String, String, usize)>,
@@ -5503,9 +6042,11 @@ impl NlcsOpentoolPlugin {
         // zonder de permanente `tree_expanded`-set aan te raken: dit is
         // een weergavebesluit, geen expand-state-wijziging die blijft
         // hangen als het veld weer leeg is).
-        let needle_opens_children = ctx
-            .needle
-            .is_some_and(|needle| children.iter().any(|c| Self::tree_subtree_matches(c, needle)));
+        let needle_opens_children = ctx.needle.is_some_and(|needle| {
+            children.iter().any(|c| {
+                Self::tree_subtree_matches_and_supported(c, needle, ctx.mode, ctx.weergave_index)
+            })
+        });
         let is_expanded = ctx.expanded.contains(id) || needle_opens_children;
         let marker = if children.is_empty() {
             "  "
@@ -5515,21 +6056,11 @@ impl NlcsOpentoolPlugin {
             "\u{25B8} "
         };
         let indent = "  ".repeat(depth);
-        let suffix = Self::tree_row_suffix(id, ctx.mode, ctx.weergave_index);
-        let label = format!(
-            "{indent}{marker}{}{suffix}",
-            Self::tree_node_label(id, parent_id)
-        );
+        let label = format!("{indent}{marker}{}", Self::tree_node_label(id, parent_id));
         rows.push((id.to_string(), label, depth));
         if is_expanded {
             for child_id in children {
-                if Self::tree_row_visible(
-                    &child_id,
-                    ctx.mode,
-                    ctx.weergave_index,
-                    ctx.show_unsupported,
-                    ctx.needle,
-                ) {
+                if Self::tree_row_visible(&child_id, ctx.needle, ctx.mode, ctx.weergave_index) {
                     Self::push_tree_node(rows, &child_id, Some(id), depth + 1, ctx);
                 }
             }
@@ -5640,11 +6171,18 @@ impl NlcsOpentoolPlugin {
             DialogValue::Enabled(selected.is_some()),
         );
         host.update_panel(PANEL_ID, values);
+        host.update_panel(
+            PANEL_ID,
+            HashMap::from([(
+                "arcering_info".to_string(),
+                DialogValue::Visible(Self::arcering_melding_zichtbaar(state)),
+            )]),
+        );
     }
 
     /// v0.23.0: recompute the NLCS dimension styles for the current scale
     /// and drawing units, and refresh the list/label/button in the panel.
-    fn refresh_maatvoering_preview(state: &mut PluginState, host: &mut dyn HostApi) {
+    fn refresh_maatvoering_controls(state: &mut PluginState, host: &mut dyn HostApi) {
         let units_code = UNITS_UI
             .get(state.wizard.drawing_units_index)
             .map(|(_, code)| *code)
@@ -5724,7 +6262,7 @@ impl NlcsOpentoolPlugin {
 
     /// v0.24.5: refresh the InfraDesign text height choices and the
     /// generated style name/button while the Tekst mode is active.
-    fn refresh_tekst_preview(state: &mut PluginState, host: &mut dyn HostApi) {
+    fn refresh_tekst_controls(state: &mut PluginState, host: &mut dyn HostApi) {
         state.wizard.tekst_hoogte_index = state
             .wizard
             .tekst_hoogte_index
@@ -5753,6 +6291,10 @@ impl NlcsOpentoolPlugin {
             "tekst_cursief".to_string(),
             DialogValue::Bool(state.wizard.tekst_cursief),
         );
+        values.insert(
+            "tekst_maskeren".to_string(),
+            DialogValue::Bool(state.wizard.tekst_maskeren),
+        );
         let has_real_object =
             Self::selected_object(state).is_some_and(|obj| obj.hoofdgroep != "ZZ");
         values.insert(
@@ -5768,6 +6310,35 @@ impl NlcsOpentoolPlugin {
 
     /// The generated NLCS text style for the current height/scale/unit
     /// choices, e.g. `NLCS-ISO-M200-T25`.
+    /// Geeft de zojuist geplaatste MTEXT een achtergrondmasker. Vlaggen
+    /// 0x01 (vulling aan) + 0x02 (tekenvensterkleur), zoals de host ze zelf
+    /// leest (ocs_render/src/scene/convert/tessellate.rs).
+    fn masker_nieuwe_tekst(state: &mut PluginState, host: &mut dyn HostApi, added: &[Handle]) {
+        let Some(stijl) = state.wizard.tekst_masker_wacht.clone() else {
+            return;
+        };
+        let entiteiten = match host.entities_batch(added) {
+            Ok(entiteiten) => entiteiten,
+            Err(err) => {
+                state.wizard.tekst_masker_wacht = None;
+                Self::error(state, host, &format!("NLCS tekst: masker mislukt: {err}"));
+                return;
+            }
+        };
+        let tekst = entiteiten.into_iter().flatten().find_map(|e| match e {
+            EntityType::MText(tekst) if tekst.style.eq_ignore_ascii_case(&stijl) => Some(tekst),
+            _ => None,
+        });
+        let Some(mut tekst) = tekst else {
+            return;
+        };
+        state.wizard.tekst_masker_wacht = None;
+        tekst.background_fill_flags |= 0x03;
+        if !host.update_entity(EntityType::MText(tekst)) {
+            Self::error(state, host, "NLCS tekst: het masker kon niet worden gezet.");
+        }
+    }
+
     fn current_tekst_stijl(state: &PluginState) -> Option<TekstStijl> {
         let units_code = UNITS_UI
             .get(state.wizard.drawing_units_index)
@@ -6417,35 +6988,39 @@ impl NlcsOpentoolPlugin {
         true
     }
 
-    /// Sends the current candidate label, Sketch preview and button states.
+    /// Sends the current candidate list, label, Sketch preview and button
+    /// state. Zesde ronde (2026-12-22): de kandidaten gaan als een directe
+    /// dropdown (`symbool_kandidaten`) mee — een klik op een rij kiest die
+    /// kandidaat (`handle_panel_change`), dit is de refresh die de preview
+    /// er dan op aanpast. Het `symbool_keuze`-label is sindsdien status-
+    /// tekst: het benoemt de gekozen kandidaat (de lijst zelf markeert
+    /// welke rij het is) en draagt vooral de uitleg waarom er géén
+    /// kandidaat is, plus de preview-foutmelding.
     fn refresh_symbol_preview(state: &mut PluginState, host: &mut dyn HostApi) {
         let count = state.wizard.symbol_candidates.len();
+        // Bescherm tegen een verdwaalde te grote index (bijv. een nieuw
+        // object met minder kandidaten dan het vorige): de lijst zelf
+        // rapporteert alleen geldige indices, maar defensief clampt
+        // kost niets.
+        state.wizard.symbol_candidate_index = state.wizard.symbol_candidate_index.min(count);
         let selected = state
             .wizard
             .symbol_candidates
             .get(state.wizard.symbol_candidate_index)
             .cloned();
         let (mut label, has_candidate) = match selected.clone() {
-            Some(entry) => {
-                let prefix = if count > 1 {
-                    format!(
-                        "Symbool {}/{}: ",
-                        state.wizard.symbol_candidate_index + 1,
-                        count
-                    )
-                } else {
-                    "Symbool: ".to_string()
-                };
-                (format!("{prefix}{}", entry.label()), true)
-            }
+            Some(entry) => (entry.label(), true),
             None => (
                 if let Some(obj) = Self::selected_object(state) {
                     if object_has_symbol(obj) && Self::selected_weergave_index(state) != 1 {
                         "Geen symbool in deze weergave: dit object heeft alleen doorsnede-symbolen. Kies Doorsnede."
                             .to_string()
                     } else {
-                        "Geen symbool gevonden bij dit object; kies er een in de tab Bibliotheek."
-                            .to_string()
+                        // Zesde ronde: de oude tekst verwees nog naar de
+                        // "tab Bibliotheek", die sinds de vijfde ronde niet
+                        // meer bestaat — eerlijk melden dat er niets te
+                        // kiezen valt.
+                        "Geen symbool gevonden bij dit object.".to_string()
                     }
                 } else {
                     "Kies een object in de boom.".to_string()
@@ -6474,68 +7049,72 @@ impl NlcsOpentoolPlugin {
         values.insert("symbool_preview".to_string(), DialogValue::Sketch(items));
         values.insert("symbool_keuze".to_string(), DialogValue::Text(label));
         values.insert(
+            "symbool_kandidaten".to_string(),
+            DialogValue::ChoiceOptions {
+                options: if count == 0 {
+                    vec!["(geen symbolen gevonden)".to_string()]
+                } else {
+                    state
+                        .wizard
+                        .symbol_candidates
+                        .iter()
+                        .map(SymbolEntry::label)
+                        .collect()
+                },
+                selected_index: state
+                    .wizard
+                    .symbol_candidate_index
+                    .min(count.saturating_sub(1)),
+            },
+        );
+        values.insert(
             "symbool_object_invoegen".to_string(),
             DialogValue::Enabled(has_candidate),
         );
-        values.insert(
-            "symbool_volgende".to_string(),
-            DialogValue::Enabled(has_candidate && count > 1),
-        );
         host.update_panel(PANEL_ID, values);
+        host.update_panel(
+            PANEL_ID,
+            HashMap::from([(
+                "symbool_keuze".to_string(),
+                DialogValue::Visible(Self::symbool_melding_zichtbaar(state)),
+            )]),
+        );
     }
 
-    /// Re-renders the "boom_<mode>" ListBox (the full flattened tree for the
-    /// current `tree_expanded` set) of the popup that belongs to `mode`.
-    /// When `focus_id` names a row still present after the rebuild (e.g.
-    /// the node that was just toggled), the selection cursor follows it
-    /// there instead of resetting to the top — expanding a branch should
-    /// keep showing you that branch, not jump you away from it. The old
-    /// "boom_pad" breadcrumb is gone (STAP 2 van de Infradesign-indeling,
-    /// 2026-12-21): de losse tekstregel boven de lijst is verwijderd,
-    /// niets downstream las hem.
+    /// Re-renders the "boom" ListBox (the full flattened tree for the
+    /// current `tree_expanded` set). When `focus_id` names a row still
+    /// present after the rebuild (e.g. the node that was just toggled),
+    /// the selection cursor follows it there instead of resetting to the
+    /// top — expanding a branch should keep showing you that branch, not
+    /// jump you away from it.
     ///
-    /// Issue #5262 (2026-12-22): de boom bestaat zes keer (één per
-    /// modus-popup), dus de functie moet WETEN welke ListBox ze vult —
-    /// vandaar de `mode`-parameter. Wie een render wil doen zonder eigen
-    /// modus-context (bijv. CMD_LAAG) resolutieert
-    /// `state.wizard.active_mode` en slaat de render over zolang die
-    /// `None` is: een boom is alleen zichtbaar binnen een geopende
-    /// modus-popup, en het popup-open-event herrendert hem toch altijd
-    /// verse (`activate_draw_mode`), dus een render zonder doel is
-    /// verspilling, geen functionaliteitsverlies.
+    /// Zevende ronde (2026-12-24): de boom bestaat weer als ÉÉN permanent
+    /// paneel-control (de zes popups zijn teruggedraaid), dus de
+    /// `mode`-parameter is weg — de render leest `active_mode` zelf, en
+    /// zonder actieve modus toont hij gewoon de volledige, ongefilterde
+    /// boom. Het gedeelde "Zoek object"-filterwoord
+    /// (`WizardState::tree_search`, getrimd; leeg = niet filteren) geldt
+    /// hier wél, dus de boom die de gebruiker openklapt is altijd dezelfde
+    /// die zijn zoekveld filtert.
     ///
-    /// Vijfde ronde (2026-12-22): de render past óók het "Zoek object"-
-    /// filterwoord van déze modus toe (`tree_search_by_mode[mode]`,
-    /// getrimd; leeg = niet filteren), dus de boom die de gebruiker
-    /// openklapt is altijd dezelfde die zijn zoekveld filtert — de oude
-    /// situatie (typen in een veld, resultaten in een ándere lijst)
-    /// is daarmee weg. `render_tree_zoomed` past het woord bewust NIET
-    /// toe: de zoom is de korte padweergave ná een keuze, niet de
-    /// browse-weergave waarop je zoekt.
-    fn render_tree(
-        state: &mut PluginState,
-        host: &mut dyn HostApi,
-        mode: DrawMode,
-        focus_id: Option<&str>,
-    ) {
-        state.wizard.tree_zoomed = false;
+    /// Nieuw in deze ronde: mee met elke her-render gaat een
+    /// `DialogValue::Enabled` per ZICHTBARE rij (`tree_row_enabled_values`)
+    /// — ongeschikte rijen worden grijs i.p.v. verborgen/(n.v.t.).
+    fn render_tree(state: &mut PluginState, host: &mut dyn HostApi, focus_id: Option<&str>) {
         let discipline = discipline_code_at(state.wizard.discipline_index);
         let allowed = effective_discipline_list(&state.vakdiscipline_overrides, discipline);
-        let needle = state
-            .wizard
-            .tree_search_by_mode
-            .get(mode.index())
-            .cloned()
-            .unwrap_or_default();
-        let needle = needle.trim().to_lowercase();
+        let needle = state.wizard.tree_search.trim().to_lowercase();
         let needle = (!needle.is_empty()).then_some(needle);
-        let rows = Self::flatten_tree_for_mode(
+        // Achtste ronde (2026-12-24): mode/weergave gaan nu ook mee in de
+        // flatten-stap, zodat een actief zoekwoord modus-ongeschikte
+        // treffers overslaat (zie `tree_row_visible`'s doc).
+        let weergave = Self::selected_weergave_index(state);
+        let rows = Self::flatten_tree_filtered(
             &state.wizard.tree_expanded,
             allowed.as_deref(),
-            state.wizard.active_mode,
-            Self::selected_weergave_index(state),
-            state.wizard.show_unsupported,
             needle.as_deref(),
+            state.wizard.active_mode,
+            weergave,
         );
         state.wizard.tree_node_ids = rows.iter().map(|(id, _, _)| id.clone()).collect();
         let selected_index = focus_id
@@ -6543,22 +7122,17 @@ impl NlcsOpentoolPlugin {
             .unwrap_or(0);
         state.wizard.tree_index = selected_index;
         let options: Vec<String> = if rows.is_empty() {
-            match (&needle, state.wizard.active_mode) {
-                (Some(needle), _) => {
-                    vec![format!("(geen objecten voor '{needle}')")]
-                }
-                (None, Some(_)) if !state.wizard.show_unsupported => {
-                    vec!["(geen passende objecten)".to_string()]
-                }
-                _ => vec!["(leeg)".to_string()],
+            match &needle {
+                Some(needle) => vec![format!("(geen objecten voor '{needle}')")],
+                None => vec!["(leeg)".to_string()],
             }
         } else {
             rows.into_iter().map(|(_, label, _)| label).collect()
         };
 
-        let mut values = HashMap::new();
+        let mut values = Self::tree_row_enabled_values(state, &state.wizard.tree_node_ids);
         values.insert(
-            mode.tree_id(),
+            BOOM_ID.to_string(),
             DialogValue::ChoiceOptions {
                 options,
                 selected_index,
@@ -6567,75 +7141,121 @@ impl NlcsOpentoolPlugin {
         host.update_panel(PANEL_ID, values);
     }
 
-    /// Re-renders the "boom_<mode>" ListBox as just the chain from the
-    /// hoofdgroep down to the selected object (v0.9.1). The host has no
-    /// API to restore a ListBox's scroll position and starts a fresh
-    /// ListBox at the top after every tab switch, so picking only this
-    /// path keeps the chosen row on screen. Any click on a row clears
-    /// the mode via `render_tree` and shows the full tree again.
-    /// Issue #5262 (2026-12-22): net als `render_tree` met een
-    /// `mode`-parameter, want de zoom geldt de boom van déze
-    /// modus-popup.
-    fn render_tree_zoomed(state: &mut PluginState, host: &mut dyn HostApi, mode: DrawMode) {
-        let Some(obj) = Self::selected_object(state) else {
-            Self::render_tree(state, host, mode, None);
-            return;
-        };
-        let discipline = discipline_code_at(state.wizard.discipline_index);
-        if !discipline_allows_with(&state.vakdiscipline_overrides, discipline, &obj.hoofdgroep) {
-            Self::render_tree(state, host, mode, None);
-            return;
-        }
-        let mut chain = vec![obj.id.clone()];
-        let mut parent_id = obj.kind_van.clone();
-        while let Some(pid) = parent_id {
-            chain.push(pid.clone());
-            parent_id = object_tree().get(&pid).and_then(|o| o.kind_van.clone());
-        }
-        chain.reverse();
-        let mut rows: Vec<(String, usize)> = vec![(obj.hoofdgroep.clone(), 0)];
-        rows.extend(chain.iter().enumerate().map(|(i, id)| (id.clone(), i + 1)));
-
-        let mut node_ids = Vec::new();
-        let mut options = Vec::new();
-        for (i, (id, depth)) in rows.iter().enumerate() {
-            let parent = if i == 0 {
-                None
-            } else {
-                Some(rows[i - 1].0.as_str())
-            };
-            // Every ancestor on the path is expanded by definition here.
-            let marker = if Self::tree_children_ids(id).is_empty() {
-                "  "
-            } else {
-                "\u{25BE} "
-            };
-            let indent = "  ".repeat(*depth);
-            let suffix = Self::tree_row_suffix(
-                id,
-                state.wizard.active_mode,
-                Self::selected_weergave_index(state),
-            );
-            options.push(format!(
-                "{indent}{marker}{}{suffix}",
-                Self::tree_node_label(id, parent)
-            ));
-            node_ids.push(id.clone());
-        }
-        let selected_index = node_ids.len().saturating_sub(1);
-        state.wizard.tree_node_ids = node_ids;
-        state.wizard.tree_index = selected_index;
-        state.wizard.tree_zoomed = true;
-
+    /// Zevende ronde (2026-12-24): de per-rij disabled-state (grijs i.p.v.
+    /// verborgen of "(n.v.t.)") als `DialogValue::Enabled`-entries, gekoppeld
+    /// aan de `list_row_id`-sleutel van ELKE zichtbare rij-index. API-feit
+    /// (gecheckt tegen de gepine bron, dialog.rs' `list_row_id`-doc): "A
+    /// row's id follows its index", dus zodra de rijen van volgorde/antal
+    /// veranderen (in-/uitklappen, zoeken, mode-wissel) schuiven de
+    /// index-sleutels mee — daarom worden de ENABLED-updates voor ALLE
+    /// zichtbare rijen opnieuw verstuurd bij élke her-render, niet alleen
+    /// de gewijzigde; een rij die een vorige render op een index grijs
+    /// zette, zou anders als grijs blijven staan omdat een vergeten
+    /// Enabled(true) nooit aankomt. De grijs-criteria zelf staan in
+    /// `tree_row_supported`.
+    fn tree_row_enabled_values(
+        state: &PluginState,
+        node_ids: &[String],
+    ) -> HashMap<String, DialogValue> {
+        let mode = state.wizard.active_mode;
+        let weergave = Self::selected_weergave_index(state);
         let mut values = HashMap::new();
-        values.insert(
-            mode.tree_id(),
-            DialogValue::ChoiceOptions {
-                options,
-                selected_index,
-            },
-        );
-        host.update_panel(PANEL_ID, values);
+        for (i, id) in node_ids.iter().enumerate() {
+            values.insert(
+                list_row_id(BOOM_ID, i),
+                DialogValue::Enabled(Self::tree_row_supported(id, mode, weergave)),
+            );
+        }
+        values
+    }
+
+    /// Herrendert de volledige boom met de cursor op het gekozen object.
+    fn render_tree_op_keuze(state: &mut PluginState, host: &mut dyn HostApi) {
+        let focus_id = Self::selected_object(state).map(|obj| obj.id.as_str());
+        Self::render_tree(state, host, focus_id);
+    }
+
+    /// Zevende ronde (2026-12-24): de EERSTE treffer van het huidige
+    /// zoekwoord, als focus-doel zodra het zoekwoord verandert (de
+    /// bewuste benadering van het gevraagde Enter-gedrag — dit API
+    /// kent geen Enter-event; zie `boom_page`'s commentaar). Zoekt in
+    /// dezelfde diepte-eerste volgorde als de boomweergave: per
+    /// toegestane (discipline-)hoofdgroep, dan per subtree. Een match is
+    /// altijd een zichtbare rij zodra het zoekwoord actief is (het
+    /// needle-filter houdt zelf-matchende rijen en al hun voorouders
+    /// zichtbaar, en `needle_opens_children` klapt de tak open), dus de
+    /// eerste pre-order-treffer ís de eerste treffer in beeld.
+    fn eerste_zoek_treffer(state: &PluginState) -> Option<String> {
+        let needle = state.wizard.tree_search.trim().to_lowercase();
+        if needle.is_empty() {
+            return None;
+        }
+        let discipline = discipline_code_at(state.wizard.discipline_index);
+        let allowed = effective_discipline_list(&state.vakdiscipline_overrides, discipline);
+        let mode = state.wizard.active_mode;
+        let weergave = Self::selected_weergave_index(state);
+        for code in hoofdgroep_codes() {
+            if allowed.as_ref().is_some_and(|list| !list.contains(code)) {
+                continue;
+            }
+            if let Some(hit) = Self::zoek_treffer_in_subtree(code, &needle, mode, weergave) {
+                return Some(hit);
+            }
+        }
+        None
+    }
+
+    /// Diepte-eerst de eerste zelf-matchende rij onder (en inclusief)
+    /// `id` — pre-order, dus een ouder die zelf al matcht wint van zijn
+    /// kinderen (en staat in de weergave ook boven hen). Achtste ronde
+    /// (2026-12-24): een match telt alleen mee als het object ook de
+    /// actieve modus ondersteunt (zie `tree_row_matches_self_and_supported`)
+    /// — anders zou de eerste-treffer-sprong kunnen landen op een grijze,
+    /// niet-bruikbare rij die het gedeelde zoekfilter zelf al overslaat.
+    fn zoek_treffer_in_subtree(
+        id: &str,
+        needle: &str,
+        mode: Option<DrawMode>,
+        weergave_index: usize,
+    ) -> Option<String> {
+        if Self::tree_row_matches_self_and_supported(id, needle, mode, weergave_index) {
+            return Some(id.to_string());
+        }
+        for child in Self::tree_children_ids(id) {
+            if let Some(hit) = Self::zoek_treffer_in_subtree(&child, needle, mode, weergave_index) {
+                return Some(hit);
+            }
+        }
+        None
+    }
+
+    /// Zevende ronde (2026-12-24): de EERSTVOLGENDE treffer ná de
+    /// huidige focus-rij (cyclisch: terug naar de eerste na de laatste)
+    /// — het spring-doel van de "Volgende"-knop
+    /// (`CMD_ZOEK_VOLGENDE`). Leest de huidige weergave
+    /// (`tree_node_ids`) uit, dus de knop werkt op precies wat de
+    /// gebruiker ziet. Zonder zoekwoord (of zonder treffer) `None`: de
+    /// knop doet dan niets.
+    fn volgende_zoek_treffer(state: &PluginState) -> Option<String> {
+        let needle = state.wizard.tree_search.trim().to_lowercase();
+        if needle.is_empty() {
+            return None;
+        }
+        let ids = &state.wizard.tree_node_ids;
+        let huidige = state.wizard.tree_index;
+        // Eerst de eerste treffer strikt ná de huidige focus-rij...
+        if let Some(id) = ids
+            .iter()
+            .enumerate()
+            .find(|(i, id)| *i > huidige && Self::tree_row_matches_self(id, &needle))
+            .map(|(_, id)| id.clone())
+        {
+            return Some(id);
+        }
+        // ...en anders cyclisch terug naar de allereerste.
+        ids.iter()
+            .find(|id| Self::tree_row_matches_self(id, &needle))
+            .cloned()
     }
 
     /// Remember which object was last chosen in `mode` (v0.19.0). Kept in
@@ -6653,11 +7273,13 @@ impl NlcsOpentoolPlugin {
     /// line). Vijfde ronde (2026-12-22): de losse "object"-Choice (de
     /// zoekresultaat-kiezer van de verwijderde Zoeken-pagina) bestaat
     /// niet meer, dus deze helper spiegelt de keuze alleen nog naar de
-    /// eigen state — de boom zelf toont de keuze via zijn zoompad
-    /// (`render_tree_zoomed`), zoals een echte boom-klik dat ook deed.
+    /// eigen state en klapt de voorouders open, zodat de boom de rij toont.
     /// Daarmee is ook de `host`-parameter weggevallen (er wordt niets
     /// meer naartoe gepusht).
-    fn select_object_for_restore(state: &mut PluginState, obj: &'static nlcs_core::object::NlcsObject) {
+    fn select_object_for_restore(
+        state: &mut PluginState,
+        obj: &'static nlcs_core::object::NlcsObject,
+    ) {
         state.wizard.object_ids = vec![obj.id.clone()];
         state.wizard.object_index = 0;
         Self::recompute_variant_codes(state);
@@ -7285,9 +7907,13 @@ impl NlcsOpentoolPlugin {
         Self::create_layer(state, host)
     }
 
-    /// One click on a mode button (v0.18.0): activate the mode and either
-    /// act on an already selected suitable object, or wait until the user
-    /// picks one in the tree. Symbols always stay in their own preview flow.
+    /// One click on a mode button (v0.18.0): activate the mode and stay
+    /// active, waiting for the user to pick a suitable object in the tree
+    /// — remembering an already-selected/fallback
+    /// object instead of drawing immediately. Achtste ronde (2026-12-24):
+    /// EVERY mode, Geometrie included, now stays active this way (see the
+    /// match's own doc comment for why Geometrie used to be the one
+    /// exception).
     fn activate_draw_mode(state: &mut PluginState, host: &mut dyn HostApi, mode: DrawMode) {
         state.wizard.active_mode = Some(mode);
         if mode == DrawMode::Vlakvulling {
@@ -7331,36 +7957,26 @@ impl NlcsOpentoolPlugin {
             }
         }
         match selected_supports {
-            Some(true)
-                if matches!(
-                    mode,
-                    DrawMode::Symbolen
-                        | DrawMode::Arcering
-                        | DrawMode::Vlakvulling
-                        | DrawMode::Maatvoering
-                        | DrawMode::Tekst
-                ) =>
-            {
+            // Achtste ronde (2026-12-24, op de gebruiker's eigen keuze uit
+            // twee opties): ALLE zes modi, Geometrie inbegrepen, blijven nu
+            // actief in plaats van meteen te tekenen — eerder was Geometrie
+            // de enige uitzondering die hier direct `start_draw_command`
+            // aanriep, en dat schoot bijna altijd meteen af zodra een
+            // object was geselecteerd (of een fallback gevonden werd via
+            // `default_object_for_mode`) — vrijwel elk object, want G is
+            // de breedst ondersteunde elementcode. Het gevolg: de blauwe
+            // `_actief`-highlight (zie `mode_column`) werd gezet en in
+            // dezelfde aanroep alweer naar `None` gereset vóór de host ooit
+            // een render liet zien — de gebruiker zag het kadertje bij
+            // Arcering wél verschijnen, bij Geometrie nooit. Nu wacht
+            // Geometrie net als de andere vijf; tekenen gebeurt met de
+            // knoppen onder de boom (`GEOMETRIE_KNOPPEN`) of met een zelf
+            // getypt commando.
+            Some(true) => {
                 let id = Self::selected_object(state).map(|obj| obj.id.clone());
                 if let Some(id) = id {
                     Self::remember_last_object_for_mode(state, mode, &id);
                 }
-            }
-            Some(true) => {
-                let started = Self::start_draw_command(
-                    state,
-                    host,
-                    mode.label(),
-                    mode.matches_fn(),
-                    mode.command(),
-                );
-                if started {
-                    let id = Self::selected_object(state).map(|obj| obj.id.clone());
-                    if let Some(id) = id {
-                        Self::remember_last_object_for_mode(state, mode, &id);
-                    }
-                }
-                state.wizard.active_mode = None;
             }
             Some(false) => {
                 Self::error(
@@ -7379,29 +7995,70 @@ impl NlcsOpentoolPlugin {
         } else if mode == DrawMode::Arcering {
             Self::refresh_arcering_candidates_for_selected(state, host);
         } else if mode == DrawMode::Maatvoering {
-            Self::refresh_maatvoering_preview(state, host);
+            Self::refresh_maatvoering_controls(state, host);
             Self::apply_selected_maatvoering_style(state, host);
         } else if mode == DrawMode::Tekst {
-            Self::refresh_tekst_preview(state, host);
+            Self::refresh_tekst_controls(state, host);
             Self::apply_selected_tekst_stijl(state, host);
         }
         let focus_id = Self::selected_object(state).map(|obj| obj.id.clone());
-        // Issue #5262 (2026-12-22): rendert de boom van déze modus'
-        // popup, ook al is `active_mode` intussen alweer `None` (de
-        // Geometrie-one-shot kan hier al een commando hebben gestart) —
-        // vandaar dat `render_tree` de modus als parameter meekrijgt
-        // i.p.v. hem uit `active_mode` te lezen.
-        Self::render_tree(state, host, mode, focus_id.as_deref());
+        Self::render_tree(state, host, focus_id.as_deref());
         Self::update_panel_preview(state, host);
     }
 
     // `activate_tab` is verwijderd in de vijfde ronde (2026-12-22) samen
     // met het hele tabbladen-mechanisme (TABS, de tabknoppen, CMD_TAB_*,
     // `WizardState::tab_keuze` en de "Zoeken"/"Bibliotheek"-pagina's).
-    // Het enige dat deze functie nog deed wat niet al elders gebeurde, was
-    // de tree_zoomed-herkening bij een tabwissel; dat pad is gedekt door
-    // CMD_LAAG's eigen herken-logica (heropenen met een gekozen object
-    // zoomt nog steeds — zie de dispatch-arm).
+
+    /// De tekstregel boven de symbolenlijst herhaalt normaal de gekozen rij;
+    /// alleen tonen als er een melding in staat.
+    fn symbool_melding_zichtbaar(state: &PluginState) -> bool {
+        state.wizard.active_mode == Some(DrawMode::Symbolen)
+            && (state.wizard.symbol_candidates.is_empty()
+                || state.wizard.symbol_preview_items.is_empty())
+    }
+
+    /// Idem voor Arcering.
+    fn arcering_melding_zichtbaar(state: &PluginState) -> bool {
+        state.wizard.active_mode == Some(DrawMode::Arcering)
+            && state.wizard.arcering_candidates.is_empty()
+    }
+
+    /// Of de actieve modus deze rij kan tekenen (zonder modus: elk object).
+    fn tree_row_pickable(state: &PluginState, id: &str) -> bool {
+        let weergave = Self::selected_weergave_index(state);
+        object_tree().get(id).is_some_and(|obj| {
+            state
+                .wizard
+                .active_mode
+                .is_none_or(|mode| object_supports_mode(obj, mode, weergave))
+        })
+    }
+
+    /// Een boomrij kiezen. Kan de actieve modus het object niet tekenen, dan
+    /// blijft de vorige keuze staan en volgt een melding.
+    fn pick_tree_row(state: &mut PluginState, host: &mut dyn HostApi, id: &str) {
+        let Some(obj) = object_tree().get(id) else {
+            return;
+        };
+        let weergave = Self::selected_weergave_index(state);
+        if let Some(mode) = state.wizard.active_mode {
+            if !object_supports_mode(obj, mode, weergave) {
+                Self::error(
+                    state,
+                    host,
+                    &format!(
+                        "NLCS laag kiezen: '{}' kan geen {} bevatten in deze weergave; kies een onderliggend object.",
+                        obj.omschrijving,
+                        mode.label()
+                    ),
+                );
+                return;
+            }
+        }
+        Self::pick_object_from_tree(state, host, id);
+        Self::apply_active_mode_after_tree_pick(state, host);
+    }
 
     /// Applies the active mode to the object just picked from the tree.
     fn apply_active_mode_after_tree_pick(state: &mut PluginState, host: &mut dyn HostApi) {
@@ -7429,27 +8086,16 @@ impl NlcsOpentoolPlugin {
             Self::refresh_symbol_candidates_for_selected(state, host);
         } else if mode == DrawMode::Arcering {
             Self::refresh_arcering_candidates_for_selected(state, host);
-        } else if mode == DrawMode::Vlakvulling {
-            // v0.25.0: stay in Vlakvulling and wait for Start HATCH (vulling).
         } else if mode == DrawMode::Maatvoering {
             // v0.23.0: Maatvoering stays active and waits for the explicit
             // Start DIMLINEAR button, so the user can still choose the
             // layer/status/scale and NLCS style first.
-            Self::refresh_maatvoering_preview(state, host);
+            Self::refresh_maatvoering_controls(state, host);
         } else if mode == DrawMode::Tekst {
             // v0.24.5: like Maatvoering, Tekst stays active and waits for
             // Start TEXT after the user picked the object and height.
-            Self::refresh_tekst_preview(state, host);
+            Self::refresh_tekst_controls(state, host);
             Self::apply_selected_tekst_stijl(state, host);
-        } else {
-            let _ = Self::start_draw_command(
-                state,
-                host,
-                mode.label(),
-                mode.matches_fn(),
-                mode.command(),
-            );
-            state.wizard.active_mode = None;
         }
         Self::update_panel_preview(state, host);
     }
@@ -7470,7 +8116,7 @@ impl NlcsOpentoolPlugin {
         if !Self::draw_trigger(state, host, label, matches) {
             return false;
         }
-        if host.execute_command(command) {
+        if Self::start_native(state, host, command) {
             state.wizard.self_started_command = Some(command.to_string());
             true
         } else {
@@ -7482,6 +8128,44 @@ impl NlcsOpentoolPlugin {
                 ),
             );
             false
+        }
+    }
+
+    /// Start een native commando. HATCH begint direct bij "klik een punt in
+    /// de contour": `-HATCH` slaat de laatst gebruikte methode over en
+    /// HPDLGMODE 0 houdt het Hatch-venster weg zolang dit commando loopt
+    /// (gepinde bron: `start_hatch` en `hatch_panel_visible` in
+    /// src/app/commands/draw.rs). De host meldt het daarna als "HATCH".
+    fn start_native(state: &mut PluginState, host: &mut dyn HostApi, command: &str) -> bool {
+        match command {
+            "HATCH" => {
+                host.execute_command("SETVAR HPDLGMODE 0");
+                state.wizard.hatch_venster_uit = true;
+                state.wizard.hatch_tab = None;
+                let gestart = host.execute_command("-HATCH");
+                if !gestart {
+                    Self::herstel_hatch_venster(state, host);
+                }
+                gestart
+            }
+            // PAUSE wacht op de klik van de gebruiker; daarna beantwoordt 0
+            // de vraag naar de draaihoek.
+            DRAW_CMD_TEKST => host.execute_command("TEXT PAUSE 0"),
+            _ => host.execute_command(command),
+        }
+    }
+
+    /// Zet het Hatch-venster weer aan. `run_command` weigert zolang er een
+    /// commando loopt (`execute_command` zou de woorden daaraan voeren); dan
+    /// blijft de vlag staan en volgt een nieuwe poging bij het volgende einde.
+    /// Altijd 2, de standaard van de host: de oude waarde is niet op te vragen.
+    fn herstel_hatch_venster(state: &mut PluginState, host: &mut dyn HostApi) {
+        let verzoek = CommandRequest::RunQuiet {
+            line: "SETVAR HPDLGMODE 2".to_string(),
+        };
+        if host.run_command(verzoek).is_ok() {
+            state.wizard.hatch_venster_uit = false;
+            state.wizard.hatch_tab = None;
         }
     }
 
@@ -7706,16 +8390,11 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 "Open NLCS Studio: kon het 'NLCS laag kiezen'-paneel niet registreren.",
             );
         }
-        // Tweede ronde (2026-12-22): het aparte instellingenpaneel met de
-        // Vakdisciplines-config, direct na de hoofd-palette. Zelfde
-        // foutafhandeling; `register_panel` registreert per paneel-id
-        // (gecheckt tegen de gepine bron, host.rs:3088), dus dit tweede
-        // paneel kan de eerste niet verdringen.
-        if !host.register_panel(Self::instellingen_panel_def()) {
-            host.push_error(
-                "Open NLCS Studio: kon het 'NLCS Instellingen'-paneel niet registreren.",
-            );
-        }
+        // Zesde ronde (2026-12-22): het instellingenscherm wordt NIET
+        // meer als tweede dock-palet geregistreerd — het is een modale
+        // `show_dialog` geworden die pas op het moment dat de gebruiker
+        // het tandwiel aanklikt (`CMD_INSTELLINGEN`) opent, en niets
+        // hoeft dus voor te bereiden in de init-handshake.
         ensure_library_available(host);
     }
 
@@ -7759,7 +8438,13 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 // Drawing units (v0.9.5): reflect what the drawing already
                 // has; a drawing without meters/millimeters gets the default
                 // meters. Existing mm drawings stay mm until the user picks
-                // meters themselves.
+                // meters themselves. Zevende ronde (2026-12-24): het
+                // control woont niet meer in het paneel maar in de
+                // Eenheden-tab van het instellingenscherm, dus de
+                // waarde-update daarheen gaat via
+                // `vakdiscipline_full_values` op het moment dat dat scherm
+                // opent (CMD_INSTELLINGEN) — hier blijft alléén de state
+                // correct.
                 match Self::current_drawing_units(host) {
                     Some(4) => state.wizard.drawing_units_index = 1,
                     Some(6) => state.wizard.drawing_units_index = 0,
@@ -7769,7 +8454,6 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                     }
                     None => state.wizard.drawing_units_index = DEFAULT_UNITS_INDEX,
                 }
-                let units_selected = state.wizard.drawing_units_index;
                 let mut values = HashMap::new();
                 values.insert(
                     "discipline".to_string(),
@@ -7778,29 +8462,16 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                         selected_index,
                     },
                 );
-                values.insert(
-                    "drawing_units".to_string(),
-                    DialogValue::ChoiceOptions {
-                        options: UNITS_UI
-                            .iter()
-                            .map(|(label, _)| label.to_string())
-                            .collect(),
-                        selected_index: units_selected,
-                    },
-                );
                 host.update_panel(PANEL_ID, values);
-                // Tweede ronde (2026-12-22): de vakdiscipline-waarden
-                // horen bij het aparte instellingenpaneel — verse waarden
-                // ernaartoe sturen (zelfde "stale dropdown"-principe als
-                // de discipline-fix hierboven), zodat ook dat paneel nooit
-                // achterloopt. Het meeschuiven van
-                // `visibility_discipline_index` naar de actieve discipline
-                // is juist verplaatst naar CMD_INSTELLINGEN: dat is nu het
-                // moment waarop de config geopend wordt.
-                host.update_panel(
-                    PANEL_ID_INSTELLINGEN,
-                    Self::vakdiscipline_full_values(&state),
-                );
+                // Zesde ronde (2026-12-22): de vaste
+                // vakdiscipline-waarden-update richting het
+                // instellingenpaneel is weg — dat paneel bestaat niet
+                // meer, en het modale instellingenscherm kan niet open
+                // staan terwijl CMD_LAAG draait (een modale dialoog
+                // blokkeert de rest van de UI). Zijn verse waarden
+                // krijgt het scherm op het moment dat het opent
+                // (`CMD_INSTELLINGEN`), het "stale dropdown"-principe
+                // geldt dus nog steeds, alleen met een later tijdstip.
                 // De oude "Populate the Bibliotheek tab"-scan
                 // (`refresh_symbols`, v0.10.0) is weg (vijfde ronde,
                 // 2026-12-22) — de Bibliotheek-pagina bestaat niet meer
@@ -7811,9 +8482,9 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 } else if state.wizard.active_mode == Some(DrawMode::Arcering) {
                     Self::refresh_arcering_candidates_for_selected(&mut state, host);
                 } else if state.wizard.active_mode == Some(DrawMode::Maatvoering) {
-                    Self::refresh_maatvoering_preview(&mut state, host);
+                    Self::refresh_maatvoering_controls(&mut state, host);
                 } else if state.wizard.active_mode == Some(DrawMode::Tekst) {
-                    Self::refresh_tekst_preview(&mut state, host);
+                    Self::refresh_tekst_controls(&mut state, host);
                 }
                 // v0.8.0: same "stale dropdown" principle as the
                 // discipline fix above, applied to the tree — CMD_LAAG
@@ -7824,27 +8495,16 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 // the scroll position back to the top, discarding whatever
                 // row was actually selected. Re-focusing the row
                 // `tree_index` already names keeps it in view instead.
-                // Issue #5262 (2026-12-22): het doel van die herkening is
-                // nu de boom van de actieve modus-popup; zonder actieve
-                // modus slaat ze over (een popup-open herrendert toch
-                // altijd vers).
-                if let Some(mode) = state.wizard.active_mode {
+                // Zevende ronde (2026-12-24): de boom is permanent, dus de
+                // herkening geldt ALTIJD (ook zonder actieve modus — was
+                // in de popup-ronde dan geen zichtbaar doel).
+                {
                     let focus_id = state
                         .wizard
                         .tree_node_ids
                         .get(state.wizard.tree_index)
                         .cloned();
-                    // v0.9.3: reopening the panel (e.g. coming back from the
-                    // Blocks palette) with an object chosen shows the short path
-                    // to that object again, exactly like switching back to the
-                    // "NLCS-objecten" tab: the host starts the ListBox at the
-                    // top after the pane was hidden, so the full tree would put
-                    // the selected row off screen.
-                    if Self::selected_object(&state).is_some() {
-                        Self::render_tree_zoomed(&mut state, host, mode);
-                    } else {
-                        Self::render_tree(&mut state, host, mode, focus_id.as_deref());
-                    }
+                    Self::render_tree(&mut state, host, focus_id.as_deref());
                 }
                 Self::update_panel_preview(&mut state, host);
                 host.toggle_panel(PANEL_ID, Some(true));
@@ -7873,17 +8533,34 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
             // filtert live, dus er is geen knop-meer-klik-flow over om
             // vanuit `dispatch` te bedienen (de lint-"Zoek object"-tool
             // is om dezelfde reden uit de lintgroep "Laag" gehaald).
-            // "Direct tekenen" per modus. Issue #5262 (2026-12-22): de
-            // zes modusknoppen in het paneel zijn popup-triggers geworden
-            // en bereiken deze arms niet meer — hun action bereikt de
-            // plugin niet ("Clicking it opens or closes the popup; its own
-            // action does not reach the plugin", zie de maintainer's
-            // oplossingscommentaar bij #5262); het paneel activeert de
-            // modus nu via het popup-open-event in
-            // `on_notification_with_host`. DEZE arms bedienen nog wél een
-            // echte bestaande aanroeper: de lintgroep "Tekenen" registreert
-            // alle zes de commando's als LargeTool (zie `ribbon_groups`), en
-            // daarom blijven de constanten én deze arms bestaan.
+            //
+            // Zevende ronde (2026-12-24): de "Volgende"-knop naast het
+            // ENE gedeelde "Zoek object"-veld — de bewuste benadering van
+            // het gevraagde "Enter loopt de treffers één voor één door"
+            // (dit API kent geen Enter-event op een tekstveld): de
+            // eerste treffer krijgt al automatisch focus bij elke
+            // zoekwoord-wijziging, en deze knop springt naar de
+            // eerstvolgende treffer ná de huidige focus-rij, cyclisch
+            // terug naar de eerste na de laatste (`volgende_zoek_treffer`
+            // leest de huidige weergave). Zonder zoekwoord of zonder
+            // treffer doet de knop niets.
+            CMD_ZOEK_VOLGENDE => {
+                let mut state = self.state.lock().unwrap();
+                if let Some(id) = Self::volgende_zoek_treffer(&state) {
+                    Self::render_tree(&mut state, host, Some(&id));
+                }
+                true
+            }
+            // "Direct tekenen" per modus. Zevende ronde (2026-12-24): de
+            // zes icoonknoppen in het paneel zijn gewone knoppen geworden
+            // die hun `CMD_TEKEN_*` hierheen sturen (`action:
+            // mode.command_id()`), naast de bestaande aanroeper die er
+            // altijd al was: de lintgroep "Tekenen" registreert alle zes
+            // de commando's als LargeTool (zie `ribbon_groups`). Tijdens
+            // de popup-ronde (issue #5262, 2026-12-22) bereikten de
+            // paneelknoppen deze arms niet ("its own action does not
+            // reach the plugin") en activeerde het popup-open-event de
+            // modus — dat pad is met de popups zelf teruggedraaid.
             CMD_TEKEN_GEOMETRIE => {
                 Self::activate_draw_mode(
                     &mut self.state.lock().unwrap(),
@@ -7924,26 +8601,59 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
             // verwijderd (vijfde ronde, 2026-12-22) samen met de
             // tabknoppenrij en de pagina's die ze schakelden — er is nog
             // maar één inhoudspagina, dus niets om naar te wisselen.
-            // Tweede ronde (2026-12-22): opent het aparte instellingenpaneel
-            // met de Vakdisciplines-config. Spiegel van de oude
-            // tab-3-logica (v0.16.0): het scherm start
-            // op de actieve discipline met verse waarden. De overrides
-            // worden hier (opnieuw) van schijf gelezen omdat dit ook het
-            // EERSTE commando kan zijn dat een gebruiker draait — de
-            // instellingen mogen niet van een eerdere CMD_LAAG afhangen.
+            // Zesde ronde (2026-12-22): opent de Vakdisciplines-config als
+            // ECHT modaal, gecentreerd scherm (`host.show_dialog`), niet
+            // meer als tweede dock-palet. Spiegel van de oude
+            // tab-3-logica (v0.16.0): het scherm start op de actieve
+            // discipline. De overrides worden hier (opnieuw) van schijf
+            // gelezen omdat dit ook het EERSTE commando kan zijn dat een
+            // gebruiker draait — de instellingen mogen niet van een
+            // eerdere CMD_LAAG afhangen. Na het openen gaan de verse
+            // waarden met `update_panel` richting de dialoog-TITEL: de
+            // host matcht die op de zojuist geopende modale dialoog
+            // (gecheckt tegen de gepine bron, host_api.rs' update_panel),
+            // zodat de checkbox-defs (bewust statisch `false`, zie
+            // `instellingen_vakdisciplines_tab`) meteen de echte stand
+            // gaan tonen — en sinds de zevende ronde ook de
+            // `drawing_units`-keuze van de Eenheden-tab
+            // (`vakdiscipline_full_values` spiegelt hem mee).
+            CMD_ACTIEF => {
+                let mut state = self.state.lock().unwrap();
+                state.wizard.auto_layer = !state.wizard.auto_layer;
+                Self::update_panel_preview(&mut state, host);
+                true
+            }
             CMD_INSTELLINGEN => {
                 let mut state = self.state.lock().unwrap();
                 state.vakdiscipline_overrides =
                     load_vakdiscipline_overrides(&vakdiscipline_store_path());
                 let last = discipline_codes().len().saturating_sub(1);
                 state.wizard.visibility_discipline_index = state.wizard.discipline_index.min(last);
+                // `show_dialog` opent op de gepinde host synchroon en
+                // geeft meteen `DialogResponse::Cancelled` terug (geen
+                // blokkade, zie `instellingen_dialog_def`'s doc); het
+                // resultaat is dus bewust negerbaar.
+                let _response = host.show_dialog(Self::instellingen_dialog_def());
                 let values = Self::vakdiscipline_full_values(&state);
-                host.update_panel(PANEL_ID_INSTELLINGEN, values);
-                drop(state);
-                // Zelfde patroon als de bestaande `toggle_panel`-aanroep in
-                // CMD_LAAG (host-API geverifieerd tegen de gepinde bron,
-                // host.rs:3112: toont een geregistreerd paneel-id).
-                host.toggle_panel(PANEL_ID_INSTELLINGEN, Some(true));
+                host.update_panel(INSTELLINGEN_DIALOOG_TITEL, values);
+                true
+            }
+            cmd if GEOMETRIE_KNOPPEN.iter().any(|knop| knop.command_id == cmd) => {
+                let mut state = self.state.lock().unwrap();
+                if let Some(knop) = GEOMETRIE_KNOPPEN.iter().find(|knop| knop.command_id == cmd) {
+                    // ACTIEF uit: de gebruiker kiest zelf de laag.
+                    if !state.wizard.auto_layer {
+                        host.execute_command(knop.native);
+                    } else {
+                        Self::start_draw_command(
+                            &mut state,
+                            host,
+                            DrawMode::Geometrie.label(),
+                            DrawMode::Geometrie.matches_fn(),
+                            knop.native,
+                        );
+                    }
+                }
                 true
             }
             CMD_ARCERING_START => {
@@ -8013,7 +8723,7 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                         .unwrap_or_else(|| "0".to_string());
                     let msg = match preset_name {
                         Some(name) => format!(
-                            "NLCS arcering: HATCH gestart met patroon '{name}' op laag '{layer}' ({label})."
+                            "NLCS arcering: HATCH gestart met patroon '{name}' op laag '{layer}' ({label}). Klik in de gesloten contour en druk op Enter."
                         ),
                         None => format!(
                             "NLCS arcering: HATCH gestart voor '{label}' op laag '{layer}'. Kies patroon '{}' in het Hatch-paneel.",
@@ -8069,7 +8779,7 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                         }
                     }
                 };
-                if host.execute_command(DRAW_CMD_VLAKVULLING) {
+                if Self::start_native(&mut state, host, DRAW_CMD_VLAKVULLING) {
                     state.wizard.self_started_command = Some(DRAW_CMD_VLAKVULLING.to_string());
                     let layer = Self::compose_layer(&state)
                         .map(|spec| spec.layer_name)
@@ -8084,7 +8794,7 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                         .unwrap_or_else(|| "onbekend".to_string());
                     let msg = match preset_name {
                         Some(_) => format!(
-                            "NLCS vlakvulling: HATCH/SOLID gestart op laag '{layer}' met vulkleur {fill}. Klik de gesloten contour aan."
+                            "NLCS vlakvulling: HATCH/SOLID gestart op laag '{layer}' met vulkleur {fill}. Klik in de gesloten contour en druk op Enter."
                         ),
                         None => format!(
                             "NLCS vlakvulling: HATCH gestart op laag '{layer}' met vulkleur {fill}. Kies patroon 'SOLID' in het Hatch-paneel en klik de gesloten contour aan."
@@ -8106,11 +8816,7 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
             // keuzes vormen, via hetzelfde pad als de rest van de plugin.
             CMD_EIGENSCHAP_KLEUR_RESET => {
                 let mut state = self.state.lock().unwrap();
-                Self::eigenschap_kleur_reset_gekozen(
-                    &mut state,
-                    host,
-                    &override_store_path(),
-                );
+                Self::eigenschap_kleur_reset_gekozen(&mut state, host, &override_store_path());
                 true
             }
             CMD_MAATVOERING_START => {
@@ -8248,6 +8954,11 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                     Self::error(&mut state, host, &format!("NLCS tekst: {err}"));
                     return true;
                 }
+                let tekst_commando = if state.wizard.tekst_maskeren {
+                    DRAW_CMD_TEKST_MASKER
+                } else {
+                    DRAW_CMD_TEKST
+                };
                 let layer_ready = if state.wizard.auto_layer {
                     // create_layer uses compose_layer, which swaps a real
                     // object for the chosen ZZ (T...) marker and the layer
@@ -8258,14 +8969,18 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 };
                 let started = if layer_ready {
                     Self::preset_text_height(&state, host);
-                    if host.execute_command(DRAW_CMD_TEKST) {
-                        state.wizard.self_started_command = Some(DRAW_CMD_TEKST.to_string());
+                    if Self::start_native(&mut state, host, tekst_commando) {
+                        state.wizard.self_started_command = Some(tekst_commando.to_string());
+                        state.wizard.tekst_masker_wacht =
+                            state.wizard.tekst_maskeren.then(|| stijl.name.clone());
                         true
                     } else {
                         Self::error(
                             &mut state,
                             host,
-                            "NLCS tekst: het tekencommando 'TEXT' kon niet worden gestart.",
+                            &format!(
+                                "NLCS tekst: het tekencommando '{tekst_commando}' kon niet worden gestart."
+                            ),
                         );
                         false
                     }
@@ -8296,7 +9011,7 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                         &mut state,
                         host,
                         &format!(
-                            "NLCS tekst: TEXT gestart met stijl '{}' {laagsoort} '{}'.",
+                            "NLCS tekst: {tekst_commando} gestart met stijl '{}' {laagsoort} '{}'.",
                             stijl.name, layer
                         ),
                     );
@@ -8305,20 +9020,13 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
             }
             // CMD_SYMBOOL_ZOEKEN en CMD_SYMBOOL_INVOEGEN (de vrije
             // bibliotheek-flow) zijn verwijderd (vijfde ronde,
-            // 2026-12-22) samen met de Bibliotheek-pagina. De
-            // object-gebonden flow bestaat nog volledig:
-            // CMD_SYMBOOL_VOLGENDE en CMD_SYMBOOL_OBJECT_INVOEGEN
-            // hieronder.
-            CMD_SYMBOOL_VOLGENDE => {
-                let mut state = self.state.lock().unwrap();
-                let count = state.wizard.symbol_candidates.len();
-                if count > 0 {
-                    state.wizard.symbol_candidate_index =
-                        (state.wizard.symbol_candidate_index + 1) % count;
-                    Self::refresh_symbol_preview(&mut state, host);
-                }
-                true
-            }
+            // 2026-12-22) samen met de Bibliotheek-pagina.
+            // CMD_SYMBOOL_VOLGENDE ("Volgende") is in de zesde ronde
+            // (2026-12-22) ook verwijderd: de kandidaten staan nu als
+            // dropdown (`symbool_kandidaten`) in het paneel en een
+            // klik kiest, dus doorcyclen is overbodig. De object-gebonden
+            // invoeg-knop bestaat nog volledig:
+            // CMD_SYMBOOL_OBJECT_INVOEGEN hieronder.
             CMD_SYMBOOL_OBJECT_INVOEGEN => {
                 let selected = {
                     let state = self.state.lock().unwrap();
@@ -8374,28 +9082,11 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
     /// `PanelAction` is UI-only, so calling `update_panel` here is no
     /// different from calling it anywhere else in this file.
     ///
-    /// For a "boom_<mode>" row selection (issue #5262, 2026-12-22: de zes
-    /// modus-popups delen deze afhandeling), this both toggles the expand
-    /// state (`handle_panel_change`, unchanged pure-state logic) AND
-    /// redraws the popup's tree in the same call — the "Boom verversen"
-    /// button this used to need is gone. Only on "change", never on
-    /// "double_click": see `handle_panel_change`'s own doc comment for why
-    /// that's what keeps a double-click toggling (and now redrawing)
-    /// exactly once, not twice.
-    ///
-    /// A double-click on a LEAF row (no children — nothing to
-    /// expand/collapse, so "change" already did nothing extra for it) is
-    /// different (v0.7.1): it picks that object AND immediately runs
-    /// "Laag aanmaken" for it, in one gesture — "als ik op een laag
-    /// dubbelklik moet de laag aangemaakt worden." A branch row's
-    /// double-click still only toggles (via "change"); `tree_children_ids`
-    /// being empty is exactly what tells the two apart, the same check
-    /// `handle_panel_change`'s "change" arm already uses to decide whether
-    /// there's anything to toggle at all. A hoofdgroep row always has
-    /// children, so it can never reach this path either. Een ECHTE keuze
-    /// (leaf of compleet object met kinderen) sluit daarna de bijbehorende
-    /// popup via een `Bool(false)`-waarde-update op de popup-id — zie
-    /// issue #5262's oplossingscommentaar.
+    /// Boomrijen: één klik kiest het object (zonder laag te maken of te
+    /// tekenen) én klapt de tak open of dicht; een dubbelklik laat de tak
+    /// open en meldt het als de modus het object niet kan tekenen. Een
+    /// hoofdgroep-rij is nooit tekenbaar en wordt dus nooit gekozen; een
+    /// grijze rij meldt zich helemaal niet (API-doc bij `list_row_id`).
     fn on_notification_with_host(
         &mut self,
         host: &mut dyn HostApi,
@@ -8409,24 +9100,57 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 action,
                 value,
             } => {
-                // Tweede ronde (2026-12-22): het aparte instellingenpaneel
-                // ("NLCS Instellingen"). Zijn controls (de
-                // `vakdiscipline_keuze`-dropdown en de `hg_*`-checkboxes)
-                // leven alléén hier; de host routeert PanelAction per
-                // paneel-id, dus de ids hoeven alleen binnen dit paneel
-                // uniek te zijn. De knoppen ("Alles aan"/"Standaard")
+                // Zesde ronde (2026-12-22): het modale
+                // instellingenscherm ("NLCS Instellingen", geopend via
+                // `host.show_dialog` in CMD_INSTELLINGEN). Zijn controls
+                // (de `vakdiscipline_keuze`-dropdown en de
+                // `hg_*`-checkboxes) leven alléén hier. De host levert een
+                // dialoog-event af als owner-gericht `PanelAction` met de
+                // dialoog-TITEL als `panel_id` en de gebeurteniswaarde
+                // verpakt in `DialogValue::Fields` onder `__event_value__`
+                // (gecheckt tegen de gepine bron, src/app/mod.rs rond
+                // `dispatch_plugin_dialog_action`'s fallback) — het
+                // uitpakken hieronder accepteert bewust óók de losse
+                // waarde, zodat een toekomstige host-vorm hem niet
+                // stilletjes breekt. De knoppen ("Alles aan"/"Standaard")
                 // gaan zoals elk paneel-klikcommando via `dispatch`, dus
                 // hier blijven alleen de change/toggle-events over.
-                if panel_id == PANEL_ID_INSTELLINGEN {
+                if panel_id == INSTELLINGEN_DIALOOG_TITEL {
+                    let event_waarde = match &value {
+                        Some(DialogValue::Fields(velden)) => velden
+                            .get("__event_value__")
+                            .cloned()
+                            .or_else(|| velden.get(control_id.as_str()).cloned()),
+                        andere => andere.clone(),
+                    };
                     let state = self.state.get_mut().unwrap();
-                    Self::handle_panel_change(state, &control_id, &action, value);
+                    Self::handle_panel_change(state, &control_id, &action, event_waarde);
                     if control_id == "vakdiscipline_keuze" && action == "change" {
                         let values = Self::vakdiscipline_full_values(state);
-                        host.update_panel(PANEL_ID_INSTELLINGEN, values);
+                        host.update_panel(INSTELLINGEN_DIALOOG_TITEL, values);
                     } else if control_id.starts_with("hg_")
                         && (action == "change" || action == "toggle")
                     {
                         Self::after_visibility_change(state, host);
+                    }
+                    // Zevende ronde (2026-12-24): de `drawing_units`-Choice
+                    // woont in de Eenheden-tab van dit scherm (verhuisd uit
+                    // het hoofdpaneel), dus zijn "change" komt hier binnen.
+                    // `handle_panel_change` heeft de index al gezet; nu naar
+                    // exact de bestaande logica route: `apply_drawing_units`
+                    // (ongewijzigd) plus de voorbeeldverversingen die een
+                    // eenheid-wissel in de Tekst-/Maatvoering-modus hoort te
+                    // geven (spiegel van de oude PANEL_ID-afhandeling).
+                    if control_id == "drawing_units" && action == "change" {
+                        Self::apply_drawing_units(state, host);
+                        if state.wizard.active_mode == Some(DrawMode::Tekst) {
+                            Self::refresh_tekst_controls(state, host);
+                            Self::apply_selected_tekst_stijl(state, host);
+                            Self::update_panel_preview(state, host);
+                        } else if state.wizard.active_mode == Some(DrawMode::Maatvoering) {
+                            Self::refresh_maatvoering_controls(state, host);
+                            Self::apply_selected_maatvoering_style(state, host);
+                        }
                     }
                 } else if panel_id == PANEL_ID {
                     let state = self.state.get_mut().unwrap();
@@ -8439,47 +9163,22 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                     // de eigenlijke afhandeling (compose_layer, conversie,
                     // schrijven, fouten) zit in `eigenschap_kleur_gekozen`,
                     // met het echte pad `override_store_path()`.
-                    let kleur_keuze =
-                        match (control_id.as_str(), action.as_str(), &value) {
-                            (
-                                "eigenschap_kleur_kiezer",
-                                "change",
-                                Some(DialogValue::CadColor(kleur)),
-                            ) => Some(*kleur),
-                            _ => None,
-                        };
-                    // Issue #5262 (2026-12-22, plugin-API v79): de modusknop
-                    // is een Popup-trigger geworden — de popup-id rapporteert
-                    // "change" met `DialogValue::Bool` (open/dicht) zodra de
-                    // gebruiker hem opent of sluit. `Bool(true)` = net
-                    // geopend → activeer de modus. Dit is het vervangende
-                    // startpunt voor wat de `CMD_TEKEN_*`-knopactie vroeger
-                    // deed (de trigger-action bereikt de plugin niet meer;
-                    // de dispatch-arms bedienen alleen nog de lint-tools).
-                    // Bij `Bool(false)` (dichtgeklikt zonder keuze, bijv.
-                    // Escape of een klik buiten de popup) hoeft niets te
-                    // gebeuren: geen reset van `active_mode`, spiegel van
-                    // hoe de oude flow ook niet resette als je zonder
-                    // kiezen wegnavigeerde. Net als `kleur_keuze` wordt de
-                    // modus hier vóór de move naar `handle_panel_change`
-                    // uit `value` gehaald.
-                    let opened_popup = match (control_id.as_str(), action.as_str(), &value) {
-                        (id, "change", Some(DialogValue::Bool(true))) => {
-                            DrawMode::from_popup_id(id)
-                        }
+                    let kleur_keuze = match (control_id.as_str(), action.as_str(), &value) {
+                        (
+                            "eigenschap_kleur_kiezer",
+                            "change",
+                            Some(DialogValue::CadColor(kleur)),
+                        ) => Some(*kleur),
                         _ => None,
                     };
+                    // Zevende ronde (2026-12-24): de popup-open-afhandeling
+                    // (`DrawMode::from_popup_id` + `activate_draw_mode`) is
+                    // weg met de popups zelf — de icoonknoppen zijn gewone
+                    // knoppen geworden die hun `CMD_TEKEN_*`-action via
+                    // `dispatch` sturen, precies als vóór de popup-ronde.
                     Self::handle_panel_change(state, &control_id, &action, value);
                     if let Some(kleur) = kleur_keuze {
-                        Self::eigenschap_kleur_gekozen(
-                            state,
-                            host,
-                            kleur,
-                            &override_store_path(),
-                        );
-                    }
-                    if let Some(mode) = opened_popup {
-                        Self::activate_draw_mode(state, host, mode);
+                        Self::eigenschap_kleur_gekozen(state, host, kleur, &override_store_path());
                     }
                     if control_id == "status"
                         && action == "change"
@@ -8489,6 +9188,13 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                     }
                     if control_id == "arcering_lijst" && action == "change" {
                         Self::refresh_arcering_preview(state, host);
+                    }
+                    // Zesde ronde (2026-12-22): een klik op een
+                    // kandidaat-rij kiest die kandidaat en ververst de
+                    // preview er meteen op — het directe equivalent van
+                    // wat "Volgende" cyclisch deed.
+                    if control_id == "symbool_kandidaten" && action == "change" {
+                        Self::refresh_symbol_preview(state, host);
                     }
                     if state.wizard.active_mode == Some(DrawMode::Vlakvulling)
                         && action == "change"
@@ -8504,77 +9210,63 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                         "maatvoering_hoogte" | "maatvoering_symbool"
                     ) && action == "change"
                     {
-                        Self::refresh_maatvoering_preview(state, host);
+                        Self::refresh_maatvoering_controls(state, host);
                         Self::apply_selected_maatvoering_style(state, host);
                     }
                     if matches!(control_id.as_str(), "tekst_hoogte" | "tekst_cursief")
                         && action == "change"
                     {
-                        Self::refresh_tekst_preview(state, host);
+                        Self::refresh_tekst_controls(state, host);
                         Self::apply_selected_tekst_stijl(state, host);
                         Self::update_panel_preview(state, host);
                     }
                     if state.wizard.active_mode == Some(DrawMode::Tekst)
                         && action == "change"
-                        && matches!(control_id.as_str(), "schaal" | "drawing_units")
+                        && control_id == "schaal"
                     {
-                        Self::refresh_tekst_preview(state, host);
+                        Self::refresh_tekst_controls(state, host);
                         Self::apply_selected_tekst_stijl(state, host);
                         Self::update_panel_preview(state, host);
                     }
-                    if control_id == "drawing_units" && action == "change" {
-                        Self::apply_drawing_units(state, host);
-                    }
+                    // Zevende ronde (2026-12-24): de `drawing_units`-change
+                    // is verhuisd naar de INSTELLINGEN_DIALOOG_TITEL-tak
+                    // (het control woont daar nu); "schaal" blijft hier.
                     if state.wizard.active_mode == Some(DrawMode::Maatvoering)
                         && action == "change"
                         && matches!(
                             control_id.as_str(),
                             "status"
                                 | "schaal"
-                                | "drawing_units"
                                 | "maatvoering_cursief"
                                 | "maatvoering_maskeren"
                                 | "maatvoering_lengtedecimalen"
                                 | "maatvoering_hoekdecimalen"
                         )
                     {
-                        Self::refresh_maatvoering_preview(state, host);
+                        Self::refresh_maatvoering_controls(state, host);
                         Self::apply_selected_maatvoering_style(state, host);
                     }
-                    // Issue #5262 (2026-12-22): de (n.v.t.)-checkbox bestaat
-                    // zes keer (één per modus-popup); de herkening van de
-                    // boom richt zich op de popup waar de checkbox bij
-                    // hoort (`DrawMode::from_toon_id`).
-                    if let Some(mode) = DrawMode::from_toon_id(&control_id) {
-                        if action == "change" {
-                            let focus = state
-                                .wizard
-                                .tree_node_ids
-                                .get(state.wizard.tree_index)
-                                .cloned();
-                            Self::render_tree(state, host, mode, focus.as_deref());
-                            Self::update_panel_preview(state, host);
-                        }
-                    }
-                    // Vijfde ronde (2026-12-22): het per-modus "Zoek
-                    // object"-veld. Elke typslag levert een "change" op
-                    // `zoek_<mode>` (hetzelfde event-patroon als het
-                    // "substatus"-veld), waarvan `handle_panel_change`
-                    // hierboven al het woord in
-                    // `tree_search_by_mode[mode]` heeft gezet — nu de boom
-                    // van diezelfde popup direct herrenderen met het
-                    // nieuwe filter erop (live filteren terwijl je typt;
-                    // geen aparte Zoek-knop meer, zie `mode_column`'s doc
-                    // comment). Zonder `update_panel_preview` eromheen:
-                    // het zoekwoord verandert niets aan de laagnaam of
-                    // de knop-states, alleen aan de boom-lijst.
-                    if let Some(mode) = DrawMode::from_zoek_id(&control_id) {
-                        if action == "change" {
-                            Self::render_tree(state, host, mode, None);
-                        }
+                    // Zevende ronde (2026-12-24): het ENE gedeelde "Zoek
+                    // object"-veld boven de permanente boom. Elke typslag
+                    // levert een "change" op `zoek_object` (hetzelfde
+                    // event-patroon als het "substatus"-veld), waarvan
+                    // `handle_panel_change` hierboven al het woord in
+                    // `tree_search` heeft gezet — nu de boom direct
+                    // herrenderen met het nieuwe filter erop, mét de EERSTE
+                    // treffer in focus. Dit is de bewuste benadering van
+                    // het gevraagde Enter-gedrag (dit API kent geen
+                    // Enter-event; zie `boom_page`'s commentaar): het
+                    // focus_id-mechanisme van `render_tree` hergebruikt, en
+                    // de "Volgende"-knop (`CMD_ZOEK_VOLGENDE`) stapt verder.
+                    // Zonder `update_panel_preview` eromheen: het zoekwoord
+                    // verandert niets aan de laagnaam of de knop-states,
+                    // alleen aan de boom-lijst.
+                    if control_id == "zoek_object" && action == "change" {
+                        let focus = Self::eerste_zoek_treffer(state);
+                        Self::render_tree(state, host, focus.as_deref());
                     }
                     // De voormalige "vakdiscipline_keuze"/"hg_"-afhandeling
-                    // is verplaatst naar de PANEL_ID_INSTELLINGEN-tak
+                    // is verplaatst naar de INSTELLINGEN_DIALOOG_TITEL-tak
                     // hierboven — die controls leven niet meer in de
                     // hoofd-palette.
                     // Refresh the "which layer will this be" label and the
@@ -8587,135 +9279,58 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                     if action == "change"
                         && matches!(
                             control_id.as_str(),
-                            "status"
-                                | "substatus"
-                                | "weergave"
-                                | "discipline"
-                                | "schaal"
-                                | "auto_layer"
+                            "status" | "substatus" | "weergave" | "discipline" | "schaal"
                         )
                     {
                         Self::update_panel_preview(state, host);
                     }
-                    // Issue #5262 (2026-12-22): de éne "boom"-ListBox is zes
-                    // ListBoxen `boom_<mode>` geworden (één per modus-
-                    // popup). `DrawMode::from_tree_id` herkent ze alle zes;
-                    // `mode` benoemt hier de POPUP waar het event vandaan
-                    // komt (voor het render-doel en het sluiten van de
-                    // popup), NIET per se de actieve modus — een boom-
-                    // klik in de Geometrie-popup kan ook binnen een al
-                    // gestarte one-shot-modus (`active_mode == None`)
-                    // plaatsvinden.
-                    if let Some(mode) = DrawMode::from_tree_id(&control_id) {
-                        if action == "change" {
-                            let focus_id = state
-                                .wizard
-                                .tree_node_ids
-                                .get(state.wizard.tree_index)
-                                .cloned();
-                            // v0.8.0: selecting a row IS choosing it now — "als
-                            // ik hem selecteer, vind ik al dat ik die kies" —
-                            // so a single click on any row that actually names
-                            // an object (not a hoofdgroep, which is never
-                            // itself drawable) picks it the same way the now-
-                            // removed "Kies dit object" button used to,
-                            // *in addition* to the expand/collapse toggle
-                            // `handle_panel_change` already did above. Real NLCS
-                            // rows like "KANTOPSLUITING_OPSLUITBAND" are both a
-                            // complete, drawable object AND the parent of more
-                            // specific size variants, so having children does
-                            // not disqualify a row here either.
-                            if let Some(id) = &focus_id {
-                                if !Self::is_hoofdgroep_id(id) {
-                                    Self::pick_object_from_tree(state, host, id);
-                                    Self::apply_active_mode_after_tree_pick(state, host);
-                                    // Issue #5262: na een ECHTE keuze klapt de
-                                    // popup dicht ("a Bool update on the
-                                    // popup's id opens or closes it, so you can
-                                    // close the tree right after a pick"). Een
-                                    // hoofdgroep-rij is alleen uit-/inklappen,
-                                    // geen keuze — dan blijft de popup open.
-                                    let mut close = HashMap::new();
-                                    close.insert(
-                                        mode.popup_id(),
-                                        DialogValue::Bool(false),
-                                    );
-                                    host.update_panel(PANEL_ID, close);
+                    // Zevende ronde (2026-12-24): de boom bestaat weer als
+                    // ÉÉN permanente ListBox met id "boom" (was zes keer
+                    // `boom_<mode>`).
+                    if control_id == "boom" {
+                        let row_id = state
+                            .wizard
+                            .tree_node_ids
+                            .get(state.wizard.tree_index)
+                            .cloned();
+                        if let Some(id) = row_id {
+                            let has_children = !Self::tree_children_ids(&id).is_empty();
+                            if action == "change" {
+                                if Self::tree_row_pickable(state, &id) {
+                                    Self::pick_tree_row(state, host, &id);
                                 }
-                            }
-                            // v0.9.4: a row selected far enough down that the
-                            // host's ListBox would show it only after scrolling
-                            // is shown with the short path to it, so coming back
-                            // from another dock palette (which resets the
-                            // ListBox scroll and gives the plugin no event) still
-                            // shows the chosen object. Shallow rows keep the full
-                            // tree; a click on any row in the short view brings
-                            // the full tree back.
-                            const TREE_VISIBLE_ROWS: usize = 12;
-                            let picked_leaf = focus_id.as_deref().is_some_and(|id| {
-                                !Self::is_hoofdgroep_id(id)
-                                    && Self::tree_children_ids(id).is_empty()
-                            });
-                            if picked_leaf
-                                && state.wizard.tree_index >= TREE_VISIBLE_ROWS
-                                && Self::selected_object(state).is_some()
-                            {
-                                Self::render_tree_zoomed(state, host, mode);
-                            } else {
-                                Self::render_tree(state, host, mode, focus_id.as_deref());
-                            }
-                        } else if action == "double_click" {
-                            let leaf_id = state
-                                .wizard
-                                .tree_node_ids
-                                .get(state.wizard.tree_index)
-                                .cloned()
-                                .filter(|id| Self::tree_children_ids(id).is_empty());
-                            if let Some(id) = leaf_id {
-                                Self::pick_object_from_tree(state, host, &id);
-                                if state.wizard.active_mode.is_none() {
-                                    Self::create_layer(state, host);
-                                } else {
-                                    Self::apply_active_mode_after_tree_pick(state, host);
+                                if has_children {
+                                    Self::render_tree(state, host, Some(&id));
                                 }
-                                // Ook een dubbelklik op een leaf is een echte
-                                // keuze: popup dicht (issue #5262).
-                                let mut close = HashMap::new();
-                                close.insert(mode.popup_id(), DialogValue::Bool(false));
-                                host.update_panel(PANEL_ID, close);
+                            } else if action == "double_click" {
+                                // De eerste klik van de dubbelklik kan een open
+                                // tak net hebben dichtgeklapt.
+                                if has_children && state.wizard.tree_expanded.insert(id.clone()) {
+                                    Self::render_tree(state, host, Some(&id));
+                                }
+                                // De eerste klik koos het object al; hier
+                                // volgt alleen nog de melding als dat niet kan.
+                                if Self::selected_object(state).is_none_or(|o| o.id != id) {
+                                    Self::pick_tree_row(state, host, &id);
+                                }
                             }
                         }
                     } else if control_id == "weergave" && action == "change" {
                         if state.wizard.active_mode == Some(DrawMode::Symbolen) {
                             Self::refresh_symbol_candidates_for_selected(state, host);
                         }
-                        // Issue #5262 (2026-12-22): de weergave-wissel
-                        // herkend de boom van de actieve modus (geen popup
-                        // open op dit moment — een klik buiten een open
-                        // popup sluit hem eerst); zonder actieve modus is
-                        // er geen boom te verversen, het popup-open-event
-                        // herrendert straks toch vers.
-                        if let Some(mode) = state.wizard.active_mode {
-                            if Self::selected_object(state).is_some() {
-                                Self::render_tree_zoomed(state, host, mode);
-                            } else {
-                                Self::render_tree(state, host, mode, None);
-                            }
-                        }
+                        // Zevende ronde (2026-12-24): de weergave-wissel
+                        // ververst de permanente boom (met per-rij grijs
+                        // voor de nieuwe weergave) — ook zonder actieve
+                        // modus, want de boom is altijd zichtbaar.
+                        Self::render_tree_op_keuze(state, host);
                         Self::update_panel_preview(state, host);
                     } else if control_id == "discipline" && action == "change" {
                         // v0.9.4: the discipline filter changes which
-                        // hoofdgroepen the tree shows — redraw it right away
-                        // (short path to the chosen object when it is still
-                        // allowed, full filtered tree otherwise). Zelfde
-                        // render-doelregel als bij "weergave" hierboven.
-                        if let Some(mode) = state.wizard.active_mode {
-                            if Self::selected_object(state).is_some() {
-                                Self::render_tree_zoomed(state, host, mode);
-                            } else {
-                                Self::render_tree(state, host, mode, None);
-                            }
-                        }
+                        // hoofdgroepen the tree shows — redraw it right away. Zelfde
+                        // render-doelregel als bij "weergave" hierboven: de
+                        // permanente boom altijd verversen.
+                        Self::render_tree_op_keuze(state, host);
                     }
                     // Het oude control_id == "tabs"-blok is weg (STAP 4 van
                     // de Infradesign-indeling, 2026-12-21): eerst via eigen
@@ -8737,9 +9352,13 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
             // unrelated native command with nothing selected must do
             // nothing, not demand one.
             HostNotification::CommandStateChanged {
-                command: Some(cmd), ..
+                command: Some(cmd),
+                tab_id,
             } => {
                 let state = self.state.get_mut().unwrap();
+                if state.wizard.hatch_venster_uit && state.wizard.hatch_tab.is_none() {
+                    state.wizard.hatch_tab = Some(tab_id);
+                }
                 // A command this plugin started itself (a "direct tekenen"
                 // button, v0.9.0) must not run the automatic layer step a
                 // second time. Whatever command arrives next clears the
@@ -8751,6 +9370,10 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                     .as_deref()
                     .is_some_and(|c| c.eq_ignore_ascii_case(&cmd));
                 state.wizard.self_started_command = None;
+                if !is_our_own {
+                    // Een ander commando: de gemaskeerde tekst komt niet meer.
+                    state.wizard.tekst_masker_wacht = None;
+                }
                 if !is_our_own && state.wizard.auto_layer {
                     if let Some((label, matches)) = Self::variant_family_for_native_command(&cmd) {
                         if Self::selected_object(state).is_some()
@@ -8761,6 +9384,19 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                     }
                 }
             }
+            HostNotification::CommandStateChanged {
+                command: None,
+                tab_id,
+            } => {
+                let state = self.state.get_mut().unwrap();
+                if state.wizard.hatch_venster_uit && state.wizard.hatch_tab == Some(tab_id) {
+                    Self::herstel_hatch_venster(state, host);
+                }
+            }
+            HostNotification::DocumentChangedDelta { added, .. } if !added.is_empty() => {
+                let state = self.state.get_mut().unwrap();
+                Self::masker_nieuwe_tekst(state, host, &added);
+            }
             _ => {}
         }
     }
@@ -8770,8 +9406,9 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
 mod tests {
     use super::*;
     use nlcs_core::overrides::PropertyOverride;
+    use ocs_plugin_api::dialog::DialogRow;
     use ocs_plugin_api::host::{
-        DocumentReader, ExtendedDataRecord, InteractiveCommand, ReaderEntity,
+        CommandOutcome, DocumentReader, ExtendedDataRecord, InteractiveCommand, ReaderEntity,
     };
 
     /// A real, minimal `HostApi` that records every `update_panel` call
@@ -8806,6 +9443,11 @@ mod tests {
         /// ronde, 2026-12-22: CMD_INSTELLINGEN toont het aparte
         /// instellingenpaneel zo).
         toggled_panels: Vec<(String, Option<bool>)>,
+        /// Zesde ronde (2026-12-22): elke `show_dialog`-aanroep, in
+        /// orde — CMD_INSTELLINGEN opent het modale
+        /// instellingenscherm zo (spiegel van de echte host, die de
+        /// dialoog opent en meteen `Cancelled` teruggeeft).
+        shown_dialogs: Vec<DialogDef>,
         error_messages: Vec<String>,
         info_messages: Vec<String>,
         /// Every `execute_command` call, in order (v0.9.0).
@@ -8819,6 +9461,12 @@ mod tests {
         insunits: f64,
         /// Entities handed to `add_entities`, in order (direct symbol route).
         added_entities: Vec<EntityType>,
+        /// Wat `entities_batch` kan teruggeven, en wat `update_entity` kreeg.
+        batch: Vec<EntityType>,
+        updated_entities: Vec<EntityType>,
+        /// Regels via `run_command`, en of die geweigerd moeten worden.
+        run_commands: Vec<String>,
+        weiger_run_command: bool,
         /// Synthetic handles returned by `add_entities`.
         next_handle: u64,
         /// Recorded `BlockCreate` operations.
@@ -8856,6 +9504,7 @@ mod tests {
                 doc: Default::default(),
                 panel_updates: Vec::new(),
                 toggled_panels: Vec::new(),
+                shown_dialogs: Vec::new(),
                 error_messages: Vec::new(),
                 info_messages: Vec::new(),
                 executed_commands: Vec::new(),
@@ -8863,6 +9512,10 @@ mod tests {
                 linetypes_loaded: Vec::new(),
                 insunits: 6.0,
                 added_entities: Vec::new(),
+                batch: Vec::new(),
+                updated_entities: Vec::new(),
+                run_commands: Vec::new(),
+                weiger_run_command: false,
                 next_handle: 1,
                 created_blocks: Vec::new(),
                 interactive: None,
@@ -8882,6 +9535,14 @@ mod tests {
     }
 
     impl RecordingHost {
+        /// De laatste TEKST voor `id`; zichtbaarheid gaat in losse updates.
+        fn last_text(&self, id: &str) -> Option<&DialogValue> {
+            self.panel_updates
+                .iter()
+                .rev()
+                .filter_map(|(_, values)| values.get(id))
+                .find(|v| matches!(v, DialogValue::Text(_)))
+        }
         /// The most recent value sent for `control_id` across every
         /// `update_panel` call so far, or `None` if it was never touched.
         fn last_value(&self, control_id: &str) -> Option<&DialogValue> {
@@ -8994,6 +9655,25 @@ mod tests {
         ) -> ocs_plugin_api::host::Handle {
             ocs_plugin_api::host::Handle::NULL
         }
+        fn run_command(&mut self, request: CommandRequest) -> Result<CommandOutcome, String> {
+            if self.weiger_run_command {
+                return Err("a command is already active; cancel it first".to_string());
+            }
+            if let CommandRequest::RunQuiet { line } = request {
+                self.run_commands.push(line);
+            }
+            Ok(CommandOutcome::default())
+        }
+        fn entities_batch(&self, handles: &[Handle]) -> Result<Vec<Option<EntityType>>, String> {
+            Ok(handles
+                .iter()
+                .map(|h| self.batch.iter().find(|e| e.common().handle == *h).cloned())
+                .collect())
+        }
+        fn update_entity(&mut self, entity: EntityType) -> bool {
+            self.updated_entities.push(entity);
+            true
+        }
         fn add_entities(&mut self, entities: Vec<EntityType>) -> Vec<Handle> {
             entities
                 .into_iter()
@@ -9078,9 +9758,19 @@ mod tests {
         /// antwoordt zoals een echte host die het paneel-id kent (true —
         /// beide panelen zijn in de echt geregistreerd via `on_load`).
         fn toggle_panel(&mut self, panel_id: &str, show: Option<bool>) -> bool {
-            self.toggled_panels
-                .push((panel_id.to_string(), show));
+            self.toggled_panels.push((panel_id.to_string(), show));
             true
+        }
+
+        /// Zesde ronde (2026-12-22): registreert de show_dialog-aanroep
+        /// en antwoordt exact zoals de gepinde host (gecheckt tegen
+        /// src/app/plugin_host/host_api.rs rond `fn show_dialog`): de
+        /// dialoog gaat open en de aanroep geeft meteen
+        /// `DialogResponse::Cancelled` terug — niet blokkerend, het
+        /// resultaat komt later als gewone PanelAction-notifications.
+        fn show_dialog(&mut self, dialog: DialogDef) -> ocs_plugin_api::dialog::DialogResponse {
+            self.shown_dialogs.push(dialog);
+            ocs_plugin_api::dialog::DialogResponse::Cancelled
         }
 
         /// Mirrors the real host's own documented behavior closely enough
@@ -9183,31 +9873,9 @@ mod tests {
         );
     }
 
-    /// Selects `id`'s row in the `mode` popup's "boom_<mode>" ListBox
-    /// through the real `on_notification_with_host` path (not just
-    /// `handle_panel_change`), the same way a real row click arrives —
-    /// looks up its CURRENT index in `tree_node_ids` first, then
-    /// delivers the notification, which both toggles the expand state
-    /// AND redraws the tree (refreshing `tree_node_ids` for whatever the
-    /// next `select_tree_row` call needs to find), exactly like
-    /// production. Needs `&mut` on both `plugin` and `host` since
-    /// `on_notification_with_host` takes `&mut self` and its own
-    /// `host: &mut dyn HostApi`.
-    ///
-    /// Issue #5262 (2026-12-22): de boom bestaat zes keer (één per
-    /// modus-popup), dus de helper krijgt de modus mee waarvan de boom
-    /// het event moet afleveren. Voor de pure "zomaar browsen"-tests
-    /// (geen actieve modus) is `DrawMode::Geometrie` de realistische
-    /// keuze: de Geometrie-popup is de enige die zonder actieve modus
-    /// een volledige, ongefilterde boom toont, namelijk nadat zijn
-    /// one-shot al een commando startte en `active_mode` terugzette op
-    /// `None` — precies de oude "geen modus"-browse-flow.
-    fn select_tree_row(
-        plugin: &mut NlcsOpentoolPlugin,
-        host: &mut dyn HostApi,
-        mode: DrawMode,
-        id: &str,
-    ) {
+    /// Eén klik op `id`'s rij via het echte `on_notification_with_host`-pad:
+    /// kiest het object en klapt een tak open of dicht.
+    fn select_tree_row(plugin: &mut NlcsOpentoolPlugin, host: &mut dyn HostApi, id: &str) {
         let index = {
             let state = plugin.state.lock().unwrap();
             state
@@ -9222,7 +9890,7 @@ mod tests {
             None,
             HostNotification::PanelAction {
                 panel_id: PANEL_ID.to_string(),
-                control_id: mode.tree_id(),
+                control_id: BOOM_ID.to_string(),
                 action: "change".to_string(),
                 value: Some(DialogValue::Choice {
                     index,
@@ -9232,39 +9900,52 @@ mod tests {
         );
     }
 
-    /// Issue #5262 (2026-12-22, plugin-API v79): simuleert het
-    /// popup-open-event — de `DialogControl::Popup` van een modus
-    /// rapporteert "change" met `DialogValue::Bool(true)` op het moment
-    /// dat de gebruiker op de modusknop klikt en de popup opent. Dit is
-    /// het paneel-pad van modus-activatie, wat vroeger de
-    /// `CMD_TEKEN_*`-knopactie deed (de lint-tools lopen nog steeds via
-    /// `dispatch`, zie de `CMD_TEKEN_*`-arms daar).
-    fn open_mode_popup(
-        plugin: &mut NlcsOpentoolPlugin,
-        host: &mut dyn HostApi,
-        mode: DrawMode,
-    ) {
+    /// Een echte dubbelklik op `id`'s rij: "change" gevolgd door
+    /// "double_click". Kiest het object.
+    fn double_click_tree_row(plugin: &mut NlcsOpentoolPlugin, host: &mut dyn HostApi, id: &str) {
+        select_tree_row(plugin, host, id);
+        let index = {
+            let state = plugin.state.lock().unwrap();
+            state
+                .wizard
+                .tree_node_ids
+                .iter()
+                .position(|x| x == id)
+                .unwrap_or_else(|| panic!("{id} must currently be visible in the tree"))
+        };
         plugin.on_notification_with_host(
             host,
             None,
             HostNotification::PanelAction {
                 panel_id: PANEL_ID.to_string(),
-                control_id: mode.popup_id(),
-                action: "change".to_string(),
-                value: Some(DialogValue::Bool(true)),
+                control_id: BOOM_ID.to_string(),
+                action: "double_click".to_string(),
+                value: Some(DialogValue::Choice {
+                    index,
+                    text: String::new(),
+                }),
             },
         );
     }
 
-    /// Issue #5262 (2026-12-22): de enige "zonder actieve modus browsen"-
-    /// flow die het popup-ontwerp nog kent — de Geometrie-popup openen
-    /// terwijl er al een G-object gekozen is: zijn one-shot start direct
-    /// het commando en zet `active_mode` terug op `None`, waarna de
-    /// popup een volledige, ongefilterde boom toont en boom-kliks weer de
-    /// oude modus-loze betekenis hebben (klik = kiezen, dubbelklik = laag
-    /// aanmaken). Spiegel van hoe de permanente boom vroeger zonder
-    /// actieve modus werkte; de boom-events leveren deze tests af op de
-    /// Geometrie-boom-id.
+    /// Zevende ronde (2026-12-24): de icoonknop van een modus is een
+    /// gewone knop geworden die zijn `CMD_TEKEN_*`-commando via
+    /// `dispatch` stuurt — het popup-open-event van issue #5262 is met de
+    /// popups zelf weg. Deze helper levert die klik af zoals de host dat
+    /// doet: precies hetzelfde pad als de lintgroep "Tekenen" (en als de
+    /// oude tekstknoppen vóór de popup-ronde).
+    fn klik_modusknop(plugin: &mut NlcsOpentoolPlugin, host: &mut dyn HostApi, mode: DrawMode) {
+        plugin.dispatch(host, mode.command_id());
+    }
+
+    /// Zevende ronde (2026-12-24): de "zonder actieve modus browsen"-flow
+    /// — een G-object is al gekozen, maar er is geen modus actief, waarna
+    /// de permanente boom een volledige, ongefilterde (alleen grijze
+    /// A-onbruikbare rijen) boom toont en een klik het object alleen kiest. Achtste ronde, tweede helft (2026-12-24): zet
+    /// `active_mode` nu rechtstreeks op `None` in plaats van via de
+    /// Geometrie-knop zelf — die blijft sindsdien actief (highlight
+    /// zichtbaar) net als de andere vijf modi, dus zijn klik zet
+    /// `active_mode` niet meer automatisch terug.
     fn browse_tree_without_mode(plugin: &mut NlcsOpentoolPlugin, host: &mut dyn HostApi) {
         let obj_id = object_tree()
             .iter()
@@ -9279,69 +9960,69 @@ mod tests {
             state.wizard.object_index = 0;
             state.wizard.variant_codes = vec!["G".to_string()];
             state.wizard.variant_index = 0;
+            state.wizard.active_mode = None;
         }
-        open_mode_popup(plugin, host, DrawMode::Geometrie);
-        assert!(
-            plugin.state.lock().unwrap().wizard.active_mode.is_none(),
-            "the one-shot must have run and cleared the mode for the mode-less browse flow"
-        );
+        NlcsOpentoolPlugin::render_tree(&mut plugin.state.lock().unwrap(), host, None);
     }
 
-    /// Vijfde ronde (2026-12-22): het per-modus "Zoek object"-veld. De
-    /// opvolger van de oude CMD_ZOEKEN-regressietest ("kantopsluiting"
-    /// moest gevonden worden ongeacht welke hoofdgroep de toenmalige
-    /// dropdown aanwees): zoeken filtert nu de boom van de open popup
-    /// LIVE, via dezelfde notification-flow als een echte typslag
-    /// (`zoek_<mode>` "change" → `render_tree`). Kernasserties:
+    /// Zevende ronde (2026-12-24): het ENE gedeelde "Zoek object"-veld
+    /// boven de permanente boom (was in de vijfde/zesde ronde een veld
+    /// per modus-popup). De opvolger van de oude CMD_ZOEKEN-regressietest
+    /// ("kantopsluiting" moest gevonden worden ongeacht welke hoofdgroep
+    /// de toenmalige dropdown aanwees): zoeken filtert de boom LIVE, via
+    /// dezelfde notification-flow als een echte typslag (`zoek_object`
+    /// "change" → `render_tree`), én de EERSTE treffer krijgt meteen focus
+    /// (de bewuste benadering van het gevraagde Enter-gedrag). Kernasserties:
     /// 1. "kantopsluiting" wordt gewoon gevonden (alle echte hits zijn
     ///    hoofdgroep VH, dus een per-hoofdgroep gescoord filter zou
     ///    dezelfde oude bug opnieuw laten zien);
     /// 2. de boom toont de hoofdcode ÉN de meer specifieke varianten
     ///    samen in één lijst — de oude "Zoeken"-pagina koos stilletjes
     ///    `selected_index: 0` (vaak de alfabetisch eerste hoofdcode)
-    ///    voor je, het open popup-filter laat de gebruiker zelf kiezen.
+    ///    voor je, het live filter laat de gebruiker zelf kiezen.
     #[test]
-    fn popup_zoekveld_filtert_de_boom_live_op_omschrijving() {
+    fn zoekveld_filtert_de_bomen_live_op_omschrijving() {
         let mut plugin = NlcsOpentoolPlugin::default();
         let mut host = RecordingHost::default();
         plugin.dispatch(&mut host, CMD_LAAG);
         // Zonder geselecteerd object start de Geometrie-one-shot niets en
         // blijft de modus actief (zelfde patroon als
-        // `discipline_filter_limits_tree_and_search`).
-        open_mode_popup(&mut plugin, &mut host, DrawMode::Geometrie);
-        // De ongefilterde beginstand van déze popup: met een actieve
-        // modus zijn dat alle G-geschikte (nog niet uitgeklapte)
-        // hoofdgroepen — het referentieaantal voor de leeg-check later.
+        // `discipline_filter_limits_tree_and_search`) — de boom is
+        // permanent, dus de Geometrie-knop heeft hem al gevuld.
+        klik_modusknop(&mut plugin, &mut host, DrawMode::Geometrie);
+        // De ongefilterde beginstand: met een actieve modus toont de
+        // boom ALLE (nog niet uitgeklapte) hoofdgroepen — het
+        // referentieaantal voor de leeg-check later. Ongeschikte rijen
+        // zijn sinds deze ronde grijs, niet afwezig.
         let unfiltered_count = host
-            .last_options(&DrawMode::Geometrie.tree_id())
-            .expect("the popup-open render must fill the tree")
+            .last_options(BOOM_ID)
+            .expect("the mode-click render must fill the permanent tree")
             .0
             .len();
         assert!(
             unfiltered_count > 5,
-            "the unfiltered Geometrie tree has multiple hoofdgroep rows, got {unfiltered_count}"
+            "the unfiltered tree has multiple hoofdgroep rows, got {unfiltered_count}"
         );
 
-        // Een echte typslag in het zoekveld van déze popup.
+        // Een echte typslag in het gedeelde zoekveld.
         plugin.on_notification_with_host(
             &mut host,
             None,
             HostNotification::PanelAction {
                 panel_id: PANEL_ID.to_string(),
-                control_id: DrawMode::Geometrie.zoek_id(),
+                control_id: "zoek_object".to_string(),
                 action: "change".to_string(),
                 value: Some(DialogValue::Text("kantopsluiting".to_string())),
             },
         );
 
         assert_eq!(
-            plugin.state.lock().unwrap().wizard.tree_search_by_mode
-                [DrawMode::Geometrie.index()],
+            plugin.state.lock().unwrap().wizard.tree_search,
             "kantopsluiting",
-            "the change event must record the word in this mode's own slot"
+            "the change event must record the word in the shared tree_search field"
         );
-        let Some((options, _)) = host.last_options(&DrawMode::Geometrie.tree_id()) else {
-            panic!("the search change must redraw the popup's own tree");
+        let Some((options, _)) = host.last_options(BOOM_ID) else {
+            panic!("the search change must redraw the permanent tree");
         };
         assert!(
             options.iter().any(|o| o.contains("KANTOPSLUITING")),
@@ -9362,8 +10043,33 @@ mod tests {
              their opened paths, got {options:?}"
         );
         assert!(
-            !options.iter().any(|o| o.starts_with('\u{25B8}') && o.contains("RI \u{2014}")),
+            !options
+                .iter()
+                .any(|o| o.starts_with('\u{25B8}') && o.contains("RI \u{2014}")),
             "a hoofdgroep without matches (RI) must be gone, got {options:?}"
+        );
+        // Enter-benadering: de EERSTE treffer staat in focus zodra het
+        // zoekwoord verandert (de "Volgende"-knop stapt daarna verder).
+        let focus_id = {
+            let state = plugin.state.lock().unwrap();
+            state
+                .wizard
+                .tree_node_ids
+                .get(state.wizard.tree_index)
+                .cloned()
+        };
+        let verwachte_treffer = {
+            let state = plugin.state.lock().unwrap();
+            NlcsOpentoolPlugin::eerste_zoek_treffer(&state)
+        };
+        assert_eq!(
+            focus_id, verwachte_treffer,
+            "the first treffer must have focus after each keystroke"
+        );
+        assert!(
+            matches!(focus_id, Some(ref id) if !NlcsOpentoolPlugin::is_hoofdgroep_id(id)),
+            "the focused first treffer is a real object row (hoofdgroepen never match \
+             themselves), got {focus_id:?}"
         );
 
         // Leegmaken (backspaces) haalt het filter weg: de boom heeft
@@ -9373,12 +10079,12 @@ mod tests {
             None,
             HostNotification::PanelAction {
                 panel_id: PANEL_ID.to_string(),
-                control_id: DrawMode::Geometrie.zoek_id(),
+                control_id: "zoek_object".to_string(),
                 action: "change".to_string(),
                 value: Some(DialogValue::Text(String::new())),
             },
         );
-        let Some((options, _)) = host.last_options(&DrawMode::Geometrie.tree_id()) else {
+        let Some((options, _)) = host.last_options(BOOM_ID) else {
             panic!("clearing the field must redraw the tree too");
         };
         assert_eq!(
@@ -9388,18 +10094,218 @@ mod tests {
             options.len()
         );
 
-        // Het zoekwoord van de ene popup filtert de boom van een andere
-        // niet: elke modus houdt zijn eigen woord bij.
-        open_mode_popup(&mut plugin, &mut host, DrawMode::Arcering);
-        let Some((options, _)) = host.last_options(&DrawMode::Arcering.tree_id()) else {
-            panic!("the Arcering popup must have its own tree");
+        // Zevende ronde: er is nog maar EEN gedeeld woord en EEN boom, dus
+        // de oude "het woord van de ene popup lekt niet naar de andere"-
+        // assert is achterhaald — in plaats daarvan: het woord blijft
+        // OVER moduswissels heen staan (dezelfde boom, dezelfde staat),
+        // wat de schets van de gebruiker vraagt ("de geselecteerde object
+        // blijft in beeld ook al komt de tool in een anders schermpje").
+        klik_modusknop(&mut plugin, &mut host, DrawMode::Arcering);
+        assert_eq!(
+            plugin.state.lock().unwrap().wizard.tree_search,
+            String::new(),
+            "the shared field keeps the (cleared) word across a mode switch"
+        );
+        let Some((options, _)) = host.last_options(BOOM_ID) else {
+            panic!("the mode switch must redraw the same permanent tree");
         };
         assert!(
             options.len() > 5,
-            "Arcering's tree is unfiltered — the word typed in the Geometrie \
-             popup must not leak into other popups (a leaked 'kantopsluiting' \
-             filter would leave only a few rows), got {} rows",
+            "the tree is unfiltered again after the mode switch, got {} rows",
             options.len()
+        );
+    }
+
+    /// Achtste ronde (2026-12-24, naar een echte-host-melding van de
+    /// gebruiker): zoeken op "betonstraatsteen" in Arcering-modus liet ook
+    /// "DREMPEL - BETONSTRAATSTEEN" zien — grijs, want dat object heeft
+    /// alleen het element G (geen A, zie `data/nlcs`'s
+    /// `objecten-VH-5-2.csv`), dus geen arcering. "Zorg dat het zoekfilter
+    /// deze overslaat." `OPENVERHARDING_BETONSTRAATSTEEN` (element G/S/A)
+    /// is de echte tegenhanger die WEL moet blijven staan: beide objecten
+    /// bestaan in de echte NLCS-data, dus deze test zou eender welke
+    /// toekomstige tabel-aanpassing nog steeds signaleren.
+    #[test]
+    fn zoekfilter_slaat_modus_ongeschikte_treffers_over() {
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+        klik_modusknop(&mut plugin, &mut host, DrawMode::Arcering);
+
+        plugin.on_notification_with_host(
+            &mut host,
+            None,
+            HostNotification::PanelAction {
+                panel_id: PANEL_ID.to_string(),
+                control_id: "zoek_object".to_string(),
+                action: "change".to_string(),
+                value: Some(DialogValue::Text("betonstraatsteen".to_string())),
+            },
+        );
+
+        assert!(
+            host.last_options(BOOM_ID).is_some(),
+            "the search change must redraw the permanent tree"
+        );
+        // Rijlabels tonen alleen hun eigen naamdeel (v0.5.1) en de echte
+        // object-ids zijn de numerieke NLCS-codes, niet de symbolische
+        // naam — "2488" is OPENVERHARDING_BETONSTRAATSTEEN (G/S/A), "2344"
+        // is DREMPEL_BETONSTRAATSTEEN (G only), geverifieerd via
+        // `nlcs_zoek betonstraatsteen`.
+        let node_ids = plugin.state.lock().unwrap().wizard.tree_node_ids.clone();
+        assert!(
+            node_ids.iter().any(|id| id == "2488"),
+            "the arcering-capable OPENVERHARDING_BETONSTRAATSTEEN (id 2488, G/S/A) must still \
+             be a hit, got {node_ids:?}"
+        );
+        assert!(
+            !node_ids.iter().any(|id| id == "2344"),
+            "DREMPEL_BETONSTRAATSTEEN (id 2344) has no arcering (element G only) — a text \
+             match that the active mode greys out must not surface as a search hit, \
+             got {node_ids:?}"
+        );
+        // De eerste-treffer-sprong (Enter-benadering) mag ook niet op de
+        // overgeslagen rij landen.
+        let focus_id = {
+            let state = plugin.state.lock().unwrap();
+            state
+                .wizard
+                .tree_node_ids
+                .get(state.wizard.tree_index)
+                .cloned()
+        };
+        assert_ne!(
+            focus_id.as_deref(),
+            Some("2344"),
+            "the auto-focused first hit must not be the mode-unsupported object"
+        );
+
+        // Zonder actieve modus (gewoon browsen, geen zoekwoord-filter op
+        // modus-ondersteuning) blijft DREMPEL gewoon vindbaar — dit is
+        // specifiek een zoek-tijdens-een-modus-regel, geen algemene
+        // verbergregel (zie `tree_row_visible`'s doc).
+        let zonder_modus = NlcsOpentoolPlugin::tree_subtree_matches_and_supported(
+            "2344",
+            "betonstraatsteen",
+            None,
+            0,
+        );
+        assert!(
+            zonder_modus,
+            "without an active mode, DREMPEL_BETONSTRAATSTEEN must still be a plain text match"
+        );
+    }
+
+    /// Zevende ronde (2026-12-24): de "Volgende"-knop
+    /// (`CMD_ZOEK_VOLGENDE`) naast het gedeelde zoekveld — DE helft van de
+    /// bewuste Enter-benadering (dit API kent geen Enter-event; de eerste
+    /// treffer krijgt al automatisch focus, deze knop stapt verder).
+    /// Kernasserties:
+    /// 1. elke klik landt op de eerstvolgende treffer ná de huidige focus;
+    /// 2. na de laatste treffer wint de eerste weer (cyclisch);
+    /// 3. elke stap is een ZELF-matchende object-rij (geen hoofdgroep, geen
+    ///    louter-doorlinkende ouder);
+    /// 4. zónder zoekwoord doet de knop niets.
+    #[test]
+    fn zoek_volgende_knop_stapt_cyclisch_door_de_treffers() {
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+        // Typ een woord met meerdere treffers: "kantopsluiting" matcht de
+        // hoofdcode ÉN zijn varianten (zie de zoekveld-test hierboven).
+        plugin.on_notification_with_host(
+            &mut host,
+            None,
+            HostNotification::PanelAction {
+                panel_id: PANEL_ID.to_string(),
+                control_id: "zoek_object".to_string(),
+                action: "change".to_string(),
+                value: Some(DialogValue::Text("kantopsluiting".to_string())),
+            },
+        );
+        let eerste = {
+            let state = plugin.state.lock().unwrap();
+            let focus = state
+                .wizard
+                .tree_node_ids
+                .get(state.wizard.tree_index)
+                .cloned();
+            assert_eq!(
+                focus,
+                NlcsOpentoolPlugin::eerste_zoek_treffer(&state),
+                "the first keystroke already focuses the first treffer"
+            );
+            focus
+        }
+        .expect("kantopsluiting must have at least one treffer");
+        let treffers: Vec<String> = {
+            let state = plugin.state.lock().unwrap();
+            state
+                .wizard
+                .tree_node_ids
+                .iter()
+                .filter(|id| NlcsOpentoolPlugin::tree_row_matches_self(id, "kantopsluiting"))
+                .cloned()
+                .collect()
+        };
+        assert!(
+            treffers.len() >= 2,
+            "the fixture word must have multiple treffers to step through, got {treffers:?}"
+        );
+        assert!(treffers.contains(&eerste));
+
+        // Stap met de knop tot de cyclus weer bij de eerste treffer is.
+        let mut stappen = 0_usize;
+        loop {
+            assert!(plugin.dispatch(&mut host, CMD_ZOEK_VOLGENDE));
+            let focus = {
+                let state = plugin.state.lock().unwrap();
+                state
+                    .wizard
+                    .tree_node_ids
+                    .get(state.wizard.tree_index)
+                    .cloned()
+            }
+            .expect("the focus must stay on a visible row");
+            stappen += 1;
+            assert!(
+                treffers.contains(&focus),
+                "every step must land on a self-matching treffer row, got {focus:?}"
+            );
+            if focus == eerste {
+                break;
+            }
+            assert!(
+                stappen <= treffers.len(),
+                "the wrap must come within one full cycle ({}/{} so far)",
+                stappen,
+                treffers.len()
+            );
+        }
+        assert_eq!(
+            stappen,
+            treffers.len(),
+            "exactly one click per treffer, then the wrap back to the first"
+        );
+
+        // Zonder zoekwoord doet de knop niets (geen treffer om naar te
+        // springen, geen herrendering).
+        plugin.on_notification_with_host(
+            &mut host,
+            None,
+            HostNotification::PanelAction {
+                panel_id: PANEL_ID.to_string(),
+                control_id: "zoek_object".to_string(),
+                action: "change".to_string(),
+                value: Some(DialogValue::Text(String::new())),
+            },
+        );
+        let index_voor = plugin.state.lock().unwrap().wizard.tree_index;
+        assert!(plugin.dispatch(&mut host, CMD_ZOEK_VOLGENDE));
+        assert_eq!(
+            plugin.state.lock().unwrap().wizard.tree_index,
+            index_voor,
+            "without a search word the Volgende button must be a no-op"
         );
     }
 
@@ -9433,7 +10339,7 @@ mod tests {
         plugin.dispatch(&mut host, CMD_LAAG);
         browse_tree_without_mode(&mut plugin, &mut host);
 
-        select_tree_row(&mut plugin, &mut host, DrawMode::Geometrie, "RI");
+        select_tree_row(&mut plugin, &mut host, "RI");
         assert!(
             plugin
                 .state
@@ -9455,7 +10361,7 @@ mod tests {
                 .expect("RI must have a DRAINAGE child");
             state.wizard.tree_node_ids[pos].clone()
         };
-        select_tree_row(&mut plugin, &mut host, DrawMode::Geometrie, &drainage_id);
+        select_tree_row(&mut plugin, &mut host, &drainage_id);
         {
             let state = plugin.state.lock().unwrap();
             assert!(
@@ -9474,7 +10380,7 @@ mod tests {
             .into_iter()
             .find(|id| !NlcsOpentoolPlugin::tree_children_ids(id).is_empty())
             .expect("DRAINAGE must have at least one child that itself has children");
-        select_tree_row(&mut plugin, &mut host, DrawMode::Geometrie, &grandchild_id);
+        select_tree_row(&mut plugin, &mut host, &grandchild_id);
 
         let state = plugin.state.lock().unwrap();
         assert!(
@@ -9511,7 +10417,7 @@ mod tests {
         plugin.dispatch(&mut host, CMD_LAAG);
         browse_tree_without_mode(&mut plugin, &mut host);
 
-        select_tree_row(&mut plugin, &mut host, DrawMode::Geometrie, "VH");
+        select_tree_row(&mut plugin, &mut host, "VH");
 
         assert!(
             plugin
@@ -9521,16 +10427,14 @@ mod tests {
                 .wizard
                 .tree_expanded
                 .contains("VH"),
-            "selecting a hoofdgroep row must expand it"
+            "clicking a hoofdgroep row must expand it"
         );
 
         let first_child = NlcsOpentoolPlugin::tree_children_ids("VH")
             .into_iter()
             .next()
             .expect("VH must have at least one root object");
-        // v0.8.0: selecting the row itself already picks it now — no
-        // separate "Kies dit object" dispatch exists any more.
-        select_tree_row(&mut plugin, &mut host, DrawMode::Geometrie, &first_child);
+        double_click_tree_row(&mut plugin, &mut host, &first_child);
 
         let state = plugin.state.lock().unwrap();
         assert_eq!(
@@ -9560,7 +10464,7 @@ mod tests {
         // de one-shot start niets, de modus blijft actief en er is nog
         // geen object gekozen — precies de uitgangssituatie die deze test
         // nodig heeft ("een hoofdgroep-rij klikken mag niets kiezen").
-        open_mode_popup(&mut plugin, &mut host, DrawMode::Geometrie);
+        klik_modusknop(&mut plugin, &mut host, DrawMode::Geometrie);
         // tree_index defaults to 0, the first (alphabetically) hoofdgroep row.
         let id = {
             let state = plugin.state.lock().unwrap();
@@ -9571,7 +10475,7 @@ mod tests {
             "the first row must be a hoofdgroep for this test to mean anything"
         );
 
-        select_tree_row(&mut plugin, &mut host, DrawMode::Geometrie, &id);
+        select_tree_row(&mut plugin, &mut host, &id);
 
         assert!(
             plugin.state.lock().unwrap().wizard.object_ids.is_empty(),
@@ -9584,18 +10488,9 @@ mod tests {
         );
     }
 
-    /// Selecting a branch row (a plain `ListBox` "change" notification, no
-    /// button, no dispatch at all) must toggle its expand state
-    /// immediately — the fix requested after the user asked for
-    /// double-click-to-expand. Pure-state check via `handle_panel_change`
-    /// directly; see
-    /// `selecting_a_branch_row_redraws_the_tree_immediately_via_on_notification_with_host`
-    /// for the full host-aware path that also redraws it, with no
-    /// separate step needed since v0.4.0. Issue #5262 (2026-12-22): de
-    /// toggle-arm herkent alle zes boom-ids; hier staat de Geometrie-boom
-    /// model — het gedrag is per modus identiek.
+    /// Elke enkele klik klapt een tak open of weer dicht.
     #[test]
-    fn selecting_a_branch_row_toggles_expand_state_without_any_dispatch() {
+    fn a_single_click_toggles_a_branch_row() {
         let mut state = PluginState::default();
         state.wizard.tree_node_ids = hoofdgroep_codes().to_vec();
         let ri_index = hoofdgroep_codes()
@@ -9603,25 +10498,10 @@ mod tests {
             .position(|c| c == "RI")
             .expect("RI must be a real hoofdgroep code");
 
-        notify_choice_change(
-            &mut state,
-            &DrawMode::Geometrie.tree_id(),
-            ri_index,
-        );
-        assert!(
-            state.wizard.tree_expanded.contains("RI"),
-            "selecting RI must expand it immediately, with no button press"
-        );
-
-        notify_choice_change(
-            &mut state,
-            &DrawMode::Geometrie.tree_id(),
-            ri_index,
-        );
-        assert!(
-            !state.wizard.tree_expanded.contains("RI"),
-            "selecting the same already-expanded row again must collapse it"
-        );
+        notify_choice_change(&mut state, BOOM_ID, ri_index);
+        assert!(state.wizard.tree_expanded.contains("RI"));
+        notify_choice_change(&mut state, BOOM_ID, ri_index);
+        assert!(!state.wizard.tree_expanded.contains("RI"));
     }
 
     /// Selecting a LEAF row must not panic or insert anything into
@@ -9639,7 +10519,7 @@ mod tests {
         );
         state.wizard.tree_node_ids = vec![leaf.id.clone()];
 
-        notify_choice_change(&mut state, &DrawMode::Geometrie.tree_id(), 0);
+        notify_choice_change(&mut state, BOOM_ID, 0);
 
         assert!(state.wizard.tree_expanded.is_empty());
     }
@@ -9667,7 +10547,7 @@ mod tests {
         // The real notification sequence for one double-click gesture.
         NlcsOpentoolPlugin::handle_panel_change(
             &mut state,
-            &DrawMode::Geometrie.tree_id(),
+            BOOM_ID,
             "change",
             Some(DialogValue::Choice {
                 index: ri_index,
@@ -9676,7 +10556,7 @@ mod tests {
         );
         NlcsOpentoolPlugin::handle_panel_change(
             &mut state,
-            &DrawMode::Geometrie.tree_id(),
+            BOOM_ID,
             "double_click",
             Some(DialogValue::Choice {
                 index: ri_index,
@@ -9691,29 +10571,27 @@ mod tests {
     }
 
     /// The core guarantee this upgrade (v0.4.0, `on_notification_with_host`)
-    /// was built for: selecting a branch row shows the result immediately,
+    /// was built for: clicking a branch row shows the result immediately,
     /// with no separate "Boom verversen" dispatch in between (that button
     /// is gone — see the module doc comment). Asserts directly on what the
     /// host received via `update_panel`, not just on internal state: the
     /// tree options must already show RI expanded (with its children
-    /// visible) right after the one notification `select_tree_row` sends.
+    /// visible) right after the one notification `double_click_tree_row` sends.
     /// Issue #5262 (2026-12-22): via de Geometrie-boom, modus-loos (zie
     /// `browse_tree_without_mode`).
     #[test]
-    fn selecting_a_branch_row_redraws_the_tree_immediately_via_on_notification_with_host() {
+    fn clicking_a_branch_row_redraws_the_tree_immediately_via_on_notification_with_host() {
         let mut plugin = NlcsOpentoolPlugin::default();
         let mut host = RecordingHost::default();
         plugin.dispatch(&mut host, CMD_LAAG);
         browse_tree_without_mode(&mut plugin, &mut host);
 
-        select_tree_row(&mut plugin, &mut host, DrawMode::Geometrie, "RI");
+        select_tree_row(&mut plugin, &mut host, "RI");
 
-        let Some(DialogValue::ChoiceOptions { options, .. }) =
-            host.last_value(&DrawMode::Geometrie.tree_id())
-        else {
+        let Some(DialogValue::ChoiceOptions { options, .. }) = host.last_value(BOOM_ID) else {
             panic!(
-                "selecting RI must have sent updated ChoiceOptions for \"{}\"",
-                DrawMode::Geometrie.tree_id()
+                "clicking RI must have sent updated ChoiceOptions for \"{}\"",
+                BOOM_ID
             );
         };
         assert!(
@@ -9762,7 +10640,7 @@ mod tests {
             None,
             HostNotification::PanelAction {
                 panel_id: PANEL_ID.to_string(),
-                control_id: DrawMode::Geometrie.tree_id(),
+                control_id: BOOM_ID.to_string(),
                 action: "change".to_string(),
                 value: Some(DialogValue::Choice {
                     index: ri_index,
@@ -9775,7 +10653,7 @@ mod tests {
             None,
             HostNotification::PanelAction {
                 panel_id: PANEL_ID.to_string(),
-                control_id: DrawMode::Geometrie.tree_id(),
+                control_id: BOOM_ID.to_string(),
                 action: "double_click".to_string(),
                 value: Some(DialogValue::Choice {
                     index: ri_index,
@@ -9806,60 +10684,37 @@ mod tests {
         );
     }
 
-    /// "als ik op een laag dubbelklik moet de laag aangemaakt worden"
-    /// (v0.7.1): double-clicking a LEAF tree row (an actual object, no
-    /// children — nothing to expand/collapse, so a branch's "change"
-    /// toggle has no equivalent here) must pick that object AND run "Laag
-    /// aanmaken" for it in the same gesture, using the object's own
-    /// default (first-listed) variant. Issue #5262 (2026-12-22): het
-    /// event komt binnen op een boom-id per modus; zonder actieve modus
-    /// (de realistische "zomaar browsen"-situatie, zie `select_tree_row`'s
-    /// doc comment) betekent dat nog steeds: kiezen + laag aanmaken.
+    /// Kiezen maakt nog geen laag: rondklikken in de boom mag de tekening
+    /// niet vullen met lagen.
     #[test]
-    fn double_click_on_a_leaf_tree_row_creates_the_layer_directly() {
+    fn picking_a_leaf_creates_no_layer() {
         let mut plugin = NlcsOpentoolPlugin::default();
         let mut host = RecordingHost::default();
         plugin.dispatch(&mut host, CMD_LAAG);
-
         let leaf_id = object_tree()
             .iter()
             .find(|o| o.omschrijving == "KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP")
             .expect("fixture object must exist")
             .id
             .clone();
-        assert!(
-            NlcsOpentoolPlugin::tree_children_ids(&leaf_id).is_empty(),
-            "fixture must actually be a leaf for this test to mean anything"
-        );
+        assert!(NlcsOpentoolPlugin::tree_children_ids(&leaf_id).is_empty());
         {
             let mut state = plugin.state.lock().unwrap();
-            state.wizard.status_index = 0; // "Nieuw"
-            state.wizard.tree_node_ids = vec![leaf_id];
-            state.wizard.tree_index = 0;
+            NlcsOpentoolPlugin::select_object_for_restore(
+                &mut state,
+                object_tree().get(&leaf_id).unwrap(),
+            );
+            state.wizard.object_ids.clear();
+            NlcsOpentoolPlugin::render_tree(&mut state, &mut host, None);
         }
-
-        plugin.on_notification_with_host(
-            &mut host,
-            None,
-            HostNotification::PanelAction {
-                panel_id: PANEL_ID.to_string(),
-                control_id: DrawMode::Geometrie.tree_id(),
-                action: "double_click".to_string(),
-                value: Some(DialogValue::Choice {
-                    index: 0,
-                    text: String::new(),
-                }),
-            },
+        double_click_tree_row(&mut plugin, &mut host, &leaf_id);
+        select_tree_row(&mut plugin, &mut host, &leaf_id);
+        assert_eq!(
+            plugin.state.lock().unwrap().wizard.object_ids,
+            vec![leaf_id]
         );
-
-        assert!(
-            host.info_messages
-                .iter()
-                .any(|m| m.contains("N-WE-VH-KANTOPSLUITING_TROTTOIRBAND_130X150-OP DE KOP-G")),
-            "double-clicking the leaf must both pick it and create its layer in one step; \
-             info messages so far: {:?}",
-            host.info_messages
-        );
+        assert!(host.added_layers.is_empty());
+        assert!(host.executed_commands.is_empty());
     }
 
     /// Regression test for the Fase 2 startup hang: `on_load` (via
@@ -9867,8 +10722,10 @@ mod tests {
     /// the plugin's init handshake and must NEVER touch the embedded NLCS
     /// snapshot (parsing it, however fast it is for today's data size, does
     /// not belong on that blocking path - see DEVELOPMENT_CONTEXT.md).
-    /// Tweede ronde (2026-12-22): geldt net zo hard voor
-    /// `instellingen_panel_def`, dat `on_load` sindsdien ook bouwt.
+    /// Zesde ronde (2026-12-22): het instellingenscherm bouwt geen paneel
+    /// meer in `on_load` (de modale `DialogDef` ontstaat pas bij
+    /// `CMD_INSTELLINGEN`), maar dezelfde garantie geldt voor
+    /// `instellingen_dialog_def`, dus die gaat hier mee door de check.
     /// Asserting the `SNAPSHOT`/`OBJECT_TREE`/`HOOFDGROEP_CODES` statics
     /// stay uninitialized after building the panel definition catches a
     /// regression structurally, not just by timing.
@@ -9891,7 +10748,7 @@ mod tests {
         let tree_was_initialized = OBJECT_TREE.get().is_some();
         let hoofdgroep_was_initialized = HOOFDGROEP_CODES.get().is_some();
         let _ = NlcsOpentoolPlugin::panel_def();
-        let _ = NlcsOpentoolPlugin::instellingen_panel_def();
+        let _ = NlcsOpentoolPlugin::instellingen_dialog_def();
         assert_eq!(
             SNAPSHOT.get().is_some(),
             snapshot_was_initialized,
@@ -9975,203 +10832,42 @@ mod tests {
         None
     }
 
-    /// Tweede ronde van de Infradesign-indeling (2026-12-22, naar aanleiding
-    /// van schermafdrukken uit de draaiende host): de eerste top-level
-    /// control is een `Row` van precies TWEE kolommen — de (smallere)
-    /// linkerkolom (Status als RadioGroup, Sub, de zes modusknoppen, "Laag
-    /// automatisch meesturen", "Drawing units") en de middenkolom die de
-    /// vrijgekomen breedte krijgt: de tabknoppen+Instellingen-rij, dan de
-    /// vaste-plek-groep (Vakdiscipline, Elementcode, Schaal), dan de
-    /// compacte zoekrij, dan de drie content-pagina's (boom voorop).
-    /// Elementcode/Schaal zijn uit de linkerkolom naar die vaste-plek-groep
-    /// verhuisd; de verticale tabknoppenkolom is geen derde Row-kind meer;
-    /// de Vakdisciplines-config is het aparte instellingenpaneel geworden.
+    /// Achtste ronde (2026-12-24, op een nieuwe schets van de gebruiker):
+    /// de eerste top-level control is nog maar ÉÉN `Column` — niet langer
+    /// een `Row` van een smalle linker- en een brede middenkolom (tweede
+    /// ronde van de Infradesign-indeling, 2026-12-22). De gebruiker zag op
+    /// een echte screenshot "nog steeds 2 kolommen over de volledige
+    /// lengte van de palette" die in de nieuwe schets nergens terugkomen.
+    ///
+    /// Tweede helft van de achtste ronde (zelfde dag, op een nieuwe
+    /// screenshot): het blok boven de boom moest korter — `hoofdkolom()`
+    /// is nu maar DRIE regels: `status_rij()` (Status als Choice-dropdown,
+    /// Sub, én het tandwiel samen in één Row), de vaste-plek-groep
+    /// (Vakdiscipline, Elementcode, Schaal — nu ook een Row) en de enige
+    /// inhoudspagina (boom voorop). Het losse `modus_compact`-label is
+    /// helemaal geschrapt.
     #[test]
-    fn layout_puts_the_left_column_first_with_status_as_a_radio_group() {
+    fn layout_is_a_single_column_with_status_as_a_choice_dropdown() {
         let panel = NlcsOpentoolPlugin::panel_def();
 
-        let Some(DialogControl::Row {
-            controls: columns, ..
+        let Some(DialogControl::Column {
+            controls: hoofd, ..
         }) = panel.controls.first()
         else {
-            panic!("expected the outer Row as the first top-level control");
+            panic!("expected the single hoofdkolom Column as the first top-level control");
         };
         assert_eq!(
-            columns.len(),
-            2,
-            "tweede ronde: exactly a left and a full-width middle column, got {}",
-            columns.len()
-        );
-        let Some(DialogControl::Column {
-            controls: left, ..
-        }) = columns.first()
-        else {
-            panic!("expected the left column as the Row's first element");
-        };
-        // Derde ronde (2026-12-22): Status zit nu in een Row samen met het
-        // Vierde ronde (2026-12-22): de losse kleurvlakjes (Status/
-        // Discipline/Element, nlcstool.nl-palet) zijn verwijderd — ze
-        // stonden zichtbaar los van hun label (geen inline-tekstmechanisme
-        // in deze API om een kleurindicator echt aan een label te hechten),
-        // bevestigd op echte schermafdrukken. Status is dus weer gewoon de
-        // eerste control, geen wrapping Row.
-        assert!(
-            matches!(
-                left.first(),
-                Some(DialogControl::RadioGroup { id, horizontal: false, .. }) if id == "status"
-            ),
-            "Status must be a vertical RadioGroup, first in the left column (altijd linksbovenin)"
-        );
-        assert!(
-            matches!(left.get(1), Some(DialogControl::Text { id, .. }) if id == "substatus"),
-            "Sub must follow Status directly"
-        );
-        assert!(
-            find_control(left, "weergave").is_none() && find_control(left, "schaal").is_none(),
-            "tweede ronde: Elementcode and Schaal moved out of the left column into the middle column's fixed group"
-        );
-        assert!(
-            find_control(left, "kleur_status").is_none()
-                && find_control(left, "kleur_element").is_none()
-                && find_control(left, "element_label").is_none(),
-            "vierde ronde: the disconnected-looking swatches are gone"
-        );
-        let Some(DialogControl::Column {
-            controls: mode_buttons,
-            ..
-        }) = left.get(2)
-        else {
-            panic!("expected the mode-popup Column next in the left column");
-        };
-        // Issue #5262 (2026-12-22): de twaalf normaal/`_actief`-knoppen zijn
-        // ZES Popups geworden — per modus één, met de oude knop als trigger
-        // (eerste control) en de modus' eigen boom + (n.v.t.)-checkbox als
-        // popup-inhoud. De popup-ids staan hier in plaats van de
-        // knoppenparen.
-        assert_eq!(
-            mode_buttons
-                .iter()
-                .filter_map(|c| match c {
-                    DialogControl::Popup { id, .. } => Some(id.as_str()),
-                    _ => None,
-                })
-                .collect::<Vec<_>>(),
-            vec![
-                "popup_teken_geometrie",
-                "popup_teken_symbolen",
-                "popup_teken_arcering",
-                "popup_teken_vlakvulling",
-                "popup_teken_tekst",
-                "popup_teken_maatvoering",
-            ],
-            "each mode is one Popup in its own slot"
-        );
-        assert!(
-            mode_buttons.iter().all(|c| {
-                !matches!(c, DialogControl::StyledButton { id, .. }
-                    if id.ends_with("_actief"))
-            }),
-            "the normal/active button pairs are gone with the popup triggers"
-        );
-        for mode in DrawMode::ALL {
-            let Some(DialogControl::Popup {
-                controls: popup_controls,
-                width,
-                ..
-            }) = mode_buttons
-                .iter()
-                .find(|c| {
-                    matches!(
-                        c,
-                        DialogControl::Popup { id, .. } if id == &mode.popup_id()
-                    )
-                })
-            else {
-                panic!("expected the {} Popup", mode.popup_id());
-            };
-            assert_eq!(*width, Some(BOOM_POPUP_WIDTH));
-            // De trigger: de oude knopvorm, maar altijd Normal en zonder
-            // action — de knop-actie bereikt de plugin niet meer.
-            assert!(
-                matches!(
-                    popup_controls.first(),
-                    Some(DialogControl::StyledButton { id, label, style, action, align_h, width })
-                        if id == mode.button_id()
-                            && *style == ButtonStyle::Normal
-                            && action.is_none()
-                            && *align_h == Some(HorizontalAlign::Left)
-                            && *width == Some(MODE_BUTTON_WIDTH)
-                            && label.contains(mode.label())
-                ),
-                "{}'s trigger must be the old button form, always Normal, action-less",
-                mode.button_id()
-            );
-            // De popup-inhoud (vijfde ronde, 2026-12-22): het per-modus
-            // "Zoek object"-veld, de boom-ListBox en de (n.v.t.)-checkbox
-            // met hun per-modus-ids.
-            assert!(
-                matches!(
-                    popup_controls.get(1),
-                    Some(DialogControl::Text { id, label, default, .. })
-                        if id == &mode.zoek_id()
-                            && label == "Zoek object"
-                            && default.is_empty()
-                ),
-                "{} must hold the per-mode search field",
-                mode.zoek_id()
-            );
-            assert!(
-                matches!(
-                    popup_controls.get(2),
-                    Some(DialogControl::ListBox { id, height, .. })
-                        if id == &mode.tree_id() && *height == Some(220.0)
-                ),
-                "{} must hold the tree ListBox",
-                mode.tree_id()
-            );
-            assert!(
-                matches!(
-                    popup_controls.get(3),
-                    Some(DialogControl::Checkbox { id, default, .. })
-                        if id == &mode.toon_id() && !default
-                ),
-                "{} must hold the (n.v.t.) checkbox",
-                mode.toon_id()
-            );
-        }
-        assert_eq!(
-            left.len(),
+            hoofd.len(),
             3,
-            "vijfde ronde: the left column holds only Status, Sub and the mode popups; \
-             auto_layer/drawing_units moved to the middle column and Instellingen became the \
-             ImageButton at the top of the middle column, got {} controls",
-            left.len()
-        );
-        assert!(
-            find_control(left, "auto_layer").is_none()
-                && find_control(left, "drawing_units").is_none()
-                && find_control(left, "instellingen_open").is_none(),
-            "vijfde ronde: auto_layer, drawing_units and the settings button no longer live in the left column"
-        );
-
-        // De middenkolom (vijfde ronde, 2026-12-22): het tandwiel-icoontje,
-        // het statuslabel, de vaste-plek-groep en de enige inhoudspagina.
-        let Some(DialogControl::Column {
-            controls: middle, ..
-        }) = columns.get(1)
-        else {
-            panic!("expected the middle column as the Row's second element");
-        };
-        assert_eq!(
-            middle.len(),
-            4,
-            "vijfde ronde: tandwiel + statuslabel + fixed group + boom page, got {}",
-            middle.len()
+            "achtste ronde (tweede helft): status_rij + fixed group + boom page, got {}",
+            hoofd.len()
         );
         assert!(
             find_control(&panel.controls, "modus_status").is_none()
-                && find_control(&panel.controls, "boom_pad").is_none(),
-            "the loose Modus/boom_pad text rows are gone"
+                && find_control(&panel.controls, "boom_pad").is_none()
+                && find_control(&panel.controls, "modus_compact").is_none(),
+            "the loose Modus/boom_pad/modus_compact text rows are gone — the active mode \
+             already shows via the highlighted icon"
         );
         assert!(
             find_control(&panel.controls, "tabs").is_none()
@@ -10184,18 +10880,49 @@ mod tests {
             find_control(&panel.controls, "zoek").is_none()
                 && find_control(&panel.controls, "zoeken").is_none()
                 && find_control(&panel.controls, "zoek_wis").is_none(),
-            "vijfde ronde: the compact search row is gone; search lives per popup (zoek_<mode>)"
+            "vijfde ronde: the compact search row is gone; search lives in the shared \
+             zoek_object field above the permanent tree"
         );
-        // Rij 0: het tandwiel — een ImageButton met label None, vaste
-        // hoogte en CMD_INSTELLINGEN, als enige control in een eigen
-        // rechts uitgelijnde Column op de vaste plek rechtsboven.
+        // Rij 0: status_rij() — Status (Choice, "STATUS — dropdown met
+        // alle statussen" uit de schets), Sub, en het tandwiel, alledrie
+        // in ÉÉN Row (tweede helft van de achtste ronde: het tandwiel had
+        // eerst zijn eigen volle rij, nu deelt het deze om het blok korter
+        // te maken — "een klein knopje... zo min mogelijk ruimte").
+        let Some(DialogControl::Row {
+            controls: status_rij,
+            ..
+        }) = hoofd.first()
+        else {
+            panic!("expected status_rij() as the first control of the hoofdkolom");
+        };
+        assert!(
+            matches!(
+                status_rij.first(),
+                Some(DialogControl::Choice { id, default_index: 0, .. }) if id == "status"
+            ),
+            "Status must be a Choice dropdown, per the user's sketch"
+        );
+        assert!(
+            matches!(status_rij.get(1), Some(DialogControl::Text { id, .. }) if id == "substatus"),
+            "Sub must follow Status directly"
+        );
+        let Some(DialogControl::Row {
+            controls: knoppen, ..
+        }) = status_rij.get(2)
+        else {
+            panic!("expected the wheel + Actief Row as status_rij's third control");
+        };
+        assert!(
+            find_control(&knoppen[1..], "actief_aan").is_some(),
+            "the Actief button sits right next to the settings wheel"
+        );
         let Some(DialogControl::Column {
             controls: tandwiel_col,
             align_h: tandwiel_align,
             ..
-        }) = middle.first()
+        }) = knoppen.first()
         else {
-            panic!("expected the settings-wheel column on top of the middle column");
+            panic!("expected the settings-wheel column as status_rij's third control");
         };
         assert_eq!(
             *tandwiel_align,
@@ -10225,57 +10952,178 @@ mod tests {
             find_control(&panel.controls, "instellingen_open_actief").is_none(),
             "the settings wheel is deliberately NOT an active/inactive tab pair"
         );
-        // Rij 1: het ene compacte statuslabel — sinds de vijfde ronde
-        // ZONDER NLCS-versieprefix (de versie staat in de paneeltitel) en
-        // leeg zolang er geen modus actief is.
-        assert!(
-            matches!(
-                middle.get(1),
-                Some(DialogControl::Label { id, text, align_h })
-                    if id == "modus_compact"
-                        && text.is_empty()
-                        && *align_h == Some(HorizontalAlign::Right)
-            ),
-            "the compact mode label sits under the wheel, right-aligned, empty without a mode"
-        );
-        // Rij 2: de vaste-plek-groep — Vakdiscipline, Elementcode, Schaal,
-        // en sinds de vijfde ronde ook "Aut. meesturen" en "Drawing
-        // units" (verhuisd vanuit de linkerkolom, zelfde ids/defaults).
-        let Some(DialogControl::Column {
-            controls: vaste_plek, ..
-        }) = middle.get(2)
+        // Rij 1: de vaste-plek-groep — Vakdiscipline, Elementcode, Schaal,
+        // nu een Row (tweede helft van de achtste ronde: opnieuw
+        // geprobeerd met de volle breedte van de hoofdkolom, zie
+        // `hoofdkolom`'s doc voor waarom dat nu anders kan uitpakken dan
+        // de vierde ronde). Zevende ronde (2026-12-24): "Aut. meesturen"
+        // (auto_layer) is verhuisd naar de Eigenschappen-balk (als
+        // ACTIEF-schakelaar) en "Drawing units" naar het
+        // instellingenscherm (tab "Eenheden").
+        let Some(DialogControl::Row {
+            controls: vaste_plek,
+            ..
+        }) = hoofd.get(1)
         else {
-            panic!("expected the fixed group as the third control of the middle column");
+            panic!("expected the fixed group Row as the second control of the hoofdkolom");
         };
         let vaste_plek_ids: Vec<&str> = vaste_plek.iter().filter_map(|c| c.id()).collect();
         assert_eq!(
             vaste_plek_ids,
-            vec!["discipline", "weergave", "schaal", "auto_layer", "drawing_units"],
-            "Vakdiscipline, Elementcode, Schaal, Aut. meesturen and Drawing units sit together at one fixed spot"
+            vec!["discipline", "weergave", "schaal"],
+            "zevende ronde: Vakdiscipline, Elementcode and Schaal sit together at one \
+             fixed spot; auto_layer/drawing_units moved out"
         );
         assert!(
-            matches!(
-                find_control(vaste_plek, "auto_layer"),
-                Some(DialogControl::Checkbox { default, .. }) if *default
-            ),
-            "auto_layer keeps its default-on"
+            find_control(&panel.controls, "drawing_units").is_none(),
+            "the drawing-units choice no longer lives in the main palette (it is in the \
+             settings dialog's Eenheden tab now)"
         );
-        // Rij 3: de enige inhoudspagina.
+        // Rij 2: de enige inhoudspagina. Zevende ronde (2026-12-24): de
+        // pagina begint met de zes icoonknoppen (Row van zes kolommen,
+        // elk met het normaal/actief-paar), dan de gedeelde zoekrij
+        // (Zoek object + Volgende), dan de PERMANENTE boom-ListBox —
+        // pas daaronder de zes modus-sub-UI's (Geometrie voorop), die
+        // allemaal hun voorbeeld-Sketch houden zodat de Eigenschappen-
+        // balk onderaan op een vaste hoogte blijft.
         let DialogControl::Column {
-            controls: inhoud,
-            ..
-        } = middle.get(3).expect("the boom page must follow the fixed group")
+            controls: inhoud, ..
+        } = hoofd
+            .get(2)
+            .expect("the boom page must follow the fixed group")
         else {
             panic!("the boom page must be a plain Column");
         };
+        // Bovenaan: de modus-icoonknoppen, in een Row van zes kleine
+        // kolommen (de breedte-workaround, zie `mode_column`'s doc).
+        let Some(DialogControl::Row {
+            controls: icoon_kolommen,
+            ..
+        }) = inhoud.first()
+        else {
+            panic!("the content page must lead with the mode icon buttons Row");
+        };
+        assert_eq!(
+            icoon_kolommen.len(),
+            DrawMode::ALL.len(),
+            "one small Column per mode, got {}",
+            icoon_kolommen.len()
+        );
+        for (kolom, mode) in icoon_kolommen.iter().zip(DrawMode::ALL) {
+            let DialogControl::Column { controls: paar, .. } = kolom else {
+                panic!("each mode slot must be a small Column");
+            };
+            // Het normaal/actief-paar: twee ImageButtons met elk een
+            // 24x24-SVG, vaste hoogte en het bestaande CMD_TEKEN_*-commando
+            // (de actieve variant krijgt zijn blauw achtergrondvlak van
+            // `icoon_svg_actief` en wordt pas via Visible getoond).
+            assert!(
+                matches!(
+                    paar.first(),
+                    Some(DialogControl::ImageButton { id, label, svg, height, action })
+                        if id == mode.button_id()
+                            && label.is_none()
+                            && svg.contains("<svg")
+                            && svg.contains(mode.icoon_markup())
+                            && !svg.contains("fill-opacity=\"0.3\"")
+                            && *height == Some(MODE_ICON_HOOGTE)
+                            && action.as_deref() == Some(mode.command_id())
+                ),
+                "{} must be an icon-only ImageButton with the mode's own SVG and command",
+                mode.button_id()
+            );
+            assert!(
+                matches!(
+                    paar.get(1),
+                    Some(DialogControl::ImageButton { id, label, svg, height, action })
+                        if id == &mode.actief_button_id()
+                            && label.is_none()
+                            && svg.contains(mode.icoon_markup())
+                            && svg.contains("fill-opacity=\"0.3\"")
+                            && *height == Some(MODE_ICON_HOOGTE)
+                            && action.as_deref() == Some(mode.command_id())
+                ),
+                "{} must be the active-variant ImageButton (blue background in its SVG)",
+                mode.actief_button_id()
+            );
+        }
+        // Dan de gedeelde zoekrij: Zoek object + de Volgende-knop (de
+        // bewuste Enter-benadering, zie `boom_page`'s commentaar).
+        let Some(DialogControl::Row {
+            controls: zoek_rij, ..
+        }) = inhoud.get(1)
+        else {
+            panic!("the shared search row must sit between the icon buttons and the tree");
+        };
         assert!(
-            matches!(inhoud.first(), Some(DialogControl::Sketch { id, .. }) if id == "symbool_preview"),
-            "the symbol preview leads the only content page now that the tree moved into the mode popups"
+            matches!(
+                zoek_rij.first(),
+                Some(DialogControl::Text { id, label, default, .. })
+                    if id == "zoek_object" && label == "Zoek object" && default.is_empty()
+            ),
+            "the ONE shared search field (was six per-popup fields)"
         );
         assert!(
-            find_control(&panel.controls, "boom").is_none()
-                && find_control(&panel.controls, "toon_niet_passend").is_none(),
-            "the permanent tree ListBox and its checkbox are gone; each mode's popup holds its own (boom_<mode>, toon_niet_passend_<mode>)"
+            matches!(
+                zoek_rij.get(1),
+                Some(DialogControl::Button { id, label, action, .. })
+                    if id == "zoek_volgende"
+                        && label == "Volgende"
+                        && action.as_deref() == Some(CMD_ZOEK_VOLGENDE)
+            ),
+            "the Volgende button steps through the treffers (the Enter approximation)"
+        );
+        // Dan de PERMANENTE boom zelf: één ListBox op de vaste
+        // boom-hoogte.
+        assert!(
+            matches!(
+                inhoud.get(2),
+                Some(DialogControl::ListBox { id, height, .. })
+                    if id == BOOM_ID && *height == Some(BOOM_TREE_HEIGHT)
+            ),
+            "the permanent tree ListBox (id boom, BOOM_TREE_HEIGHT) must sit under the \
+             search row, got {:?}",
+            inhoud.get(2).map(|c| c.id())
+        );
+        assert!(
+            matches!(inhoud.get(3), Some(DialogControl::Row { controls, .. })
+                if find_control(controls, "geometrie_line").is_some()),
+            "directly under the tree come the Geometrie draw buttons"
+        );
+        // Elfde ronde: een `Row` heeft geen id, dus een rij met alleen
+        // verborgen controls houdt haar tussenruimte. Alleen de zoekrij en
+        // de Geometrie-knoppen mogen daarom los in de hoofdkolom staan.
+        let losse_rijen = inhoud
+            .iter()
+            .skip(3)
+            .filter(|c| matches!(c, DialogControl::Row { .. }))
+            .count();
+        assert_eq!(
+            losse_rijen, 1,
+            "mode rows must sit in a hideable Fields group"
+        );
+        for preview_id in ["symbool_preview", "arcering_preview", "vlakvulling_preview"] {
+            assert!(
+                matches!(
+                    find_control(inhoud, preview_id),
+                    Some(DialogControl::Sketch { .. })
+                ),
+                "{preview_id} must be a Sketch on the content page"
+            );
+        }
+        assert!(
+            find_control(&panel.controls, "toon_niet_passend").is_none(),
+            "the (n.v.t.) checkbox is gone entirely — unsupported rows are greyed per row \
+             instead of hidden or suffixed"
+        );
+        assert!(
+            panel
+                .controls
+                .iter()
+                .all(|c| !matches!(c, DialogControl::Popup { .. }))
+                && find_control(&panel.controls, "boom").is_some(),
+            "zevende ronde: no Popup control remains anywhere in the panel, and the \
+             permanent boom ListBox is back"
         );
         assert!(
             find_control(&panel.controls, "object").is_none()
@@ -10287,26 +11135,20 @@ mod tests {
             "vijfde ronde: the Zoeken picker and the free Bibliotheek page are gone with their controls"
         );
         assert!(
-            !inhoud
-                .iter()
-                .any(|c| matches!(c, DialogControl::ImageButton { .. })),
-            "no mode icon button may remain at the top of the tree page"
-        );
-        assert!(
             find_control(inhoud, "symbool_preview").is_some()
                 && find_control(inhoud, "symbool_keuze").is_some()
-                && find_control(inhoud, "symbool_volgende").is_some()
+                && find_control(inhoud, "symbool_kandidaten").is_some()
                 && find_control(inhoud, "symbool_object_invoegen").is_some(),
             "the symbol preview controls must live on the content page"
         );
         // De voormalige vierde pagina is géén onderdeel van de hoofd-
-        // palette meer: de Vakdisciplines-config leeft in het aparte
-        // instellingenpaneel (zie de aparte test hieronder).
+        // palette meer: de Vakdisciplines-config leeft in het modale
+        // instellingenscherm (zie de aparte test hieronder).
         assert!(
             find_control(&panel.controls, "vakdiscipline_keuze").is_none()
                 && find_control(&panel.controls, "hg_AL").is_none()
                 && find_control(&panel.controls, "vakdiscipline_alles").is_none(),
-            "the Vakdisciplines config must live in the separate settings panel, not in the main palette"
+            "the Vakdisciplines config must live in the modal settings dialog, not in the main palette"
         );
         assert!(
             find_control(&panel.controls, "groep_boom").is_none()
@@ -10314,43 +11156,31 @@ mod tests {
                 && find_control(&panel.controls, "groep_tekenen").is_none(),
             "no collapsible Fields groups may wrap the tree, search or teken buttons"
         );
-        // De zes modusknoppen (issue #5262, 2026-12-22): elke
-        // teken_<mode>-knop bestaat nog (als Popup-trigger, altijd
-        // Normal, zonder action) mét zijn tooltip; de `_actief`-
-        // tegenhangers zijn weg.
+        // De zes modusknoppen (zevende ronde, 2026-12-24): icoonknoppen
+        // mét hun `_actief`-tegenhanger (het zichtbaarheids-paar dat de
+        // actieve modus toont), elk met een tooltip die met de titel van
+        // de knop begint — de actieve variant krijgt dezelfde tekst,
+        // want het paar deelt één plek.
         for mode in DrawMode::ALL {
             let id = mode.button_id();
+            let active_id = mode.actief_button_id();
             assert!(
                 matches!(
-                    find_control(&panel.controls, id),
-                    Some(DialogControl::StyledButton { width: Some(w), .. })
-                        if *w == MODE_BUTTON_WIDTH
+                    find_control(&panel.controls, &active_id),
+                    Some(DialogControl::ImageButton { .. })
                 ),
-                "{id} must be a MODE_BUTTON_WIDTH StyledButton (the popup trigger)"
+                "{active_id} must exist as the mode's active-variant icon button"
             );
-            assert!(
-                panel.tooltips.contains_key(id),
-                "{id} needs a tooltip to explain the glyph+label"
-            );
-            let active_id = format!("{id}_actief");
-            assert!(
-                find_control(&panel.controls, &active_id).is_none(),
-                "{active_id} is gone with the popup triggers"
-            );
-        }
-        // De boom-hoogte (v0.24.6) geldt nu per popup-ListBox.
-        for mode in DrawMode::ALL {
-            let Some(DialogControl::ListBox { height, .. }) =
-                find_control(&panel.controls, &mode.tree_id())
-            else {
-                panic!("expected the {} ListBox", mode.tree_id());
-            };
-            assert_eq!(
-                *height,
-                Some(220.0),
-                "v0.24.6: {} stays short enough for the compact Tekst options (Cursief/START) and Maatvoering options without a palette scrollbar",
-                mode.tree_id()
-            );
+            for knop_id in [id, active_id.as_str()] {
+                let Some(tip) = panel.tooltips.get(knop_id) else {
+                    panic!("{knop_id} needs a tooltip");
+                };
+                assert!(
+                    tip.starts_with(mode.label()),
+                    "{knop_id}'s tooltip must lead with the button title ({}), got {tip:?}",
+                    mode.label()
+                );
+            }
         }
 
         // STAP 3: de Eigenschappen-balk is de laatste top-level control,
@@ -10405,20 +11235,51 @@ mod tests {
             );
         }
 
-        // Vijfde ronde (2026-12-22): de kleine expliciete marge-Label
-        // tussen de kolommen-Row en de Eigenschappen-balk, en de balk
-        // zelf als laatste top-level control.
-        assert!(
-            matches!(
-                panel.controls.get(1),
-                Some(DialogControl::Label { id, .. }) if id == "eigenschappen_marge"
-            ),
-            "a spacer label separates the columns from the properties bar"
-        );
+        // Rij 4: de twee uitgeschakelde placeholder-knoppen.
+        let Some(DialogControl::Row {
+            controls: knoppen_rij,
+            ..
+        }) = controls.get(3)
+        else {
+            panic!("row 4 must hold the placeholder buttons");
+        };
+        // De twee placeholder-knoppen: zichtbaar (in de def) maar
+        // uitgeschakeld (in `disabled`), met een tooltip die uitlegt wat
+        // ze STRAKS doen — géén enkele functionaliteit deze ronde
+        // (uitdrukkelijke afbakening van de gebruiker).
+        for (kolom_index, knop_id) in [(0, "eigenschap_pipet"), (1, "eigenschap_match")] {
+            let Some(DialogControl::Column { controls: knop, .. }) = knoppen_rij.get(kolom_index)
+            else {
+                panic!("the placeholder buttons each sit in their own small Column");
+            };
+            assert!(
+                matches!(
+                    knop.first(),
+                    Some(DialogControl::ImageButton { id, label, svg, action, .. })
+                        if id == knop_id
+                            && label.is_none()
+                            && svg.contains("<svg")
+                            && action.is_none()
+                ),
+                "{knop_id} must be a visible icon-only ImageButton placeholder"
+            );
+            assert!(
+                panel.disabled.contains(&knop_id.to_string()),
+                "{knop_id} must be registered disabled — it is a placeholder this round"
+            );
+            let Some(tip) = panel.tooltips.get(knop_id) else {
+                panic!("{knop_id} needs a tooltip explaining what it will do later");
+            };
+            assert!(
+                tip.to_lowercase().contains("binnenkort"),
+                "{knop_id}'s tooltip must say the function is coming later, got {tip:?}"
+            );
+        }
+
         assert_eq!(
             panel.controls.len(),
-            3,
-            "top level is exactly: columns Row, spacer, properties Fields"
+            2,
+            "top level is exactly: main Column, properties Fields"
         );
     }
 
@@ -10476,25 +11337,25 @@ mod tests {
         let mut plugin = NlcsOpentoolPlugin::default();
         let mut host = RecordingHost::default();
         plugin.dispatch(&mut host, CMD_LAAG); // seeds WE
-        // Issue #5262: eerst een modus activeren via het popup-open-event,
-        // anders is er geen boom om te herkennen (de popup-open-herkening
-        // herrendert zelf altijd vers). Vijfde ronde (2026-12-22): "en de
-        // zoekfunctie" betekent nu het per-popup zoekveld — via het
-        // zoek-woord wordt dezelfde boom gefilterd die de discipline ook
-        // filtert.
-        open_mode_popup(&mut plugin, &mut host, DrawMode::Geometrie);
+                                              // Issue #5262: eerst een modus activeren via het popup-open-event,
+                                              // anders is er geen boom om te herkennen (de popup-open-herkening
+                                              // herrendert zelf altijd vers). Vijfde ronde (2026-12-22): "en de
+                                              // zoekfunctie" betekent nu het per-popup zoekveld — via het
+                                              // zoek-woord wordt dezelfde boom gefilterd die de discipline ook
+                                              // filtert.
+        klik_modusknop(&mut plugin, &mut host, DrawMode::Geometrie);
         plugin.on_notification_with_host(
             &mut host,
             None,
             HostNotification::PanelAction {
                 panel_id: PANEL_ID.to_string(),
-                control_id: DrawMode::Geometrie.zoek_id(),
+                control_id: "zoek_object".to_string(),
                 action: "change".to_string(),
                 value: Some(DialogValue::Text("kantopsluiting".to_string())),
             },
         );
         {
-            let Some((options, _)) = host.last_options(&DrawMode::Geometrie.tree_id()) else {
+            let Some((options, _)) = host.last_options(BOOM_ID) else {
                 panic!("expected filtered tree options");
             };
             assert!(
@@ -10525,7 +11386,7 @@ mod tests {
         // het zoekwoord nog actief laat CO geen enkele match meer zien
         // (de oude test gebruikte hiervoor de aparte zoekresultaten-lijst,
         // die bestaat niet meer).
-        let Some((options, _)) = host.last_options(&DrawMode::Geometrie.tree_id()) else {
+        let Some((options, _)) = host.last_options(BOOM_ID) else {
             panic!("expected redrawn tree after switching to CO");
         };
         assert_eq!(
@@ -10565,14 +11426,37 @@ mod tests {
                 "checkbox label for {code} must match the tree label"
             );
         }
-        // Tweede ronde (2026-12-22): de Vakdisciplines-config is geen
-        // pagina in de hoofd-palette meer maar de inhoud van het aparte
-        // instellingenpaneel (PANEL_ID_INSTELLINGEN).
-        let instellingen = NlcsOpentoolPlugin::instellingen_panel_def();
-        assert_eq!(instellingen.id, PANEL_ID_INSTELLINGEN);
-        assert_eq!(instellingen.title, "NLCS Instellingen");
-        let Some(DialogControl::Column { controls, .. }) = instellingen.controls.first() else {
-            panic!("expected the Vakdisciplines content as the settings panel's first control");
+        // Zesde ronde (2026-12-22): de Vakdisciplines-config is geen
+        // pagina in de hoofd-palette en geen tweede dock-palet meer, maar
+        // de inhoud van het MODALE instellingenscherm
+        // (`instellingen_dialog_def`, geopend via `host.show_dialog`).
+        // Zevende ronde (2026-12-24): dat scherm is TABBLADEN gaan
+        // voeren — de vakdiscipline-inhoud woont nu op pagina 0 van het
+        // `Tabs`-control ("Vakdisciplines"), de drawing_units-Choice op
+        // pagina 1 ("Eenheden", zie de aparte test hierboven).
+        let instellingen = NlcsOpentoolPlugin::instellingen_dialog_def();
+        assert_eq!(instellingen.title, INSTELLINGEN_DIALOOG_TITEL);
+        assert_eq!(instellingen.submit_label, "Gereed");
+        assert_eq!(instellingen.cancel_label, "Sluiten");
+        assert!(!instellingen.validate_on_submit);
+        // De dialoog is één rij met het Tabs-control erin.
+        let Some(DialogRow {
+            controls: row_controls,
+            ..
+        }) = instellingen.rows.first()
+        else {
+            panic!("expected the settings dialog to hold a row");
+        };
+        let Some(DialogControl::Tabs { labels, pages, .. }) = row_controls.first() else {
+            panic!("expected the Tabs control as the dialog's first control");
+        };
+        assert_eq!(
+            labels.first().map(String::as_str),
+            Some("Vakdisciplines"),
+            "the first tab is the Vakdisciplines config, got {labels:?}"
+        );
+        let Some(DialogControl::Column { controls, .. }) = pages.first() else {
+            panic!("expected the Vakdisciplines page as a plain Column");
         };
         let checkboxes: Vec<&String> = controls
             .iter()
@@ -10581,7 +11465,11 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(checkboxes.len(), 34, "the settings panel must show 34 tick boxes");
+        assert_eq!(
+            checkboxes.len(),
+            34,
+            "the settings dialog must show 34 tick boxes"
+        );
         let unique: HashSet<&String> = checkboxes.iter().copied().collect();
         assert_eq!(unique.len(), 34, "checkbox ids must be unique");
         assert!(controls.iter().any(|control| matches!(
@@ -10825,12 +11713,14 @@ mod tests {
         assert!(!state.vakdiscipline_overrides.contains_key("XX"));
     }
 
-    /// Tweede ronde (2026-12-22): CMD_INSTELLINGEN opent het aparte
-    /// instellingenpaneel (`host.toggle_panel(PANEL_ID_INSTELLINGEN,
-    /// Some(true))`), start het op de actieve discipline (de spiegel van
-    /// de oude tab-3-logica in `activate_tab`, v0.16.0) en stuurt de
-    /// verse vakdiscipline-waarden naar dat eigen paneel-id — niet naar
-    /// de hoofd-palette.
+    /// Zesde ronde (2026-12-22): CMD_INSTELLINGEN opent het ECHTE modale,
+    /// gecentreerde instellingenscherm (`host.show_dialog`, de spiegel van
+    /// de echte host: openen en meteen `Cancelled` teruggeven) i.p.v. een
+    /// tweede dock-palet te tonen, start het op de actieve discipline (de
+    /// spiegel van de oude tab-3-logica in `activate_tab`, v0.16.0) en
+    /// stuurt de verse vakdiscipline-waarden naar de DIALAOG-TITEL — de
+    /// host matcht die op de zojuist geopende modale dialoog (gecheckt
+    /// tegen de gepine bron, host_api.rs' update_panel).
     #[test]
     fn instellingen_commando_opent_apart_venster_op_de_actieve_discipline() {
         let plugin = NlcsOpentoolPlugin::default();
@@ -10841,10 +11731,19 @@ mod tests {
 
         assert!(plugin.dispatch(&mut host, CMD_INSTELLINGEN));
 
-        assert_eq!(
-            host.toggled_panels,
-            vec![(PANEL_ID_INSTELLINGEN.to_string(), Some(true))],
-            "CMD_INSTELLINGEN must show the separate settings panel"
+        // Eén modale dialoog, met de verwachte titel en "Gereed"/"Sluiten"
+        // als knoppen (bewust géén annuleer-semantiek: elke wijziging is
+        // al opgeslagen, zie `instellingen_dialog_def`'s doc).
+        assert_eq!(host.shown_dialogs.len(), 1);
+        let dialog = &host.shown_dialogs[0];
+        assert_eq!(dialog.title, INSTELLINGEN_DIALOOG_TITEL);
+        assert_eq!(dialog.submit_label, "Gereed");
+        assert_eq!(dialog.cancel_label, "Sluiten");
+        // Geen dock-palet-toggle meer: het oude tweede paneel bestaat niet.
+        assert!(
+            host.toggled_panels.is_empty(),
+            "CMD_INSTELLINGEN must not toggle a dock panel any more, got {:?}",
+            host.toggled_panels
         );
         let Some((panel_id, values)) = host
             .panel_updates
@@ -10852,37 +11751,53 @@ mod tests {
             .rev()
             .find(|(_, values)| values.contains_key("vakdiscipline_keuze"))
         else {
-            panic!("expected fresh vakdiscipline values for the settings panel");
+            panic!("expected fresh vakdiscipline values for the settings dialog");
         };
         assert_eq!(
-            panel_id, PANEL_ID_INSTELLINGEN,
-            "the vakdiscipline values must target the settings panel, not the main palette"
+            panel_id, INSTELLINGEN_DIALOOG_TITEL,
+            "the vakdiscipline values must target the settings dialog title, not a panel id"
         );
         // Spiegel van de oude activate_tab(3)-logica: het scherm start op
         // de actieve discipline — na een verse CMD_LAAG is dat de
         // standaarddiscipline WE.
         match values.get("vakdiscipline_keuze") {
-            Some(DialogValue::ChoiceOptions {
-                selected_index, ..
-            }) => {
+            Some(DialogValue::ChoiceOptions { selected_index, .. }) => {
                 let code = discipline_code_at(*selected_index);
-                assert_eq!(code, "WE", "the settings screen must start on the active discipline");
+                assert_eq!(
+                    code, "WE",
+                    "the settings screen must start on the active discipline"
+                );
             }
             other => panic!("expected ChoiceOptions for vakdiscipline_keuze, got {other:?}"),
         }
         // Alle 34 checkboxes én de statusregel zitten in dezelfde update.
-        let checkbox_count = values
-            .keys()
-            .filter(|id| id.starts_with("hg_"))
-            .count();
+        let checkbox_count = values.keys().filter(|id| id.starts_with("hg_")).count();
         assert_eq!(checkbox_count, 34);
         assert!(
             matches!(
                 values.get("vakdiscipline_status"),
                 Some(DialogValue::Text(text)) if text.contains("hoofdgroepen zichtbaar")
             ),
-            "the settings panel must carry its own status line"
+            "the settings dialog must carry its own status line"
         );
+        // Zevende ronde (2026-12-24): dezelfde update spiegelt óók de
+        // eenheden-keuze van de "Eenheden"-tab (de Eenheden-tab woont in
+        // hetzelfde formulie, dus `vakdiscipline_full_values` draagt hem
+        // mee — zie die functie).
+        match values.get("drawing_units") {
+            Some(DialogValue::ChoiceOptions {
+                options,
+                selected_index,
+            }) => {
+                assert_eq!(
+                    options,
+                    &vec!["Meters".to_string(), "Millimeters".to_string()],
+                    "the Eenheden tab's choice must be mirrored into the dialog values"
+                );
+                assert_eq!(*selected_index, 0, "default meters after a fresh CMD_LAAG");
+            }
+            other => panic!("expected ChoiceOptions for drawing_units, got {other:?}"),
+        };
         // De instellingen mogen de hoofd-palette-structuur niet raken: er
         // is geen update met vakdiscipline-waarden richting PANEL_ID.
         assert!(
@@ -10894,17 +11809,20 @@ mod tests {
         );
     }
 
-    /// Tweede ronde (2026-12-22): een keuze-wijziging UIT het
-    /// instellingenpaneel werkt op de juiste discipline en ververst de
-    /// waarden van dát paneel (PANEL_ID_INSTELLINGEN) — de host routeert
-    /// PanelAction per paneel-id. Bewust alleen de persist-vrije route
-    /// (vakdiscipline_keuze): een hg_-change loopt via
-    /// `after_visibility_change` → `persist_vakdisciplines` en schrijft
-    /// het ECHTE vakdisciplines.txt van de gebruiker — die route was ook
-    /// voorheen nooit end-to-end gedekt (alleen via de pure
+    /// Zesde ronde (2026-12-22): een keuze-wijziging UIT het modale
+    /// instellingenscherm werkt op de juiste discipline en ververst de
+    /// waarden van dát scherm (gericht op de dialoog-TITEL). De host levert
+    /// een dialoog-event af met de gebeurteniswaarde verpakt in
+    /// `DialogValue::Fields` onder `__event_value__` (gecheckt tegen de
+    /// gepine bron, src/app/mod.rs' `dispatch_plugin_dialog_action`
+    /// fallback) — precies die vorm levert deze test af. Bewust alleen de
+    /// persist-vrije route (vakdiscipline_keuze): een hg_-change loopt
+    /// via `after_visibility_change` → `persist_vakdisciplines` en
+    /// schrijft het ECHTE vakdisciplines.txt van de gebruiker — die route
+    /// was ook voorheen nooit end-to-end gedekt (alleen via de pure
     /// `handle_panel_change`-tests), en dat blijft zo.
     #[test]
-    fn instellingen_panel_notificaties_bewerken_de_gekozen_discipline() {
+    fn instellingen_dialog_notificaties_bewerken_de_gekozen_discipline() {
         let mut plugin = NlcsOpentoolPlugin::default();
         let mut host = RecordingHost::default();
         plugin.dispatch(&mut host, CMD_LAAG);
@@ -10915,21 +11833,40 @@ mod tests {
             .iter()
             .position(|code| *code == "WA")
             .expect("WA must exist");
+        // De echte dialoog-eventvorm: PanelAction met de dialoogtitel als
+        // panel_id, waarde verpakt in Fields met `__event_value__`.
+        let mut velden = HashMap::new();
+        velden.insert(
+            "vakdiscipline_keuze".to_string(),
+            DialogValue::Choice {
+                index: wa,
+                text: String::new(),
+            },
+        );
+        velden.insert(
+            "__event_value__".to_string(),
+            DialogValue::Choice {
+                index: wa,
+                text: String::new(),
+            },
+        );
         plugin.on_notification_with_host(
             &mut host,
             None,
             HostNotification::PanelAction {
-                panel_id: PANEL_ID_INSTELLINGEN.to_string(),
+                panel_id: INSTELLINGEN_DIALOOG_TITEL.to_string(),
                 control_id: "vakdiscipline_keuze".to_string(),
                 action: "change".to_string(),
-                value: Some(DialogValue::Choice {
-                    index: wa,
-                    text: String::new(),
-                }),
+                value: Some(DialogValue::Fields(velden)),
             },
         );
         assert_eq!(
-            plugin.state.lock().unwrap().wizard.visibility_discipline_index,
+            plugin
+                .state
+                .lock()
+                .unwrap()
+                .wizard
+                .visibility_discipline_index,
             wa
         );
         let Some((panel_id, _)) = host
@@ -10941,8 +11878,8 @@ mod tests {
             panic!("expected fresh checkbox values after the discipline switch");
         };
         assert_eq!(
-            panel_id, PANEL_ID_INSTELLINGEN,
-            "the refreshed values must go to the settings panel"
+            panel_id, INSTELLINGEN_DIALOOG_TITEL,
+            "the refreshed values must go to the settings dialog title"
         );
     }
 
@@ -10967,7 +11904,7 @@ mod tests {
         let mut plugin = NlcsOpentoolPlugin::default();
         // Het paneel-pad van modus-activatie: de popup-open-event (was
         // de CMD_TEKEN_VLAKVULLING-knopactie).
-        open_mode_popup(&mut plugin, &mut host, DrawMode::Vlakvulling);
+        klik_modusknop(&mut plugin, &mut host, DrawMode::Vlakvulling);
         assert_eq!(
             plugin.state.lock().unwrap().wizard.active_mode,
             Some(DrawMode::Vlakvulling),
@@ -11002,7 +11939,7 @@ mod tests {
         let mut host = RecordingHost::default();
         plugin.dispatch(&mut host, CMD_LAAG);
         select_weg_met_status(&plugin, 1); // Bestaand
-        open_mode_popup(&mut plugin, &mut host, DrawMode::Vlakvulling);
+        klik_modusknop(&mut plugin, &mut host, DrawMode::Vlakvulling);
 
         let Some(DialogValue::ChoiceOptions {
             options,
@@ -11017,7 +11954,7 @@ mod tests {
             "options: {options:?}"
         );
         assert!(matches!(
-            host.last_value("vlakvulling_info"),
+            host.last_text("vlakvulling_info"),
             Some(DialogValue::Text(text)) if text == "B-WE-OG-WEG-V — NLCS-vulkleur RGB 254,254,254"
         ));
         assert!(matches!(
@@ -11056,7 +11993,7 @@ mod tests {
         );
         assert_eq!(
             host.executed_commands,
-            vec!["SETVAR HPNAME SOLID", "HATCH"],
+            vec!["SETVAR HPNAME SOLID", "SETVAR HPDLGMODE 0", "-HATCH"],
             "on v2026.51 HPNAME goes through SETVAR, then native HATCH starts"
         );
         assert!(host
@@ -11077,7 +12014,7 @@ mod tests {
         };
         plugin.dispatch(&mut host, CMD_LAAG);
         select_weg_met_status(&plugin, 0); // Nieuw
-        open_mode_popup(&mut plugin, &mut host, DrawMode::Vlakvulling);
+        klik_modusknop(&mut plugin, &mut host, DrawMode::Vlakvulling);
         plugin.dispatch(&mut host, CMD_VLAKVULLING_START);
 
         assert_eq!(host.added_layers, vec!["N-WE-OG-WEG-V"]);
@@ -11089,7 +12026,7 @@ mod tests {
             host.hatch_presets,
             vec![("HPNAME".to_string(), "SOLID".to_string())]
         );
-        assert_eq!(host.executed_commands, vec!["HATCH"]);
+        assert_eq!(host.executed_commands, vec!["SETVAR HPDLGMODE 0", "-HATCH"]);
         assert!(host.error_messages.is_empty(), "{:?}", host.error_messages);
     }
 
@@ -11101,7 +12038,7 @@ mod tests {
         let mut host = RecordingHost::default();
         plugin.dispatch(&mut host, CMD_LAAG);
         select_weg_met_status(&plugin, 1);
-        open_mode_popup(&mut plugin, &mut host, DrawMode::Vlakvulling);
+        klik_modusknop(&mut plugin, &mut host, DrawMode::Vlakvulling);
 
         let action = |value: DialogValue| HostNotification::PanelAction {
             panel_id: PANEL_ID.to_string(),
@@ -11166,7 +12103,7 @@ mod tests {
             );
         }
         assert!(matches!(
-            host.last_value("vlakvulling_info"),
+            host.last_text("vlakvulling_info"),
             Some(DialogValue::Text(text))
                 if text == "B-WE-OG-WEG-V — eigen vulkleur RGB 255,128,0"
         ));
@@ -11206,31 +12143,48 @@ mod tests {
     #[test]
     fn mode_buttons_are_a_left_aligned_panel_column_and_colorful_ribbon_tools() {
         let panel = NlcsOpentoolPlugin::panel_def();
-        for id in [
-            "teken_geometrie",
-            "teken_symbolen",
-            "teken_arcering",
-            "teken_vlakvulling",
-            "teken_tekst",
-            "teken_maatvoering",
-        ] {
-            // Infradesign-indeling, tweede ronde (2026-12-22): breed,
-            // links uitgelijnd, label bevat de glyph + modusnaam (geen los
-            // icoonveld op `StyledButton` — zie STAP 0). Was een smalle
-            // (20-42px) gecentreerde knop in een horizontale rij, daarna
-            // 200 breed; nu `MODE_BUTTON_WIDTH` (130) zodat de middenkolom
-            // ruimte wint.
+        for mode in DrawMode::ALL {
+            let id = mode.button_id();
+            // Zevende ronde (2026-12-24): de zes modusknoppen zijn
+            // ICOONknoppen geworden (naar de schets van de gebruiker), als
+            // simpele schakelaars boven de permanente boom — een
+            // `ImageButton` met een zelfgetekend 24x24-SVG en het
+            // bestaande CMD_TEKEN_*-commando als action, plus de
+            // `_actief`-variant met het blauwe achtergrondvlak voor de
+            // zichtbaarheids-wissel.
             assert!(
                 matches!(
                     find_control(&panel.controls, id),
-                    Some(DialogControl::StyledButton { width: Some(w), label, align_h: Some(HorizontalAlign::Left), .. })
-                        if *w == MODE_BUTTON_WIDTH && label.contains(' ')
+                    Some(DialogControl::ImageButton {
+                        action,
+                        height,
+                        svg,
+                        ..
+                    }) if action.as_deref() == Some(mode.command_id())
+                        && *height == Some(MODE_ICON_HOOGTE)
+                        && svg.contains(mode.icoon_markup())
                 ),
-                "{id} must be a left-aligned MODE_BUTTON_WIDTH StyledButton with a glyph+label"
+                "{id} must be a MODE_ICON_HOOGTE ImageButton with the mode's own icon and command"
+            );
+            let actief_id = mode.actief_button_id();
+            assert!(
+                matches!(
+                    find_control(&panel.controls, &actief_id),
+                    Some(DialogControl::ImageButton {
+                        action,
+                        height,
+                        svg,
+                        ..
+                    }) if action.as_deref() == Some(mode.command_id())
+                        && *height == Some(MODE_ICON_HOOGTE)
+                        && svg.contains(mode.icoon_markup())
+                        && svg.contains("fill-opacity=\"0.3\"")
+                ),
+                "{actief_id} must be the active variant (blue background in its SVG)"
             );
             assert!(
-                panel.tooltips.contains_key(id),
-                "{id} must carry its mode name in a tooltip"
+                panel.tooltips.contains_key(id) && panel.tooltips.contains_key(&actief_id),
+                "both variants of {id} must carry the button title in a tooltip"
             );
         }
         let module = NlcsModule;
@@ -11264,39 +12218,41 @@ mod tests {
                     let svg = std::str::from_utf8(bytes).expect("ribbon icon must be UTF-8");
                     assert!(svg.contains("<svg"), "{label} needs an SVG icon");
                     assert!(
-                        svg.contains("#03C001"),
-                        "{label} must use the Groet Infra green ribbon icon"
+                        svg.contains("#3EA6FF"),
+                        "{label} must use OCS' own blue ribbon-icon accent"
                     );
                 }
                 _ => panic!("{label} must have an inline SVG icon"),
             }
         }
         assert!(
-            panel.disabled.iter().any(|d| d == "symbool_object_invoegen"),
+            panel
+                .disabled
+                .iter()
+                .any(|d| d == "symbool_object_invoegen"),
             "the object-bound insert button stays disabled until a candidate exists"
         );
     }
 
-    /// v0.9.2: the tree is always visible inside its tab (no collapsible
-    /// section) — the tab label already names it. Issue #5262
-    /// (2026-12-22): de PERMANENTE boom is vervangen door zes
-    /// boom-ListBoxen, één per modus-popup, elk zonder collapsible
-    /// `Fields`-kader eromheen (de popup zelf is de "sectie" en klapt
-    /// vanzelf dicht).
+    /// v0.9.2: the tree is always visible (no collapsible section). Zevende
+    /// ronde (2026-12-24): de PERMANENTE boom is terug — één ListBox met
+    /// id "boom" (de zes per-popup-ListBoxen zijn teruggedraaid), zonder
+    /// collapsible `Fields`-kader eromheen, en zonder enige `Popup`-control
+    /// in het hele paneel.
     #[test]
     fn tree_is_always_visible_without_a_collapsible_section() {
         let panel = NlcsOpentoolPlugin::panel_def();
         assert!(
-            find_control(&panel.controls, "boom").is_none(),
-            "the permanent tree ListBox is gone; each mode popup holds its own"
+            find_control(&panel.controls, "boom").is_some(),
+            "the permanent tree ListBox (id boom) must exist again"
         );
-        for mode in DrawMode::ALL {
-            assert!(
-                find_control(&panel.controls, &mode.tree_id()).is_some(),
-                "{} must exist inside its popup",
-                mode.tree_id()
-            );
-        }
+        assert!(
+            panel
+                .controls
+                .iter()
+                .all(|c| !matches!(c, DialogControl::Popup { .. })),
+            "no Popup control may remain anywhere in the panel"
+        );
         assert!(
             find_control(&panel.controls, "groep_boom").is_none(),
             "the tree must not be wrapped in a collapsible Fields group"
@@ -11327,12 +12283,14 @@ mod tests {
     fn panel_defaults_are_nieuw_and_schaal_1_200() {
         assert_eq!(SCHAAL_UI[DEFAULT_SCHAAL_INDEX].0, "1:200");
         let panel = NlcsOpentoolPlugin::panel_def();
-        // Status is a RadioGroup sinds de Infradesign-indeling (STAP 1,
-        // 2026-12-21), niet meer een Choice-dropdown.
+        // Status was a RadioGroup sinds de Infradesign-indeling (STAP 1,
+        // 2026-12-21); de achtste ronde (2026-12-24, naar de schets van de
+        // gebruiker: "STATUS — dropdown met alle statussen") maakte hem
+        // weer een Choice-dropdown.
         let status = find_control(&panel.controls, "status").unwrap();
         assert!(matches!(
             status,
-            DialogControl::RadioGroup {
+            DialogControl::Choice {
                 default_index: 0,
                 ..
             }
@@ -11393,19 +12351,20 @@ mod tests {
     }
 
     /// `on_load`'s only calls are cheap, static string/struct construction
-    /// (tweede ronde, 2026-12-22: het bouwt nu beide panelen — de hoofd-
-    /// palette én het aparte instellingenpaneel); this pins that both stay
+    /// (zesde ronde, 2026-12-22: het bouwt alléén de hoofd-palette — het
+    /// instellingenscherm is een modale dialoog geworden die pas bij
+    /// CMD_INSTELLINGEN ontstaat); this pins that both stay
     /// well under any reasonable host-side handshake timeout, as a sanity
     /// check alongside the structural guarantee above.
     #[test]
     fn panel_def_is_fast() {
         let start = std::time::Instant::now();
         let _ = NlcsOpentoolPlugin::panel_def();
-        let _ = NlcsOpentoolPlugin::instellingen_panel_def();
+        let _ = NlcsOpentoolPlugin::instellingen_dialog_def();
         let elapsed = start.elapsed();
         assert!(
             elapsed.as_millis() < 50,
-            "both panel defs took {elapsed:?}, expected well under 50ms"
+            "both defs took {elapsed:?}, expected well under 50ms"
         );
     }
 
@@ -11747,20 +12706,36 @@ mod tests {
     /// A schaal without a variant is refused — the spec only ever shows
     /// SCHAAL following an ELEMENT, never standing alone.
     /// v0.9.5: "Drawing units" offers exactly Meters and Millimeters, with
-    /// Meters as the default.
+    /// Meters as the default. Zevende ronde (2026-12-24): het control is
+    /// verhuisd naar de "Eenheden"-tab van het instellingenscherm — zelfde
+    /// id/opties/default, alleen de plek in de controleboom is nieuw.
     #[test]
     fn drawing_units_control_defaults_to_meters() {
-        let panel = NlcsOpentoolPlugin::panel_def();
-        // Verhuisd in de linkerkolom, onder de instellingen (STAP 1,
-        // 2026-12-21) — niet meer top-level, vandaar `find_control`.
-        let units = match find_control(&panel.controls, "drawing_units") {
+        let dialog = NlcsOpentoolPlugin::instellingen_dialog_def();
+        // De inhoud is een Tabs-control met (voorlopig) twee pagina's.
+        let Some(DialogControl::Tabs { labels, pages, .. }) =
+            dialog.rows.first().map(|row| &row.controls[0])
+        else {
+            panic!("expected the settings dialog to hold a Tabs control");
+        };
+        assert_eq!(
+            labels,
+            &vec!["Vakdisciplines".to_string(), "Eenheden".to_string()],
+            "the settings dialog has a Vakdisciplines and an Eenheden tab (room for a \
+             third later), got {labels:?}"
+        );
+        assert_eq!(pages.len(), 2, "one page per label");
+        // De Eenheden-pagina draagt de verhuisde drawing_units-Choice,
+        // met dezelfde opties en default als voorheen; uit het
+        // HOOFDPANEEL is hij verdwenen.
+        let units = match find_control(pages, "drawing_units") {
             Some(DialogControl::Choice {
                 label,
                 options,
                 default_index,
                 ..
             }) => (label.clone(), options.clone(), *default_index),
-            _ => panic!("expected a drawing_units Choice control"),
+            _ => panic!("expected a drawing_units Choice in the Eenheden tab"),
         };
         assert_eq!(units.0, "Drawing units");
         assert_eq!(
@@ -11770,6 +12745,61 @@ mod tests {
         assert_eq!(units.2, 0);
         assert_eq!(UNITS_UI[0], ("Meters", 6));
         assert_eq!(UNITS_UI[1], ("Millimeters", 4));
+        let panel = NlcsOpentoolPlugin::panel_def();
+        assert!(
+            find_control(&panel.controls, "drawing_units").is_none(),
+            "the drawing-units choice no longer lives in the main palette"
+        );
+    }
+
+    /// Zevende ronde (2026-12-24): een eenheidswijziging UIT het
+    /// instellingenscherm routeert door de bestaande
+    /// `apply_drawing_units`-logica (INSUNITS), ook al komt het event
+    /// binnen op de dialoog-titel met `__event_value__`-verpakking.
+    #[test]
+    fn drawing_units_uit_het_instellingenscherm_zet_insunits() {
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost {
+            insunits: 6.0,
+            ..RecordingHost::default()
+        };
+        plugin.dispatch(&mut host, CMD_LAAG);
+        let before = host.executed_commands.len();
+        // Het echte dialoog-event: `PanelAction` op de dialoog-TITEL met
+        // de waarde verpakt onder __event_value__ (gecheckt tegen de
+        // gepine host-bron, zie de INSTELLINGEN_DIALOOG_TITEL-tak).
+        let mut velden = HashMap::new();
+        velden.insert(
+            "__event_value__".to_string(),
+            DialogValue::Choice {
+                index: 1,
+                text: String::new(),
+            },
+        );
+        plugin.on_notification_with_host(
+            &mut host,
+            None,
+            HostNotification::PanelAction {
+                panel_id: INSTELLINGEN_DIALOOG_TITEL.to_string(),
+                control_id: "drawing_units".to_string(),
+                action: "change".to_string(),
+                value: Some(DialogValue::Fields(velden)),
+            },
+        );
+        assert_eq!(
+            plugin.state.lock().unwrap().wizard.drawing_units_index,
+            1,
+            "the dialog change must record the picked unit"
+        );
+        assert!(
+            host.executed_commands
+                .iter()
+                .skip(before)
+                .any(|c| c == "INSUNITS 4"),
+            "choosing millimeters in the Eenheden tab must run the host INSUNITS command, got {:?}",
+            host.executed_commands
+        );
+        assert_eq!(host.insunits, 4.0);
     }
 
     /// v0.9.5: choosing a unit runs the host's INSUNITS command; choosing the
@@ -12026,10 +13056,11 @@ mod tests {
         assert!(host.info_messages.is_empty());
     }
 
-    /// The "Geometrie" direct-tekenen button must pick the "G" variant on
+    /// The "Geometrie" direct-tekenen flow must pick the "G" variant on
     /// its own (even though the panel's variant dropdown is sitting on a
     /// different element after the previous search) and then create/
-    /// activate the layer exactly like "Laag aanmaken" would.
+    /// activate the layer exactly like "Laag aanmaken" would. The mode
+    /// button only arms the mode; the Pline button under the tree draws.
     #[test]
     fn teken_geometrie_button_forces_the_g_variant_and_creates_the_layer() {
         let mut plugin = NlcsOpentoolPlugin::default();
@@ -12051,7 +13082,8 @@ mod tests {
             state.wizard.variant_index = 2; // sitting on "A", not "G"
         }
 
-        open_mode_popup(&mut plugin, &mut host, DrawMode::Geometrie);
+        klik_modusknop(&mut plugin, &mut host, DrawMode::Geometrie);
+        plugin.dispatch(&mut host, "NLCS_GEOMETRIE_PLINE");
 
         assert_eq!(
             plugin.state.lock().unwrap().wizard.variant_index,
@@ -12091,7 +13123,7 @@ mod tests {
             state.wizard.variant_index = 0;
         }
 
-        open_mode_popup(&mut plugin, &mut host, DrawMode::Arcering);
+        klik_modusknop(&mut plugin, &mut host, DrawMode::Arcering);
 
         assert!(
             host.error_messages
@@ -12177,7 +13209,7 @@ mod tests {
                     Some(DialogValue::Visible(false))
                 )
         }));
-        open_mode_popup(&mut plugin, &mut host, DrawMode::Arcering);
+        klik_modusknop(&mut plugin, &mut host, DrawMode::Arcering);
         assert!(host.panel_updates.iter().any(|(panel_id, values)| {
             panel_id == PANEL_ID
                 && matches!(
@@ -12209,7 +13241,7 @@ mod tests {
             state.wizard.variant_index = 2;
         }
 
-        open_mode_popup(&mut plugin, &mut host, DrawMode::Arcering);
+        klik_modusknop(&mut plugin, &mut host, DrawMode::Arcering);
         assert_eq!(
             plugin.state.lock().unwrap().wizard.active_mode,
             Some(DrawMode::Arcering),
@@ -12237,7 +13269,8 @@ mod tests {
                 // Derde ronde (2026-12-22): AVH-BENTONIET-SO's `schaal` is
                 // ook "1" (data/nlcs/tabellen/arceringen-5-2.csv).
                 "SETVAR HPSCALE 1".to_string(),
-                "HATCH".to_string()
+                "SETVAR HPDLGMODE 0".to_string(),
+                "-HATCH".to_string()
             ],
             "old host fallback must set HPNAME/HPSCALE through SETVAR before HATCH"
         );
@@ -12264,7 +13297,7 @@ mod tests {
                 }),
             },
         );
-        let Some(DialogValue::Text(label)) = host.last_value("arcering_info") else {
+        let Some(DialogValue::Text(label)) = host.last_text("arcering_info") else {
             panic!("expected updated arcering_info");
         };
         assert!(label.contains("AVH-BENTONIET-SOD"), "label: {label}");
@@ -12278,7 +13311,8 @@ mod tests {
                 // "1" in de echte NLCS-tabel (data/nlcs/tabellen/
                 // arceringen-5-2.csv) — HPSCALE volgt HPNAME.
                 "SETVAR HPSCALE 1".to_string(),
-                "HATCH".to_string()
+                "SETVAR HPDLGMODE 0".to_string(),
+                "-HATCH".to_string()
             ]
         );
         assert!(
@@ -12303,7 +13337,7 @@ mod tests {
                 ("HPSCALE".to_string(), "1".to_string())
             ]
         );
-        assert_eq!(host.executed_commands, vec!["HATCH".to_string()]);
+        assert_eq!(host.executed_commands, vec!["SETVAR HPDLGMODE 0", "-HATCH"]);
         assert!(
             host.info_messages.last().is_some_and(|m| {
                 m.contains("HATCH gestart met patroon 'AVH-BENTONIET-SOD'")
@@ -12360,7 +13394,7 @@ mod tests {
             "the Tekst section must have a Cursief checkbox"
         );
 
-        open_mode_popup(&mut plugin, &mut host, DrawMode::Tekst);
+        klik_modusknop(&mut plugin, &mut host, DrawMode::Tekst);
         assert!(
             host.executed_commands.is_empty(),
             "clicking Tekst must not start TEXT immediately: {:?}",
@@ -12435,7 +13469,10 @@ mod tests {
         plugin.dispatch(&mut host, CMD_TEKST_START);
         assert_eq!(
             host.executed_commands,
-            vec!["SETVAR TEXTSIZE 0.5".to_string(), "TEXT".to_string()]
+            vec![
+                "SETVAR TEXTSIZE 0.5".to_string(),
+                "TEXT PAUSE 0".to_string()
+            ]
         );
         assert_eq!(
             host.added_layers.last().map(String::as_str),
@@ -12514,11 +13551,89 @@ mod tests {
             "commands: {:?}",
             host.executed_commands
         );
-        assert_eq!(host.executed_commands[1], "TEXT");
+        assert_eq!(host.executed_commands[1], "TEXT PAUSE 0");
         assert_eq!(
             host.added_layers.last().map(String::as_str),
             Some("N-WE-VH-MATERIAALGRENS-T35")
         );
+    }
+
+    /// "Achtergrond maskeren": start MTEXT en maskert alleen de eerste
+    /// nieuwe MTEXT in de gekozen NLCS-stijl; een ander commando annuleert.
+    #[test]
+    fn gemaskeerde_tekst_start_mtext_en_zet_het_masker() {
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+        {
+            let mut state = plugin.state.lock().unwrap();
+            state.wizard.active_mode = Some(DrawMode::Tekst);
+            let obj = object_tree()
+                .iter()
+                .find(|o| o.omschrijving == "MATERIAALGRENS" && o.hoofdgroep == "VH")
+                .expect("fixture");
+            NlcsOpentoolPlugin::select_object_for_restore(&mut state, obj);
+        }
+        plugin.on_notification_with_host(
+            &mut host,
+            None,
+            HostNotification::PanelAction {
+                panel_id: PANEL_ID.to_string(),
+                control_id: "tekst_maskeren".to_string(),
+                action: "change".to_string(),
+                value: Some(DialogValue::Bool(true)),
+            },
+        );
+        let mtext = |handle: u64, stijl: &str| {
+            let mut tekst = ocs_plugin_api::host::document::entities::MText {
+                style: stijl.to_string(),
+                ..Default::default()
+            };
+            tekst.common.handle = Handle::from(handle);
+            EntityType::MText(Box::new(tekst))
+        };
+        let stijl = {
+            let state = plugin.state.lock().unwrap();
+            NlcsOpentoolPlugin::current_tekst_stijl(&state)
+                .unwrap()
+                .name
+        };
+        host.batch = vec![mtext(1, "Standard"), mtext(2, &stijl), mtext(3, &stijl)];
+        let toegevoegd = |handle: u64| HostNotification::DocumentChangedDelta {
+            tab_id: 0,
+            version: 1,
+            added: vec![Handle::from(handle)],
+            modified: Vec::new(),
+            deleted: Vec::new(),
+            records: Vec::new(),
+            snapshot: None,
+            full_refresh_required: false,
+        };
+        let commando = |naam: &str| HostNotification::CommandStateChanged {
+            tab_id: 0,
+            command: Some(naam.to_string()),
+        };
+
+        host.executed_commands.clear();
+        plugin.dispatch(&mut host, CMD_TEKST_START);
+        assert_eq!(host.executed_commands.last().unwrap(), "MTEXT");
+        plugin.on_notification_with_host(&mut host, None, commando("MTEXT"));
+        for handle in [1, 2, 3] {
+            plugin.on_notification_with_host(&mut host, None, toegevoegd(handle));
+        }
+        assert_eq!(host.updated_entities.len(), 1);
+        let EntityType::MText(tekst) = &host.updated_entities[0] else {
+            panic!("expected MText");
+        };
+        assert_eq!(tekst.common.handle, Handle::from(2));
+        assert_eq!(tekst.background_fill_flags & 0x03, 0x03);
+
+        // Geannuleerd en iets anders gestart: latere teksten blijven af.
+        plugin.dispatch(&mut host, CMD_TEKST_START);
+        plugin.on_notification_with_host(&mut host, None, commando("MTEXT"));
+        plugin.on_notification_with_host(&mut host, None, commando("LINE"));
+        plugin.on_notification_with_host(&mut host, None, toegevoegd(3));
+        assert_eq!(host.updated_entities.len(), 1);
     }
 
     /// Without a real object selected, Tekst falls back to the chosen ZZ
@@ -12530,7 +13645,7 @@ mod tests {
         let mut plugin = NlcsOpentoolPlugin::default();
         let mut host = RecordingHost::default();
         plugin.dispatch(&mut host, CMD_LAAG);
-        open_mode_popup(&mut plugin, &mut host, DrawMode::Tekst);
+        klik_modusknop(&mut plugin, &mut host, DrawMode::Tekst);
         assert!(host.executed_commands.is_empty());
         {
             let state = plugin.state.lock().unwrap();
@@ -12590,14 +13705,14 @@ mod tests {
         let mut plugin = NlcsOpentoolPlugin::default();
         let mut host = RecordingHost::default();
         plugin.dispatch(&mut host, CMD_LAAG);
-        open_mode_popup(&mut plugin, &mut host, DrawMode::Maatvoering);
+        klik_modusknop(&mut plugin, &mut host, DrawMode::Maatvoering);
         let materiaalgrens = object_tree()
             .iter()
             .find(|o| o.omschrijving == "MATERIAALGRENS" && o.hoofdgroep == "VH")
             .expect("MATERIAALGRENS fixture in VH");
         let mut state = plugin.state.lock().unwrap();
         NlcsOpentoolPlugin::select_object_for_restore(&mut state, materiaalgrens);
-        NlcsOpentoolPlugin::refresh_maatvoering_preview(&mut state, &mut host);
+        NlcsOpentoolPlugin::refresh_maatvoering_controls(&mut state, &mut host);
         let spec = NlcsOpentoolPlugin::compose_layer(&state).expect("layer spec");
         assert_eq!(spec.layer_name, "N-WE-VH-MATERIAALGRENS-M");
         assert_eq!(spec.obj.omschrijving, "(M)");
@@ -12635,16 +13750,23 @@ mod tests {
             .expect("(T2.5) marker");
         assert!(!object_supports_mode(text_marker, DrawMode::Maatvoering, 0));
 
+        // OG hoort niet bij de standaard-hoofdgroepen van WE.
+        store_visibility_override(
+            &mut plugin.state.lock().unwrap().vakdiscipline_overrides,
+            "WE",
+            &all_hoofdgroep_codes(),
+        );
         host.panel_updates.clear();
-        open_mode_popup(&mut plugin, &mut host, DrawMode::Maatvoering);
-        // Issue #5262: de Maatvoering-popup toont zijn eigen boom
-        // (`boom_teken_maatvoering`).
-        // (`boom_teken_maatvoering`).
+        klik_modusknop(&mut plugin, &mut host, DrawMode::Maatvoering);
+        // Zevende ronde (2026-12-24): de permanente boom toont de
+        // Maatvoering-weergave (`boom`), met per-rij grijze (disabled)
+        // entries voor ongeschikte rijen — nooit "(geen passende
+        // objecten)" of "(n.v.t.)"-labels.
         let options = host
             .panel_updates
             .iter()
             .rev()
-            .filter_map(|(_, values)| values.get(&DrawMode::Maatvoering.tree_id()))
+            .filter_map(|(_, values)| values.get(BOOM_ID))
             .find_map(|value| match value {
                 DialogValue::ChoiceOptions { options, .. } => Some(options),
                 _ => None,
@@ -12653,13 +13775,38 @@ mod tests {
         assert!(!options.is_empty());
         assert!(!options.iter().any(|o| o.contains("geen passende objecten")));
         assert!(
-            NlcsOpentoolPlugin::tree_row_suffix("OG", Some(DrawMode::Maatvoering), 0).is_empty()
+            NlcsOpentoolPlugin::tree_row_supported("OG", Some(DrawMode::Maatvoering), 0),
+            "OG (BEBOUWING eronder) stays clickable in Maatvoering mode"
+        );
+        // De per-rij disabled-state ging mee in dezelfde update: klap OG
+        // open en check dat BEBOUWING als rij
+        // klikbaar (enabled) is.
+        select_tree_row(&mut plugin, &mut host, "OG");
+        let (_, values) = host
+            .panel_updates
+            .iter()
+            .rev()
+            .find(|(_, values)| values.get(BOOM_ID).is_some())
+            .expect("a boom update with row-enabled entries");
+        let bebouwing_index = plugin
+            .state
+            .lock()
+            .unwrap()
+            .wizard
+            .tree_node_ids
+            .iter()
+            .position(|id| id == &bebouwing.id)
+            .expect("BEBOUWING must be a visible row after expanding OG");
+        assert_eq!(
+            values.get(&list_row_id(BOOM_ID, bebouwing_index)),
+            Some(&DialogValue::Enabled(true)),
+            "BEBOUWING's row must be clickable (enabled) in Maatvoering mode"
         );
 
         {
             let mut state = plugin.state.lock().unwrap();
             NlcsOpentoolPlugin::select_object_for_restore(&mut state, bebouwing);
-            NlcsOpentoolPlugin::refresh_maatvoering_preview(&mut state, &mut host);
+            NlcsOpentoolPlugin::refresh_maatvoering_controls(&mut state, &mut host);
         }
         host.executed_commands.clear();
         host.added_layers.clear();
@@ -12687,7 +13834,7 @@ mod tests {
         host.info_messages.clear();
         host.added_layers.clear();
 
-        open_mode_popup(&mut plugin, &mut host, DrawMode::Maatvoering);
+        klik_modusknop(&mut plugin, &mut host, DrawMode::Maatvoering);
         assert!(host.executed_commands.is_empty());
         assert!(host.added_layers.is_empty());
         // v0.24.0: the chosen style is made current immediately, so also the
@@ -12758,7 +13905,7 @@ mod tests {
         {
             let mut state = plugin.state.lock().unwrap();
             NlcsOpentoolPlugin::select_object_for_restore(&mut state, bebouwing);
-            NlcsOpentoolPlugin::refresh_maatvoering_preview(&mut state, &mut host);
+            NlcsOpentoolPlugin::refresh_maatvoering_controls(&mut state, &mut host);
         }
         assert!(
             host.panel_updates.iter().rev().any(|(_, values)| matches!(
@@ -12812,7 +13959,7 @@ mod tests {
         let mut plugin = NlcsOpentoolPlugin::default();
         let mut host = RecordingHost::default();
         plugin.dispatch(&mut host, CMD_LAAG);
-        open_mode_popup(&mut plugin, &mut host, DrawMode::Maatvoering);
+        klik_modusknop(&mut plugin, &mut host, DrawMode::Maatvoering);
         let bebouwing = object_tree()
             .iter()
             .find(|o| o.omschrijving == "BEBOUWING" && o.hoofdgroep == "OG")
@@ -12820,7 +13967,7 @@ mod tests {
         {
             let mut state = plugin.state.lock().unwrap();
             NlcsOpentoolPlugin::select_object_for_restore(&mut state, bebouwing);
-            NlcsOpentoolPlugin::refresh_maatvoering_preview(&mut state, &mut host);
+            NlcsOpentoolPlugin::refresh_maatvoering_controls(&mut state, &mut host);
         }
         for (style_name, block_name, expected_entities) in [
             ("NLCS-M200-T25-BOL_L2_H2", "_Dot", 2),
@@ -12863,15 +14010,10 @@ mod tests {
         let mut plugin = NlcsOpentoolPlugin::default();
         let mut host = RecordingHost::default();
         plugin.dispatch(&mut host, CMD_LAAG);
-        open_mode_popup(&mut plugin, &mut host, DrawMode::Maatvoering);
+        klik_modusknop(&mut plugin, &mut host, DrawMode::Maatvoering);
         {
             let mut state = plugin.state.lock().unwrap();
-            NlcsOpentoolPlugin::handle_panel_change(
-                &mut state,
-                "auto_layer",
-                "change",
-                Some(DialogValue::Bool(false)),
-            );
+            state.wizard.auto_layer = false;
         }
         host.executed_commands.clear();
         host.added_layers.clear();
@@ -13037,7 +14179,7 @@ mod tests {
         let mut plugin = NlcsOpentoolPlugin::default();
         let mut host = RecordingHost::default();
         plugin.dispatch(&mut host, CMD_LAAG);
-        open_mode_popup(&mut plugin, &mut host, DrawMode::Maatvoering);
+        klik_modusknop(&mut plugin, &mut host, DrawMode::Maatvoering);
         let panel_action = |control_id: &str, index: usize| HostNotification::PanelAction {
             panel_id: PANEL_ID.to_string(),
             control_id: control_id.to_string(),
@@ -13093,7 +14235,7 @@ mod tests {
         let mut plugin = NlcsOpentoolPlugin::default();
         let mut host = RecordingHost::default();
         plugin.dispatch(&mut host, CMD_LAAG);
-        open_mode_popup(&mut plugin, &mut host, DrawMode::Maatvoering);
+        klik_modusknop(&mut plugin, &mut host, DrawMode::Maatvoering);
         let index_500 = SCHAAL_UI
             .iter()
             .position(|(label, _)| *label == "1:500")
@@ -13271,17 +14413,11 @@ mod tests {
         assert!(host.info_messages.is_empty());
     }
 
-    /// v0.9.0 (review point 1): one click on a teken-knop creates and
-    /// activates the layer AND starts the matching native command through
+    /// v0.9.0 (review point 1): a teken-knop creates and activates the
+    /// layer AND starts the matching native command through
     /// `execute_command`. The host's own `CommandStateChanged` for that
     /// same command must not run the automatic layer step a second time.
-    /// Issue #5262 (2026-12-22): het paneel-pad loopt via het
-    /// popup-open-event, maar deze test dekt bewust het resterende
-    /// dispatch-pad — de lint-tools in de groep "Tekenen" registreren
-    /// `CMD_TEKEN_*` nog steeds en moeten dezelfde one-shot blijven
-    /// geven. De oude zichtbaarheids-wissel-assert (normaal/`_actief`
-    /// knoppen) is verdwenen met de knoppenparen; dat de one-shot afliep
-    /// is hier al zichtbaar via het gestarte commando zelf.
+    /// The mode button only arms the mode; the Pline button draws.
     #[test]
     fn teken_button_starts_the_native_command_and_ignores_its_own_notification() {
         let mut plugin = NlcsOpentoolPlugin::default();
@@ -13304,12 +14440,20 @@ mod tests {
         }
 
         plugin.dispatch(&mut host, CMD_TEKEN_GEOMETRIE);
+        assert_eq!(
+            plugin.state.lock().unwrap().wizard.active_mode,
+            Some(DrawMode::Geometrie),
+            "the button only arms the mode now, like every other mode"
+        );
+        assert!(
+            host.executed_commands.is_empty(),
+            "nothing draws before a draw button is clicked, got {:?}",
+            host.executed_commands
+        );
+
+        plugin.dispatch(&mut host, "NLCS_GEOMETRIE_PLINE");
 
         assert_eq!(host.executed_commands, vec!["PLINE".to_string()]);
-        assert!(
-            plugin.state.lock().unwrap().wizard.active_mode.is_none(),
-            "the one-shot mode has cleared"
-        );
         let info_before = host.info_messages.len();
 
         plugin.on_notification_with_host(
@@ -13415,6 +14559,67 @@ mod tests {
         );
     }
 
+    /// De knop "Actief" naast het tandwiel zet `auto_layer` om en wisselt
+    /// tussen de groene en de rode variant.
+    #[test]
+    fn actief_knop_wisselt_tussen_actief_en_inactief() {
+        let plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        let panel = NlcsOpentoolPlugin::panel_def();
+        for id in ["actief_aan", "actief_uit"] {
+            assert!(matches!(
+                find_control(&panel.controls, id),
+                Some(DialogControl::ImageButton { action: Some(a), .. }) if a == CMD_ACTIEF
+            ));
+        }
+        plugin.dispatch(&mut host, CMD_LAAG);
+        for aan in [true, false, true] {
+            assert_eq!(plugin.state.lock().unwrap().wizard.auto_layer, aan);
+            for (id, zichtbaar) in [("actief_aan", aan), ("actief_uit", !aan)] {
+                assert!(
+                    matches!(host.last_value(id), Some(DialogValue::Visible(v)) if *v == zichtbaar)
+                );
+            }
+            plugin.dispatch(&mut host, CMD_ACTIEF);
+        }
+    }
+
+    /// Het Hatch-venster gaat alleen uit zolang onze HATCH loopt: het einde
+    /// zet het terug, en een geweigerde poging wordt later herhaald.
+    #[test]
+    fn hatch_venster_komt_terug_na_onze_hatch() {
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        let melding = |tab_id: u64, naam: Option<&str>| HostNotification::CommandStateChanged {
+            tab_id,
+            command: naam.map(str::to_string),
+        };
+        // Niets te herstellen zonder eigen HATCH.
+        plugin.on_notification_with_host(&mut host, None, melding(1, None));
+        assert!(host.run_commands.is_empty());
+
+        assert!(NlcsOpentoolPlugin::start_native(
+            &mut plugin.state.lock().unwrap(),
+            &mut host,
+            "HATCH"
+        ));
+        assert_eq!(host.executed_commands, vec!["SETVAR HPDLGMODE 0", "-HATCH"]);
+        // Een einde van vóór HATCH of uit een andere tekening telt niet.
+        plugin.on_notification_with_host(&mut host, None, melding(1, None));
+        plugin.on_notification_with_host(&mut host, None, melding(1, Some("HATCH")));
+        plugin.on_notification_with_host(&mut host, None, melding(2, None));
+        assert!(host.run_commands.is_empty());
+
+        host.weiger_run_command = true;
+        plugin.on_notification_with_host(&mut host, None, melding(1, None));
+        assert!(plugin.state.lock().unwrap().wizard.hatch_venster_uit);
+        host.weiger_run_command = false;
+        plugin.on_notification_with_host(&mut host, None, melding(1, None));
+        assert_eq!(host.run_commands, vec!["SETVAR HPDLGMODE 2"]);
+        plugin.on_notification_with_host(&mut host, None, melding(1, None));
+        assert_eq!(host.run_commands.len(), 1);
+    }
+
     /// v0.9.0 (review point 2 and 5): the panel label previews the layer
     /// name from the same `compose_layer` that creates it, and the six
     /// teken-knoppen are enabled only once an object is chosen.
@@ -13431,23 +14636,21 @@ mod tests {
             "got {:?}",
             host.last_value("resultaat")
         );
-        // Tweede ronde (2026-12-22): het ene compacte statuslabel; vijfde
-        // ronde: de versie is verhuisd naar de paneeltitel en de
-        // geen-modus-tekst is bewust leeg (zie `modus_compact_text`).
-        assert!(
-            matches!(host.last_value("modus_compact"), Some(DialogValue::Text(t)) if t.is_empty()),
-            "the compact label is empty without a mode (the version lives in the panel title now), got {:?}",
-            host.last_value("modus_compact")
-        );
+        // Zesde ronde (2026-12-22): de sub-UI van ELKE modus is buiten
+        // die modus verborgen — de nieuwe Geometrie/Vlakvulling/Tekst/
+        // Maatvoering-previews gaan mee in diezelfde check, en de
+        // kandidatenkeuze heeft "Volgende" vervangen.
         for id in [
             "symbool_preview",
             "symbool_keuze",
-            "symbool_volgende",
+            "symbool_kandidaten",
             "symbool_object_invoegen",
+            "arcering_preview",
+            "vlakvulling_preview",
         ] {
             assert!(
                 matches!(host.last_value(id), Some(DialogValue::Visible(false))),
-                "{id} must be hidden outside the Symbolen mode, got {:?}",
+                "{id} must be hidden outside its own mode, got {:?}",
                 host.last_value(id)
             );
         }
@@ -13494,21 +14697,24 @@ mod tests {
             "got {:?}",
             host.last_value("eigenschap_lt")
         );
-        // Issue #5262 (2026-12-22): de normaal/`_actief`-knoppenwissel
-        // bestaat niet meer — de trigger staat er altijd gewoon (Normal).
-        // Zonder actieve modus is het `modus_compact`-label het bewijs
-        // (hieronder); de trigger zelf stuurt nooit een waarde-update.
-        assert!(
-            host.updates_for("teken_geometrie").is_empty(),
-            "the popup trigger never receives value updates"
-        );
-        // Vijfde ronde (2026-12-22): de geen-modus-tak is bewust leeg —
-        // de versie staat in de paneeltitel.
-        assert!(
-            matches!(host.last_value("modus_compact"), Some(DialogValue::Text(t)) if t.is_empty()),
-            "got {:?}",
-            host.last_value("modus_compact")
-        );
+        // Zevende ronde (2026-12-24): het normaal/`_actief`-knoppenpaar is
+        // TERUG — de zichtbaarheids-wissel die `update_panel_preview`
+        // meestuurt. De plugin begint in Geometrie: die knop staat
+        // ingedrukt en de tekenknoppen zijn meteen zichtbaar.
+        for (id, zichtbaar) in [
+            ("teken_geometrie", false),
+            ("teken_geometrie_actief", true),
+            ("teken_symbolen", true),
+            ("teken_symbolen_actief", false),
+            ("geometrie_line", true),
+            ("geometrie_arc", true),
+        ] {
+            assert!(
+                matches!(host.last_value(id), Some(DialogValue::Visible(v)) if *v == zichtbaar),
+                "{id}: expected Visible({zichtbaar}), got {:?}",
+                host.last_value(id)
+            );
+        }
     }
 
     /// STAP 5 (2026-12-22): het standaardfixture van de
@@ -13526,8 +14732,7 @@ mod tests {
             .clone();
         let mut state = plugin.state.lock().unwrap();
         state.wizard.status_index = 0; // Nieuw
-        state.wizard.discipline_index =
-            discipline_codes().iter().position(|c| c == "WE").unwrap();
+        state.wizard.discipline_index = discipline_codes().iter().position(|c| c == "WE").unwrap();
         state.wizard.object_ids = vec![obj_id];
         state.wizard.object_index = 0;
         state.wizard.variant_codes = vec!["G".to_string()];
@@ -13553,8 +14758,14 @@ mod tests {
             NlcsOpentoolPlugin::cadkleur_naar_aci(CadColor::Rgb([10, 20, 30])),
             None
         );
-        assert_eq!(NlcsOpentoolPlugin::cadkleur_naar_aci(CadColor::ByLayer), None);
-        assert_eq!(NlcsOpentoolPlugin::cadkleur_naar_aci(CadColor::ByBlock), None);
+        assert_eq!(
+            NlcsOpentoolPlugin::cadkleur_naar_aci(CadColor::ByLayer),
+            None
+        );
+        assert_eq!(
+            NlcsOpentoolPlugin::cadkleur_naar_aci(CadColor::ByBlock),
+            None
+        );
     }
 
     /// STAP 5: een kleurkeuze is een PARTIËLE override — alléén `kleur`
@@ -13681,9 +14892,7 @@ mod tests {
                 host.error_messages
             );
             assert!(
-                host.error_messages
-                    .iter()
-                    .all(|m| m.contains("ACI-kleur")),
+                host.error_messages.iter().all(|m| m.contains("ACI-kleur")),
                 "fouten: {:?}",
                 host.error_messages
             );
@@ -13815,7 +15024,11 @@ mod tests {
             );
         }
         assert_eq!(
-            GlobalOverrideStore::load(&pad).unwrap().get("B-VH-ASFALT-G").unwrap().kleur,
+            GlobalOverrideStore::load(&pad)
+                .unwrap()
+                .get("B-VH-ASFALT-G")
+                .unwrap()
+                .kleur,
             Some(9),
             "zonder entry wordt er niet geschreven"
         );
@@ -13933,10 +15146,7 @@ mod tests {
         let Some(DialogControl::Fields { controls, .. }) = panel.controls.last() else {
             panic!("de Eigenschappen-groep moet nog steeds de laatste control zijn");
         };
-        let Some(DialogControl::Row {
-            controls: rij, ..
-        }) = controls.get(2)
-        else {
+        let Some(DialogControl::Row { controls: rij, .. }) = controls.get(2) else {
             panic!("rij 3 van de Eigenschappen-groep moet de kleur-override-rij zijn");
         };
         assert!(
@@ -13964,11 +15174,15 @@ mod tests {
             "en de reset-knop met zijn eigen commando"
         );
         assert!(
-            panel.disabled.contains(&"eigenschap_kleur_reset".to_string()),
+            panel
+                .disabled
+                .contains(&"eigenschap_kleur_reset".to_string()),
             "de reset-knop opent disabled en wordt pas door een Enabled-update aangezet"
         );
         assert!(
-            !panel.disabled.contains(&"eigenschap_kleur_kiezer".to_string()),
+            !panel
+                .disabled
+                .contains(&"eigenschap_kleur_kiezer".to_string()),
             "de kleurkiezer moet meteen bruikbaar zijn"
         );
         assert!(panel.tooltips.contains_key("eigenschap_kleur_kiezer"));
@@ -14125,7 +15339,8 @@ mod tests {
             },
         );
         assert!(
-            host2.error_messages
+            host2
+                .error_messages
                 .iter()
                 .any(|m| m.contains("eerst een object")),
             "fouten: {:?}",
@@ -14152,103 +15367,131 @@ mod tests {
         );
     }
 
-    /// v0.9.1, vijfde ronde (2026-12-22) herschreven: met een gekozen
-    /// object toont de boom het korte pad ernaar (de oude test forceerde
-    /// dat met een "terug naar NLCS-objecten"-tabklik; zonder
-    /// tabbladen is de overgebleven trigger het heropenen van het paneel,
-    /// CMD_LAAG). Klikt de gebruiker daarna op een rij, dan staat de
-    /// volledige boom weer terug. Issue #5262: de zoom geldt de boom van
-    /// de actieve modus-popup — deze test opent de Symbolen-popup met een
-    /// S-object gekozen (blijft actief, geen one-shot-commando) en leest
-    /// de zoom uit `boom_teken_symbolen`.
+    /// Negende ronde (2026-12-24): "als ik de laag actief maak, verdwijnt in
+    /// de objectenboom alle overige lagen ... ik wil daar van af". Kiezen,
+    /// heropenen en wisselen van weergave of vakdiscipline houden de
+    /// volledige boom in beeld, met de cursor op het gekozen object.
     #[test]
-    fn zoomed_tree_returns_to_full_tree_after_a_row_click() {
+    fn the_full_tree_stays_visible_with_a_chosen_object() {
         let mut plugin = NlcsOpentoolPlugin::default();
         let mut host = RecordingHost::default();
         plugin.dispatch(&mut host, CMD_LAAG);
-
-        let obj_id = object_tree()
-            .iter()
-            .find(|o| o.omschrijving == "GESLOTENVERHARDING_BENTONIET")
-            .expect("fixture object must exist")
-            .id
-            .clone();
-        {
-            let mut state = plugin.state.lock().unwrap();
-            state.wizard.status_index = 0;
-            state.wizard.object_ids = vec![obj_id.clone()];
-            state.wizard.object_index = 0;
-            state.wizard.variant_codes = vec!["G".to_string(), "S".to_string(), "A".to_string()];
-            state.wizard.variant_index = 0;
-        }
-        open_mode_popup(&mut plugin, &mut host, DrawMode::Symbolen);
+        klik_modusknop(&mut plugin, &mut host, DrawMode::Geometrie);
+        select_tree_row(&mut plugin, &mut host, "VH");
+        let obj_id = {
+            let state = plugin.state.lock().unwrap();
+            state
+                .wizard
+                .tree_node_ids
+                .iter()
+                .rev()
+                .find(|id| {
+                    object_tree().get(id).is_some_and(|o| {
+                        o.hoofdgroep == "VH"
+                            && o.elementen.iter().any(|c| c == "G")
+                            && NlcsOpentoolPlugin::tree_children_ids(&o.id).is_empty()
+                    })
+                })
+                .expect("VH must show a G object")
+                .clone()
+        };
+        let volledig = plugin.state.lock().unwrap().wizard.tree_node_ids.clone();
+        assert!(volledig.iter().position(|id| *id == obj_id).unwrap() > 12);
+        let updates = host.updates_for(BOOM_ID).len();
+        double_click_tree_row(&mut plugin, &mut host, &obj_id);
         assert_eq!(
-            plugin.state.lock().unwrap().wizard.active_mode,
-            Some(DrawMode::Symbolen),
-            "the Symbolen popup must stay active (no one-shot with an S-object)"
+            host.updates_for(BOOM_ID).len(),
+            updates,
+            "a pick must not redraw (and thus scroll) the tree"
         );
 
-        // Heropenen van het paneel (CMD_LAAG draait opnieuw) is de
-        // vijfde-ronde-manier waarop de zoompad-weergave ontstaat — de
-        // oude tabklik bestaat niet meer.
-        plugin.dispatch(&mut host, CMD_LAAG);
-
-        let Some((options, selected_index)) =
-            host.last_options(&DrawMode::Symbolen.tree_id())
-        else {
-            panic!(
-                "expected a fresh {} ChoiceOptions, got {:?}",
-                DrawMode::Symbolen.tree_id(),
-                host.last_value(&DrawMode::Symbolen.tree_id())
+        let check = |plugin: &NlcsOpentoolPlugin, stap: &str| {
+            let state = plugin.state.lock().unwrap();
+            assert_eq!(state.wizard.tree_node_ids, volledig, "{stap}");
+            assert_eq!(
+                state.wizard.tree_node_ids[state.wizard.tree_index], obj_id,
+                "{stap}"
             );
         };
-        assert!(
-            options.len() <= 5,
-            "zoomed tree should be a short path, got {options:?}"
-        );
-        assert_eq!(selected_index, options.len() - 1);
-        assert!(
-            options.last().unwrap().contains("BENTONIET"),
-            "selected row must be the chosen object, got {options:?}"
-        );
-        // De "boom_pad"-kruimelspoor is al eerder uit de layout
-        // verwijderd; de geselecteerde rij zelf benoemt het object
-        // (hierboven).
-        assert!(
-            host.updates_for("boom_pad").is_empty(),
-            "no dead updates may target the removed boom_pad control"
-        );
-        assert_eq!(
-            plugin.state.lock().unwrap().wizard.tree_node_ids.last(),
-            Some(&obj_id)
-        );
+        check(&plugin, "na kiezen");
+        plugin.dispatch(&mut host, "NLCS_GEOMETRIE_LINE");
+        check(&plugin, "na tekenen");
+        plugin.dispatch(&mut host, CMD_LAAG);
+        check(&plugin, "na heropenen");
+        for control_id in ["weergave", "discipline"] {
+            plugin.on_notification_with_host(
+                &mut host,
+                None,
+                HostNotification::PanelAction {
+                    panel_id: PANEL_ID.to_string(),
+                    control_id: control_id.to_string(),
+                    action: "change".to_string(),
+                    value: Some(DialogValue::Choice {
+                        index: if control_id == "weergave" {
+                            0
+                        } else {
+                            plugin.state.lock().unwrap().wizard.discipline_index
+                        },
+                        text: String::new(),
+                    }),
+                },
+            );
+            check(&plugin, control_id);
+        }
+    }
 
-        // Clicking a row (the selected one) leaves zoom mode and draws the
-        // full tree again.
-        let row_index = selected_index;
-        plugin.on_notification_with_host(
-            &mut host,
-            None,
-            HostNotification::PanelAction {
-                panel_id: PANEL_ID.to_string(),
-                control_id: DrawMode::Symbolen.tree_id(),
-                action: "change".to_string(),
-                value: Some(DialogValue::Choice {
-                    index: row_index,
-                    text: String::new(),
-                }),
-            },
-        );
-        assert!(!plugin.state.lock().unwrap().wizard.tree_zoomed);
-        let Some(DialogValue::ChoiceOptions { options, .. }) =
-            host.last_value(&DrawMode::Symbolen.tree_id())
-        else {
-            panic!("expected full tree after click");
-        };
-        assert!(
-            options.len() > 5,
-            "full tree must be back after clicking a row, got {options:?}"
-        );
+    /// De knoppen Line/Pline/Circle/Arc onder de boom: elk maakt de G-laag
+    /// van het gekozen object aan en start zijn eigen OCS-commando; de modus
+    /// blijft actief voor de volgende. Met ACTIEF uit blijft de laag van de
+    /// gebruiker staan.
+    #[test]
+    fn geometrie_knoppen_start_their_command_on_the_objects_layer() {
+        for knop in &GEOMETRIE_KNOPPEN {
+            for auto_layer in [true, false] {
+                let mut plugin = NlcsOpentoolPlugin::default();
+                let mut host = RecordingHost::default();
+                plugin.dispatch(&mut host, CMD_LAAG);
+                klik_modusknop(&mut plugin, &mut host, DrawMode::Geometrie);
+                assert_eq!(host.last_value(knop.id), Some(&DialogValue::Visible(true)));
+                {
+                    let mut state = plugin.state.lock().unwrap();
+                    let obj = object_tree()
+                        .iter()
+                        .find(|o| o.omschrijving == "GESLOTENVERHARDING_BENTONIET")
+                        .unwrap();
+                    NlcsOpentoolPlugin::select_object_for_restore(&mut state, obj);
+                    state.wizard.auto_layer = auto_layer;
+                }
+                assert!(plugin.dispatch(&mut host, knop.command_id));
+                assert_eq!(host.executed_commands, vec![knop.native.to_string()]);
+                assert_eq!(
+                    host.info_messages
+                        .iter()
+                        .any(|m| m.contains("N-WE-VH-GESLOTENVERHARDING_BENTONIET-G")),
+                    auto_layer,
+                    "{}: {:?}",
+                    knop.id,
+                    host.info_messages
+                );
+                assert_eq!(
+                    plugin.state.lock().unwrap().wizard.active_mode,
+                    Some(DrawMode::Geometrie)
+                );
+                klik_modusknop(&mut plugin, &mut host, DrawMode::Arcering);
+                assert_eq!(host.last_value(knop.id), Some(&DialogValue::Visible(false)));
+            }
+        }
+    }
+
+    /// Zonder gekozen object start een tekenknop niets.
+    #[test]
+    fn geometrie_knop_without_an_object_reports_an_error() {
+        let plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+        plugin.dispatch(&mut host, "NLCS_GEOMETRIE_ARC");
+        assert!(host.executed_commands.is_empty());
+        assert!(!host.error_messages.is_empty());
     }
 
     /// Reopening the panel (CMD_LAAG fires again, e.g. after the user
@@ -14262,19 +15505,15 @@ mod tests {
     /// source — see DEVELOPMENT_CONTEXT.md), so switching dock tabs
     /// directly, without re-invoking the command, stays invisible to the
     /// plugin; this test only covers the CMD_LAAG-reopen path, which is
-    /// the one real, fixable bug that was found. Issue #5262
-    /// (2026-12-22): de "in view"-garantie geldt nu de boom van de
-    /// actieve modus-popup — daarom kiest deze test binnen de
-    /// Symbolen-popup een S-geschikt object (de modus blijft actief), en
-    /// leest de zoom na het heropenen uit `boom_teken_symbolen`.
+    /// the one real, fixable bug that was found.
     #[test]
     fn reopening_the_panel_keeps_the_previously_selected_tree_row_in_view() {
         let mut plugin = NlcsOpentoolPlugin::default();
         let mut host = RecordingHost::default();
         plugin.dispatch(&mut host, CMD_LAAG);
-        open_mode_popup(&mut plugin, &mut host, DrawMode::Symbolen);
+        klik_modusknop(&mut plugin, &mut host, DrawMode::Symbolen);
 
-        select_tree_row(&mut plugin, &mut host, DrawMode::Symbolen, "VH");
+        select_tree_row(&mut plugin, &mut host, "VH");
         // VH's first S-capable root object: in de Symbolen-gefilterde boom
         // is dat de eerste echt aanklikbare objectrij.
         let first_child = NlcsOpentoolPlugin::tree_children_ids("VH")
@@ -14285,7 +15524,7 @@ mod tests {
                     .is_some_and(|o| o.elementen.iter().any(|c| c == "S"))
             })
             .expect("VH must have at least one S-capable root object");
-        select_tree_row(&mut plugin, &mut host, DrawMode::Symbolen, &first_child);
+        double_click_tree_row(&mut plugin, &mut host, &first_child);
 
         // Simulate reopening the panel.
         plugin.dispatch(&mut host, CMD_LAAG);
@@ -14301,55 +15540,90 @@ mod tests {
             Some(&first_child),
             "reopening the panel must not reset the tree's focus back to the top"
         );
-        // v0.9.3: with an object chosen, reopening shows the short path to
-        // it (the host restarts the ListBox at the top when the pane was
-        // hidden), with the chosen object still selected.
-        assert!(
-            state.wizard.tree_zoomed,
-            "reopening with a chosen object must zoom to it"
-        );
-        assert!(
-            state.wizard.tree_node_ids.len() <= 8,
-            "the zoomed path should be short, got {:?}",
-            state.wizard.tree_node_ids
-        );
     }
 
-    /// A single click (the "change" notification) on a row that names a
-    /// real object — not a hoofdgroep — now picks it immediately (v0.8.0):
-    /// the removed "Kies dit object" button is genuinely redundant, not
-    /// just hidden, because this already did its exact job. Issue #5262
-    /// (2026-12-22): modus-loos in de Geometrie-popup (zie
-    /// `browse_tree_without_mode`), zodat de klik een gewone keuze is.
+    /// Twaalfde ronde (2026-12-24): één klik kiest én klapt open, ook een
+    /// rij mét kinderen (KANTOPSLUITING_OPSLUITBAND); een dubbelklik laat
+    /// de tak altijd open staan.
     #[test]
-    fn selecting_a_leaf_row_picks_it_as_the_object_with_no_extra_step() {
+    fn a_single_click_picks_and_expands() {
         let mut plugin = NlcsOpentoolPlugin::default();
         let mut host = RecordingHost::default();
         plugin.dispatch(&mut host, CMD_LAAG);
         browse_tree_without_mode(&mut plugin, &mut host);
-
-        select_tree_row(&mut plugin, &mut host, DrawMode::Geometrie, "VH");
+        select_tree_row(&mut plugin, &mut host, "VH");
         let opsluitband_id = object_tree()
             .iter()
             .find(|o| o.omschrijving == "KANTOPSLUITING_OPSLUITBAND")
             .expect("fixture object must exist")
             .id
             .clone();
-        // Expand down to it exactly as Stap 3b's own walkthrough does, via
-        // KANTOPSLUITING, so it's actually a visible row to click.
+        assert!(!NlcsOpentoolPlugin::tree_children_ids(&opsluitband_id).is_empty());
         let kantopsluiting_id = NlcsOpentoolPlugin::tree_children_ids("VH")
             .into_iter()
             .find(|id| NlcsOpentoolPlugin::tree_node_label(id, None) == "KANTOPSLUITING")
             .expect("KANTOPSLUITING must be a real child of VH");
-        select_tree_row(&mut plugin, &mut host, DrawMode::Geometrie, &kantopsluiting_id);
-        select_tree_row(&mut plugin, &mut host, DrawMode::Geometrie, &opsluitband_id);
+        select_tree_row(&mut plugin, &mut host, &kantopsluiting_id);
 
-        let state = plugin.state.lock().unwrap();
-        assert_eq!(
-            state.wizard.object_ids,
-            vec![opsluitband_id],
-            "a single click must already pick the object, with no separate confirm step"
-        );
+        select_tree_row(&mut plugin, &mut host, &opsluitband_id);
+        {
+            let state = plugin.state.lock().unwrap();
+            assert_eq!(state.wizard.object_ids, vec![opsluitband_id.clone()]);
+            assert!(state.wizard.tree_expanded.contains(&opsluitband_id));
+        }
+        // Zowel vanuit open als vanuit dicht eindigt een dubbelklik open.
+        for _ in 0..2 {
+            double_click_tree_row(&mut plugin, &mut host, &opsluitband_id);
+            let mut state = plugin.state.lock().unwrap();
+            assert_eq!(state.wizard.object_ids, vec![opsluitband_id.clone()]);
+            assert!(state.wizard.tree_expanded.contains(&opsluitband_id));
+            let kind = NlcsOpentoolPlugin::tree_children_ids(&opsluitband_id)[0].clone();
+            assert!(state.wizard.tree_node_ids.contains(&kind));
+            state.wizard.tree_expanded.remove(&opsluitband_id);
+            NlcsOpentoolPlugin::render_tree(&mut state, &mut host, None);
+        }
+        select_tree_row(&mut plugin, &mut host, "VH");
+        assert!(!plugin
+            .state
+            .lock()
+            .unwrap()
+            .wizard
+            .tree_node_ids
+            .contains(&kantopsluiting_id));
+    }
+
+    /// Een rij die in de actieve modus alleen doorgang naar bruikbare
+    /// kinderen is, klapt stil open bij een klik; een dubbelklik kiest hem niet en
+    /// meldt waarom.
+    #[test]
+    fn a_parent_the_mode_cannot_draw_expands_but_is_never_picked() {
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+        let ouder = object_tree()
+            .iter()
+            .find(|o| {
+                !object_supports_mode(o, DrawMode::Arcering, 0)
+                    && NlcsOpentoolPlugin::tree_subtree_supported(&o.id, DrawMode::Arcering, 0)
+            })
+            .expect("a parent with only Arcering descendants must exist");
+        {
+            let mut state = plugin.state.lock().unwrap();
+            state.wizard.active_mode = Some(DrawMode::Arcering);
+            store_visibility_override(
+                &mut state.vakdiscipline_overrides,
+                "WE",
+                &all_hoofdgroep_codes(),
+            );
+            NlcsOpentoolPlugin::select_object_for_restore(&mut state, ouder);
+            state.wizard.object_ids.clear();
+            NlcsOpentoolPlugin::render_tree(&mut state, &mut host, None);
+        }
+        select_tree_row(&mut plugin, &mut host, &ouder.id);
+        assert!(host.error_messages.is_empty(), "{:?}", host.error_messages);
+        double_click_tree_row(&mut plugin, &mut host, &ouder.id);
+        assert!(plugin.state.lock().unwrap().wizard.object_ids.is_empty());
+        assert_eq!(host.error_messages.len(), 1);
     }
 
     /// Confirms `variant_codes`'s source data is complete — this is a
@@ -14415,8 +15689,9 @@ mod tests {
         );
 
         // User picks the other object in the tree — a real
-        // `pick_object_from_tree` call, exactly what a boom_<mode> "change"
-        // notification runs.
+        // `pick_object_from_tree` call, exactly what a "boom"
+        // double-click notification runs (zevende ronde: de permanente
+        // boom-id).
         NlcsOpentoolPlugin::pick_object_from_tree(&mut state, &mut host, &second.id);
         assert_eq!(state.wizard.object_ids, vec![second.id.clone()]);
         assert_eq!(
@@ -14683,7 +15958,19 @@ mod tests {
             "the content page must hold the Sketch preview under the tree"
         );
         assert!(find_control(&panel.controls, "symbool_keuze").is_some());
-        assert!(find_control(&panel.controls, "symbool_volgende").is_some());
+        // Zesde ronde (2026-12-22): de kandidatenkeuze heeft de
+        // "Volgende"-knop vervangen — elke kandidaat staat er direct in.
+        assert!(
+            matches!(
+                find_control(&panel.controls, "symbool_kandidaten"),
+                Some(DialogControl::Choice { .. })
+            ),
+            "the candidates must be a dropdown, like Arcering"
+        );
+        assert!(
+            find_control(&panel.controls, "symbool_volgende").is_none(),
+            "the cycling \"Volgende\" button is gone with the direct candidates list"
+        );
         assert!(find_control(&panel.controls, "symbool_object_invoegen").is_some());
         assert!(
             find_control(&panel.controls, "symbool_zoek").is_none()
@@ -14693,12 +15980,233 @@ mod tests {
                 && find_control(&panel.controls, "symbool_info").is_none(),
             "vijfde ronde: the free library tab and its controls are gone"
         );
-        for id in ["symbool_volgende", "symbool_object_invoegen"] {
+        assert!(
+            panel
+                .disabled
+                .iter()
+                .any(|d| d == "symbool_object_invoegen"),
+            "the insert button must open disabled until a candidate exists"
+        );
+    }
+
+    /// Zesde ronde (2026-12-22): de kandidatenkeuze kiest DIRECT — een
+    /// "change" op `symbool_kandidaten` zet de gekozen index en ververst
+    /// de preview meteen (hetzelfde eindresultaat dat "Volgende" cyclisch
+    /// gaf, alleen direct). Getest met de twee echte inspectieput-
+    /// symbolen uit het InfraDesign-voorbeeld van de gebruiker
+    /// (SRI-PUT_INSPECTIE-SO / SRI-PUT_INSPECTIE_01-SO), die allebei
+    /// echte, te parsen DWGs zijn.
+    #[test]
+    fn symbool_kandidaten_lijst_kiest_direct_de_aangeklikte_kandidaat() {
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+        let eerste = SymbolEntry {
+            name: "SRI-PUT_INSPECTIE-SO".to_string(),
+            path: real_symbol("SRI/SRI-PUT_INSPECTIE-SO.dwg"),
+            eigen: false,
+        };
+        let tweede = SymbolEntry {
+            name: "SRI-PUT_INSPECTIE_01-SO".to_string(),
+            path: real_symbol("SRI/SRI-PUT_INSPECTIE_01-SO.dwg"),
+            eigen: false,
+        };
+        {
+            let mut state = plugin.state.lock().unwrap();
+            // Een S-object, zodat "Symbool invoegen" de laag kan aanmaken
+            // (zelfde fixture als de bestaande invoeg-test).
+            let entree = object_tree()
+                .iter()
+                .find(|o| o.hoofdgroep == "OG" && o.omschrijving == "BEBOUWING_ENTREE")
+                .expect("BEBOUWING_ENTREE must exist");
+            state.wizard.object_ids = vec![entree.id.clone()];
+            state.wizard.object_index = 0;
+            state.wizard.variant_codes = vec!["S".to_string()];
+            state.wizard.variant_index = 0;
+            state.wizard.symbol_candidates = vec![eerste.clone(), tweede.clone()];
+            state.wizard.symbol_candidate_index = 0;
+        }
+        // De lijst toont beide namen, met de eerste geselecteerd.
+        {
+            let mut state = plugin.state.lock().unwrap();
+            NlcsOpentoolPlugin::refresh_symbol_preview(&mut state, &mut host);
+        }
+        let Some((options, selected)) = host.last_options("symbool_kandidaten") else {
+            panic!("expected candidates as ChoiceOptions");
+        };
+        assert_eq!(
+            options,
+            vec![eerste.label(), tweede.label()],
+            "the list must show every candidate's name, InfraDesign-style"
+        );
+        assert_eq!(selected, 0);
+
+        // Een klik op de tweede rij kiest hem en ververst de preview.
+        plugin.on_notification_with_host(
+            &mut host,
+            None,
+            HostNotification::PanelAction {
+                panel_id: PANEL_ID.to_string(),
+                control_id: "symbool_kandidaten".to_string(),
+                action: "change".to_string(),
+                value: Some(DialogValue::Choice {
+                    index: 1,
+                    text: String::new(),
+                }),
+            },
+        );
+        assert_eq!(
+            plugin.state.lock().unwrap().wizard.symbol_candidate_index,
+            1,
+            "the click must set the chosen candidate index"
+        );
+        assert!(
+            matches!(
+                host.last_text("symbool_keuze"),
+                Some(DialogValue::Text(label)) if label.contains("SRI-PUT_INSPECTIE_01-SO")
+            ),
+            "the refreshed label must name the clicked candidate, got {:?}",
+            host.last_text("symbool_keuze")
+        );
+        // De preview her-parseert de GEKOZEN kandidaat: de preview-items
+        // horen bij het tweede bestand (niet leeg — het is een echte
+        // leesbare DWG), en de lijst markeert rij 2.
+        assert!(
+            matches!(
+                host.last_value("symbool_preview"),
+                Some(DialogValue::Sketch(items)) if !items.is_empty()
+            ),
+            "the preview must have refreshed with real geometry from the chosen candidate"
+        );
+        let Some((_, selected)) = host.last_options("symbool_kandidaten") else {
+            panic!("expected refreshed candidates options");
+        };
+        assert_eq!(selected, 1, "the list must mark the clicked row");
+
+        // "Symbool invoegen" voegt de GEKOZEN kandidaat in (ongewijzigd
+        // gedrag): een echte, leesbare DWG gaat via de directe invoegroute
+        // (blok + interactief plaats-commando), en de prompt van dat
+        // commando noemt het bestand van de GEKOZEN kandidaat.
+        host.executed_commands.clear();
+        assert!(plugin.dispatch(&mut host, CMD_SYMBOOL_OBJECT_INVOEGEN));
+        let prompt = host
+            .interactive
+            .as_ref()
+            .expect("the insert must have started the interactive place command")
+            .prompt();
+        assert!(
+            prompt.contains("SRI-PUT_INSPECTIE_01-SO"),
+            "the interactive insert must use the chosen candidate, got {prompt:?}"
+        );
+    }
+
+    /// Zichtbaarheid en waarde mogen niet in één update om dezelfde
+    /// control-id strijden: dan wint de waarde en blijft de control weg.
+    #[test]
+    fn vlakvulling_controls_worden_echt_zichtbaar() {
+        let plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+        host.panel_updates.clear();
+        plugin.state.lock().unwrap().wizard.active_mode = Some(DrawMode::Vlakvulling);
+        {
+            let mut state = plugin.state.lock().unwrap();
+            NlcsOpentoolPlugin::update_panel_preview(&mut state, &mut host);
+        }
+        for id in [
+            "vlakvulling_groep",
+            "vlakvulling_info",
+            "vlakvulling_preview",
+            "vlakvulling_kleur",
+            "vlakvulling_start",
+        ] {
             assert!(
-                panel.disabled.iter().any(|d| d == id),
-                "{id} must open disabled"
+                host.panel_updates
+                    .iter()
+                    .any(|(_, v)| matches!(v.get(id), Some(DialogValue::Visible(true)))),
+                "{id} must receive Visible(true)"
             );
         }
+    }
+
+    /// Zesde ronde (2026-12-22): de Vlakvulling-preview toont de
+    /// EFFECTIEVE vulkleur (NLCS-tabelkleur van het gekozen object) in
+    /// een gearceerd vlak — de host tekent geen gevulde polylijnen
+    /// (gecheckt tegen sketch.rs), dus de dichte streping is de eerlijke
+    /// benadering en het bijschrift benoemt de echte kleur.
+    #[test]
+    fn vlakvulling_preview_toont_de_effectieve_vulkleur() {
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+        let obj_id = object_tree()
+            .iter()
+            .find(|o| o.omschrijving == "GESLOTENVERHARDING_BENTONIET")
+            .expect("fixture object must exist")
+            .id
+            .clone();
+        {
+            let mut state = plugin.state.lock().unwrap();
+            state.wizard.status_index = 0; // Nieuw: kl_n_v = 253
+            state.wizard.object_ids = vec![obj_id];
+            state.wizard.object_index = 0;
+        }
+        klik_modusknop(&mut plugin, &mut host, DrawMode::Vlakvulling);
+        let Some(DialogValue::Sketch(items)) = host.last_value("vlakvulling_preview").cloned()
+        else {
+            panic!("expected a Sketch for the Vlakvulling preview");
+        };
+        assert!(
+            items
+                .iter()
+                .any(|item| matches!(item, SketchItem::Polyline { closed: true, .. })),
+            "the preview must draw the fill area's border"
+        );
+        assert!(
+            items.len() > 10,
+            "the fill area must be densely hatched in the chosen colour, got {} items",
+            items.len()
+        );
+        let captions: Vec<&String> = items
+            .iter()
+            .filter_map(|item| match item {
+                SketchItem::Text { text, .. } => Some(text),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            captions.iter().any(|tekst| tekst.contains("vulkleur")),
+            "the caption must name the effective fill colour, got {captions:?}"
+        );
+    }
+
+    /// Zesde ronde (2026-12-22): de "Alles aan"/"Standaard"-knoppen in
+    /// het modale instellingenscherm verlopen via `dispatch`, en hun
+    /// waarde-verversing moet de DIALOOG-TITEL als doel gebruiken zodat
+    /// het open scherm live meebeweegt.
+    #[test]
+    fn vakdiscipline_preset_knoppen_verversen_de_open_dialoog() {
+        let plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+        plugin.dispatch(&mut host, CMD_INSTELLINGEN);
+        host.panel_updates.clear();
+
+        assert!(plugin.dispatch(&mut host, CMD_VAKDISCIPLINE_ALLES));
+
+        let Some((doel, _)) = host
+            .panel_updates
+            .iter()
+            .rev()
+            .find(|(_, values)| values.contains_key("hg_AL"))
+        else {
+            panic!("expected fresh checkbox values from the preset button");
+        };
+        assert_eq!(
+            doel, INSTELLINGEN_DIALOOG_TITEL,
+            "the preset's refresh must target the open settings dialog, not a panel id"
+        );
+        let _ = std::fs::remove_dir_all(settings_dir());
     }
 
     /// v0.10.0: the symbol scan finds DWGs in the NLCS and eigen folders,
@@ -15000,76 +16508,40 @@ mod tests {
         );
     }
 
-    /// v0.18.0: mode first, then a tree click on a suitable object starts
-    /// the mode's action immediately (and clears the mode). Issue #5262
-    /// (2026-12-22): "mode first" is nu de Geometrie-popup openen; de
-    /// boom-klik komt binnen op `boom_teken_geometrie` en sluit daarna de
-    /// popup (issue #5262: een echte keuze klapt de popup dicht).
+    /// Een boomkeuze in Geometrie-modus onthoudt het object maar tekent nog
+    /// niet; de modus blijft actief en de tekenknop doet de rest.
     #[test]
-    fn mode_then_tree_pick_creates_the_layer_and_starts_the_command() {
+    fn mode_then_tree_pick_waits_for_a_draw_button() {
         let mut plugin = NlcsOpentoolPlugin::default();
         let mut host = RecordingHost::default();
         plugin.dispatch(&mut host, CMD_LAAG);
-        open_mode_popup(&mut plugin, &mut host, DrawMode::Geometrie);
+        klik_modusknop(&mut plugin, &mut host, DrawMode::Geometrie);
         let obj_id = object_tree()
             .iter()
             .find(|o| o.omschrijving == "GESLOTENVERHARDING_BENTONIET")
             .expect("fixture object must exist")
             .id
             .clone();
+        plugin.state.lock().unwrap().wizard.tree_node_ids = vec![obj_id.clone()];
+        double_click_tree_row(&mut plugin, &mut host, &obj_id);
         {
-            let mut state = plugin.state.lock().unwrap();
-            state.wizard.status_index = 0;
-            state.wizard.tree_node_ids = vec![obj_id.clone()];
-            state.wizard.tree_index = 0;
+            let state = plugin.state.lock().unwrap();
+            assert_eq!(state.wizard.active_mode, Some(DrawMode::Geometrie));
+            assert_eq!(
+                state.wizard.last_object_by_mode[DrawMode::Geometrie.index()],
+                Some(obj_id)
+            );
         }
-        plugin.on_notification_with_host(
-            &mut host,
-            None,
-            HostNotification::PanelAction {
-                panel_id: PANEL_ID.to_string(),
-                control_id: DrawMode::Geometrie.tree_id(),
-                action: "change".to_string(),
-                value: Some(DialogValue::Choice {
-                    index: 0,
-                    text: String::new(),
-                }),
-            },
-        );
-        assert_eq!(
-            plugin.state.lock().unwrap().wizard.active_mode,
-            None,
-            "the mode is one-shot once a suitable object is picked"
-        );
-        assert!(
-            host.executed_commands.iter().any(|c| c == "PLINE"),
-            "expected PLINE after the tree pick, got {:?}",
-            host.executed_commands
-        );
-        assert!(
-            host.info_messages
-                .iter()
-                .any(|m| m.contains("N-WE-VH-GESLOTENVERHARDING_BENTONIET-G")),
-            "info messages: {:?}",
-            host.info_messages
-        );
-        assert_eq!(
-            plugin.state.lock().unwrap().wizard.last_object_by_mode[DrawMode::Geometrie.index()],
-            Some(obj_id),
-            "v0.19.0: a tree pick must be remembered as the last object for that mode"
-        );
-        assert!(
-            matches!(
-                host.last_value(&DrawMode::Geometrie.popup_id()),
-                Some(DialogValue::Bool(false))
-            ),
-            "issue #5262: a real pick must close the popup (Bool(false) on its id)"
-        );
+        assert!(host.executed_commands.is_empty());
+        assert!(host.added_layers.is_empty());
     }
 
     /// v0.19.0: each mode remembers its own last object; clicking a mode
-    /// whose current selection cannot use it restores that object and runs
-    /// the normal layer/draw flow.
+    /// whose current selection cannot use it restores that object.
+    /// Achtste ronde, tweede helft (2026-12-24): Geometrie draws
+    /// immediately no longer (see `activate_draw_mode`'s doc) — restoring
+    /// now just remembers the object and leaves the mode active, like
+    /// every other mode; the buttons under the tree do the drawing.
     #[test]
     fn clicking_a_mode_restores_the_object_last_chosen_in_that_mode() {
         let mut plugin = NlcsOpentoolPlugin::default();
@@ -15108,29 +16580,23 @@ mod tests {
             state.wizard.object_index = 0;
             NlcsOpentoolPlugin::recompute_variant_codes(&mut state);
         }
-        open_mode_popup(&mut plugin, &mut host, DrawMode::Geometrie);
+        klik_modusknop(&mut plugin, &mut host, DrawMode::Geometrie);
         let state = plugin.state.lock().unwrap();
         assert_eq!(
             state.wizard.object_ids,
             vec![g_only.id.clone()],
             "the current incompatible object must be replaced by the mode's last object"
         );
-        assert!(
-            state.wizard.active_mode.is_none(),
-            "a restored geometry object draws immediately, like a normal tree pick"
+        assert_eq!(
+            state.wizard.active_mode,
+            Some(DrawMode::Geometrie),
+            "restoring an object keeps Geometrie active, like every other mode now"
         );
         drop(state);
         assert!(
-            host.executed_commands.iter().any(|c| c == "PLINE"),
-            "expected PLINE for the restored object, got {:?}",
+            host.executed_commands.iter().all(|c| c != "PLINE"),
+            "nothing draws yet until a draw button is clicked, got {:?}",
             host.executed_commands
-        );
-        assert!(
-            host.info_messages
-                .iter()
-                .any(|m| m.contains(g_only.omschrijving.as_str())),
-            "expected the restored object's layer in the info messages: {:?}",
-            host.info_messages
         );
     }
 
@@ -15153,32 +16619,41 @@ mod tests {
                 &obj.id,
             );
         }
-        open_mode_popup(&mut plugin, &mut host, DrawMode::Symbolen);
+        klik_modusknop(&mut plugin, &mut host, DrawMode::Symbolen);
         let state = plugin.state.lock().unwrap();
         assert_eq!(state.wizard.object_ids, vec![obj.id.clone()]);
         assert_eq!(state.wizard.active_mode, Some(DrawMode::Symbolen));
     }
 
-    /// v0.18.2: choosing a mode first hides unsuitable rows by default;
-    /// the checkbox brings them back with a trailing `(n.v.t.)`. Issue
-    /// #5262 (2026-12-22): de checkbox bestaat zes keer (één per
-    /// modus-popup, afgeleid van `button_id()`) en de boom het de id
-    /// `boom_<mode>` — de asserts volgen de Geometrie-popup. De knop-
-    /// zichtbaarheids-wissel (normaal/`_actief`) is verdwenen met de
-    /// popup-triggers; `modus_compact` blijft de aanwijzing.
+    /// Zevende ronde (2026-12-24): de (n.v.t.)-checkbox EN het
+    /// verbergen/labelen-mechanisme zijn vervangen door per-rij grijs
+    /// maken — "als het goed is kun je nu in de objectenboom zaken grijs
+    /// maken die geen objecten bevatten, dan hoeven we niet meer n.v.t.
+    /// toe te passen". Kernasserties:
+    /// 1. de checkbox bestaat nergens meer (geen enkele
+    ///    `toon_niet_passend*`-id in het paneel);
+    /// 2. een bladrij zonder de modus-variant is `tree_row_supported ==
+    ///    false` → `DialogValue::Enabled(false)` op zijn `list_row_id`;
+    /// 3. een ouder-rij met minstens één ondersteunde afstammeling wordt
+    ///    NOOIT uitgeschakeld (doorklikbaar naar het bruikbare kind);
+    /// 4. een ouder-rij waar de HELE subtree niets ondersteunt wél;
+    /// 5. zonder actieve modus is alles enabled;
+    /// 6. de Enabled-updates gaan bij élke her-render voor ALLE
+    ///    zichtbare rij-indices mee (de index-sleutels schuiven mee met
+    ///    de rijen, zie `tree_row_enabled_values`' doc).
     #[test]
-    fn active_mode_hides_unsuitable_rows_and_marks_them_when_checkbox_is_on() {
+    fn active_mode_grijst_ongeschikte_rijen_in_plaats_van_ze_te_verbergen() {
         let panel = NlcsOpentoolPlugin::panel_def();
         assert!(
-            matches!(
-                find_control(&panel.controls, "toon_niet_passend_teken_geometrie"),
-                Some(DialogControl::Checkbox { default: false, .. })
-            ),
-            "each mode's popup tree has its own off-by-default checkbox"
-        );
-        assert!(
-            find_control(&panel.controls, "toon_niet_passend").is_none(),
-            "the single shared checkbox id is gone"
+            find_control(&panel.controls, "toon_niet_passend").is_none()
+                && DrawMode::ALL.iter().all(|m| {
+                    find_control(
+                        &panel.controls,
+                        &format!("toon_niet_passend_{}", m.button_id()),
+                    )
+                    .is_none()
+                }),
+            "the (n.v.t.) checkbox is gone entirely (shared or per-mode)"
         );
         let g_obj = object_tree()
             .iter()
@@ -15188,116 +16663,150 @@ mod tests {
             .iter()
             .find(|o| !o.elementen.iter().any(|c| c == "G"))
             .unwrap();
-        assert_eq!(
-            NlcsOpentoolPlugin::tree_row_suffix(&g_obj.id, Some(DrawMode::Geometrie), 0),
-            ""
+        assert!(
+            NlcsOpentoolPlugin::tree_row_supported(&g_obj.id, Some(DrawMode::Geometrie), 0),
+            "a G object stays clickable in Geometrie mode"
         );
-        assert_eq!(
-            NlcsOpentoolPlugin::tree_row_suffix(&no_g_obj.id, Some(DrawMode::Geometrie), 0),
-            " (n.v.t.)"
+        assert!(
+            !NlcsOpentoolPlugin::tree_row_supported(&no_g_obj.id, Some(DrawMode::Geometrie), 0),
+            "an unsuitable leaf row is disabled (greyed), not hidden or suffixed"
         );
-        assert_eq!(
-            NlcsOpentoolPlugin::tree_row_suffix(&no_g_obj.id, None, 0),
-            ""
+        assert!(
+            NlcsOpentoolPlugin::tree_row_supported(&no_g_obj.id, None, 0),
+            "without an active mode every row is enabled"
+        );
+        // Een ouder mét een ondersteunde afstammeling: nooit disablen, ook
+        // al is de ouder zelf geen direct object-rij. KANTOPSLUITING (de
+        // ouder van KANTOPSLUITING_OPSLUITBAND e.a.) is de echte-data-case.
+        let kantopsluiting = object_tree()
+            .iter()
+            .find(|o| o.omschrijving == "KANTOPSLUITING" && o.hoofdgroep == "VH")
+            .expect("KANTOPSLUITING must exist");
+        assert!(
+            !NlcsOpentoolPlugin::tree_children_ids(&kantopsluiting.id).is_empty(),
+            "fixture sanity: KANTOPSLUITING has children"
+        );
+        assert!(
+            NlcsOpentoolPlugin::tree_subtree_supported(&kantopsluiting.id, DrawMode::Geometrie, 0),
+            "a parent with at least one supported descendant must stay clickable"
+        );
+        assert!(
+            !NlcsOpentoolPlugin::tree_row_supported(
+                &kantopsluiting.id,
+                Some(DrawMode::Vlakvulling),
+                0
+            ) || NlcsOpentoolPlugin::tree_subtree_supported(
+                &kantopsluiting.id,
+                DrawMode::Vlakvulling,
+                0
+            ),
+            "the enabled state follows the subtree rule exactly (never the row's own \
+             drawability alone)"
         );
 
+        // De echte host-flow: modus aanzetten zonder object.
         let mut plugin = NlcsOpentoolPlugin::default();
         let mut host = RecordingHost::default();
-        open_mode_popup(&mut plugin, &mut host, DrawMode::Geometrie);
+        plugin.dispatch(&mut host, CMD_LAAG);
+        klik_modusknop(&mut plugin, &mut host, DrawMode::Geometrie);
         {
             let state = plugin.state.lock().unwrap();
             assert_eq!(state.wizard.active_mode, Some(DrawMode::Geometrie));
-            assert!(!state.wizard.show_unsupported);
         }
+        // De herkening heeft de permanente boom gevuld mét per-rij
+        // Enabled-entries: elke zichtbare rij-index heeft er precies één.
+        let (_, values) = host
+            .panel_updates
+            .iter()
+            .rev()
+            .find(|(_, values)| values.get(BOOM_ID).is_some())
+            .expect("a boom update with row-enabled entries");
+        let row_count = plugin.state.lock().unwrap().wizard.tree_node_ids.len();
         assert!(
-            matches!(host.last_value("modus_compact"), Some(DialogValue::Text(t)) if t.contains("Modus: Geometrie")),
-            "got {:?}",
-            host.last_value("modus_compact")
+            row_count > 5,
+            "the unfiltered tree shows every hoofdgroep row (unsuitable ones included, greyed)"
         );
-        // STAP 2: de "niet-passende objecten zijn verborgen"-uitleg uit de
-        // oude statusregel staat in de tooltip op de checkbox zelf (nu per
-        // modus-id).
+        assert_eq!(
+            values.keys().filter(|k| k.starts_with("boom#")).count(),
+            row_count,
+            "every visible row index must carry an Enabled entry on every re-render \
+             (the keys shift with the rows)"
+        );
+        // De ONgeschikte rij zelf: klap de hoofdgroep van het niet-G-object
+        // open — in de oude (n.v.t.)-architectuur
+        // verdween zo'n rij spoorloos uit de boom, nu staat hij er GRIJS
+        // bij. Dat is precies wat de schets van de gebruiker vroeg
+        // ("zaken grijs maken die geen objecten bevatten, dan hoeven we
+        // niet meer n.v.t. toe te passen").
+        select_tree_row(&mut plugin, &mut host, &no_g_obj.hoofdgroep);
+        let (_, values) = host
+            .panel_updates
+            .iter()
+            .rev()
+            .find(|(_, values)| values.get(BOOM_ID).is_some())
+            .expect("a boom update with row-enabled entries after expanding");
+        let no_g_index = plugin
+            .state
+            .lock()
+            .unwrap()
+            .wizard
+            .tree_node_ids
+            .iter()
+            .position(|id| id == &no_g_obj.id)
+            .expect("the unsuitable object must be VISIBLE now (greyed, not hidden)");
+        assert_eq!(
+            values.get(&list_row_id(BOOM_ID, no_g_index)),
+            Some(&DialogValue::Enabled(false)),
+            "the unsuitable object's row must be greyed out (Enabled(false))"
+        );
+        // ...en zijn label draagt GEEN "(n.v.t.)" meer.
+        let (options, _) = host
+            .last_options(BOOM_ID)
+            .expect("the redrawn tree options after expanding");
         assert!(
-            NlcsOpentoolPlugin::panel_def()
-                .tooltips
-                .get("toon_niet_passend_teken_geometrie")
-                .is_some_and(|tip| tip.contains("verborgen")),
-            "the hidden-rows legend must live on the checkbox tooltip now"
-        );
-        // De popup-open-herkening heeft de Geometrie-boom gevuld.
-        let (options, _) = match host.last_options(&DrawMode::Geometrie.tree_id()) {
-            Some(options) => options,
-            None => panic!("expected tree options"),
-        };
-        assert!(
-            options.iter().any(|row| row.contains("OG")),
-            "the active mode must still show suitable branches"
-        );
-        let mut expanded: HashSet<String> = hoofdgroep_codes().iter().cloned().collect();
-        expanded.extend(object_tree().iter().map(|o| o.id.clone()));
-        let allowed = std::slice::from_ref(&no_g_obj.hoofdgroep);
-        let hidden = NlcsOpentoolPlugin::flatten_tree_for_mode(
-            &expanded,
-            Some(allowed),
-            Some(DrawMode::Geometrie),
-            0,
-            false,
-            None,
-        );
-        assert!(
-            !hidden.iter().any(|(id, _, _)| id == &no_g_obj.id),
-            "an unsuitable object is hidden by default"
-        );
-        let shown = NlcsOpentoolPlugin::flatten_tree_for_mode(
-            &expanded,
-            Some(allowed),
-            Some(DrawMode::Geometrie),
-            0,
-            true,
-            None,
-        );
-        assert!(
-            shown
-                .iter()
-                .any(|(id, label, _)| id == &no_g_obj.id && label.ends_with(" (n.v.t.)")),
-            "the checkbox shows it with (n.v.t.) at the end"
+            !options.iter().any(|row| row.contains("(n.v.t.)")),
+            "no row may carry the old (n.v.t.) suffix anymore: {options:?}"
         );
 
-        // De checkbox in de Geometrie-popup aanzetten herkend diezelfde
-        // boom (`show_unsupported` blijft één gedeeld veld). Klap eerst
-        // de hoofdgroep van het niet-G-object open, zodat er überhaupt
-        // objectrijen zichtbaar zijn om te markeren.
-        select_tree_row(
-            &mut plugin,
-            &mut host,
-            DrawMode::Geometrie,
-            &no_g_obj.hoofdgroep,
-        );
-        plugin.on_notification_with_host(
-            &mut host,
-            None,
-            HostNotification::PanelAction {
-                panel_id: PANEL_ID.to_string(),
-                control_id: DrawMode::Geometrie.toon_id(),
-                action: "change".to_string(),
-                value: Some(DialogValue::Bool(true)),
-            },
-        );
-        assert!(plugin.state.lock().unwrap().wizard.show_unsupported);
+        // Een modus-wissel stuurt de Enabled-set opnieuw (per-her-render
+        // verplicht); zonder actieve modus wordt alles weer klikbaar.
+        // Achtste ronde, tweede helft (2026-12-24): Geometrie is geen
+        // one-shot meer (zie `activate_draw_mode`'s doc), dus de
+        // geen-modus-toestand wordt hier rechtstreeks gezet in plaats van
+        // via een Geometrie-klik die 'm vroeger automatisch terugzette.
+        {
+            let obj_id = object_tree()
+                .iter()
+                .find(|o| o.omschrijving == "GESLOTENVERHARDING_BENTONIET")
+                .expect("fixture object must exist")
+                .id
+                .clone();
+            let mut state = plugin.state.lock().unwrap();
+            state.wizard.status_index = 0;
+            state.wizard.object_ids = vec![obj_id];
+            state.wizard.object_index = 0;
+            state.wizard.variant_codes = vec!["G".to_string()];
+            state.wizard.variant_index = 0;
+            state.wizard.active_mode = None;
+        }
+        NlcsOpentoolPlugin::render_tree(&mut plugin.state.lock().unwrap(), &mut host, None);
+        let (_, values) = host
+            .panel_updates
+            .iter()
+            .rev()
+            .find(|(_, values)| values.get(BOOM_ID).is_some())
+            .expect("a fresh boom update after the mode switch");
+        let state = plugin.state.lock().unwrap();
+        let alle_klikbaar = state.wizard.tree_node_ids.iter().enumerate().all(|(i, _)| {
+            matches!(
+                values.get(&list_row_id(BOOM_ID, i)),
+                Some(DialogValue::Enabled(true))
+            )
+        });
+        drop(state);
         assert!(
-            NlcsOpentoolPlugin::panel_def()
-                .tooltips
-                .get("toon_niet_passend_teken_geometrie")
-                .is_some_and(|tip| tip.contains("(n.v.t.)")),
-            "turning the checkbox on: the (n.v.t.) legend must still be reachable, via the checkbox tooltip"
-        );
-        let (options, _) = match host.last_options(&DrawMode::Geometrie.tree_id()) {
-            Some(options) => options,
-            None => panic!("expected redrawn tree options"),
-        };
-        assert!(
-            options.iter().any(|row| row.contains("(n.v.t.)")),
-            "turning the checkbox on must redraw the tree with the unsuitable object marked: {options:?}"
+            alle_klikbaar,
+            "without an active mode every row is enabled again"
         );
     }
 
@@ -16070,7 +17579,9 @@ mod tests {
             .expect("FC/PAAL_BETON must exist");
         let official = official_symbol_names(paal).expect("PAAL_BETON must have official symbols");
         assert!(
-            official.iter().any(|name| name == "SFC-PAAL_BETON_PREFAB_01-SO"),
+            official
+                .iter()
+                .any(|name| name == "SFC-PAAL_BETON_PREFAB_01-SO"),
             "the unprefixed half of the pair must be linked officially, got {official:?}"
         );
         assert!(
@@ -16097,10 +17608,7 @@ mod tests {
         };
         assert_eq!(
             names_for("N"),
-            vec![
-                "SFC-PAAL_BETON_PREFAB_01-SO",
-                "SFC-PAAL_BETON_PREFAB_02-SO",
-            ],
+            vec!["SFC-PAAL_BETON_PREFAB_01-SO", "SFC-PAAL_BETON_PREFAB_02-SO",],
             "Nieuw must exclude the V-prefixed half"
         );
         assert_eq!(
@@ -16113,10 +17621,7 @@ mod tests {
         );
         assert_eq!(
             names_for("B"),
-            vec![
-                "SFC-PAAL_BETON_PREFAB_01-SO",
-                "SFC-PAAL_BETON_PREFAB_02-SO",
-            ],
+            vec!["SFC-PAAL_BETON_PREFAB_01-SO", "SFC-PAAL_BETON_PREFAB_02-SO",],
             "Bestaand has no B- pair here and falls back to the unprefixed half, never to V-"
         );
     }
