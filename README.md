@@ -17,6 +17,13 @@
   <img alt="NLCS 5.2" src="https://img.shields.io/badge/NLCS-5.2-15393b?style=flat-square">
 </p>
 
+<p align="center">
+  <a href="https://github.com/groetg/Open-NLCS-Studio/releases"><img alt="Windows downloads" src="https://img.shields.io/github/downloads/groetg/Open-NLCS-Studio/nl.groet.open_nlcs_studio-windows-x86_64.dll?style=flat-square&color=15393b&label=Windows"></a>
+  <a href="https://github.com/groetg/Open-NLCS-Studio/releases"><img alt="Linux downloads" src="https://img.shields.io/github/downloads/groetg/Open-NLCS-Studio/nl.groet.open_nlcs_studio-linux-x86_64.so?style=flat-square&color=15393b&label=Linux"></a>
+  <a href="https://github.com/groetg/Open-NLCS-Studio/releases"><img alt="macOS downloads" src="https://img.shields.io/github/downloads/groetg/Open-NLCS-Studio/nl.groet.open_nlcs_studio-macos-aarch64.dylib?style=flat-square&color=15393b&label=macOS"></a>
+  <a href="https://github.com/groetg/Open-NLCS-Studio/releases"><img alt="NLCS-bibliotheek downloads" src="https://img.shields.io/github/downloads/groetg/Open-NLCS-Studio/open-nlcs-studio-library.tar.gz?style=flat-square&color=15393b&label=NLCS-bibliotheek"></a>
+</p>
+
 > **Ontwikkelingsfase:** Open NLCS Studio is nog volop in ontwikkeling.
 > Functies, laagopbouw en instellingen kunnen wijzigen en er kunnen fouten in
 > zitten. Gebruik de plugin voorlopig niet als enige bron voor productiewerk en
