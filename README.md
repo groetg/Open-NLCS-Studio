@@ -307,8 +307,8 @@ ingelezen — niet met de hand overgetypt.)
 
 ## Bijdragen
 
-- **Initiatief, eisen, praktijktests en beheer** — de maker van Open NLCS
-  Studio.
+- **[Groet Infra BV](https://www.groet-infra.nl)** — initiatief, eisen,
+  praktijktests en beheer; de maker van Open NLCS Studio.
 - **[SEGSO-InfraBuild](https://www.segso.nl/)** — ontwerp van de huisstijl en
   hosting van de website [nlcstool.nl](https://www.nlcstool.nl).
 - **Hermes Agent** — AI-assistent voor onderzoek, code, tests en documentatie.
