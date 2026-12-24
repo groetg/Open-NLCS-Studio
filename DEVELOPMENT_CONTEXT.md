@@ -3859,3 +3859,11 @@ staat ter discussie in nl-digigo/NLCS#445; `-SO` blijft voorlopig bestaan.
 ook in de officieel gekoppelde symboolnamen (`object_symbolen.tsv`, dekt alle
 5909 symbolen uit de 5.2-tabel). In andere modi niet: daar zou het ruis geven.
 Eigen symbolen in `symbolen/eigen` vallen er buiten, die hebben geen koppeling.
+
+**Huisstijliconen** (2026-12-24, voorstel eerst door de gebruiker goedgekeurd).
+Paneel en lint delen `tegel_svg`; de losse `assets/icons/*.svg` zijn weg. Een
+tegel heeft een eigen achtergrond en is dus leesbaar op elk thema; gele lijnen
+zonder tegel vallen weg op een licht thema. In het lint vervangt de host onder
+meer `#ffffff` door de tekstkleur (ocs_ui icons.rs, `semantic_color`), vandaar
+`HUISSTIJL_WIT` = `#fefefe`. Startknoppen, boomselectie en keuzelijsten houden de
+accentkleur van de host. `assets/kop.svg` is `assets/logo.svg` op een groene balk.

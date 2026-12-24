@@ -309,7 +309,7 @@ const BOOM_TREE_HEIGHT: f32 = 276.0;
 /// gecontroleerd worden; als de knoppen alsnog uitrekken is de fallback
 /// het oude label-plus-glyph-ontwerp. Zie DEVELOPMENT_CONTEXT.md voor
 /// deze ronde.
-const MODE_ICON_HOOGTE: f32 = 24.0;
+const MODE_ICON_HOOGTE: f32 = 28.0;
 /// Pipet en match in de bovenste rij, naast Sub.
 const BALK_ICON_HOOGTE: f32 = 18.0;
 /// Met het label eronder even hoog als het Status-veld ernaast.
@@ -325,7 +325,7 @@ const NLCS_DATA_VERSIE: &str = "NLCS 5.2";
 /// `ImageButton` heeft geen width-veld in dit API (gecheckt tegen de
 /// gepinde bron, dialog.rs:435-444) — de host tekent de knop over de
 /// beschikbare breedte en houdt het SVG-vierkant via diens
-/// `preserveAspectRatio` (zie `instellingen_tandwiel_svg`).
+/// `preserveAspectRatio` (zie `instellingen_svg`).
 const INSTELLINGEN_KNOP_HOOGTE: f32 = 28.0;
 const VLAKVULLING_KLEUR_OPTIES: [&str; 2] = ["NLCS-kleur", "Eigen kleur"];
 const VLAKVULLING_TOOLTIP: &str = "Vlakvulling — effen vulkleur (SOLID) op een eigen -V-laag";
@@ -358,6 +358,61 @@ const DRAW_CMD_TEKST: &str = "TEXT";
 /// Voor gemaskeerde tekst: TEXT heeft in DWG geen achtergrondvulling.
 const DRAW_CMD_TEKST_MASKER: &str = "MTEXT";
 const DRAW_CMD_MAATVOERING: &str = "DIMLINEAR";
+
+/// Huisstijl van www.nlcstool.nl. De tegel geeft zijn eigen achtergrond mee en
+/// is daardoor op een licht en een donker thema leesbaar.
+const HUISSTIJL_GROEN: &str = "#15393b";
+const HUISSTIJL_GEEL: &str = "#ffd23f";
+const HUISSTIJL_RAND: &str = "#3f7f80";
+/// Net geen #ffffff: dat vervangt de host in het lint door de tekstkleur van
+/// het thema (ocs_ui icons.rs, `semantic_color`), dus donker op een licht thema.
+const HUISSTIJL_WIT: &str = "#fefefe";
+
+/// Een icoon in de stijl van het N-logo: groene tegel, gele lijnen, witte
+/// greeppunten. `actief` draait dat om naar een gele tegel met groene lijnen.
+fn tegel_svg(lijnen: &str, grepen: &[(f32, f32)], gevuld: bool, actief: bool) -> String {
+    let (tegel, rand, lijn, greep) = if actief {
+        (
+            HUISSTIJL_GEEL,
+            HUISSTIJL_GEEL,
+            HUISSTIJL_GROEN,
+            HUISSTIJL_GROEN,
+        )
+    } else {
+        (
+            HUISSTIJL_GROEN,
+            HUISSTIJL_RAND,
+            HUISSTIJL_GEEL,
+            HUISSTIJL_WIT,
+        )
+    };
+    let vulling = if gevuld { lijn } else { "none" };
+    let grepen: String = grepen
+        .iter()
+        .map(|(x, y)| {
+            format!(
+                r##"<rect x="{:.1}" y="{:.1}" width="3.4" height="3.4"/>"##,
+                x - 1.7,
+                y - 1.7
+            )
+        })
+        .collect();
+    format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" preserveAspectRatio="xMidYMid meet"><rect x="0.4" y="0.4" width="23.2" height="23.2" rx="5" fill="{tegel}" stroke="{rand}" stroke-width="0.8"/><g fill="{vulling}" stroke="{lijn}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">{lijnen}</g><g fill="{greep}">{grepen}</g></svg>"##
+    )
+}
+
+/// Het N-logo, met het net-niet-wit uit `HUISSTIJL_WIT`.
+fn logo_svg() -> String {
+    format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><rect width="96" height="96" rx="20" fill="{HUISSTIJL_GROEN}"/><path d="M26 70V26L70 70V26" fill="none" stroke="{HUISSTIJL_GEEL}" stroke-width="9" stroke-linejoin="round"/><path d="M20 64h12v12H20zM20 20h12v12H20zM64 64h12v12H64zM64 20h12v12H64z" fill="{HUISSTIJL_WIT}"/></svg>"##
+    )
+}
+
+/// Een lint-icoon moet `'static` zijn; de groepen worden maar een keer gemaakt.
+fn lint_icoon(svg: String) -> IconKind {
+    IconKind::Svg(svg.into_bytes().leak())
+}
 
 /// Een tekenknop onder de objectenboom in Geometrie-modus. De iconen in
 /// `assets/icons/ocs/` zijn ongewijzigde kopieën uit Open CAD Studio.
@@ -543,71 +598,54 @@ impl DrawMode {
         format!("{}_actief", self.button_id())
     }
 
-    /// De binnenkant (24x24-markup) van het modus-icoon, in de stijl van
-    /// `instellingen_tandwiel_svg`: stroke-based, stroke-width 1.6, round
-    /// caps. Zevende ronde (2026-12-24): de zes OCS-tekencommando's als
-    /// zelfgetekende icoontjes, naar de schets van de gebruiker (pline /
-    /// insert block / hatch / hatch met grijze vulling / linear dimension
-    /// / single line tekst). `r##`-scheidingstekens: de markup bevat
-    /// `="#..."`-sequenties waarin een `r#"..."#`-string voortijdig zou
-    /// eindigen (zelfde reden als het tandwiel `r##` gebruikt).
+    /// Het lijnwerk van het modus-icoon (24x24), dezelfde vormen als op
+    /// www.nlcstool.nl.
     fn icoon_markup(self) -> &'static str {
         match self {
-            // OCS-pline: een zigzag-polylijn met knooppuntjes.
-            DrawMode::Geometrie => {
-                r##"<polyline points="3,17 8,7 13,14 21,5"/><circle cx="3" cy="17" r="1.7"/><circle cx="8" cy="7" r="1.7"/><circle cx="13" cy="14" r="1.7"/><circle cx="21" cy="5" r="1.7"/>"##
-            }
-            // OCS-insert block: een blokje met de markering van het
-            // invoegpunt (kruis door het middelpunt, net zoals de host
-            // een INSERT-basispunt markeert).
+            DrawMode::Geometrie => r##"<path d="M5 18l4.5-11 5 7L19 6"/>"##,
             DrawMode::Symbolen => {
-                r##"<rect x="5" y="7" width="14" height="10"/><path d="M12 4v16M4 12h16"/>"##
+                r##"<circle cx="12" cy="12" r="5"/><path d="M12 4.5v15M4.5 12h15"/>"##
             }
-            // OCS-hatch: een kader met diagonale arcering-lijntjes.
             DrawMode::Arcering => {
-                r##"<rect x="4" y="4" width="16" height="16"/><path d="M4 12l8-8M4 20L20 4M12 20l8-8"/>"##
+                r##"<path d="M5.5 5.5h13v13h-13zM5.5 12L12 5.5M5.5 18.5l13-13M12 18.5l6.5-6.5"/>"##
             }
-            // Vlakvulling: hetzelfde hatch-kader, maar met een grijze
-            // solid fill (SOLID) i.p.v. arcering.
-            DrawMode::Vlakvulling => {
-                r##"<rect x="4" y="4" width="16" height="16" fill="#8A9096" fill-opacity="0.75" stroke="none"/><rect x="4" y="4" width="16" height="16"/>"##
-            }
-            // OCS-linear dimension: maatlijn met pijlen en
-            // uitlijningslijntjes.
+            DrawMode::Vlakvulling => r##"<path d="M5 16.5L8.5 5.5 19 9.5 16 18.5z"/>"##,
+            DrawMode::Tekst => r##"<path d="M6 6h12M12 6v12.5"/>"##,
             DrawMode::Maatvoering => {
-                r##"<path d="M4 5v14M20 5v14M7 12h10"/><path d="M6.8 12l3.2-2v4z" fill="#3EA6FF" stroke="none"/><path d="M17.2 12l-3.2-2v4z" fill="#3EA6FF" stroke="none"/>"##
+                r##"<path d="M5 6v12M19 6v12M5 12h14M8 9.5L5 12l3 2.5M16 9.5l3 2.5-3 2.5"/>"##
             }
-            // OCS-single line tekst: een "A"-glyph.
-            DrawMode::Tekst => r##"<path d="M5 19L12 5l7 14M7.8 14h8.4"/>"##,
         }
     }
 
-    /// Het volledige SVG-document van de gewone (niet-actieve)
-    /// icoonknop, met `preserveAspectRatio="xMidYMid meet"` om het
-    /// 24x24-vierkant aspect-vast te houden als de host de knop breder
-    /// tekent (zelfde reden als bij `instellingen_tandwiel_svg`).
+    /// De greeppunten op het lijnwerk, zoals in het N-logo.
+    fn icoon_grepen(self) -> &'static [(f32, f32)] {
+        match self {
+            DrawMode::Geometrie => &[(5.0, 18.0), (9.5, 7.0), (14.5, 14.0), (19.0, 6.0)],
+            DrawMode::Symbolen => &[(12.0, 12.0)],
+            DrawMode::Arcering => &[(5.5, 5.5), (18.5, 18.5)],
+            DrawMode::Vlakvulling => &[(5.0, 16.5), (8.5, 5.5), (19.0, 9.5), (16.0, 18.5)],
+            DrawMode::Tekst => &[(12.0, 18.5)],
+            DrawMode::Maatvoering => &[(5.0, 18.0), (19.0, 18.0)],
+        }
+    }
+
     fn icoon_svg(self) -> String {
-        Self::icoon_svg_met(self.icoon_markup(), false)
+        self.icoon_tegel(false)
     }
 
-    /// De actieve variant: hetzelfde icoon op een blauw achtergrondvlak
-    /// (OCS' eigen `#3EA6FF`, achtste ronde) met rand — de enige manier
-    /// om "deze modus is actief" aan de knop te tonen, omdat een control
-    /// zijn eigen svg niet kan vervangen
-    /// (twee overlappende knoppen + `DialogValue::Visible`, zie
-    /// `actief_button_id`).
+    /// De actieve modus: een gele tegel met groene lijnen. Een control kan
+    /// zijn eigen svg niet wisselen, vandaar twee knoppen op een plek; zie
+    /// `actief_button_id`.
     fn icoon_svg_actief(self) -> String {
-        Self::icoon_svg_met(self.icoon_markup(), true)
+        self.icoon_tegel(true)
     }
 
-    fn icoon_svg_met(markup: &str, actief: bool) -> String {
-        let achtergrond = if actief {
-            r##"<rect x="1" y="1" width="22" height="22" rx="4" fill="#3EA6FF" fill-opacity="0.3" stroke="none"/><rect x="1" y="1" width="22" height="22" rx="4" stroke-width="1.8"/>"##
-        } else {
-            ""
-        };
-        format!(
-            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" preserveAspectRatio="xMidYMid meet" fill="none" stroke="#3EA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">{achtergrond}{markup}</svg>"##
+    fn icoon_tegel(self, actief: bool) -> String {
+        tegel_svg(
+            self.icoon_markup(),
+            self.icoon_grepen(),
+            self == DrawMode::Vlakvulling,
+            actief,
         )
     }
 
@@ -4510,33 +4548,14 @@ impl NlcsOpentoolPlugin {
         }
     }
 
-    /// Het zelfgetekende tandwiel-icoon van de instellingenknop (vijfde
-    /// ronde, 2026-12-22): volledig inline SVG-markup, geen extern asset
-    /// — een ring met acht tandjes en een middelgat, in dezelfde stijl
-    /// (24x24 viewBox, stroke-based, stroke-width 1.6, round caps) als de
-    /// zes lint-iconen in `assets/icons/`. Achtste ronde (2026-12-24, op
-    /// verzoek van de gebruiker): `#3EA6FF`, de eigen blauwtint van OCS'
-    /// "Studio Dark"-thema (`studio_theme.rs`'s `primary`) i.p.v. de
-    /// eerder zelfbedachte Groet-Infra-groene kleur `#03C001` — zo oogt
-    /// het tandwiel als onderdeel van de host-stijl i.p.v. als eigen
-    /// huisstijl.
-    ///
-    /// `preserveAspectRatio="xMidYMid meet"` is bewust gezet: het
-    /// host-renderpad tekent een `DialogControl::ImageButton` als een
-    /// button rond `svg_image`, dat de SVG `width(Fill)` geeft (gecheckt
-    /// tegen de gepinde host-bron, ocs_ui/src/ui/window/plugin_dialog/
-    /// form_view.rs:1595 en plugin_panel.rs:1224-1242) — de knop kan dus
-    /// breder uitvallen dan 28px. Met "meet" schaalt de renderer het
-    /// tandwiel binnen de beschikbare box met zijn aspect-ratio intact:
-    /// een 24x24-vierkantje, nooit uitgerokken. Zie het verslag van deze
-    /// ronde in DEVELOPMENT_CONTEXT.md voor wat ik tegen de echte
-    /// host-bron vond.
-    fn instellingen_tandwiel_svg() -> &'static str {
-        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" preserveAspectRatio="xMidYMid meet" fill="none" stroke="#3EA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-  <circle cx="12" cy="12" r="6.4"/>
-  <circle cx="12" cy="12" r="2.8"/>
-  <path d="M12 1.6v3M12 19.4v3M1.6 12h3M19.4 12h3M4.6 4.6l2.1 2.1M17.3 17.3l2.1 2.1M19.4 4.6l-2.1 2.1M6.7 17.3l-2.1 2.1"/>
-</svg>"##
+    /// Het icoon van de instellingenknop: drie schuifregelaars.
+    fn instellingen_svg() -> String {
+        tegel_svg(
+            r##"<path d="M5 7.5h14M5 12h14M5 16.5h14"/>"##,
+            &[(15.0, 7.5), (8.5, 12.0), (13.0, 16.5)],
+            false,
+            false,
+        )
     }
 
     /// Zevende ronde (2026-12-24): het pipet-icoon van de EERSTE
@@ -4656,7 +4675,7 @@ impl NlcsOpentoolPlugin {
             controls: vec![DialogControl::ImageButton {
                 id: "instellingen_open".to_string(),
                 label: None,
-                svg: Self::instellingen_tandwiel_svg().to_string(),
+                svg: Self::instellingen_svg(),
                 height: Some(INSTELLINGEN_KNOP_HOOGTE),
                 action: Some(CMD_INSTELLINGEN.to_string()),
             }],
@@ -5526,6 +5545,16 @@ impl NlcsOpentoolPlugin {
         DialogDef::new(INSTELLINGEN_DIALOOG_TITEL)
             .submit_label("Gereed")
             .cancel_label("Sluiten")
+            .with_control(DialogControl::Svg {
+                id: "instellingen_kop".to_string(),
+                svg: include_str!("../assets/kop.svg").to_string(),
+                height: Some(48.0),
+            })
+            .with_control(DialogControl::Label {
+                id: "instellingen_versie".to_string(),
+                text: format!("Versie {} — www.nlcstool.nl", MANIFEST.version),
+                align_h: None,
+            })
             .with_control(Self::instellingen_pagina())
     }
 
@@ -8598,7 +8627,7 @@ impl CadModule for NlcsModule {
                         RibbonItem::LargeTool(ToolDef {
                             id: CMD_LAAG,
                             label: "NLCS laag kiezen",
-                            icon: IconKind::Svg(include_bytes!("../assets/icons/laag.svg")),
+                            icon: lint_icoon(logo_svg()),
                             event: ModuleEvent::Command(CMD_LAAG.to_string()),
                         }),
                         // "Zoek object"-linttool verwijderd (vijfde ronde,
@@ -8614,7 +8643,12 @@ impl CadModule for NlcsModule {
                     tools: vec![RibbonItem::LargeTool(ToolDef {
                         id: CMD_DIAG,
                         label: "NLCS diagnose",
-                        icon: IconKind::Svg(include_bytes!("../assets/icons/diagnose.svg")),
+                        icon: lint_icoon(tegel_svg(
+                            r##"<path d="M6 4.5h12v15H6zM9 11.5l2.2 2.2L15 9"/>"##,
+                            &[(9.0, 16.8)],
+                            false,
+                            false,
+                        )),
                         event: ModuleEvent::Command(CMD_DIAG.to_string()),
                     })],
                 },
@@ -8631,37 +8665,37 @@ impl CadModule for NlcsModule {
                         RibbonItem::LargeTool(ToolDef {
                             id: CMD_TEKEN_GEOMETRIE,
                             label: "Geometrie",
-                            icon: IconKind::Svg(include_bytes!("../assets/icons/geometrie.svg")),
+                            icon: lint_icoon(DrawMode::Geometrie.icoon_svg()),
                             event: ModuleEvent::Command(CMD_TEKEN_GEOMETRIE.to_string()),
                         }),
                         RibbonItem::LargeTool(ToolDef {
                             id: CMD_TEKEN_SYMBOLEN,
                             label: "Symbolen",
-                            icon: IconKind::Svg(include_bytes!("../assets/icons/symbolen.svg")),
+                            icon: lint_icoon(DrawMode::Symbolen.icoon_svg()),
                             event: ModuleEvent::Command(CMD_TEKEN_SYMBOLEN.to_string()),
                         }),
                         RibbonItem::LargeTool(ToolDef {
                             id: CMD_TEKEN_ARCERING,
                             label: "Arcering",
-                            icon: IconKind::Svg(include_bytes!("../assets/icons/arcering.svg")),
+                            icon: lint_icoon(DrawMode::Arcering.icoon_svg()),
                             event: ModuleEvent::Command(CMD_TEKEN_ARCERING.to_string()),
                         }),
                         RibbonItem::LargeTool(ToolDef {
                             id: CMD_TEKEN_VLAKVULLING,
                             label: "Vlakvulling",
-                            icon: IconKind::Svg(include_bytes!("../assets/icons/vlakvulling.svg")),
+                            icon: lint_icoon(DrawMode::Vlakvulling.icoon_svg()),
                             event: ModuleEvent::Command(CMD_TEKEN_VLAKVULLING.to_string()),
                         }),
                         RibbonItem::LargeTool(ToolDef {
                             id: CMD_TEKEN_TEKST,
                             label: "Tekst",
-                            icon: IconKind::Svg(include_bytes!("../assets/icons/tekst.svg")),
+                            icon: lint_icoon(DrawMode::Tekst.icoon_svg()),
                             event: ModuleEvent::Command(CMD_TEKEN_TEKST.to_string()),
                         }),
                         RibbonItem::LargeTool(ToolDef {
                             id: CMD_TEKEN_MAATVOERING,
                             label: "Maatvoering",
-                            icon: IconKind::Svg(include_bytes!("../assets/icons/maatvoering.svg")),
+                            icon: lint_icoon(DrawMode::Maatvoering.icoon_svg()),
                             event: ModuleEvent::Command(CMD_TEKEN_MAATVOERING.to_string()),
                         }),
                     ],
@@ -11372,7 +11406,7 @@ mod tests {
                             && label.is_none()
                             && svg.contains("<svg")
                             && svg.contains(mode.icoon_markup())
-                            && !svg.contains("fill-opacity=\"0.3\"")
+                            && *svg == mode.icoon_svg()
                             && *height == Some(MODE_ICON_HOOGTE)
                             && action.as_deref() == Some(mode.command_id())
                 ),
@@ -11386,11 +11420,11 @@ mod tests {
                         if id == &mode.actief_button_id()
                             && label.is_none()
                             && svg.contains(mode.icoon_markup())
-                            && svg.contains("fill-opacity=\"0.3\"")
+                            && *svg == mode.icoon_svg_actief()
                             && *height == Some(MODE_ICON_HOOGTE)
                             && action.as_deref() == Some(mode.command_id())
                 ),
-                "{} must be the active-variant ImageButton (blue background in its SVG)",
+                "{} must be the active-variant ImageButton (yellow tile in its SVG)",
                 mode.actief_button_id()
             );
         }
@@ -11747,11 +11781,11 @@ mod tests {
         assert_eq!(instellingen.submit_label, "Gereed");
         assert_eq!(instellingen.cancel_label, "Sluiten");
         assert!(!instellingen.validate_on_submit);
-        // De dialoog is één rij met het Tabs-control erin.
+        // Onder de kop met logo en versie staat het Tabs-control.
         let Some(DialogRow {
             controls: row_controls,
             ..
-        }) = instellingen.rows.first()
+        }) = instellingen.rows.last()
         else {
             panic!("expected the settings dialog to hold a row");
         };
@@ -12486,9 +12520,9 @@ mod tests {
                     }) if action.as_deref() == Some(mode.command_id())
                         && *height == Some(MODE_ICON_HOOGTE)
                         && svg.contains(mode.icoon_markup())
-                        && svg.contains("fill-opacity=\"0.3\"")
+                        && *svg == mode.icoon_svg_actief()
                 ),
-                "{actief_id} must be the active variant (blue background in its SVG)"
+                "{actief_id} must be the active variant (yellow tile in its SVG)"
             );
             assert!(
                 panel.tooltips.contains_key(id) && panel.tooltips.contains_key(&actief_id),
@@ -12526,8 +12560,8 @@ mod tests {
                     let svg = std::str::from_utf8(bytes).expect("ribbon icon must be UTF-8");
                     assert!(svg.contains("<svg"), "{label} needs an SVG icon");
                     assert!(
-                        svg.contains("#3EA6FF"),
-                        "{label} must use OCS' own blue ribbon-icon accent"
+                        svg.contains(HUISSTIJL_GROEN) && !svg.contains("#ffffff"),
+                        "{label} moet een huisstijltegel zijn zonder puur wit (zie HUISSTIJL_WIT)"
                     );
                 }
                 _ => panic!("{label} must have an inline SVG icon"),
@@ -13019,7 +13053,7 @@ mod tests {
         let dialog = NlcsOpentoolPlugin::instellingen_dialog_def();
         // De inhoud is een Tabs-control met (voorlopig) twee pagina's.
         let Some(DialogControl::Tabs { labels, pages, .. }) =
-            dialog.rows.first().map(|row| &row.controls[0])
+            dialog.rows.last().map(|row| &row.controls[0])
         else {
             panic!("expected the settings dialog to hold a Tabs control");
         };
