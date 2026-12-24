@@ -34,6 +34,26 @@ hand.
 
 <p align="center"><em>Open NLCS Studio in Open CAD Studio: rechts kies je het object, de plugin zet de juiste laag klaar.</em></p>
 
+### Zes knoppen om te tekenen
+
+<table align="center">
+  <tr>
+    <td align="center" width="110"><img src="assets/iconen/geometrie.svg" alt="" width="48"><br>Geometrie</td>
+    <td align="center" width="110"><img src="assets/iconen/symbolen.svg" alt="" width="48"><br>Symbolen</td>
+    <td align="center" width="110"><img src="assets/iconen/arcering.svg" alt="" width="48"><br>Arcering</td>
+    <td align="center" width="110"><img src="assets/iconen/vlakvulling.svg" alt="" width="48"><br>Vlakvulling</td>
+    <td align="center" width="110"><img src="assets/iconen/tekst.svg" alt="" width="48"><br>Tekst</td>
+    <td align="center" width="110"><img src="assets/iconen/maatvoering.svg" alt="" width="48"><br>Maatvoering</td>
+  </tr>
+</table>
+
+Kies eerst wat je gaat tekenen, dan het object. Dezelfde iconen staan in het
+paneel en in het lint.
+
+<p align="center">
+  <img src="assets/paneel.png" alt="Het paneel NLCS laag kiezen, met de zes tekenknoppen, de objectenboom en de eigenschappen van de gekozen laag" width="440">
+</p>
+
 ### Kies, en de laag staat klaar
 
 Zoek het object in gewone woorden of blader erdoorheen. Kleur, lijntype en
