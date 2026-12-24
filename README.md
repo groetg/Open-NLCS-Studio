@@ -101,9 +101,9 @@ gereedschap voor een nationale standaard die door de hele sector gebruikt
 wordt, hoort toegankelijk te zijn en te kunnen bouwen op open data en open
 source.
 
-De bekende NLCS-tools — InfraCAD, InfraDesign en vergelijkbare plugins voor
-AutoCAD en BricsCAD — draaien geen van alle native op Linux. BricsCAD draait wel
-op Linux, maar de beschikbare NLCS-tools voor BricsCAD doen dat weer niet. Open
+De bekende NLCS-tools voor AutoCAD en BricsCAD draaien geen van alle native op
+Linux. BricsCAD draait wel op Linux, maar de beschikbare NLCS-tools voor
+BricsCAD doen dat weer niet. Open
 CAD Studio draait native op Linux, Windows en macOS; Open NLCS Studio maakt die
 bruikbaar voor NLCS-werk. Dit project is open source en blijft dat.
 
