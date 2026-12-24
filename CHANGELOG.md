@@ -685,7 +685,7 @@ In gewone taal, nieuwste bovenaan.
   hoofdgroep `AL` mag en `AL` alleen met status `X` blijft bij het maken van
   een laag afgedwongen; het filter bepaalt alleen wat je in de boom en bij
   zoeken ziet.
-- In `README.md` staat nu een sectie **Bijdragen** met Guido Groet en Hermes
+- In `README.md` staat nu een sectie **Bijdragen** met de maker en Hermes
   Agent als contributors.
 
 ## v0.14.0 — officiële object-symboolkoppeling uit NLCS linked data

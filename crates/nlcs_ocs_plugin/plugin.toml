@@ -3,7 +3,7 @@ id = "nl.groet.open_nlcs_studio"
 name = "Open NLCS Studio"
 version = "0.31.0"
 description = "Teken volgens de Nederlandse CAD Standaard (NLCS) zonder laagnamen te hoeven kennen."
-author = "Guido Groet"
+author = "Groet Infra"
 license = "GPL-3.0-only"
 repository = "groetg/Open-NLCS-Studio"
 

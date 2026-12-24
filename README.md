@@ -1,8 +1,19 @@
-# Open NLCS Studio
+<p align="center">
+  <img src="assets/banner.svg" alt="Open NLCS Studio — van initiatief naar tekening, volgens de NLCS" width="100%">
+</p>
 
-Een [Open CAD Studio](https://github.com/HakanSeven12/OpenCADStudio)-plugin
-die tekent volgens de **Nederlandse CAD Standaard (NLCS)** — zonder dat je de
-laagnamen, kleuren, lijntypes en lijngewichten uit je hoofd hoeft te kennen.
+<p align="center">
+  <strong>Minder zoeken, meer tekenen.</strong><br>
+  Een <a href="https://github.com/HakanSeven12/OpenCADStudio">Open CAD Studio</a>-plugin die tekent volgens de
+  <strong>Nederlandse CAD Standaard (NLCS)</strong>.
+</p>
+
+<p align="center">
+  <a href="https://www.nlcstool.nl"><img alt="Website" src="https://img.shields.io/badge/website-nlcstool.nl-15393b?style=flat-square"></a>
+  <a href="https://github.com/groetg/Open-NLCS-Studio/releases"><img alt="Release" src="https://img.shields.io/github/v/release/groetg/Open-NLCS-Studio?style=flat-square&color=15393b&label=release"></a>
+  <a href="https://github.com/groetg/Open-NLCS-Studio/issues"><img alt="Issues" src="https://img.shields.io/github/issues/groetg/Open-NLCS-Studio?style=flat-square&color=15393b"></a>
+  <img alt="NLCS 5.2" src="https://img.shields.io/badge/NLCS-5.2-15393b?style=flat-square">
+</p>
 
 > **Ontwikkelingsfase:** Open NLCS Studio is nog volop in ontwikkeling.
 > Functies, laagopbouw en instellingen kunnen wijzigen en er kunnen fouten in
@@ -10,47 +21,75 @@ laagnamen, kleuren, lijntypes en lijngewichten uit je hoofd hoeft te kennen.
 > controleer tekeningen altijd aan de officiële NLCS-tabellen. Feedback en
 > testervaringen zijn welkom via de issues.
 
-Open NLCS Studio wordt ontwikkeld door Guido Groet van
-[Groet Infra](https://www.groet-infra.nl), civiel ontwerper in de Nederlandse
-weg- en waterbouw.
+## Minder zoeken, meer tekenen
 
-<!--
-LET OP (review): de sectie "Waarom dit project bestaat" hieronder is een
-persoonlijke motivatietekst namens de maker, nog niet door hem goedgekeurd.
-Niet aanpassen zonder dat terug te koppelen.
--->
+Open NLCS Studio werkt met de officiële **NLCS 5.2**-publicatie van
+[digiGO](https://www.digigo.nu/standaarden/nlcs/). Je kiest wat je wilt
+tekenen; de plugin zet de juiste laag klaar en heeft de NLCS-symbolen bij de
+hand.
+
+<p align="center">
+  <img src="assets/plugin.jpg" alt="Open CAD Studio met het NLCS-lint, een wegontwerp met legenda en het paneel NLCS laag kiezen van Open NLCS Studio" width="100%">
+</p>
+
+<p align="center"><em>Open NLCS Studio in Open CAD Studio: rechts kies je het object, de plugin zet de juiste laag klaar.</em></p>
+
+### Kies, en de laag staat klaar
+
+Zoek het object in gewone woorden of blader erdoorheen. Kleur, lijntype en
+lijndikte komen uit de officiële NLCS-tabellen.
+
+### 5910 symbolen bij de hand
+
+De standaard NLCS-symbolen met voorbeeld, geschaald naar je tekening. Je eigen
+DWG-symbolen kunnen erbij.
+
+### Alleen wat jij nodig hebt
+
+Zet per vakdiscipline hoofdgroepen aan of uit, zodat de lijst kort blijft.
+
+### Afwijken mag, zichtbaar
+
+Wijzig bewust een kleur, lijndikte of lijntype. De plugin labelt dat als
+"AANGEPAST" — precies zoals de NLCS dat toestaat.
+
+## Zo werkt de NLCS
+
+De NLCS is de 2D-tekenstandaard voor de grond-, weg- en waterbouw. Niet alleen
+lagen, ook symbolen (blokken), arceringen, lijntypes en tekst- en maatstijlen
+hebben een standaardnaam die vertelt wat het is. Daardoor ziet tekenwerk er bij
+elke opdrachtgever en ieder bureau hetzelfde uit.
+
+Voorbeelden:
+
+- **Laagnaam:** `N-WE-VH-KANTOPSLUITING_OPSLUITBAND-G`
+- **Symbool:** `SRI-AFSCHEIDER_OLIE_BENZINE-SO`
+- **Arcering:** `AVH-ASFALT-A`
+- **Lijntype:** `RI-DRAINAGE-V`
+- **Maatvoeringsstijl:** `NLCS-M100-T25-PIJL`
+
+**Met Open NLCS Studio stel je dit niet zelf samen.** Je kiest status en
+object; de plugin zet de laag klaar en heeft de NLCS-symbolen bij de hand. Lees
+de volledige standaard bij [digiGO](https://www.digigo.nu/standaarden/nlcs/).
 
 ## Waarom dit project bestaat
 
-Ik ben civiel ontwerper in de Nederlandse weg- en waterbouw (binnenstedelijk
-ontwerp). De NLCS is in dat vak de norm om tekeningen volgens af te leveren.
+De maker is civiel ontwerper in de Nederlandse weg- en waterbouw
+(binnenstedelijk ontwerp). De NLCS is in dat vak de norm om tekeningen volgens
+af te leveren. De maker gelooft in **open standaarden en laagdrempeligheid**:
+gereedschap voor een nationale standaard die door de hele sector gebruikt
+wordt, hoort toegankelijk te zijn en te kunnen bouwen op open data en open
+source.
+
 De bekende NLCS-tools — InfraCAD, InfraDesign en vergelijkbare plugins voor
-AutoCAD en BricsCAD — draaien geen van alle native op Linux. Ik ben van
-AutoCAD afgestapt omdat ik dat duur vind en het naar mijn mening niet goed
-meer wordt ontwikkeld. BricsCAD draait wel op Linux, maar de beschikbare
-NLCS-tools voor BricsCAD doen dat weer niet. Toen ontdekte ik Open CAD
-Studio, en ging het snel: Open CAD Studio draait native op Linux, en Open
-NLCS Studio maakt die bruikbaar voor NLCS-werk.
+AutoCAD en BricsCAD — draaien geen van alle native op Linux. BricsCAD draait wel
+op Linux, maar de beschikbare NLCS-tools voor BricsCAD doen dat weer niet. Open
+CAD Studio draait native op Linux, Windows en macOS; Open NLCS Studio maakt die
+bruikbaar voor NLCS-werk. Dit project is open source en blijft dat.
 
-Gereedschap voor een nationale standaard die door de hele sector gebruikt
-wordt, hoort naar mijn overtuiging niet achter een jaarlicentie. Dit project
-is gratis en open source, en blijft dat.
+## Zes manieren van tekenen, één klik
 
-## Verhouding tot Open Infra Studio
-
-Dit project is bedoeld als **aanvulling op
-[Open Infra Studio](https://github.com/OpenAEC-Foundation/Open-Infra-Studio)**,
-niet als vervanging. Open Infra Studio regelt de GIS- en
-projectlocatie-kant (BGT, kadaster, KLIC en andere NLCS-basisdata). Open NLCS
-Studio regelt de teken-kant: de juiste laag, met de juiste kleur/lijntype/
-lijndikte, het juiste symbool en de juiste status-workflow, zonder dat je
-laagnamen zelf hoeft te onthouden of op te zoeken.
-
-Er is op dit moment **geen technische koppeling** tussen de twee plugins —
-ze zijn onafhankelijk van elkaar te installeren en te gebruiken. Dit is een
-bewuste positionering, geen claim dat ze nu al samenwerken.
-
-## Wat het doet
+**Geometrie · Symbolen · Arcering · Vlakvulling · Tekst · Maatvoering**
 
 - **NLCS laag kiezen**: een paneel met Status, Substatus, Elementcode,
   Vakdiscipline en Schaal. Je kiest een NLCS-object in een uitklapbare
@@ -123,7 +162,17 @@ zelf (nu start het paneel het bijpassende native tekencommando of
 (`NLCS_CHECK`/`NLCS_STATUS`/`NLCS_OVERNEMEN`). Zie `DEVELOPMENT_CONTEXT.md`
 voor de volledige stand van zaken.
 
-## Installeren
+## Installeren in drie stappen
+
+1. **Installeer Open CAD Studio.** Neem de desktopversie voor Windows, Linux
+   of macOS via [opencadstudio.com](https://www.opencadstudio.com/nl-NL/download/).
+2. **Open de Plugin Manager.** Klik in Open CAD Studio op **PLUGINS**.
+3. **Voeg NLCS toe.** Zoek op `groetg/Open-NLCS-Studio` en installeer de
+   laatste release. De plugin haalt bij de eerste start eenmalig de officiële
+   NLCS-bibliotheek op (symbolen, arceringen en lettertypen, samen ongeveer
+   560 MB) en installeert die op de achtergrond.
+
+Liever zelf bouwen? Dat kan vanaf de broncode:
 
 ```bash
 git clone --recurse-submodules https://github.com/groetg/Open-NLCS-Studio.git
@@ -131,23 +180,45 @@ cd Open-NLCS-Studio
 ./scripts/test-install.sh
 ```
 
-Dit bouwt de plugin, draait alle automatische tests, en installeert hem naar
+Dit bouwt de plugin, draait alle automatische tests en installeert hem naar
 `~/.config/OpenCADStudio/plugins/nl.groet.open_nlcs_studio/`. Op Windows
 gebruik je `scripts\test-install.ps1` (vereist de Rust-toolchain via
-[rustup.rs](https://rustup.rs); het Linux-script gebruikt in plaats daarvan
-een Nix-devShell, zie `flake.nix`).
-
-**Alternatief, zonder zelf te bouwen**: Open CAD Studio → **PLUGINS**
-(Plugin Manager) → zoek `groetg/Open-NLCS-Studio` → installeer de laatste
-release. De plugin downloadt bij de eerste start vanzelf de Officiële
-NLCS-bibliotheek (symbolen, arceringen en lettertypen, samen ongeveer 560 MB)
-en installeert die op de juiste plek. Dat gebeurt eenmalig op de achtergrond;
-de installer voor broncode hierboven kopieert de bibliotheek rechtstreeks uit
-de submodule en heeft die download niet nodig.
+[rustup.rs](https://rustup.rs); het Linux-script gebruikt een Nix-devShell,
+zie `flake.nix`). De installer voor broncode kopieert de bibliotheek
+rechtstreeks uit de submodule en heeft de download niet nodig.
 
 Zie `TESTEN.md` voor een volledig stappenplan om te controleren of de
 installatie werkt, en `scripts/terugzetten.*`/`scripts/verwijderen.*` om een
 installatie terug te zetten of te verwijderen.
+
+## Open CAD Studio
+
+Open NLCS Studio werkt in [Open CAD Studio](https://github.com/HakanSeven12/OpenCADStudio),
+een open source CAD-programma voor 2D en 3D dat native draait op Windows, Linux
+en macOS. Je tekent er met vertrouwde commando's zoals `LINE`, `OFFSET` en
+`TRIM`, werkt met lagen, blokken en externe verwijzingen en opent en bewaart
+DWG en DXF. Open NLCS Studio zorgt voor de NLCS-laag, de juiste kleur, het
+lijntype en de symbolen.
+
+<p align="center">
+  <img src="assets/plugin-los.jpg" alt="Kruispuntontwerp in Open CAD Studio met het paneel van Open NLCS Studio als los, zwevend venster" width="100%">
+</p>
+
+<p align="center"><em>Het paneel kan ook losgekoppeld en boven het ontwerp geplaatst worden.</em></p>
+
+## Verhouding tot Open Infra Studio
+
+Dit project is bedoeld als **aanvulling op
+[Open Infra Studio](https://github.com/OpenAEC-Foundation/Open-Infra-Studio)**,
+niet als vervanging. Open Infra Studio regelt de GIS- en
+projectlocatie-kant (BGT, kadaster, KLIC en andere NLCS-basisdata). Open NLCS
+Studio regelt de teken-kant: de juiste laag, met de juiste kleur/lijntype/
+lijndikte, het juiste symbool en de juiste status-workflow, zonder dat je
+laagnamen zelf hoeft te onthouden of op te zoeken.
+
+Er is op dit moment **geen technische koppeling** tussen de twee plugins —
+ze zijn onafhankelijk van elkaar te installeren en te gebruiken. Dit is een
+bewuste positionering, geen claim dat ze nu al samenwerken.
 
 ## Ontwikkelen
 
@@ -216,15 +287,19 @@ ingelezen — niet met de hand overgetypt.)
 
 ## Bijdragen
 
-- **Guido Groet** — initiatief, eisen, praktijktests en beheer.
+- **Initiatief, eisen, praktijktests en beheer** — de maker van Open NLCS
+  Studio.
 - **Hermes Agent** — AI-assistent voor onderzoek, code, tests en documentatie.
+- **Feedback en testervaringen** zijn welkom via de
+  [issues](https://github.com/groetg/Open-NLCS-Studio/issues).
 
-## Over Groet Infra
+## Over het initiatief
 
-Open NLCS Studio is een initiatief van
+Open NLCS Studio is een onafhankelijk initiatief van
 [Groet Infra](https://www.groet-infra.nl) — civiel ontwerp in de Nederlandse
 weg- en waterbouw. Meer over projecten en werkzaamheden staat op
-[groet-infra.nl](https://www.groet-infra.nl).
+[groet-infra.nl](https://www.groet-infra.nl). De projectpagina staat op
+[nlcstool.nl](https://www.nlcstool.nl).
 
 ## Over NLCS
 

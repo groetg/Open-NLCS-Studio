@@ -84,7 +84,7 @@ def query(endpoint: str, sparql: str) -> list[dict[str, str]]:
 
 # Aanvullingen uit de praktijk (InfraDesign), 2026-12-19. In 5.2 hebben deze
 # zeven symbolen geen objectrelatie in de linked data, terwijl InfraDesign ze
-# wel onder bestaande objecten aanbiedt. Bron: Guido's controle in
+# wel onder bestaande objecten aanbiedt. Bron: controle van de maker in
 # InfraDesign. Alleen aanvullen; de officiële relatie blijft leidend.
 _HEESTER_SYMBOLS = (
     "SGR-HEESTERS-SO",

@@ -3179,7 +3179,7 @@ De lijst voor `XX` bevat nu alle 31 echte hoofdgroepen; de metarij `ZZ` blijft
 verborgen zolang een expliciete lijst actief is. Daardoor is `AL-Algemeen`
 niet meer alleen bij `XX` zichtbaar.
 
-**Waarom.** Guido zag `AL` niet bij `WE` en vroeg of de zichtbare hoofdgroepen
+**Waarom.** De maker zag `AL` niet bij `WE` en vroeg of de zichtbare hoofdgroepen
 per Vakdiscipline ergens aan te vinken zijn. De plugin heeft nog geen apart
 instellingenvenster; de tabel is een vaste `const`. Daarom is de gevraagde
 standaardstand nu direct aangepast.
@@ -3193,7 +3193,7 @@ foutmelding op.
 **Tests.** FW13: 78/78 groen. `discipline_filter_limits_tree_and_search`
 controleert nu dat `XX` alle `hoofdgroep_codes()` behalve `ZZ` toont en dat
 elke discipline in de tabel `AL` bevat. `README.md` heeft een sectie
-**Bijdragen** met Guido Groet en Hermes Agent. `Cargo.toml`, `plugin.toml` en
+**Bijdragen** met de maker en Hermes Agent. `Cargo.toml`, `plugin.toml` en
 `Cargo.lock` → 0.15.0.
 
 **Nog niet live getest.** De bijgewerkte boom in een echte Open CAD
@@ -3237,7 +3237,7 @@ vullinglaag/relatie arcering-vulling is nog niet door DigiGo bevestigd.
 ## v0.28.0 — 2026-12-21 (RVV-verkeersbordenbibliotheek verwijderd: auteursrecht)
 
 **Waarom.** `data/eigen/rvv_borden/` (zie "Eigen data-bronnen naast de
-NLCS-submodule" hierboven) werd in v0.5.0 gedocumenteerd als "Guido's eigen
+NLCS-submodule" hierboven) werd in v0.5.0 gedocumenteerd als "de eigen
 AutoCAD-bibliotheek" — gekopieerd vanuit een persoonlijke instellingenmap,
 dus aangenomen eigen werk. Bij nader inzien is de inhoud van
 `RVV_borden.dwg` (de blokgeometrie zelf) niet eigen tekenwerk maar een

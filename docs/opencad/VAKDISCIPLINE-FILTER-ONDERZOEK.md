@@ -1,6 +1,6 @@
 # Vakdiscipline → hoofdgroepen: hoe InfraCAD en InfraDesign dat regelen
 
-Datum: 2026-12-16. Vraag van Guido: bij InfraDesign en InfraCAD worden bij
+Datum: 2026-12-16. Vraag van de maker: bij InfraDesign en InfraCAD worden bij
 het kiezen van de Vakdiscipline een aantal hoofdgroepen aan- of uitgezet om
 de NLCS-boomstructuur kleiner te maken; hoe hebben zij dat geregeld?
 
