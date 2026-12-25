@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://www.nlcstool.nl"><img alt="Website" src="https://img.shields.io/badge/website-nlcstool.nl-15393b?style=flat-square"></a>
+  <a href="https://opennlcs.studio"><img alt="Website" src="https://img.shields.io/badge/website-opennlcs.studio-15393b?style=flat-square"></a>
   <a href="https://matrix.to/#/%23opennlcs-studio:matrix.groet-infra.nl"><img alt="Matrix" src="https://img.shields.io/badge/Matrix-%23opennlcs--studio%3Amatrix.groet--infra.nl-15393b?logo=matrix&logoColor=white&style=flat-square"></a>
   <a href="https://github.com/groetg/Open-NLCS-Studio/releases"><img alt="Release" src="https://img.shields.io/github/v/release/groetg/Open-NLCS-Studio?style=flat-square&color=15393b&label=release"></a>
   <a href="https://github.com/groetg/Open-NLCS-Studio/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/groetg/Open-NLCS-Studio/total?style=flat-square&color=15393b&label=downloads"></a>
@@ -320,7 +320,7 @@ ingelezen — niet met de hand overgetypt.)
 - **[Groet Infra BV](https://www.groet-infra.nl)** — initiatief, eisen,
   praktijktests en beheer; de maker van Open NLCS Studio.
 - **[SEGSO-InfraBuild](https://www.segso.nl/)** — ontwerp van de huisstijl en
-  hosting van de website [nlcstool.nl](https://www.nlcstool.nl).
+  hosting van de website [opennlcs.studio](https://opennlcs.studio).
 - **Hermes Agent** — AI-assistent voor onderzoek, code, tests en documentatie.
 - **[Claude](https://claude.com/claude-code)** (Anthropic) — AI-assistent voor
   onderzoek, code, tests en documentatie.
@@ -340,7 +340,7 @@ Open NLCS Studio is een onafhankelijk initiatief van
 [Groet Infra](https://www.groet-infra.nl) — civiel ontwerp in de Nederlandse
 weg- en waterbouw. Meer over projecten en werkzaamheden staat op
 [groet-infra.nl](https://www.groet-infra.nl). De projectpagina staat op
-[nlcstool.nl](https://www.nlcstool.nl).
+[opennlcs.studio](https://opennlcs.studio).
 
 ## Over NLCS
 
