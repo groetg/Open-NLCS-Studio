@@ -39,10 +39,10 @@ tekenen; de plugin zet de juiste laag klaar en heeft de NLCS-symbolen bij de
 hand.
 
 <p align="center">
-  <img src="assets/plugin.jpg" alt="Open CAD Studio met het NLCS-lint, een wegontwerp met legenda en het paneel NLCS laag kiezen van Open NLCS Studio" width="100%">
+  <img src="assets/plugin.jpg" alt="Open CAD Studio met het NLCS-lint, het paneel NLCS laag kiezen van Open NLCS Studio en een wegontwerp met bovenaanzicht en dwarsprofiel" width="100%">
 </p>
 
-<p align="center"><em>Open NLCS Studio in Open CAD Studio: rechts kies je het object, de plugin zet de juiste laag klaar.</em></p>
+<p align="center"><em>Open NLCS Studio in Open CAD Studio: links kies je het object, de plugin zet de juiste laag klaar.</em></p>
 
 ### Zes knoppen om te tekenen
 
@@ -231,10 +231,10 @@ DWG en DXF. Open NLCS Studio zorgt voor de NLCS-laag, de juiste kleur, het
 lijntype en de symbolen.
 
 <p align="center">
-  <img src="assets/plugin-los.jpg" alt="Kruispuntontwerp in Open CAD Studio met het paneel van Open NLCS Studio als los, zwevend venster" width="100%">
+  <img src="assets/plugin-ontwerp.jpg" alt="Wegontwerp met legenda in Open CAD Studio, met links het paneel van Open NLCS Studio" width="100%">
 </p>
 
-<p align="center"><em>Het paneel kan ook losgekoppeld en boven het ontwerp geplaatst worden.</em></p>
+<p align="center"><em>Het paneel staat links of rechts naast het ontwerp, of los erboven.</em></p>
 
 ## Verhouding tot Open Infra Studio
 
