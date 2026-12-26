@@ -331,8 +331,16 @@ ingelezen — niet met de hand overgetypt.)
 
 ## Steun het project
 
-Open NLCS Studio is een open initiatief. Als de plugin je helpt, kun je de
-verdere ontwikkeling steunen via [Ko-fi](https://ko-fi.com/opennlcs). 💚
+Je kunt Open NLCS Studio kosteloos gebruiken. De ontwikkeling kost wel tijd en
+geld. Helpt de plugin je bij je werk, dan kun je vrijwillig doneren via
+[Ko-fi](https://ko-fi.com/opennlcs). 💚
+
+De donaties worden op twee manieren gebruikt:
+
+- een deel dekt de kosten van de ontwikkeling van Open NLCS Studio;
+- een deel wordt weer gedoneerd aan de makers en beheerders van
+  [Open CAD Studio](https://github.com/HakanSeven12/OpenCADStudio) en van de
+  NLCS-systematiek ([nl-digigo](https://github.com/nl-digigo/NLCS)).
 
 ## Over het initiatief
 
