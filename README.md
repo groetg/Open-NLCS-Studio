@@ -68,6 +68,12 @@ paneel en in het lint.
 Zoek het object in gewone woorden of blader erdoorheen. Kleur, lijntype en
 lijndikte komen uit de officiële NLCS-tabellen.
 
+<p align="center">
+  <a href="https://opennlcs.studio"><img src="assets/laagnaam.svg" alt="Opbouw van de laagnaam N-WE-VH-KANTOPSLUITING_OPSLUITBAND-G: status (N, nieuw), discipline (WE, wegen), hoofdgroep (VH, verhardingen), object en subobject (kantopsluiting, opsluitband) en element (G, geometrie)" width="100%"></a>
+</p>
+
+<p align="center"><em>Dezelfde kleuren zie je in het paneel. Op <a href="https://opennlcs.studio">opennlcs.studio</a> kun je zelf een laagnaam samenstellen.</em></p>
+
 ### 5910 symbolen bij de hand
 
 De standaard NLCS-symbolen met voorbeeld, geschaald naar je tekening. Je eigen

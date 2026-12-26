@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 336" width="1000" height="336" role="img" aria-label="Opbouw van de laagnaam N-WE-VH-KANTOPSLUITING_OPSLUITBAND-G: status, discipline, hoofdgroep, object en element">
+<style>text{font:15px system-ui,-apple-system,'Segoe UI',Inter,sans-serif;fill:#3f4f50}.t{font-size:16px;font-weight:700;fill:#15393b}.c{font-weight:600;fill:#15393b}.n{font:700 34px ui-monospace,SFMono-Regular,Menlo,Consolas,'DejaVu Sans Mono',monospace;fill:#15393b}.v{fill:#eef3f3}@media(prefers-color-scheme:dark){text{fill:#c3c9c9}.t,.c,.n{fill:#e6e9e9}.v{fill:#12181a}}</style>
+<rect class="v" width="1000" height="104" rx="12"/>
+<text class="n" x="122.0" y="60">N</text><rect x="122.0" y="70" width="21" height="6" fill="#e5533d"/>
+<text class="n" x="143.0" y="60">-</text>
+<text class="n" x="164.0" y="60" textLength="42" lengthAdjust="spacingAndGlyphs">WE</text><rect x="164.0" y="70" width="42" height="6" fill="#2f86d6"/>
+<text class="n" x="206.0" y="60">-</text>
+<text class="n" x="227.0" y="60" textLength="42" lengthAdjust="spacingAndGlyphs">VH</text><rect x="227.0" y="70" width="42" height="6" fill="#2f9e62"/>
+<text class="n" x="269.0" y="60">-</text>
+<text class="n" x="290.0" y="60" textLength="546" lengthAdjust="spacingAndGlyphs">KANTOPSLUITING_OPSLUITBAND</text><rect x="290.0" y="70" width="546" height="6" fill="#e0a800"/>
+<text class="n" x="836.0" y="60">-</text>
+<text class="n" x="857.0" y="60">G</text><rect x="857.0" y="70" width="21" height="6" fill="#1aa5a5"/>
+<clipPath id="k0"><rect x="0.0" y="122" width="190.4" height="214" rx="10"/></clipPath><g clip-path="url(#k0)"><rect class="v" x="0.0" y="122" width="190.4" height="214"/><rect x="0.0" y="122" width="190.4" height="7" fill="#e5533d"/></g>
+<text class="t" x="14.0" y="158">Status</text>
+<text x="14.0" y="186">De status of fase van</text>
+<text x="14.0" y="207">het object.</text>
+<text x="14.0" y="249">X is onafhankelijk van</text>
+<text x="14.0" y="270">fase: algemene lagen.</text>
+<text class="c" x="14.0" y="320">N = nieuw</text>
+<clipPath id="k1"><rect x="202.4" y="122" width="190.4" height="214" rx="10"/></clipPath><g clip-path="url(#k1)"><rect class="v" x="202.4" y="122" width="190.4" height="214"/><rect x="202.4" y="122" width="190.4" height="7" fill="#2f86d6"/></g>
+<text class="t" x="216.4" y="158">Discipline</text>
+<text x="216.4" y="186">Het vakgebied waarop</text>
+<text x="216.4" y="207">het model betrekking</text>
+<text x="216.4" y="228">heeft.</text>
+<text class="c" x="216.4" y="320">WE = wegen</text>
+<clipPath id="k2"><rect x="404.8" y="122" width="190.4" height="214" rx="10"/></clipPath><g clip-path="url(#k2)"><rect class="v" x="404.8" y="122" width="190.4" height="214"/><rect x="404.8" y="122" width="190.4" height="7" fill="#2f9e62"/></g>
+<text class="t" x="418.8" y="158">Hoofdgroep</text>
+<text x="418.8" y="186">Een logische</text>
+<text x="418.8" y="207">verzameling objecten,</text>
+<text x="418.8" y="228">zoals verhardingen</text>
+<text x="418.8" y="249">of riolering.</text>
+<text class="c" x="418.8" y="320">VH = verhardingen</text>
+<clipPath id="k3"><rect x="607.2" y="122" width="190.4" height="214" rx="10"/></clipPath><g clip-path="url(#k3)"><rect class="v" x="607.2" y="122" width="190.4" height="214"/><rect x="607.2" y="122" width="190.4" height="7" fill="#e0a800"/></g>
+<text class="t" x="621.2" y="158">Object en subobject</text>
+<text x="621.2" y="186">Wat je tekent. Een</text>
+<text x="621.2" y="207">subobject verfijnt het</text>
+<text x="621.2" y="228">object.</text>
+<text class="c" x="621.2" y="320">kantopsluiting</text>
+<clipPath id="k4"><rect x="809.6" y="122" width="190.4" height="214" rx="10"/></clipPath><g clip-path="url(#k4)"><rect class="v" x="809.6" y="122" width="190.4" height="214"/><rect x="809.6" y="122" width="190.4" height="7" fill="#1aa5a5"/></g>
+<text class="t" x="823.6" y="158">Element</text>
+<text x="823.6" y="186">De grafische</text>
+<text x="823.6" y="207">weergave: geometrie,</text>
+<text x="823.6" y="228">symbool, arcering,</text>
+<text x="823.6" y="249">tekst of maatvoering.</text>
+<text class="c" x="823.6" y="320">G = geometrie</text>
+</svg>
