@@ -176,6 +176,10 @@ pub fn check_with_overrides(
 pub struct GlobalOverrideStore {
     #[serde(default)]
     overrides: HashMap<String, PropertyOverride>,
+    /// Per laag of die niet geplot wordt. Apart van `overrides`, want de NLCS
+    /// kent geen ploteigenschap: dit is geen afwijking van een standaard.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    niet_plotten: HashMap<String, bool>,
 }
 
 impl GlobalOverrideStore {
@@ -214,6 +218,15 @@ impl GlobalOverrideStore {
     /// override. Returns whether an override existed.
     pub fn reset_to_default(&mut self, layer_name: &str) -> bool {
         self.overrides.remove(layer_name).is_some()
+    }
+
+    /// De keuze "niet plotten" voor een laag, of `None` als die nooit is gemaakt.
+    pub fn niet_plotten(&self, layer_name: &str) -> Option<bool> {
+        self.niet_plotten.get(layer_name).copied()
+    }
+
+    pub fn zet_niet_plotten(&mut self, layer_name: &str, niet: bool) {
+        self.niet_plotten.insert(layer_name.to_string(), niet);
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (&str, &PropertyOverride)> {

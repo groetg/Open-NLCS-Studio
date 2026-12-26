@@ -126,6 +126,7 @@ use acadrust::entities::{AttributeEntity, EntityCommon, Insert};
 use acadrust::objects::ObjectType;
 use acadrust::render::{compile as compile_scene, CompileOptions, DrawPath};
 use acadrust::types::Vector3;
+use nlcs_core::eigen_object::EigenObject;
 use nlcs_core::hatch::Arcering;
 use nlcs_core::layer_name::LayerName;
 use nlcs_core::object::ObjectTree;
@@ -134,8 +135,8 @@ use nlcs_core::properties::Vulkleur;
 use nlcs_core::snapshot::NlcsSnapshot;
 use nlcs_core::status::Status;
 use ocs_plugin_api::dialog::{
-    list_row_id, ButtonStyle, CadColor, DialogControl, DialogDef, DialogValue, HorizontalAlign,
-    PanelDef, PanelStyle, SketchItem, VerticalAlign,
+    list_row_id, ButtonStyle, CadColor, DialogControl, DialogDef, DialogResponse, DialogValue,
+    HorizontalAlign, PanelDef, PanelStyle, SketchItem, VerticalAlign,
 };
 use ocs_plugin_api::host::document::types::{Color, LineWeight};
 use ocs_plugin_api::host::{
@@ -148,7 +149,7 @@ use ocs_plugin_api::manifest::{ApiVersion, PluginManifest};
 use ocs_plugin_api::ribbon::{CadModule, IconKind, ModuleEvent, RibbonGroup, RibbonItem, ToolDef};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 static MANIFEST: PluginManifest = PluginManifest {
     id: "nl.groet.open_nlcs_studio",
@@ -259,9 +260,14 @@ const CMD_VLAKVULLING_START: &str = "NLCS_VLAKVULLING_START";
 /// voor de huidige laagnaam — de HELE entry, zoals `nlcs_zoek
 /// --override-clear` ook doet; per-veld resetten bestaat niet op
 /// `GlobalOverrideStore` en is buiten scope van deze stap.
+const CMD_NIET_PLOTTEN: &str = "NLCS_NIET_PLOTTEN";
 const CMD_EIGENSCHAP_KLEUR_RESET: &str = "NLCS_EIGENSCHAP_KLEUR_RESET";
 /// Toont de kleurkiezer voor een laag die nog volgens de standaard is.
 const CMD_EIGENSCHAP_KLEUR_WIJZIGEN: &str = "NLCS_EIGENSCHAP_KLEUR_WIJZIGEN";
+/// Zet de tool op de laag, modus en instellingen van een object in de tekening.
+const CMD_PIPET: &str = "NLCS_PIPET";
+/// Andersom: zet de keuzes van de tool op objecten in de tekening.
+const CMD_MATCH: &str = "NLCS_MATCH";
 /// Zevende ronde (2026-12-24): de "Volgende"-knop naast het gedeelde
 /// "Zoek object"-veld boven de permanente boom. Dit API kent GEEN
 /// afzonderlijk Enter-toets-event (een tekstveld meldt alleen "change"
@@ -271,6 +277,22 @@ const CMD_EIGENSCHAP_KLEUR_WIJZIGEN: &str = "NLCS_EIGENSCHAP_KLEUR_WIJZIGEN";
 /// eerstvolgende treffer ná de huidige focus (cyclisch). Zie het
 /// commentaar bij de dispatch-arm.
 const CMD_ZOEK_VOLGENDE: &str = "NLCS_ZOEK_VOLGENDE";
+/// Een eigen subobject onder het gekozen object toevoegen of weer verwijderen.
+const CMD_EIGEN_OBJECT: &str = "NLCS_EIGEN_OBJECT";
+/// Knoppen die alleen iets instellen, met hun commando. Ze hebben zelf geen
+/// `action`: de host onthoudt een knopcommando als "laatste commando" en
+/// herhaalt dat bij een lege Enter. Na "u" met spatie en Enter kwam een net
+/// ongedaan gemaakte wijziging zo meteen weer terug, want U wordt niet
+/// onthouden (OCS v2026.52, `remember_command` in commands/mod.rs).
+const INSTELKNOPPEN: [(&str, &str); 7] = [
+    ("eigenschap_kleur_reset", CMD_EIGENSCHAP_KLEUR_RESET),
+    ("eigenschap_kleur_wijzigen", CMD_EIGENSCHAP_KLEUR_WIJZIGEN),
+    ("eigenschap_plot_aan", CMD_NIET_PLOTTEN),
+    ("eigenschap_plot_uit", CMD_NIET_PLOTTEN),
+    ("actief_aan", CMD_ACTIEF),
+    ("actief_uit", CMD_ACTIEF),
+    ("zoek_volgende", CMD_ZOEK_VOLGENDE),
+];
 /// v0.25.0: the two ways a Vlakvulling layer gets its colour, matching
 /// InfraDesign: the NLCS table fill colour, or a colour chosen by the user.
 /// Zevende ronde (2026-12-24): `MODE_BUTTON_WIDTH` (135) en
@@ -310,8 +332,12 @@ const BOOM_TREE_HEIGHT: f32 = 276.0;
 /// het oude label-plus-glyph-ontwerp. Zie DEVELOPMENT_CONTEXT.md voor
 /// deze ronde.
 const MODE_ICON_HOOGTE: f32 = 28.0;
-/// Pipet en match in de bovenste rij, naast Sub.
-const BALK_ICON_HOOGTE: f32 = 18.0;
+/// Pipet, match en instellingen in de bovenste rij: even hoog als de inhoud
+/// van de knop Actief. De host zet daar het icoon (`ACTIEF_ICON_HOOGTE`), 4
+/// tussenruimte en een label van 11 px met regelhoogte 1,3 onder elkaar.
+const BALK_ICON_HOOGTE: f32 = ACTIEF_ICON_HOOGTE + 4.0 + 11.0 * 1.3;
+/// Het printericoon onder Eigenschappen; met de knoprand lager dan het veld co.
+const PLOT_ICON_HOOGTE: f32 = 18.0;
 /// Met het label eronder even hoog als het Status-veld ernaast.
 const ACTIEF_ICON_HOOGTE: f32 = 14.0;
 /// NLCS-publicatieversie van de ingebedde data: de `*-5-2.csv`-tabellen en
@@ -324,9 +350,8 @@ const NLCS_DATA_VERSIE: &str = "NLCS 5.2";
 /// de middenkolom (vijfde ronde, 2026-12-22). Geen width-constante:
 /// `ImageButton` heeft geen width-veld in dit API (gecheckt tegen de
 /// gepinde bron, dialog.rs:435-444) — de host tekent de knop over de
-/// beschikbare breedte en houdt het SVG-vierkant via diens
-/// `preserveAspectRatio` (zie `instellingen_svg`).
-const INSTELLINGEN_KNOP_HOOGTE: f32 = 28.0;
+/// beschikbare breedte en houdt het SVG vierkant.
+const INSTELLINGEN_KNOP_HOOGTE: f32 = BALK_ICON_HOOGTE;
 const VLAKVULLING_KLEUR_OPTIES: [&str; 2] = ["NLCS-kleur", "Eigen kleur"];
 const VLAKVULLING_TOOLTIP: &str = "Vlakvulling — effen vulkleur (SOLID) op een eigen -V-laag";
 /// Size of the Sketch preview control (logical pixels) and its inner margin.
@@ -756,8 +781,133 @@ fn snapshot() -> &'static NlcsSnapshot {
     })
 }
 
+/// De boom met de eigen subobjecten erbij; `None` als die er niet zijn. Bij elke
+/// wijziging komt er een nieuwe boom en blijft de oude (een paar MB) staan, want
+/// overal in de plugin wijzen `&'static`-verwijzingen erheen. Dat gebeurt alleen
+/// als de gebruiker zelf een object toevoegt of verwijdert.
+#[cfg(not(test))]
+static EIGEN_BOOM: OnceLock<Mutex<Option<&'static ObjectTree>>> = OnceLock::new();
+
+#[cfg(not(test))]
+fn eigen_boom(nieuw: Option<Option<&'static ObjectTree>>) -> Option<&'static ObjectTree> {
+    let boom = EIGEN_BOOM.get_or_init(|| Mutex::new(boom_met_eigen(&laad_eigen_objecten())));
+    let mut boom = boom.lock().unwrap();
+    if let Some(nieuw) = nieuw {
+        *boom = nieuw;
+    }
+    *boom
+}
+
+/// Elke test heeft zijn eigen instellingenmap (`settings_dir`), dus ook zijn
+/// eigen boom.
+#[cfg(test)]
+fn eigen_boom(nieuw: Option<Option<&'static ObjectTree>>) -> Option<&'static ObjectTree> {
+    thread_local! {
+        static BOOM: std::cell::Cell<Option<&'static ObjectTree>> = const { std::cell::Cell::new(None) };
+    }
+    if let Some(nieuw) = nieuw {
+        BOOM.set(nieuw);
+    }
+    BOOM.get()
+}
+
+fn boom_met_eigen(eigen: &[EigenObject]) -> Option<&'static ObjectTree> {
+    (!eigen.is_empty()).then(|| &*Box::leak(Box::new(nlcs_boom().met_eigen(eigen))))
+}
+
+fn eigen_objecten_path() -> PathBuf {
+    settings_dir().join("eigen_objecten.json")
+}
+
+#[cfg(not(test))]
+fn laad_eigen_objecten() -> Vec<EigenObject> {
+    nlcs_core::eigen_object::laad(&eigen_objecten_path()).unwrap_or_default()
+}
+
+/// Leest het bestand opnieuw, wijzigt de lijst, bewaart hem en ververst de boom.
+/// Een onleesbaar bestand is een harde stop: opslaan zou de rest wissen.
+fn wijzig_eigen_objecten(wijzig: impl FnOnce(&mut Vec<EigenObject>)) -> Result<(), String> {
+    let path = eigen_objecten_path();
+    let mut eigen = nlcs_core::eigen_object::laad(&path).map_err(|e| e.to_string())?;
+    wijzig(&mut eigen);
+    nlcs_core::eigen_object::bewaar(&path, &eigen).map_err(|e| e.to_string())?;
+    eigen_boom(Some(boom_met_eigen(&eigen)));
+    Ok(())
+}
+
+/// Het officiële object waar een eigen subobject onder hangt; een gewoon object
+/// is zichzelf. De symbolen horen bij dat object.
+fn officieel_object(obj: &nlcs_core::object::NlcsObject) -> &nlcs_core::object::NlcsObject {
+    let mut obj = obj;
+    while let Some(ouder) = obj
+        .kind_van
+        .as_ref()
+        .filter(|_| obj.is_eigen())
+        .and_then(|id| object_tree().get(id))
+    {
+        obj = ouder;
+    }
+    obj
+}
+
 fn object_tree() -> &'static ObjectTree {
-    OBJECT_TREE.get_or_init(|| ObjectTree::from_objects(snapshot().objecten.clone()))
+    eigen_boom(None).unwrap_or_else(nlcs_boom)
+}
+
+/// Alleen de officiële objecten.
+fn nlcs_boom() -> &'static ObjectTree {
+    OBJECT_TREE.get_or_init(|| {
+        let mut objecten = snapshot().objecten.clone();
+        objecten.extend(algemene_objecten(&objecten));
+        ObjectTree::from_objects(objecten)
+    })
+}
+
+/// Begin van het id van de tak "Algemene objecten": `ZZ@VH` onder VH.
+const ALGEMENE_TAK: &str = "ZZ@";
+/// De bovenste rij als de boom alleen het pad naar één object toont.
+const HELE_BOOM: &str = "hele_boom";
+
+/// De ZZ-objecten (HULPLIJN, PEIL, ...) als kopie onder elke hoofdgroep. NLCS
+/// §5.1.4f: ze "worden op de gewenste HOOFDGROEP geplaatst", ZZ zelf wordt
+/// daarvoor niet gebruikt. Een kopie heeft id `2700@VH` en hangt onder de tak
+/// `ZZ@VH`. De tekst- en maatmarkeringen `(M)`/`(T..)` doen niet mee. Heeft de
+/// hoofdgroep zelf al een object met die naam (GRENS in KG en OG), dan gaat dat
+/// voor: anders zouden twee objecten dezelfde laagnaam geven.
+fn algemene_objecten(
+    objecten: &[nlcs_core::object::NlcsObject],
+) -> Vec<nlcs_core::object::NlcsObject> {
+    let algemeen: Vec<_> = objecten
+        .iter()
+        .filter(|o| o.hoofdgroep == "ZZ" && !o.omschrijving.starts_with('('))
+        .collect();
+    let mut kopieen = Vec::new();
+    for code in hoofdgroep_codes().iter().filter(|code| *code != "ZZ") {
+        let eigen: HashSet<&str> = objecten
+            .iter()
+            .filter(|o| o.hoofdgroep == *code)
+            .map(|o| o.omschrijving.as_str())
+            .collect();
+        let mee: Vec<_> = algemeen
+            .iter()
+            .filter(|o| !eigen.contains(o.omschrijving.as_str()))
+            .collect();
+        for obj in &mee {
+            let ouder = obj
+                .kind_van
+                .as_ref()
+                .filter(|id| mee.iter().any(|o| o.id == **id));
+            let mut kopie = (**obj).clone();
+            kopie.id = format!("{}@{code}", obj.id);
+            kopie.hoofdgroep = code.clone();
+            kopie.kind_van = Some(match ouder {
+                Some(id) => format!("{id}@{code}"),
+                None => format!("{ALGEMENE_TAK}{code}"),
+            });
+            kopieen.push(kopie);
+        }
+    }
+    kopieen
 }
 
 fn hoofdgroep_codes() -> &'static [String] {
@@ -1408,6 +1558,7 @@ fn official_symbol_map() -> &'static HashMap<String, HashMap<String, Vec<String>
 /// The official symbol names linked to `obj`, if the linked-data
 /// publication has a relation for it.
 fn official_symbol_names(obj: &nlcs_core::object::NlcsObject) -> Option<&'static [String]> {
+    let obj = officieel_object(obj);
     official_symbol_map()
         .get(&obj.hoofdgroep)
         .and_then(|objects| objects.get(&obj.omschrijving))
@@ -1426,7 +1577,7 @@ fn symboolnaam_bevat(naam: &str, needle: &str) -> bool {
 fn symbool_zoekteksten() -> &'static HashMap<String, [String; 2]> {
     static TEKSTEN: OnceLock<HashMap<String, [String; 2]>> = OnceLock::new();
     TEKSTEN.get_or_init(|| {
-        object_tree()
+        nlcs_boom()
             .iter()
             .filter_map(|obj| {
                 let namen = official_symbol_names(obj)?;
@@ -1446,6 +1597,9 @@ fn symbool_zoekteksten() -> &'static HashMap<String, [String; 2]> {
 
 /// Of een van de symbolen van object `id` het zoekwoord in zijn naam heeft.
 fn object_heeft_symbool_met_naam(id: &str, needle: &str, weergave_index: usize) -> bool {
+    let id = object_tree()
+        .get(id)
+        .map_or(id, |obj| officieel_object(obj).id.as_str());
     symbool_zoekteksten().get(id).is_some_and(|teksten| {
         teksten[usize::from(weergave_index == 1)].contains(&needle.replace(' ', "_"))
     })
@@ -1517,6 +1671,7 @@ fn symbol_candidates_for_object(
     obj: &nlcs_core::object::NlcsObject,
     entries: &[SymbolEntry],
 ) -> Vec<SymbolEntry> {
+    let obj = officieel_object(obj);
     let mut official_entries = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     if let Some(names) = official_symbol_names(obj) {
@@ -2957,6 +3112,76 @@ fn maatvoering_stijlen(
     styles
 }
 
+/// De keuzes achter een stijlnaam uit `maatvoering_stijlen`: schaal, regel in
+/// die lijst, cursief en de decimalen voor lengte en hoek.
+fn maatvoering_uit_naam(naam: &str, units: i16) -> Option<(usize, usize, bool, i16, i16)> {
+    let (rest, hoek) = naam.rsplit_once("_H")?;
+    let (_, lengte) = rest.rsplit_once("_L")?;
+    let decimalen = |tekst: &str| tekst.parse::<i16>().ok().filter(|n| (0..=4).contains(n));
+    let (lengte, hoek) = (decimalen(lengte)?, decimalen(hoek)?);
+    (0..SCHAAL_UI.len()).find_map(|schaal| {
+        [false, true].into_iter().find_map(|cursief| {
+            maatvoering_stijlen(units, schaal, cursief, false, lengte, hoek)
+                .iter()
+                .position(|stijl| stijl.name.eq_ignore_ascii_case(naam))
+                .map(|index| (schaal, index, cursief, lengte, hoek))
+        })
+    })
+}
+
+/// De schaal, teksthoogte en cursief achter een stijlnaam uit `tekst_stijl_voor`.
+fn tekst_uit_naam(naam: &str, units: i16) -> Option<(usize, usize, bool)> {
+    (0..SCHAAL_UI.len()).find_map(|schaal| {
+        (0..TEKST_HOOGTE_OPTIES.len()).find_map(|hoogte| {
+            [false, true].into_iter().find_map(|cursief| {
+                tekst_stijl_voor(units, schaal, hoogte, cursief)
+                    .filter(|stijl| stijl.name.eq_ignore_ascii_case(naam))
+                    .map(|_| (schaal, hoogte, cursief))
+            })
+        })
+    })
+}
+
+fn schaal_index_van(noemer: f64) -> Option<usize> {
+    SCHAAL_UI.iter().position(|(_, waarde)| {
+        waarde
+            .and_then(|w| w.parse::<f64>().ok())
+            .is_some_and(|w| (w - noemer).abs() < w * 0.001)
+    })
+}
+
+/// De naam van het symbool achter een blok uit `direct_symbol_block_name`.
+fn symboolnaam_van_blok(blok: &str) -> &str {
+    let naam = blok.strip_prefix(NLCS_BLOCK_PREFIX).unwrap_or(blok);
+    match naam.rsplit_once(" (") {
+        Some((stam, nummer)) if nummer.trim_end_matches(')').parse::<u32>().is_ok() => stam,
+        _ => naam,
+    }
+}
+
+/// Dezelfde naam zonder statusletter: `V-SRI-PUT-SO` wordt `SRI-PUT-SO`.
+fn symboolstam(naam: &str) -> &str {
+    symbol_status_prefix(naam).map_or(naam, |prefix| &naam[prefix.len()..])
+}
+
+/// Hetzelfde symbool voor een andere status: `V-SRI-PUT-SO` bij Vervallen. Is
+/// er geen eigen versie voor die status, dan het gewone symbool.
+fn symbool_voor_status<'a>(
+    naam: &str,
+    status_code: &str,
+    entries: &'a [SymbolEntry],
+) -> Option<&'a SymbolEntry> {
+    let stam = symboolstam(naam);
+    let zoek = |naam: &str| {
+        entries
+            .iter()
+            .find(|entry| entry.name.eq_ignore_ascii_case(naam))
+    };
+    prefix_for_status(status_code)
+        .and_then(|prefix| zoek(&format!("{prefix}{stam}")))
+        .or_else(|| zoek(stam))
+}
+
 fn symbol_candidates_for_object_status_weergave(
     obj: &nlcs_core::object::NlcsObject,
     entries: &[SymbolEntry],
@@ -2986,6 +3211,10 @@ fn symbol_candidates_for_object_status(
 }
 
 fn selected_status_code(state: &PluginState) -> &'static str {
+    // AL-objecten komen altijd op X-XX-AL, zie `compose_layer`.
+    if NlcsOpentoolPlugin::selected_object(state).is_some_and(|obj| obj.hoofdgroep == "AL") {
+        return "X";
+    }
     STATUS_UI
         .get(state.wizard.status_index)
         .map(|(_, code)| *code)
@@ -3123,7 +3352,10 @@ fn render_symbol_preview(path: &Path) -> Result<Vec<SketchItem>, String> {
 /// `PanelAction` and the next — the host hands the plugin only the control
 /// that just changed, never the whole panel's state (`docs/plugin-panel-api.md`:
 /// "plugins TRACK control state there").
+#[derive(Clone)]
 struct WizardState {
+    /// Wat er met de pipet of de matchknop is aangewezen, zie `ObjectKiezer`.
+    aangewezen: Arc<Mutex<Option<Aangewezen>>>,
     /// "Laag automatisch meesturen" (v0.9.0, review point 3): when on
     /// (the default), starting a native drawing command with an object
     /// chosen sets that object's NLCS layer active, overwriting a layer the
@@ -3252,6 +3484,9 @@ struct WizardState {
     /// this replaced, which collapsed everything else whenever you went
     /// up or down a level.
     tree_expanded: HashSet<String>,
+    /// Na de pipet toont de boom alleen het pad naar dit object. De host kan een
+    /// lijst niet laten scrollen, dus zo staat het toch in beeld.
+    tree_focus: Option<String>,
     /// Node ids for the CURRENT flattened, indented rendering of the tree
     /// (`Self::flatten_tree`), parallel to the options of the permanent
     /// "boom" ListBox that was rendered last (zevende ronde, 2026-12-24:
@@ -3288,6 +3523,7 @@ struct WizardState {
 impl Default for WizardState {
     fn default() -> Self {
         Self {
+            aangewezen: Arc::default(),
             auto_layer: true,
             self_started_command: None,
             status_index: 0,
@@ -3326,6 +3562,7 @@ impl Default for WizardState {
             schaal_index: DEFAULT_SCHAAL_INDEX,
             drawing_units_index: DEFAULT_UNITS_INDEX,
             tree_expanded: HashSet::new(),
+            tree_focus: None,
             tree_node_ids: Vec::new(),
             tree_index: 0,
             // Er is altijd een modus actief: uitzetten kan niet, dus een start
@@ -3379,6 +3616,172 @@ enum LayerPlan {
     /// of proceeding to `LayerSetCurrent` against a layer that was never
     /// created.
     MissingLinetype,
+}
+
+/// Wat de gebruiker in de tekening heeft aangewezen, en waarvoor.
+enum Aangewezen {
+    Pipet(Handle),
+    Match(Vec<Handle>),
+    /// Uit `EigenObjectDialoog`: het id van het object erboven en het nieuwe deel.
+    EigenObject {
+        onder: String,
+        deel: String,
+    },
+    VerwijderEigen(String),
+}
+
+/// Vraagt de naam van een eigen subobject. Een commando met een dialoog, want
+/// alleen zo krijgt de plugin het antwoord van OK binnen.
+struct EigenObjectDialoog {
+    onder: &'static nlcs_core::object::NlcsObject,
+    keuze: Arc<Mutex<Option<Aangewezen>>>,
+}
+
+impl InteractiveCommand for EigenObjectDialoog {
+    fn prompt(&self) -> String {
+        "NLCS: vul de naam van het eigen subobject in".to_string()
+    }
+
+    fn modal_dialog(&self) -> Option<DialogDef> {
+        let label = |id: &str, text: String| DialogControl::Label {
+            id: id.to_string(),
+            text,
+            align_h: None,
+        };
+        let naam = &self.onder.omschrijving;
+        let mut dialoog = DialogDef::new("Eigen subobject")
+            .submit_label("OK")
+            .cancel_label("Annuleren")
+            .with_control(label("eigen_onder", format!("Toevoegen onder {naam}")))
+            .with_control(DialogControl::Text {
+                id: "eigen_deel".to_string(),
+                label: "Naam".to_string(),
+                default: String::new(),
+            })
+            .placeholder("eigen_deel", "bijvoorbeeld 250")
+            .with_control(label(
+                "eigen_uitleg",
+                "Kleur, lijndikte en lijntype komen van het object erboven.".to_string(),
+            ))
+            .with_control(label(
+                "eigen_uitleg_nlcs",
+                "NLCS staat eigen objecten toe; een controle kan ze als onbekend melden."
+                    .to_string(),
+            ));
+        if self.onder.is_eigen() {
+            dialoog = dialoog.with_control(DialogControl::Checkbox {
+                id: "eigen_verwijderen".to_string(),
+                label: format!("{naam} uit de boom verwijderen"),
+                default: false,
+            });
+        }
+        Some(dialoog)
+    }
+
+    fn on_dialog_response(&mut self, antwoord: DialogResponse) -> CommandStep {
+        let DialogResponse::Submitted(velden) = antwoord else {
+            return CommandStep::Cancel;
+        };
+        let weg = matches!(
+            velden.get("eigen_verwijderen"),
+            Some(DialogValue::Bool(true))
+        );
+        let deel = match velden.get("eigen_deel") {
+            Some(DialogValue::Text(deel)) => deel.clone(),
+            _ => String::new(),
+        };
+        let id = self.onder.id.clone();
+        *self.keuze.lock().unwrap() = Some(if weg {
+            Aangewezen::VerwijderEigen(id)
+        } else {
+            Aangewezen::EigenObject { onder: id, deel }
+        });
+        CommandStep::Done
+    }
+
+    fn on_point(&mut self, _pt: [f64; 3]) -> CommandStep {
+        CommandStep::NeedPoint
+    }
+}
+
+/// Laat de gebruiker een object aanwijzen voor de pipet. Het commando zelf kan
+/// niet bij de tekening (`on_object_pick` krijgt geen host); de keuze wordt
+/// verwerkt zodra de host het einde van het commando meldt. `Dispatch` zou ook
+/// kunnen, maar dat weigert de host als SCRIPTCOMMANDS uit staat.
+struct ObjectKiezer {
+    keuze: Arc<Mutex<Option<Aangewezen>>>,
+}
+
+impl InteractiveCommand for ObjectKiezer {
+    fn prompt(&self) -> String {
+        "NLCS pipet: klik het object waarvan u de laag en instellingen wilt overnemen".to_string()
+    }
+
+    fn needs_object_pick(&self) -> bool {
+        true
+    }
+
+    fn on_object_pick(&mut self, handle: Handle, _pt: [f64; 3]) -> CommandStep {
+        if handle.is_null() {
+            return CommandStep::NeedPoint;
+        }
+        *self.keuze.lock().unwrap() = Some(Aangewezen::Pipet(handle));
+        CommandStep::Done
+    }
+
+    fn on_object_pick_ref(&mut self, pick: ocs_plugin_api::host::ObjectPickRef) -> CommandStep {
+        self.on_object_pick(pick.handle, pick.pt)
+    }
+
+    fn on_point(&mut self, _pt: [f64; 3]) -> CommandStep {
+        CommandStep::NeedPoint
+    }
+}
+
+/// Laat de gebruiker objecten selecteren voor de matchknop; Enter sluit af.
+struct SelectieKiezer {
+    doel: String,
+    gekozen: Vec<Handle>,
+    keuze: Arc<Mutex<Option<Aangewezen>>>,
+}
+
+impl InteractiveCommand for SelectieKiezer {
+    fn prompt(&self) -> String {
+        format!(
+            "NLCS match: selecteer de objecten die {} krijgen en druk op Enter",
+            self.doel
+        )
+    }
+
+    fn is_selection_gathering(&self) -> bool {
+        true
+    }
+
+    fn accepts_drag_selection(&self) -> bool {
+        true
+    }
+
+    fn selection_rejects_locked_layers(&self) -> bool {
+        true
+    }
+
+    fn on_selection_complete(&mut self, handles: Vec<Handle>) -> CommandStep {
+        self.gekozen = handles;
+        CommandStep::NeedPoint
+    }
+
+    fn on_point(&mut self, _pt: [f64; 3]) -> CommandStep {
+        CommandStep::NeedPoint
+    }
+
+    fn on_enter(&mut self) -> CommandStep {
+        if self.gekozen.is_empty() {
+            return CommandStep::Cancel;
+        }
+        let gekozen = std::mem::take(&mut self.gekozen);
+        *self.keuze.lock().unwrap() = Some(Aangewezen::Match(gekozen));
+        CommandStep::Done
+    }
 }
 
 const NLCS_BLOCK_PREFIX: &str = "NLCS_SYM_";
@@ -3585,6 +3988,8 @@ struct LayerSpec {
 /// effectieve contourkleur als ACI (default van de kleurkiezer).
 #[derive(Debug, Clone, Copy)]
 struct EigenschapKleurStand {
+    /// De kleur zelf wijkt af; dan staat de kiezer open.
+    kleur_aangepast: bool,
     /// De kiezer zelf: verborgen voor een `...-V`-laag, want `create_layer`
     /// zet daar de VULKLEUR, niet de contourkleur — een contourkleur-
     /// afwijking zou niets zichtbaar doen. In de Vlakvulling-modus heeft
@@ -3604,10 +4009,146 @@ impl EigenschapKleurStand {
         Self {
             kiezer_zichtbaar: false,
             aangepast: false,
+            kleur_aangepast: false,
             reset_beschikbaar: false,
             aci: 7,
         }
     }
+}
+
+/// Wat er voor een laag geldt. Bestaat hij in de tekening, dan staan in `store`
+/// de afwijkingen van die laag zelf; anders de opgeslagen eigen keuzes.
+struct LaagBeeld {
+    store: GlobalOverrideStore,
+    /// De kleur van de laag in de tekening, ook als die geen ACI is.
+    kleur: Option<Vulkleur>,
+}
+
+/// De lijndikten van de NLCS (`lijnweights-5-2.csv`), van dun naar dik.
+const LIJNDIKTEN: [f64; 7] = [0.13, 0.18, 0.25, 0.35, 0.50, 0.70, 1.00];
+
+/// De eigenschap van een laag die de gebruiker wijzigt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Eigenschap {
+    Kleur,
+    Lijndikte,
+    Lijntype,
+    Alles,
+}
+
+/// Een keuzelijst met waarden; de NLCS-standaard staat altijd bovenaan.
+struct Keuzes<T> {
+    waarden: Vec<T>,
+    gekozen: usize,
+}
+
+impl<T> Keuzes<T> {
+    fn labels(&self, tekst: impl Fn(&T) -> String) -> DialogValue {
+        DialogValue::ChoiceOptions {
+            options: self
+                .waarden
+                .iter()
+                .enumerate()
+                .map(|(i, waarde)| match i {
+                    0 => format!("{} (NLCS)", tekst(waarde)),
+                    _ => tekst(waarde),
+                })
+                .collect(),
+            selected_index: self.gekozen,
+        }
+    }
+}
+
+/// De toegestane lijndikten: standaard, een stap dunner en een stap dikker.
+/// Meer mag niet volgens de Formele Beschrijving 5.0 §3.5.2c. Een grotere
+/// afwijking die al is opgeslagen (via `nlcs_zoek`) blijft wel zichtbaar.
+fn lijndikte_keuzes(standaard: f64, huidig: f64) -> Keuzes<f64> {
+    let gelijk = |a: f64, b: f64| (a - b).abs() < 0.001;
+    let mut waarden = vec![standaard];
+    if let Some(i) = LIJNDIKTEN.iter().position(|d| gelijk(*d, standaard)) {
+        waarden.extend(i.checked_sub(1).map(|i| LIJNDIKTEN[i]));
+        waarden.extend(LIJNDIKTEN.get(i + 1));
+    }
+    if !waarden.iter().any(|d| gelijk(*d, huidig)) {
+        waarden.push(huidig);
+    }
+    let gekozen = waarden.iter().position(|d| gelijk(*d, huidig)).unwrap_or(0);
+    Keuzes { waarden, gekozen }
+}
+
+/// Waarschuwing als `huidig` niet mag volgens §3.5.2c (zie `lijndikte_keuzes`).
+/// Het lagenvenster van OCS biedt ook dikten aan die de NLCS niet kent.
+fn lijndikte_waarschuwing(standaard: f64, huidig: f64) -> Option<String> {
+    // Zonder NLCS-dikte als standaard is er geen stap te bepalen.
+    if !LIJNDIKTEN.iter().any(|d| (d - standaard).abs() < 0.001) {
+        return None;
+    }
+    let toegestaan = lijndikte_keuzes(standaard, standaard).waarden;
+    if toegestaan.iter().any(|d| (d - huidig).abs() < 0.001) {
+        return None;
+    }
+    let dunst = toegestaan.iter().copied().fold(standaard, f64::min);
+    let dikst = toegestaan.iter().copied().fold(standaard, f64::max);
+    Some(if huidig > dikst {
+        format!("Lijndikte te dik: max. {dikst:.2} mm")
+    } else if huidig < dunst {
+        format!("Lijndikte te dun: min. {dunst:.2} mm")
+    } else {
+        format!("{huidig:.2} mm is geen NLCS-lijndikte")
+    })
+}
+
+/// Maten van de waarschuwing; niet hoger dan de knop ernaast, zodat
+/// Eigenschappen even hoog blijft.
+const WAARSCHUWING_BREEDTE: f32 = 205.0;
+const WAARSCHUWING_HOOGTE: f32 = 22.0;
+
+/// De waarschuwing in rood. Een Sketch, want een `Label` is altijd grijs.
+fn render_waarschuwing(tekst: String) -> Vec<SketchItem> {
+    let breedte: f32 = tekst.chars().map(teken_breedte).sum();
+    let size = (WAARSCHUWING_BREEDTE / breedte.max(1.0)).min(12.0);
+    vec![SketchItem::Text {
+        at: [0.0, WAARSCHUWING_HOOGTE / 2.0 - size * 0.65],
+        text: tekst,
+        size,
+        color: Some([0xe5, 0x53, 0x3d]),
+    }]
+}
+
+/// Alle NLCS-lijntypen: eerst de standaard, dan die van de eigen hoofdgroep,
+/// dan de rest op alfabet.
+fn lijntype_keuzes(standaard: &str, huidig: &str, hoofdgroep: &str) -> Keuzes<String> {
+    static NAMEN: OnceLock<Vec<String>> = OnceLock::new();
+    let namen = NAMEN.get_or_init(|| {
+        let bron = NlcsOpentoolPlugin::nlcs_linetype_source();
+        let mut namen: Vec<String> = NlcsOpentoolPlugin::split_linetype_blocks(bron)
+            .into_iter()
+            .map(|(naam, _)| naam)
+            .filter(|naam| !naam.eq_ignore_ascii_case("CONTINUOUS"))
+            .collect();
+        namen.sort();
+        namen.dedup();
+        namen.insert(0, "CONTINUOUS".to_string());
+        namen
+    });
+    // "VH-..." of met een status ervoor: "V-VH-...".
+    let eigen = |naam: &str| naam.split('-').take(2).any(|deel| deel == hoofdgroep);
+    let mut waarden = vec![standaard.trim().to_string()];
+    let rest = namen
+        .iter()
+        .filter(|naam| !naam.eq_ignore_ascii_case(standaard.trim()));
+    let (voor, na): (Vec<_>, Vec<_>) = rest.cloned().partition(|naam| eigen(naam));
+    waarden.extend(voor);
+    waarden.extend(na);
+    let huidig = huidig.trim();
+    if !waarden.iter().any(|naam| naam.eq_ignore_ascii_case(huidig)) {
+        waarden.push(huidig.to_string());
+    }
+    let gekozen = waarden
+        .iter()
+        .position(|naam| naam.eq_ignore_ascii_case(huidig))
+        .unwrap_or(0);
+    Keuzes { waarden, gekozen }
 }
 
 /// The parts of `flatten_tree_filtered`'s input that stay the same across a
@@ -3848,7 +4389,19 @@ impl NlcsOpentoolPlugin {
         // Zevende ronde (2026-12-24): de boom is permanent, dus de
         // herkening geldt ALTIJD (ook zonder actieve modus — was
         // in de popup-ronde dan geen zichtbaar doel).
-        {
+        //
+        // Zonder keuze staat AL > AANKLEDING klaar, zodat tekenen meteen kan.
+        // De laag zelf ontstaat pas bij het eerste tekencommando.
+        let begin = if Self::selected_object(state).is_none() {
+            Self::default_object_for_mode(DrawMode::Geometrie)
+        } else {
+            None
+        };
+        if let Some(obj) = begin {
+            Self::select_object_for_restore(state, obj);
+            Self::remember_last_object_for_mode(state, DrawMode::Geometrie, &obj.id);
+            Self::render_tree_op_keuze(state, host);
+        } else {
             let focus_id = state
                 .wizard
                 .tree_node_ids
@@ -3916,69 +4469,344 @@ impl NlcsOpentoolPlugin {
     /// lijntype staat er als naam; een visueel lijntype-voorbeeld (een
     /// getekende streep) heeft dit dialoog-API niet als eenvoudige
     /// tekstweergave.
-    fn eigenschappen_values(state: &PluginState, spec: &LayerSpec) -> Vec<(String, String)> {
-        let mut rows = Vec::with_capacity(3);
-        let nlcs_default = status_by_code(spec.status_code)
-            .and_then(|entry| spec.obj.eigenschappen.for_status(&entry.weergave_als));
-        let Some(nlcs_default) = nlcs_default else {
-            // create_layer weigert deze combinatie ook ("geen
-            // eigenschappen bekend"); de balk blijft leeg in plaats van
-            // iets te verzinnen.
-            rows.push(("eigenschap_lw".to_string(), String::new()));
-            rows.push(("eigenschap_co".to_string(), String::new()));
-            rows.push(("eigenschap_lt".to_string(), String::new()));
-            return rows;
+    fn eigenschappen_values(
+        state: &PluginState,
+        spec: &LayerSpec,
+        beeld: &LaagBeeld,
+    ) -> Vec<(String, DialogValue)> {
+        let Some((lijndikte, lijntype, effective)) = Self::lijn_keuzes(spec, &beeld.store) else {
+            // create_layer weigert deze combinatie ook ("geen eigenschappen
+            // bekend"); de balk blijft leeg in plaats van iets te verzinnen.
+            return Self::lege_eigenschappen();
         };
-        let global_store = GlobalOverrideStore::load(&override_store_path()).unwrap_or_default();
-        let global_override = global_store.get(&spec.layer_name);
-        let effective = effective_properties(nlcs_default, global_override, None);
-        rows.push((
-            "eigenschap_lw".to_string(),
-            format!("{} mm", effective.lijndikte.value),
-        ));
-        let kleur = if spec.vlakvulling {
-            Self::resolved_vulkleur(state, spec.obj, spec.status_code)
+        let kleur = if let Some(Vulkleur::Rgb(r, g, b)) = beeld.kleur {
+            format!("RGB {r},{g},{b}")
+        } else if spec.vlakvulling {
+            beeld
+                .kleur
+                .or_else(|| Self::resolved_vulkleur(state, spec.obj, spec.status_code))
                 .map(|kleur| kleur.to_string())
                 .unwrap_or_default()
         } else {
             format!("ACI {}", effective.kleur.value)
         };
-        rows.push(("eigenschap_co".to_string(), kleur));
-        let lijntype = effective.lijntype.value.trim();
-        let lijntype = if lijntype.is_empty() {
-            // Zelfde betekenis als in `create_layer`: een lege kolom in de
-            // NLCS-tabel betekent "geen eigen lijntype, tekeningstandaard".
-            "(tekeningstandaard)".to_string()
-        } else {
-            lijntype.to_string()
-        };
-        rows.push(("eigenschap_lt".to_string(), lijntype));
+        vec![
+            (
+                "eigenschap_lw".to_string(),
+                lijndikte.labels(|dikte| format!("{dikte:.2} mm")),
+            ),
+            ("eigenschap_co".to_string(), DialogValue::Text(kleur)),
+            (
+                "eigenschap_lt".to_string(),
+                // Een lege kolom in de NLCS-tabel betekent "geen eigen
+                // lijntype, tekeningstandaard", net als in `create_layer`.
+                lijntype.labels(|naam| match naam.as_str() {
+                    "" => "tekeningstandaard".to_string(),
+                    naam => naam.to_string(),
+                }),
+            ),
+            (
+                "eigenschap_lw:enabled".to_string(),
+                DialogValue::Enabled(true),
+            ),
+            (
+                "eigenschap_lt:enabled".to_string(),
+                DialogValue::Enabled(true),
+            ),
+        ]
+    }
+
+    fn lege_eigenschappen() -> Vec<(String, DialogValue)> {
+        let mut rows = vec![(
+            "eigenschap_co".to_string(),
+            DialogValue::Text(String::new()),
+        )];
+        for id in ["eigenschap_lw", "eigenschap_lt"] {
+            rows.push((
+                id.to_string(),
+                DialogValue::ChoiceOptions {
+                    options: vec![String::new()],
+                    selected_index: 0,
+                },
+            ));
+            rows.push((format!("{id}:enabled"), DialogValue::Enabled(false)));
+        }
         rows
     }
 
-    /// STAP 5 van de Infradesign-indeling (2026-12-22): de kleur-override-
-    /// stand van de Eigenschappen-balk voor de laag die `spec` vormt, gelezen
-    /// tegen de globale override-store op `path`. `path` is bewust een
-    /// parameter (het echte pad is `override_store_path()`): tests moeten een
-    /// tijdelijk pad kunnen megeven zodat ze het echte
-    /// `~/.config/open-nlcs-studio/overrides.json` van de gebruiker nooit
-    /// hoeven aan te raken — hetzelfde patroon als `overrides.rs`'s eigen
-    /// schijf-tests. Leest hier net als `eigenschappen_values` de store
-    /// onafhankelijk in (twee kleine bestandsleesacties in één
-    /// voorvertoning); een onleesbaar bestand valt, zoals daar, terug op
-    /// "geen overrides" in plaats van een fout in de UI.
-    fn eigenschap_kleur_stand(spec: &LayerSpec, path: &Path) -> EigenschapKleurStand {
+    /// Leest de laag uit de tekening, zodat een wijziging in het lagenvenster
+    /// van OCS ook in het paneel staat. `overrides.json` verandert hier niet
+    /// van: die wijziging hoort alleen bij deze tekening.
+    fn laag_beeld(host: &dyn HostApi, spec: &LayerSpec, path: &Path) -> LaagBeeld {
+        let mut store = GlobalOverrideStore::load(path).unwrap_or_default();
+        let standaard = status_by_code(spec.status_code)
+            .and_then(|entry| spec.obj.eigenschappen.for_status(&entry.weergave_als));
+        let laag = host.document().layers.get(&spec.layer_name);
+        let (Some(standaard), Some(laag)) = (standaard, laag) else {
+            return LaagBeeld { store, kleur: None };
+        };
+        let kleur = match laag.color {
+            Color::Index(aci) => Some(Vulkleur::Aci(aci)),
+            Color::Rgb { r, g, b } => Some(Vulkleur::Rgb(r, g, b)),
+            _ => None,
+        };
+        let dikte = match laag.line_weight {
+            LineWeight::Value(waarde) => f64::from(waarde) / 100.0,
+            // "Default" in OCS: LWDEFAULT, standaard 0,25 mm.
+            _ => 0.25,
+        };
+        let lijntype = |naam: &str| match naam.trim() {
+            "" => "CONTINUOUS".to_string(),
+            naam => naam.to_uppercase(),
+        };
+        let afwijking = nlcs_core::overrides::PropertyOverride {
+            kleur: match kleur {
+                Some(Vulkleur::Aci(aci)) => {
+                    (u16::from(aci) != standaard.kleur).then_some(u16::from(aci))
+                }
+                // Een RGB-kleur past niet in de afwijking; de standaard als
+                // waarde geeft toch AANGEPAST, `kleur` draagt de echte.
+                Some(Vulkleur::Rgb(..)) => Some(standaard.kleur),
+                None => None,
+            }
+            // Een -V-laag heeft de vulkleur, niet de contourkleur.
+            .filter(|_| !spec.vlakvulling),
+            lijndikte: ((dikte - standaard.lijndikte).abs() > 0.001).then_some(dikte),
+            lijntype: (lijntype(&laag.line_type) != lijntype(&standaard.lijntype))
+                .then(|| laag.line_type.clone()),
+        };
+        store.reset_to_default(&spec.layer_name);
+        if !afwijking.is_empty() {
+            store.set(&spec.layer_name, afwijking);
+        }
+        LaagBeeld { store, kleur }
+    }
+
+    /// De keuzelijsten voor lijndikte en lijntype, en wat er nu geldt.
+    fn lijn_keuzes(
+        spec: &LayerSpec,
+        store: &GlobalOverrideStore,
+    ) -> Option<(
+        Keuzes<f64>,
+        Keuzes<String>,
+        nlcs_core::overrides::EffectiveProperties,
+    )> {
+        let standaard = status_by_code(spec.status_code)
+            .and_then(|entry| spec.obj.eigenschappen.for_status(&entry.weergave_als))?;
+        let effective = effective_properties(standaard, store.get(&spec.layer_name), None);
+        let hoofdgroep = spec.layer_name.split('-').nth(2).unwrap_or_default();
+        Some((
+            lijndikte_keuzes(standaard.lijndikte, effective.lijndikte.value),
+            lijntype_keuzes(&standaard.lijntype, &effective.lijntype.value, hoofdgroep),
+            effective,
+        ))
+    }
+
+    /// De gebruiker koos regel `index` in de lijst met lijndikten of lijntypen.
+    /// De standaard kiezen haalt de afwijking weg.
+    fn eigenschap_lijn_gekozen(
+        state: &mut PluginState,
+        host: &mut dyn HostApi,
+        welke: Eigenschap,
+        index: usize,
+        path: &Path,
+    ) {
+        let spec = match Self::compose_layer(state) {
+            Ok(spec) => spec,
+            Err(msg) => {
+                Self::error(state, host, &msg);
+                return;
+            }
+        };
+        // Dezelfde lijst als het paneel toont, anders klopt `index` niet.
+        let beeld = Self::laag_beeld(host, &spec, path);
+        let Some((lijndikten, lijntypen, _)) = Self::lijn_keuzes(&spec, &beeld.store) else {
+            return;
+        };
+        let afwijkend = index > 0;
+        let (tekst, gelukt) = if welke == Eigenschap::Lijndikte {
+            let Some(dikte) = lijndikten.waarden.get(index).copied() else {
+                return;
+            };
+            let tekst = format!("lijndikte {dikte:.2} mm");
+            let gelukt = Self::wijzig_afwijking(state, host, path, &spec.layer_name, |entry| {
+                entry.lijndikte = afwijkend.then_some(dikte);
+            });
+            (tekst, gelukt)
+        } else {
+            let Some(naam) = lijntypen.waarden.get(index).cloned() else {
+                return;
+            };
+            let tekst = format!("lijntype {naam}");
+            let gelukt = Self::wijzig_afwijking(state, host, path, &spec.layer_name, |entry| {
+                entry.lijntype = afwijkend.then_some(naam);
+            });
+            (tekst, gelukt)
+        };
+        if gelukt {
+            let soort = if afwijkend {
+                "afwijking"
+            } else {
+                "NLCS-standaard"
+            };
+            Self::info(
+                state,
+                host,
+                &format!("Laag '{}': {tekst} ({soort}).", spec.layer_name),
+            );
+            Self::werk_bestaande_laag_bij(state, host, &spec, welke, path);
+        }
+        // Ook na een fout: dan springt de lijst terug naar wat echt geldt.
+        Self::update_panel_preview(state, host);
+    }
+
+    /// Of een laag niet geplot wordt. De laag in de tekening gaat voor, dan de
+    /// eigen keuze, dan de standaard: alleen HULPLIJN plot niet. Dat laatste is
+    /// onze keuze; de NLCS kent geen ploteigenschap per laag.
+    fn laag_niet_plotten(host: &dyn HostApi, layer_name: &str, path: &Path) -> bool {
+        if let Some(laag) = host.document().layers.get(layer_name) {
+            return !laag.is_plottable;
+        }
+        GlobalOverrideStore::load(path)
+            .unwrap_or_default()
+            .niet_plotten(layer_name)
+            .unwrap_or_else(|| {
+                let object = layer_name.split('-').nth(3).unwrap_or_default();
+                object.split('_').next() == Some("HULPLIJN")
+            })
+    }
+
+    /// De printerknop: onthoudt de keuze voor nieuwe tekeningen en
+    /// past de laag aan als die al bestaat.
+    fn niet_plotten_gekozen(
+        state: &mut PluginState,
+        host: &mut dyn HostApi,
+        niet: bool,
+        path: &Path,
+    ) {
+        let naam = match Self::compose_layer(state) {
+            Ok(spec) => spec.layer_name,
+            Err(msg) => {
+                Self::error(state, host, &msg);
+                return;
+            }
+        };
+        let opgeslagen = GlobalOverrideStore::load(path).and_then(|mut store| {
+            store.zet_niet_plotten(&naam, niet);
+            store.save(path)
+        });
+        if let Err(err) = opgeslagen {
+            Self::error(
+                state,
+                host,
+                &format!("Niet plotten: de keuze kon niet worden opgeslagen: {err}."),
+            );
+        }
+        let bestaat = host.document().layers.contains(&naam);
+        let aangepast = if bestaat {
+            let config = LayerConfig {
+                name: naam.clone(),
+                plottable: Some(!niet),
+                ..Default::default()
+            };
+            host.table_operation(TableOperation::LayerModify { config })
+                .map(|_| ())
+        } else {
+            Ok(())
+        };
+        match aangepast {
+            Ok(()) => {
+                let tekst = if niet {
+                    "wordt niet geplot"
+                } else {
+                    "wordt geplot"
+                };
+                Self::info(state, host, &format!("Laag '{naam}' {tekst}."));
+            }
+            Err(e) => Self::error(
+                state,
+                host,
+                &format!("Laag '{naam}' in deze tekening kon niet worden aangepast: {e}."),
+            ),
+        }
+        Self::update_panel_preview(state, host);
+    }
+
+    /// Staat de laag al in de tekening, dan krijgt die de gewijzigde eigenschap
+    /// meteen ook. Andere eigenschappen van de laag blijven zoals ze zijn.
+    fn werk_bestaande_laag_bij(
+        state: &mut PluginState,
+        host: &mut dyn HostApi,
+        spec: &LayerSpec,
+        welke: Eigenschap,
+        path: &Path,
+    ) {
+        if !host.document().layers.contains(&spec.layer_name) {
+            return;
+        }
+        let store = GlobalOverrideStore::load(path).unwrap_or_default();
+        let Some((_, _, nu)) = Self::lijn_keuzes(spec, &store) else {
+            return;
+        };
+        let doe = |eigenschap| welke == eigenschap || welke == Eigenschap::Alles;
+        let mut config = LayerConfig {
+            name: spec.layer_name.clone(),
+            ..Default::default()
+        };
+        // Een -V-laag heeft de vulkleur, niet de contourkleur.
+        if doe(Eigenschap::Kleur) && !spec.vlakvulling {
+            config.color = Some(Color::from_index(nu.kleur.value as i16));
+        }
+        if doe(Eigenschap::Lijndikte) {
+            config.lineweight = Some(LineWeight::from_value(
+                (nu.lijndikte.value * 100.0).round() as i16
+            ));
+        }
+        let mut uitkomst = Ok(());
+        if doe(Eigenschap::Lijntype) {
+            let naam = match nu.lijntype.value.trim() {
+                "" => "Continuous",
+                naam => naam,
+            };
+            uitkomst = match Self::ensure_linetype_loaded(host, naam) {
+                Ok(true) => Ok(()),
+                Ok(false) => Err(format!("lijntype '{naam}' is niet gevonden")),
+                Err(e) => Err(e),
+            };
+            config.linetype = Some(naam.to_string());
+        }
+        if let Err(e) = uitkomst.and_then(|()| {
+            host.table_operation(TableOperation::LayerModify { config })
+                .map(|_| ())
+        }) {
+            Self::error(
+                state,
+                host,
+                &format!(
+                    "Laag '{}' in deze tekening kon niet worden aangepast: {e}.",
+                    spec.layer_name
+                ),
+            );
+        }
+    }
+
+    /// De kleurstand van de Eigenschappen-balk voor de laag van `spec`, volgens
+    /// `store` (in het paneel die uit `laag_beeld`).
+    fn eigenschap_kleur_stand(
+        spec: &LayerSpec,
+        store: &GlobalOverrideStore,
+    ) -> EigenschapKleurStand {
         let nlcs_default = status_by_code(spec.status_code)
             .and_then(|entry| spec.obj.eigenschappen.for_status(&entry.weergave_als));
         let Some(nlcs_default) = nlcs_default else {
             return EigenschapKleurStand::leeg();
         };
-        let store = GlobalOverrideStore::load(path).unwrap_or_default();
         let global = store.get(&spec.layer_name);
         let effective = effective_properties(nlcs_default, global, None);
         EigenschapKleurStand {
             kiezer_zichtbaar: !spec.vlakvulling,
             aangepast: effective.is_overridden(),
+            kleur_aangepast: global.is_some_and(|afwijking| afwijking.kleur.is_some()),
             reset_beschikbaar: global.is_some(),
             aci: effective.kleur.value,
         }
@@ -4033,6 +4861,7 @@ impl NlcsOpentoolPlugin {
             return;
         };
         if Self::apply_kleur_override(state, host, path, &spec.layer_name, aci) {
+            Self::werk_bestaande_laag_bij(state, host, &spec, Eigenschap::Kleur, path);
             Self::update_panel_preview(state, host);
         }
     }
@@ -4052,7 +4881,20 @@ impl NlcsOpentoolPlugin {
                 return;
             }
         };
-        if Self::reset_kleur_override(state, host, path, &spec.layer_name) {
+        // Alleen in het lagenvenster gewijzigd: dan is er niets opgeslagen en
+        // hoeft alleen de laag zelf terug.
+        let alleen_in_tekening = host.document().layers.contains(&spec.layer_name)
+            && GlobalOverrideStore::load(path)
+                .is_ok_and(|store| store.get(&spec.layer_name).is_none());
+        if alleen_in_tekening {
+            Self::info(
+                state,
+                host,
+                &format!("Laag '{}' terug naar NLCS-standaard.", spec.layer_name),
+            );
+        }
+        if alleen_in_tekening || Self::reset_kleur_override(state, host, path, &spec.layer_name) {
+            Self::werk_bestaande_laag_bij(state, host, &spec, Eigenschap::Alles, path);
             Self::update_panel_preview(state, host);
         }
     }
@@ -4071,6 +4913,29 @@ impl NlcsOpentoolPlugin {
         layer_name: &str,
         aci: u16,
     ) -> bool {
+        if !Self::wijzig_afwijking(state, host, path, layer_name, |entry| {
+            entry.kleur = Some(aci);
+        }) {
+            return false;
+        }
+        Self::info(
+            state,
+            host,
+            &format!("Kleurafwijking opgeslagen voor '{layer_name}' (ACI {aci})."),
+        );
+        true
+    }
+
+    /// Past de opgeslagen afwijking van een laag aan en schrijft die weg. Een
+    /// leesfout is een harde stop, want doorgaan zou alle andere afwijkingen
+    /// wissen. Blijft er niets over, dan verdwijnt de regel.
+    fn wijzig_afwijking(
+        state: &mut PluginState,
+        host: &mut dyn HostApi,
+        path: &Path,
+        layer_name: &str,
+        wijzig: impl FnOnce(&mut nlcs_core::overrides::PropertyOverride),
+    ) -> bool {
         let mut store = match GlobalOverrideStore::load(path) {
             Ok(store) => store,
             Err(err) => {
@@ -4086,24 +4951,23 @@ impl NlcsOpentoolPlugin {
             }
         };
         let mut entry = store.get(layer_name).cloned().unwrap_or_default();
-        entry.kleur = Some(aci);
-        store.set(layer_name, entry);
+        wijzig(&mut entry);
+        if entry.is_empty() {
+            store.reset_to_default(layer_name);
+        } else {
+            store.set(layer_name, entry);
+        }
         if let Err(err) = store.save(path) {
             Self::error(
                 state,
                 host,
                 &format!(
-                    "NLCS laag kiezen: kon de kleurafwijking niet opslaan ({}) — {err}.",
+                    "NLCS laag kiezen: kon de afwijking niet opslaan ({}) — {err}.",
                     path.display()
                 ),
             );
             return false;
         }
-        Self::info(
-            state,
-            host,
-            &format!("Kleurafwijking opgeslagen voor '{layer_name}' (ACI {aci})."),
-        );
         true
     }
 
@@ -4161,6 +5025,22 @@ impl NlcsOpentoolPlugin {
         true
     }
 
+    /// Zet het element (G/S/A) gelijk aan de modus, zodat het paneel de laag
+    /// toont waarop de startknop tekent. Tekst, maatvoering en vlakvulling
+    /// regelt `compose_layer` zelf. Heeft het object dat element niet, dan
+    /// blijft de keuze staan; de startknop legt het dan uit.
+    fn variant_volgt_modus(state: &mut PluginState) {
+        let element = match state.wizard.active_mode {
+            Some(DrawMode::Geometrie) => "G",
+            Some(DrawMode::Symbolen) => "S",
+            Some(DrawMode::Arcering) => "A",
+            _ => return,
+        };
+        if let Some(index) = state.wizard.variant_codes.iter().position(|c| c == element) {
+            state.wizard.variant_index = index;
+        }
+    }
+
     /// Shows which layer the current choices will produce, the active mode
     /// and legend, hides the symbol preview controls outside the Symbolen
     /// mode. STAP 4 (2026-12-21) swapped tab buttons and page controls
@@ -4168,6 +5048,7 @@ impl NlcsOpentoolPlugin {
     /// verwijderd, dus wat rest is puur de `active_mode`-gestuurde
     /// zichtbaarheid van de sub-UI's en de Eigenschappen-balk.
     fn update_panel_preview(state: &mut PluginState, host: &mut dyn HostApi) {
+        Self::variant_volgt_modus(state);
         let mut values = HashMap::new();
         // Rij 1 van de Eigenschappen-balk (STAP 3 van de
         // Infradesign-indeling, 2026-12-21): zelfde `compose_layer`-logica
@@ -4182,6 +5063,8 @@ impl NlcsOpentoolPlugin {
         let mut kiezer_open = false;
         let mut kleur = None;
         let mut laagnaam = None;
+        let mut plot = None;
+        let mut waarschuwing = None;
         match Self::compose_layer(state) {
             Ok(spec) => {
                 values.insert(
@@ -4193,26 +5076,45 @@ impl NlcsOpentoolPlugin {
                 let object =
                     Self::selected_object(state).map_or("", |obj| obj.omschrijving.as_str());
                 laagnaam = laagnaam_delen(&spec.layer_name, object).map(render_laagnaam);
-                for (id, text) in Self::eigenschappen_values(state, &spec) {
-                    values.insert(id, DialogValue::Text(text));
-                }
-                kleur_stand = Self::eigenschap_kleur_stand(&spec, &override_store_path());
-                kleur = if spec.vlakvulling {
+                let beeld = Self::laag_beeld(host, &spec, &override_store_path());
+                values.extend(Self::eigenschappen_values(state, &spec, &beeld));
+                kleur_stand = Self::eigenschap_kleur_stand(&spec, &beeld.store);
+                waarschuwing =
+                    Self::lijn_keuzes(&spec, &beeld.store).and_then(|(dikten, _, nu)| {
+                        lijndikte_waarschuwing(dikten.waarden[0], nu.lijndikte.value)
+                    });
+                plot = Some(!Self::laag_niet_plotten(
+                    host,
+                    &spec.layer_name,
+                    &override_store_path(),
+                ));
+                kleur = if beeld.kleur.is_some() {
+                    beeld.kleur
+                } else if spec.vlakvulling {
                     Self::resolved_vulkleur(state, spec.obj, spec.status_code)
                 } else {
                     kleur_stand
                         .kiezer_zichtbaar
                         .then(|| Vulkleur::Aci(u8::try_from(kleur_stand.aci).unwrap_or(255)))
                 };
-                kiezer_open = kleur_stand.aangepast
+                kiezer_open = kleur_stand.kleur_aangepast
                     || state.wizard.kleur_kiezer_laag.as_ref() == Some(&spec.layer_name);
             }
             Err(msg) => {
                 values.insert("resultaat".to_string(), DialogValue::Text(msg));
-                for id in ["eigenschap_lw", "eigenschap_co", "eigenschap_lt"] {
-                    values.insert(id.to_string(), DialogValue::Text(String::new()));
-                }
+                values.extend(Self::lege_eigenschappen());
             }
+        }
+        // Zonder laag staat de gewone printer er, uitgeschakeld.
+        for (id, stand) in [
+            ("eigenschap_plot_aan", true),
+            ("eigenschap_plot_uit", false),
+        ] {
+            values.insert(id.to_string(), DialogValue::Enabled(plot.is_some()));
+            values.insert(
+                format!("{id}:visible"),
+                DialogValue::Visible(plot.unwrap_or(true) == stand),
+            );
         }
         values.insert(
             "laagnaam:visible".to_string(),
@@ -4240,7 +5142,15 @@ impl NlcsOpentoolPlugin {
         );
         values.insert(
             "eigenschap_aangepast".to_string(),
-            DialogValue::Visible(kleur_stand.aangepast),
+            DialogValue::Visible(kleur_stand.aangepast && waarschuwing.is_none()),
+        );
+        values.insert(
+            "eigenschap_waarschuwing:visible".to_string(),
+            DialogValue::Visible(waarschuwing.is_some()),
+        );
+        values.insert(
+            "eigenschap_waarschuwing".to_string(),
+            DialogValue::Sketch(waarschuwing.map(render_waarschuwing).unwrap_or_default()),
         );
         values.insert(
             "eigenschap_kleur_reset".to_string(),
@@ -4382,9 +5292,10 @@ impl NlcsOpentoolPlugin {
         let mut kleur_values = HashMap::new();
         kleur_values.insert(
             "eigenschap_kleur_kiezer".to_string(),
-            DialogValue::CadColor(CadColor::Index(
-                u8::try_from(kleur_stand.aci).unwrap_or(255),
-            )),
+            DialogValue::CadColor(match kleur {
+                Some(Vulkleur::Rgb(r, g, b)) => CadColor::Rgb([r, g, b]),
+                _ => CadColor::Index(u8::try_from(kleur_stand.aci).unwrap_or(255)),
+            }),
         );
         kleur_values.insert(
             "eigenschap_kleur_reset".to_string(),
@@ -4632,69 +5543,41 @@ impl NlcsOpentoolPlugin {
                 // "substatus is ingevuld". The placeholder shows the
                 // expected form while the field is empty.
                 //
-                // Een tekstveld heeft geen breedte in dit API en vult zijn
-                // deel van de rij; samen met pipet en match in een eigen Row
-                // is dat een derde van een derde: genoeg voor twee cijfers.
-                DialogControl::Row {
-                    controls: vec![
-                        DialogControl::Text {
-                            id: "substatus".to_string(),
-                            label: "Sub".to_string(),
-                            default: String::new(),
-                        },
-                        Self::balk_icoon("eigenschap_pipet", Self::pipet_svg()),
-                        Self::balk_icoon("eigenschap_match", Self::match_svg()),
-                    ],
-                    align_h: None,
-                    align_v: Some(VerticalAlign::Bottom),
+                // De host verdeelt een rij gelijk. Zes vakken, net als de
+                // modusknoppen eronder, zet dus alles recht boven elkaar:
+                // Sub boven Symbolen, pipet en match boven Arcering en
+                // Vlakvulling.
+                DialogControl::Text {
+                    id: "substatus".to_string(),
+                    label: "Sub".to_string(),
+                    default: String::new(),
                 },
-                DialogControl::Row {
-                    controls: vec![Self::instellingen_bovenaan(), Self::actief_knop()],
-                    align_h: None,
-                    align_v: None,
-                },
+                Self::balk_icoon(
+                    "eigenschap_pipet",
+                    Self::ocs_icoon(include_str!("../assets/icons/ocs/eyedropper.svg")),
+                    CMD_PIPET,
+                ),
+                Self::balk_icoon(
+                    "eigenschap_match",
+                    Self::ocs_icoon(include_str!("../assets/icons/ocs/match_prop.svg")),
+                    CMD_MATCH,
+                ),
+                Self::instellingen_bovenaan(),
+                Self::actief_knop(),
             ],
             align_h: None,
             align_v: None,
         }
     }
 
-    /// Het icoon van de instellingenknop: drie schuifregelaars.
-    fn instellingen_svg() -> String {
-        tegel_svg(
-            r##"<path d="M5 7.5h14M5 12h14M5 16.5h14"/>"##,
-            &[(15.0, 7.5), (8.5, 12.0), (13.0, 16.5)],
-            false,
-            false,
+    /// Een icoon van Open CAD Studio voor pipet, match en instellingen: rustig,
+    /// zodat de zes modusknoppen de aandacht houden. De rand eromheen maakt het
+    /// op `BALK_ICON_HOOGTE` even groot als de iconen van `GEOMETRIE_KNOPPEN`.
+    fn ocs_icoon(svg: &str) -> String {
+        svg.replace(
+            r#"viewBox="0 0 16 16""#,
+            r#"viewBox="-2.75 -2.75 21.5 21.5""#,
         )
-    }
-
-    /// Zevende ronde (2026-12-24): het pipet-icoon van de EERSTE
-    /// placeholder-knop in de Eigenschappen-balk — een pipetvorm met
-    /// druppel, in dezelfde stijl (24x24, stroke-based) als het tandwiel
-    /// en de zes modus-iconen. De knop zelf is uitgeschakeld
-    /// (`.with_disabled("eigenschap_pipet")`) en krijgt in een latere
-    /// ronde pas echte functionaliteit (uitdrukkelijke afbakening van de
-    /// gebruiker: deze ronde bougt alléén de zichtbare placeholder).
-    fn pipet_svg() -> &'static str {
-        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" preserveAspectRatio="xMidYMid meet" fill="none" stroke="#5A6068" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-  <path d="M4 20l1-4L16.5 4.5a1.8 1.8 0 0 1 2.5 0l.5.5a1.8 1.8 0 0 1 0 2.5L8 19z"/>
-  <path d="M13.5 7.5l3 3"/>
-  <path d="M4 20l3.5-1"/>
-</svg>"##
-    }
-
-    /// Zevende ronde (2026-12-24): het roller/match-icoon van de TWEEDE
-    /// placeholder-knop ("match properties") — een verfroller die
-    /// eigenschappen "overrolt" van het ene naar het andere object.
-    /// Zelfde stijl en dezelfde afbakening als `pipet_svg`: alleen een
-    /// zichtbare, uitgeschakelde knop.
-    fn match_svg() -> &'static str {
-        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" preserveAspectRatio="xMidYMid meet" fill="none" stroke="#5A6068" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-  <rect x="3" y="3" width="8" height="8" rx="1"/>
-  <rect x="13" y="13" width="8" height="8" rx="1"/>
-  <path d="M11 7h4a2 2 0 0 1 2 2v4"/>
-</svg>"##
     }
 
     /// De startknop van een modus, in de accentkleur. De host tekent een
@@ -4730,19 +5613,55 @@ impl NlcsOpentoolPlugin {
         values.insert(format!("{id}_uit:visible"), DialogValue::Visible(!aan));
     }
 
-    /// Kleine icoonknop zonder functie (nog), voor pipet en match.
-    fn balk_icoon(id: &str, svg: &str) -> DialogControl {
+    /// Kleine icoonknop voor pipet en match.
+    fn balk_icoon(id: &str, svg: String, action: &str) -> DialogControl {
         DialogControl::Column {
             controls: vec![DialogControl::ImageButton {
                 id: id.to_string(),
                 label: None,
-                svg: svg.to_string(),
+                svg,
                 height: Some(BALK_ICON_HOOGTE),
-                action: None,
+                action: Some(action.to_string()),
             }],
             align_h: None,
             align_v: None,
         }
+    }
+
+    /// Wel of niet plotten, met de printer uit het lagenvenster van OCS
+    /// (assets/icons/ui/print.svg; een rood kruisje ernaast als de laag niet
+    /// plot). Twee knoppen op één plek, net als bij Actief. De host rekt een
+    /// ImageButton uit, daarom staat hij bij lw/co en niet naast het brede lt.
+    fn plot_knop() -> DialogControl {
+        let knop = |id: &str, svg: String| DialogControl::ImageButton {
+            id: id.to_string(),
+            label: None,
+            svg,
+            height: Some(PLOT_ICON_HOOGTE),
+            action: None,
+        };
+        DialogControl::Column {
+            controls: vec![
+                knop("eigenschap_plot_aan", Self::plot_svg(true)),
+                knop("eigenschap_plot_uit", Self::plot_svg(false)),
+            ],
+            align_h: None,
+            align_v: None,
+        }
+    }
+
+    fn plot_svg(plot: bool) -> String {
+        let (breedte, kruis) = if plot {
+            (16, "")
+        } else {
+            (
+                26,
+                r##"<path d="M18 5l6 6M24 5l-6 6" stroke="#E5484D" stroke-width="1.5"/>"##,
+            )
+        };
+        format!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {breedte} 16" width="{breedte}" height="16" preserveAspectRatio="xMidYMid meet" fill="none" stroke="#AEB4BA"><path d="M4.5 5.5v-4h7v4M4 11.5H1.5v-6h13v6H12M4.5 9.5h7v5h-7z"/>{kruis}</svg>"##
+        )
     }
 
     /// De schakelaar "Actief" naast het tandwiel (`auto_layer`): twee
@@ -4756,7 +5675,7 @@ impl NlcsOpentoolPlugin {
                 r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" preserveAspectRatio="xMidYMid meet"><circle cx="12" cy="12" r="10" fill="{kleur}"/></svg>"##
             ),
             height: Some(ACTIEF_ICON_HOOGTE),
-            action: Some(CMD_ACTIEF.to_string()),
+            action: None,
         };
         DialogControl::Column {
             controls: vec![
@@ -4780,13 +5699,13 @@ impl NlcsOpentoolPlugin {
     /// en zelfde action (`CMD_INSTELLINGEN`) als de oude tekstknop, dus
     /// `dispatch` en de bestaande tooltip blijven zonder wijziging
     /// werken; `label: None` maakt het een icoon-only knop en
-    /// `INSTELLINGEN_KNOP_HOOGTE` houdt de hoogte vast op 28px.
+    /// `INSTELLINGEN_KNOP_HOOGTE` houdt de hoogte vast.
     fn instellingen_bovenaan() -> DialogControl {
         DialogControl::Column {
             controls: vec![DialogControl::ImageButton {
                 id: "instellingen_open".to_string(),
                 label: None,
-                svg: Self::instellingen_svg(),
+                svg: Self::ocs_icoon(include_str!("../assets/icons/ocs/gear.svg")),
                 height: Some(INSTELLINGEN_KNOP_HOOGTE),
                 action: Some(CMD_INSTELLINGEN.to_string()),
             }],
@@ -4980,7 +5899,14 @@ impl NlcsOpentoolPlugin {
                         DialogControl::Button {
                             id: "zoek_volgende".to_string(),
                             label: "Volgende".to_string(),
-                            action: Some(CMD_ZOEK_VOLGENDE.to_string()),
+                            action: None,
+                            align_h: None,
+                            width: None,
+                        },
+                        DialogControl::Button {
+                            id: "eigen_object".to_string(),
+                            label: "+ Eigen".to_string(),
+                            action: Some(CMD_EIGEN_OBJECT.to_string()),
                             align_h: None,
                             width: None,
                         },
@@ -5392,14 +6318,15 @@ impl NlcsOpentoolPlugin {
                 },
                 DialogControl::Row {
                     controls: vec![
-                        DialogControl::Text {
+                        DialogControl::Choice {
                             id: "eigenschap_lw".to_string(),
-                            label: "lw".to_string(),
-                            default: String::new(),
+                            label: "Lijndikte".to_string(),
+                            options: vec![String::new()],
+                            default_index: 0,
                         },
                         DialogControl::Text {
                             id: "eigenschap_co".to_string(),
-                            label: "co".to_string(),
+                            label: "Kleur".to_string(),
                             default: String::new(),
                         },
                         DialogControl::Sketch {
@@ -5408,25 +6335,14 @@ impl NlcsOpentoolPlugin {
                             height: KLEUR_VAKJE,
                             items: Vec::new(),
                         },
-                        DialogControl::Text {
-                            id: "eigenschap_lt".to_string(),
-                            label: "lt".to_string(),
-                            default: String::new(),
-                        },
-                    ],
-                    align_h: None,
-                    align_v: None,
-                },
-                DialogControl::Row {
-                    controls: vec![
                         // De host tekent een CadColorPicker altijd in de
                         // accentkleur (`color_selector`). Daarom staat er bij
                         // een standaardkleur een gewone knop; de kiezer komt
-                        // pas na een klik of als de laag is aangepast.
+                        // pas na een klik of als de kleur is aangepast.
                         DialogControl::Button {
                             id: "eigenschap_kleur_wijzigen".to_string(),
                             label: "Kleur wijzigen".to_string(),
-                            action: Some(CMD_EIGENSCHAP_KLEUR_WIJZIGEN.to_string()),
+                            action: None,
                             align_h: None,
                             width: None,
                         },
@@ -5435,15 +6351,36 @@ impl NlcsOpentoolPlugin {
                             label: "Kleur wijzigen".to_string(),
                             default: CadColor::Index(7),
                         },
+                        Self::plot_knop(),
+                    ],
+                    align_h: None,
+                    align_v: None,
+                },
+                // Eigen regel: namen als VH-TROTTOIRBAND_VARIANT01-SO zijn lang.
+                DialogControl::Choice {
+                    id: "eigenschap_lt".to_string(),
+                    label: "Lijntype".to_string(),
+                    options: vec![String::new()],
+                    default_index: 0,
+                },
+                DialogControl::Row {
+                    controls: vec![
                         DialogControl::Label {
                             id: "eigenschap_aangepast".to_string(),
                             text: "AANGEPAST".to_string(),
                             align_h: None,
                         },
+                        // Komt op de plek van AANGEPAST.
+                        DialogControl::Sketch {
+                            id: "eigenschap_waarschuwing".to_string(),
+                            width: WAARSCHUWING_BREEDTE,
+                            height: WAARSCHUWING_HOOGTE,
+                            items: Vec::new(),
+                        },
                         DialogControl::Button {
                             id: "eigenschap_kleur_reset".to_string(),
                             label: "Terug naar NLCS-standaard".to_string(),
-                            action: Some(CMD_EIGENSCHAP_KLEUR_RESET.to_string()),
+                            action: None,
                             align_h: None,
                             width: None,
                         },
@@ -5458,12 +6395,29 @@ impl NlcsOpentoolPlugin {
         .with_disabled("eigenschap_lw")
         .with_disabled("eigenschap_co")
         .with_disabled("eigenschap_lt")
+        .with_disabled("eigenschap_plot_aan")
+        .with_disabled("eigenschap_plot_uit")
+        .with_searchable("eigenschap_lt")
+        .with_tooltip(
+            "eigenschap_plot_aan",
+            "Deze laag wordt geplot. Klik om hem niet te plotten.",
+        )
+        .with_tooltip(
+            "eigenschap_plot_uit",
+            "Deze laag is zichtbaar op het scherm, maar wordt niet geplot. Klik om hem wel te plotten.",
+        )
+        .with_tooltip(
+            "eigenschap_lw",
+            "Lijndikte van deze laag. De NLCS staat een stap dunner of dikker toe.",
+        )
+        .with_tooltip(
+            "eigenschap_lt",
+            "Lijntype van deze laag. Typ om te zoeken, bijvoorbeeld 'hidden'. De lijntypen van de eigen hoofdgroep staan bovenaan.",
+        )
         .with_disabled("eigenschap_kleur_reset")
         // De twee placeholder-knoppen uit de schets: zichtbaar maar NIET
         // klikbaar (zelfde patroon als "resultaat" hierboven) — ze
         // worden pas in een latere ronde functioneel.
-        .with_disabled("eigenschap_pipet")
-        .with_disabled("eigenschap_match")
         .with_disabled("symbool_object_invoegen")
         .with_disabled("symbool_object_invoegen_uit")
         .with_disabled("arcering_start")
@@ -5488,11 +6442,11 @@ impl NlcsOpentoolPlugin {
         .with_tooltip("status", "Onafhankelijk van status/fase")
         .with_tooltip(
             "actief_aan",
-            "ACTIEF: de tool zet altijd de laag van het gekozen object actief. Klik om uit te zetten.",
+            "ACTIEF: u werkt verplicht met NLCS-lagen. Alles wat u tekent komt op de laag van het gekozen object; kan dat niet, dan stopt het commando. Klik om uit te zetten en vrij te tekenen.",
         )
         .with_tooltip(
             "actief_uit",
-            "INACTIEF: u kiest zelf de laag; de tool bemoeit zich er niet mee. Klik om aan te zetten.",
+            "INACTIEF: u tekent vrij, op elke laag die u zelf kiest. De NLCS wordt niet afgedwongen. Klik om aan te zetten.",
         )
         // De zes (n.v.t.)-checkbox-tooltips zijn in de zevende ronde
         // (2026-12-24) verdwenen met de checkboxes zelf — ongeschikte
@@ -5511,6 +6465,11 @@ impl NlcsOpentoolPlugin {
             "zoek_volgende",
             "Springt naar de volgende treffer van het zoekwoord (cyclisch, terug \
              naar de eerste na de laatste).",
+        )
+        .with_tooltip(
+            "eigen_object",
+            "Voegt een eigen subobject toe onder het gekozen object, bijvoorbeeld 250 onder \
+             TROTTOIRBAND_130X150. Kies een eigen object om het weer te verwijderen.",
         )
         .with_tooltip("geometrie_line", "Start LINE op de NLCS-laag van het gekozen object.")
         .with_tooltip("geometrie_pline", "Start PLINE op de NLCS-laag van het gekozen object.")
@@ -5539,18 +6498,20 @@ impl NlcsOpentoolPlugin {
             "AANGEPAST: deze laag wijkt af van de NLCS-standaard (kleur, lijndikte of lijntype).",
         )
         .with_tooltip(
+            "eigenschap_waarschuwing",
+            "De NLCS staat alleen de standaarddikte of een stap dunner of dikker toe. Kies een andere lijndikte in de lijst hierboven.",
+        )
+        .with_tooltip(
             "eigenschap_kleur_reset",
             "Verwijdert de opgeslagen afwijking (kleur, lijndikte én lijntype) voor deze laag: terug naar de NLCS-standaard.",
         )
-        // Zevende ronde (2026-12-24): de twee placeholder-knoppen uit de
-        // schets — uitgeschakeld, de tooltip legt uit wat ze STRAKS doen.
         .with_tooltip(
             "eigenschap_pipet",
-            "Binnenkort: eigenschappen van een geselecteerd tekeningobject uitlezen en de tool daarop instellen.",
+            "Pipet: klik een object in de tekening. De tool neemt laag, modus, object en instellingen over, zodat u op dezelfde manier verder tekent.",
         )
         .with_tooltip(
             "eigenschap_match",
-            "Binnenkort: de huidige laag/eigenschappen overzetten naar een ander object in de tekening.",
+            "Match: zet de laag en instellingen van de tool op objecten die u selecteert. Alleen objecten die bij de modus passen veranderen. Symbolen houden hun eigen object en krijgen de gekozen status, bijvoorbeeld de V-versie bij Vervallen.",
         )
         .with_tooltip(
             "maatvoering_start",
@@ -5671,7 +6632,7 @@ impl NlcsOpentoolPlugin {
             })
             .with_control(DialogControl::Label {
                 id: "instellingen_versie".to_string(),
-                text: format!("Versie {} — www.nlcstool.nl", MANIFEST.version),
+                text: format!("Versie {} — opennlcs.studio", MANIFEST.version),
                 align_h: None,
             })
             .with_control(Self::instellingen_pagina())
@@ -5975,6 +6936,7 @@ impl NlcsOpentoolPlugin {
             // boom er direct mee (live filteren).
             ("zoek_object", "change", Some(DialogValue::Text(text))) => {
                 state.wizard.tree_search = text;
+                state.wizard.tree_focus = None;
             }
             ("arcering_lijst", "change", Some(DialogValue::Choice { index, .. })) => {
                 state.wizard.arcering_index = index;
@@ -6057,7 +7019,10 @@ impl NlcsOpentoolPlugin {
             ("boom", "change", Some(DialogValue::Choice { index, .. })) => {
                 state.wizard.tree_index = index;
                 if let Some(id) = state.wizard.tree_node_ids.get(index).cloned() {
-                    if !Self::tree_children_ids(&id).is_empty()
+                    if id == HELE_BOOM {
+                        state.wizard.tree_focus = None;
+                    } else if !Self::tree_children_ids(&id).is_empty()
+                        && !Self::boven_focus(state, &id)
                         && !state.wizard.tree_expanded.remove(&id)
                     {
                         state.wizard.tree_expanded.insert(id);
@@ -6152,9 +7117,16 @@ impl NlcsOpentoolPlugin {
         if Self::is_hoofdgroep_id(id) {
             return hoofdgroep_label_for(id).to_uppercase();
         }
+        if id.starts_with(ALGEMENE_TAK) {
+            return "ALGEMENE OBJECTEN".to_string();
+        }
         let Some(obj) = object_tree().get(id) else {
             return id.to_string().to_uppercase();
         };
+        if obj.is_eigen() {
+            let deel = obj.omschrijving.rsplit('_').next().unwrap_or_default();
+            return format!("{} [eigen]", deel.to_uppercase());
+        }
         let full = obj.omschrijving.as_str();
         if let Some(parent_id) = parent_id {
             if let Some(parent) = object_tree().get(parent_id) {
@@ -6181,10 +7153,20 @@ impl NlcsOpentoolPlugin {
             let mut roots: Vec<_> = object_tree()
                 .roots()
                 .into_iter()
-                .filter(|o| o.hoofdgroep == id)
+                .filter(|o| {
+                    o.hoofdgroep == id
+                        && !o
+                            .kind_van
+                            .as_ref()
+                            .is_some_and(|ouder| ouder.starts_with(ALGEMENE_TAK))
+                })
                 .collect();
             roots.sort_by(|a, b| a.omschrijving.cmp(&b.omschrijving));
-            roots.into_iter().map(|o| o.id.clone()).collect()
+            let mut ids: Vec<String> = roots.into_iter().map(|o| o.id.clone()).collect();
+            if id != "ZZ" {
+                ids.push(format!("{ALGEMENE_TAK}{id}"));
+            }
+            ids
         } else {
             let mut children = object_tree().children_of(id);
             children.sort_by(|a, b| a.omschrijving.cmp(&b.omschrijving));
@@ -6268,6 +7250,83 @@ impl NlcsOpentoolPlugin {
         rows
     }
 
+    /// De rijen die de boom nu toont. Een zoekwoord als "hulplijn" past onder
+    /// elke hoofdgroep; is er al een object gekozen, dan blijven de algemene
+    /// objecten alleen staan bij de hoofdgroep daarvan.
+    fn boom_rijen(state: &PluginState, mode: Option<DrawMode>) -> Vec<(String, String, usize)> {
+        if let Some(obj) = Self::focus_object(state) {
+            return Self::pad_rijen(state, obj, mode);
+        }
+        let discipline = discipline_code_at(state.wizard.discipline_index);
+        let allowed = effective_discipline_list(&state.vakdiscipline_overrides, discipline);
+        let needle = state.wizard.tree_search.trim().to_lowercase();
+        let needle = (!needle.is_empty()).then_some(needle);
+        let mut rows = Self::flatten_tree_filtered(
+            &state.wizard.tree_expanded,
+            allowed.as_deref(),
+            needle.as_deref(),
+            mode,
+            Self::selected_weergave_index(state),
+        );
+        let bij = Self::selected_object(state)
+            .map(|obj| obj.hoofdgroep.as_str())
+            .filter(|code| allowed.as_ref().is_none_or(|l| l.iter().any(|c| c == code)));
+        if let (Some(_), Some(bij)) = (needle, bij) {
+            rows.retain(|(id, _, _)| id.split_once('@').is_none_or(|(_, code)| code == bij));
+            // Een hoofdgroep waar nu niets meer onder staat, valt ook weg.
+            let dieptes: Vec<usize> = rows.iter().map(|(_, _, diepte)| *diepte).collect();
+            let mut i = 0;
+            rows.retain(|_| {
+                i += 1;
+                dieptes[i - 1] > 0 || dieptes.get(i).is_some_and(|volgende| *volgende > 0)
+            });
+        }
+        rows
+    }
+
+    /// Het object van `tree_focus`, zolang de keuze daar op, boven of onder ligt.
+    fn focus_object(state: &PluginState) -> Option<&'static nlcs_core::object::NlcsObject> {
+        let focus = object_tree().get(state.wizard.tree_focus.as_ref()?)?;
+        let keuze = Self::selected_object(state)?;
+        (keuze.id == focus.id
+            || Self::takken_boven(focus).contains(&keuze.id)
+            || Self::takken_boven(keuze).contains(&focus.id))
+        .then_some(focus)
+    }
+
+    /// Of `id` een tak is op het pad naar `tree_focus`. Die blijft open.
+    fn boven_focus(state: &PluginState, id: &str) -> bool {
+        Self::focus_object(state)
+            .is_some_and(|obj| Self::takken_boven(obj).iter().any(|tak| tak == id))
+    }
+
+    /// Alleen de takken boven `obj`, `obj` zelf en wat daaronder open staat.
+    fn pad_rijen(
+        state: &PluginState,
+        obj: &nlcs_core::object::NlcsObject,
+        mode: Option<DrawMode>,
+    ) -> Vec<(String, String, usize)> {
+        let label = "\u{25C2} TOON DE HELE BOOM".to_string();
+        let mut rows = vec![(HELE_BOOM.to_string(), label, 0)];
+        let mut ouder: Option<String> = None;
+        let mut diepte = 0;
+        for tak in Self::takken_boven(obj).into_iter().rev() {
+            let naam = Self::tree_node_label(&tak, ouder.as_deref());
+            let label = format!("{}\u{25BE} {naam}", "  ".repeat(diepte));
+            rows.push((tak.clone(), label, diepte));
+            ouder = Some(tak);
+            diepte += 1;
+        }
+        let ctx = TreeRenderCtx {
+            expanded: &state.wizard.tree_expanded,
+            needle: None,
+            mode,
+            weergave_index: Self::selected_weergave_index(state),
+        };
+        Self::push_tree_node(&mut rows, &obj.id, ouder.as_deref(), diepte, &ctx);
+        rows
+    }
+
     /// Zevende ronde (2026-12-24): zonder zoekwoord is een rij altijd
     /// zichtbaar, ongeacht de modus (live filteren terwijl je typt — nog
     /// steeds gewenst; de oude `mode_ok`-tak die modus-ongeschikte rijen
@@ -6301,7 +7360,7 @@ impl NlcsOpentoolPlugin {
     /// it) is not a useful hit. Hoofdgroepen never match on their own
     /// label. Achtste ronde (2026-12-24) helper, shared by the tree
     /// filter (`tree_subtree_matches_and_supported`) and the jump-to-match
-    /// helpers (`zoek_treffer_in_subtree`).
+    /// helpers (`eerste_zoek_treffer`).
     fn tree_row_matches_self_and_supported(
         id: &str,
         needle: &str,
@@ -6392,10 +7451,11 @@ impl NlcsOpentoolPlugin {
                 .iter()
                 .any(|child| Self::tree_subtree_supported(child, mode, weergave_index));
         }
-        let Some(obj) = object_tree().get(id) else {
-            return false;
-        };
-        if object_supports_mode(obj, mode, weergave_index) {
+        // De tak "Algemene objecten" is zelf geen object, alleen een kop.
+        if object_tree()
+            .get(id)
+            .is_some_and(|obj| object_supports_mode(obj, mode, weergave_index))
+        {
             return true;
         }
         Self::tree_children_ids(id)
@@ -7048,6 +8108,866 @@ impl NlcsOpentoolPlugin {
         }
     }
 
+    fn voeg_eigen_object_toe(
+        state: &mut PluginState,
+        host: &mut dyn HostApi,
+        onder: &str,
+        deel: &str,
+    ) {
+        let uitkomst = object_tree()
+            .get(onder)
+            .ok_or_else(|| "het object erboven bestaat niet meer.".to_string())
+            .and_then(|ouder| EigenObject::onder(ouder, deel))
+            .and_then(|nieuw| {
+                if object_tree()
+                    .op_naam(&nieuw.hoofdgroep, &nieuw.object)
+                    .is_some()
+                {
+                    return Err(format!("{} bestaat al.", nieuw.object));
+                }
+                wijzig_eigen_objecten(|lijst| lijst.push(nieuw.clone()))?;
+                Ok(nieuw)
+            });
+        match uitkomst {
+            Ok(nieuw) => {
+                let id = nieuw.id();
+                if let Some(obj) = object_tree().get(&id) {
+                    state.wizard.tree_expanded.extend(Self::takken_boven(obj));
+                }
+                Self::pick_tree_row(state, host, &id);
+                Self::render_tree(state, host, Some(&id));
+                Self::info(
+                    state,
+                    host,
+                    &format!("NLCS eigen subobject: {} toegevoegd.", nieuw.object),
+                );
+            }
+            Err(msg) => Self::error(state, host, &format!("NLCS eigen subobject: {msg}")),
+        }
+    }
+
+    /// Haalt een eigen object met alles eronder uit de boom. Lagen in tekeningen
+    /// blijven bestaan.
+    fn verwijder_eigen_object(state: &mut PluginState, host: &mut dyn HostApi, id: &str) {
+        let Some(obj) = object_tree().get(id).filter(|obj| obj.is_eigen()) else {
+            return;
+        };
+        let eronder = format!("{}_", obj.omschrijving);
+        let uitkomst = wijzig_eigen_objecten(|lijst| {
+            lijst.retain(|e| {
+                e.hoofdgroep != obj.hoofdgroep
+                    || (e.object != obj.omschrijving && !e.object.starts_with(&eronder))
+            });
+        });
+        if let Err(msg) = uitkomst {
+            Self::error(state, host, &format!("NLCS eigen subobject: {msg}"));
+            return;
+        }
+        for laatste in &mut state.wizard.last_object_by_mode {
+            if laatste
+                .as_ref()
+                .is_some_and(|id| object_tree().get(id).is_none())
+            {
+                *laatste = None;
+            }
+        }
+        if let Some(ouder) = &obj.kind_van {
+            Self::pick_tree_row(state, host, ouder);
+        }
+        Self::render_tree_op_keuze(state, host);
+        Self::info(
+            state,
+            host,
+            &format!(
+                "NLCS eigen subobject: {} verwijderd. Lagen in tekeningen blijven staan.",
+                obj.omschrijving
+            ),
+        );
+    }
+
+    /// Een laag uit een ander pakket kan een niveau dieper gaan dan de tabellen,
+    /// bijvoorbeeld InfraDesign met `..._130X150_250`. Kent de boom het object
+    /// erboven wel, dan komen de ontbrekende niveaus er als eigen object bij.
+    /// Geeft terug wat er is toegevoegd.
+    fn eigen_objecten_uit_laag(laagnaam: &str) -> Vec<EigenObject> {
+        let Ok(laag) = LayerName::parse(laagnaam) else {
+            return Vec::new();
+        };
+        let bekend = |naam: &str| object_tree().op_naam(&laag.hoofdgroep, naam);
+        let mut delen = Vec::new();
+        let mut rest = laag.object.as_str();
+        let mut ouder = loop {
+            if let Some(obj) = bekend(rest) {
+                break obj.clone();
+            }
+            let Some((voor, deel)) = rest.rsplit_once('_') else {
+                return Vec::new();
+            };
+            delen.push(deel);
+            rest = voor;
+        };
+        let mut nieuw = Vec::new();
+        for deel in delen.into_iter().rev() {
+            let Ok(eigen) = EigenObject::onder(&ouder, deel) else {
+                return Vec::new();
+            };
+            ouder.omschrijving = eigen.object.clone();
+            nieuw.push(eigen);
+        }
+        if nieuw.is_empty() || wijzig_eigen_objecten(|l| l.extend(nieuw.iter().cloned())).is_err() {
+            return Vec::new();
+        }
+        nieuw
+    }
+
+    /// De pipet: zet de tool op de laag, de modus en de instellingen van een
+    /// object uit de tekening. Lukt dat niet, dan verandert er niets.
+    fn neem_object_over(state: &mut PluginState, host: &mut dyn HostApi, handle: Handle) {
+        let entiteit = host
+            .entities_batch(&[handle])
+            .ok()
+            .and_then(|lijst| lijst.into_iter().flatten().next());
+        let Some(entiteit) = entiteit else {
+            Self::error(state, host, "NLCS pipet: dit object is niet uit te lezen.");
+            return;
+        };
+        let vorige = state.wizard.clone();
+        let eigen = Self::eigen_objecten_uit_laag(&entiteit.common().layer);
+        let (mode, mut opmerkingen) = match Self::lees_object(state, host, &entiteit) {
+            Ok(gelezen) => gelezen,
+            Err(msg) => {
+                if !eigen.is_empty() {
+                    let _ = wijzig_eigen_objecten(|lijst| lijst.retain(|e| !eigen.contains(e)));
+                }
+                state.wizard = vorige;
+                Self::error(state, host, &format!("NLCS pipet: {msg}"));
+                return;
+            }
+        };
+        state.wizard.tree_focus = Self::selected_object(state).map(|obj| obj.id.clone());
+        Self::activate_draw_mode(state, host, mode);
+        Self::kies_symbool_of_arcering(state, host, &entiteit, &mut opmerkingen);
+        Self::toon_overgenomen_keuzes(state, host);
+        if !Self::create_layer(state, host) {
+            return;
+        }
+        Self::update_panel_preview(state, host);
+        Self::info(
+            state,
+            host,
+            &format!(
+                "NLCS pipet: {} op laag '{}' overgenomen. U kunt nu tekenen.",
+                mode.label(),
+                entiteit.common().layer
+            ),
+        );
+        if let Some(eigen) = eigen.last() {
+            opmerkingen.push(format!(
+                "{} staat niet in de NLCS-tabel en is als eigen object toegevoegd.",
+                eigen.object
+            ));
+        }
+        for opmerking in opmerkingen {
+            Self::info(state, host, &format!("NLCS pipet: {opmerking}"));
+        }
+    }
+
+    /// De matchknop: zet de laag en instellingen van de tool op `handles`.
+    /// Objecten die niet bij de actieve modus passen, blijven zoals ze zijn.
+    fn zet_over_op(state: &mut PluginState, host: &mut dyn HostApi, handles: &[Handle]) {
+        let entiteiten: Vec<EntityType> = match host.entities_batch(handles) {
+            Ok(lijst) => lijst.into_iter().flatten().collect(),
+            Err(err) => {
+                Self::error(state, host, &format!("NLCS match: {err}"));
+                return;
+            }
+        };
+        let mode = state.wizard.active_mode.unwrap_or(DrawMode::Geometrie);
+        let aantal = entiteiten.len();
+        let passend: Vec<EntityType> = entiteiten
+            .into_iter()
+            .filter(|entiteit| Self::past_bij_modus(mode, entiteit))
+            .collect();
+        let mut overgeslagen = aantal - passend.len();
+        if passend.is_empty() {
+            Self::error(
+                state,
+                host,
+                &format!(
+                    "NLCS match: niets aangepast. De selectie past niet bij de modus {}.",
+                    mode.label()
+                ),
+            );
+            return;
+        }
+        let (gelukt, mislukt) = if mode == DrawMode::Symbolen {
+            let (gelukt, mislukt, vreemd) = Self::zet_over_op_blokken(state, host, passend);
+            overgeslagen += vreemd;
+            (gelukt, mislukt)
+        } else {
+            match Self::met_instellingen(state, host, mode, passend) {
+                Ok(nieuw) => {
+                    host.begin_undo_group("NLCS match");
+                    let uitkomst = host.update_entities(nieuw);
+                    host.end_undo_group();
+                    let gelukt = uitkomst.iter().filter(|ok| **ok).count();
+                    (gelukt, uitkomst.len() - gelukt)
+                }
+                Err(msg) => {
+                    Self::error(state, host, &format!("NLCS match: {msg}"));
+                    return;
+                }
+            }
+        };
+        let _ = host.set_selection(&[]);
+        Self::update_panel_preview(state, host);
+        let mut melding = format!("NLCS match: {gelukt} aangepast.");
+        if overgeslagen > 0 {
+            melding.push_str(&format!(
+                " {overgeslagen} overgeslagen, die passen niet bij de modus of het gekozen object."
+            ));
+        }
+        Self::info(state, host, &melding);
+        if mislukt > 0 {
+            Self::error(
+                state,
+                host,
+                &format!(
+                    "NLCS match: {mislukt} niet gelukt. Staat de laag op slot, of ontbreekt het symbool of patroon?"
+                ),
+            );
+        }
+    }
+
+    fn past_bij_modus(mode: DrawMode, entiteit: &EntityType) -> bool {
+        match mode {
+            DrawMode::Geometrie => matches!(
+                entiteit,
+                EntityType::Point(_)
+                    | EntityType::Line(_)
+                    | EntityType::Circle(_)
+                    | EntityType::Arc(_)
+                    | EntityType::Ellipse(_)
+                    | EntityType::Polyline(_)
+                    | EntityType::Polyline2D(_)
+                    | EntityType::Polyline3D(_)
+                    | EntityType::LwPolyline(_)
+                    | EntityType::Spline(_)
+                    | EntityType::Helix(_)
+                    | EntityType::Solid(_)
+                    | EntityType::Face3D(_)
+                    | EntityType::Ray(_)
+                    | EntityType::XLine(_)
+                    | EntityType::MLine(_)
+                    | EntityType::Region(_)
+            ),
+            DrawMode::Symbolen => matches!(entiteit, EntityType::Insert(_)),
+            DrawMode::Arcering | DrawMode::Vlakvulling => matches!(entiteit, EntityType::Hatch(_)),
+            DrawMode::Tekst => matches!(entiteit, EntityType::Text(_) | EntityType::MText(_)),
+            DrawMode::Maatvoering => matches!(entiteit, EntityType::Dimension(_)),
+        }
+    }
+
+    /// Zet een object op `laag` en laat de laag kleur, dikte en lijntype bepalen.
+    fn zet_op_laag(entiteit: &mut EntityType, laag: &str) {
+        let gemeen = entiteit.common_mut();
+        gemeen.layer = laag.to_string();
+        gemeen.layer_handle = None;
+        gemeen.color = Color::ByLayer;
+        gemeen.color_name = None;
+        gemeen.line_weight = LineWeight::ByLayer;
+        gemeen.linetype = String::new();
+        gemeen.linetype_handle = None;
+    }
+
+    /// `entiteiten` met de laag en instellingen van de tool. Niet voor blokken.
+    fn met_instellingen(
+        state: &mut PluginState,
+        host: &mut dyn HostApi,
+        mode: DrawMode,
+        mut entiteiten: Vec<EntityType>,
+    ) -> Result<Vec<EntityType>, String> {
+        // Eerst alles nagaan, zodat er bij een fout geen laag bijkomt.
+        let tekst = Self::current_tekst_stijl(state).filter(|_| mode == DrawMode::Tekst);
+        let maat = state
+            .wizard
+            .maatvoering_candidates
+            .get(state.wizard.maatvoering_index)
+            .filter(|_| mode == DrawMode::Maatvoering)
+            .cloned();
+        let patroon = if mode == DrawMode::Arcering {
+            let keuze = state
+                .wizard
+                .arcering_candidates
+                .get(state.wizard.arcering_index)
+                .cloned()
+                .ok_or("kies eerst een arcering.")?;
+            let units = Self::insert_units(state, host);
+            let (factor, _) = Self::nlcs_schaalfactor(state, &keuze.arcering, units, 0);
+            let tabel = keuze.schaal.trim().parse::<f64>().unwrap_or(1.0);
+            Some((keuze.arcering, tabel * factor))
+        } else {
+            None
+        };
+        let laag = Self::compose_layer(state)?.layer_name;
+        if let Some(stijl) = &tekst {
+            Self::ensure_nlcs_tekststijl(stijl, host)?;
+        }
+        if let Some(stijl) = &maat {
+            Self::ensure_nlcs_maatvoering_stijl(stijl, host)?;
+        }
+        if !Self::maak_laag(state, host, false) {
+            return Err("de laag kon niet worden gemaakt.".to_string());
+        }
+        for entiteit in &mut entiteiten {
+            Self::zet_op_laag(entiteit, &laag);
+            match entiteit {
+                EntityType::Text(object) => {
+                    if let Some(stijl) = &tekst {
+                        object.style = stijl.name.clone();
+                        object.height = stijl.height_units();
+                        object.width_factor = 1.0;
+                        object.oblique_angle = if stijl.cursief {
+                            15.0_f64.to_radians()
+                        } else {
+                            0.0
+                        };
+                    }
+                }
+                EntityType::MText(object) => {
+                    if let Some(stijl) = &tekst {
+                        object.style = stijl.name.clone();
+                        object.height = stijl.height_units();
+                        // Zie `masker_nieuwe_tekst`.
+                        if state.wizard.tekst_maskeren {
+                            object.background_fill_flags |= 0x03;
+                        } else {
+                            object.background_fill_flags &= !0x03;
+                        }
+                    }
+                }
+                EntityType::Dimension(object) => {
+                    if let Some(stijl) = &maat {
+                        let basis = object.base_mut();
+                        basis.style_name = stijl.name.clone();
+                        // Eigen afwijkingen van deze maat gaan voor de stijl.
+                        let extra = &mut basis.common.extended_data;
+                        extra.remove_record("ACAD_DSTYLE");
+                        if extra.get_record("ACAD").is_some_and(|record| {
+                            matches!(record.values.first(),
+                                Some(acadrust::xdata::XDataValue::String(s)) if s == "DSTYLE")
+                        }) {
+                            extra.remove_record("ACAD");
+                        }
+                    }
+                }
+                EntityType::Hatch(object) => {
+                    use acadrust::entities::{HatchPattern, HatchPatternType};
+                    object.gradient_color.enabled = false;
+                    object.is_solid = patroon.is_none();
+                    object.pattern_type = HatchPatternType::Predefined;
+                    // Zonder lijnen vult de host ze zelf in uit het
+                    // patronenbestand (`normalize_scripted_hatch`).
+                    object.pattern = match &patroon {
+                        Some((naam, schaal)) => {
+                            object.pattern_scale = *schaal;
+                            HatchPattern::new(naam.clone())
+                        }
+                        None => HatchPattern::solid(),
+                    };
+                }
+                _ => {}
+            }
+        }
+        Ok(entiteiten)
+    }
+
+    /// Een blok houdt zijn eigen object en symbool, maar krijgt de status van de
+    /// tool: de laag gaat mee en `SRI-PUT-SO` wordt `V-SRI-PUT-SO`. Geeft terug
+    /// hoeveel er gelukt, mislukt en overgeslagen zijn.
+    fn zet_over_op_blokken(
+        state: &mut PluginState,
+        host: &mut dyn HostApi,
+        blokken: Vec<EntityType>,
+    ) -> (usize, usize, usize) {
+        let entries = collect_symbol_entries(&nlcs_symbols_dir(), &eigen_symbols_dir());
+        let mut lagen: HashMap<(String, String), Option<String>> = HashMap::new();
+        let mut plannen: HashMap<String, Option<(String, Vec<AttributeEntity>)>> = HashMap::new();
+        let mut wijzigen = Vec::new();
+        let mut vervangen = Vec::new();
+        let (mut mislukt, mut vreemd) = (0, 0);
+        for mut entiteit in blokken {
+            let EntityType::Insert(blok) = &entiteit else {
+                continue;
+            };
+            let naam = symboolnaam_van_blok(&blok.block_name).to_string();
+            let sleutel = (blok.common.layer.clone(), symboolstam(&naam).to_uppercase());
+            let laag = match lagen.get(&sleutel) {
+                Some(laag) => laag.clone(),
+                None => {
+                    let laag = Self::laag_voor_blok(state, host, &entiteit, &naam, &entries);
+                    lagen.insert(sleutel, laag.clone());
+                    laag
+                }
+            };
+            let Some(laag) = laag else {
+                vreemd += 1;
+                continue;
+            };
+            let status = LayerName::parse(&laag).map_or(String::new(), |laag| laag.status);
+            Self::zet_op_laag(&mut entiteit, &laag);
+            // Een blok buiten de bibliotheek krijgt alleen de andere laag.
+            let ander = symbool_voor_status(&naam, &status, &entries)
+                .filter(|entry| !entry.name.eq_ignore_ascii_case(&naam));
+            let Some(ander) = ander else {
+                wijzigen.push(entiteit);
+                continue;
+            };
+            let plan = plannen
+                .entry(ander.name.clone())
+                .or_insert_with(|| {
+                    let plan = Self::prepare_direct_symbol(&ander.path, 1.0)?;
+                    let blok = Self::zorg_voor_blok(host, ander, plan.base, plan.entities)?;
+                    Some((blok, plan.attributes))
+                })
+                .clone();
+            match (plan, entiteit) {
+                (Some((bloknaam, attributen)), EntityType::Insert(oud)) => {
+                    vervangen.push((
+                        oud.common.handle,
+                        Self::vervangend_blok(&oud, bloknaam, attributen),
+                    ));
+                }
+                _ => mislukt += 1,
+            }
+        }
+        // De host laat een bestaand blok niet van bloknaam wisselen
+        // (`validate_entity_mutation`), dus: nieuw blok erin, oude eruit.
+        host.begin_undo_group("NLCS match");
+        let uitkomst = host.update_entities(wijzigen);
+        let mut gelukt = uitkomst.iter().filter(|ok| **ok).count();
+        mislukt += uitkomst.len() - gelukt;
+        let (oude, nieuwe): (Vec<Handle>, Vec<EntityType>) = vervangen.into_iter().unzip();
+        let toegevoegd = host.add_entities(nieuwe);
+        for (index, oud) in oude.into_iter().enumerate() {
+            let nieuw = toegevoegd.get(index).copied().unwrap_or(Handle::NULL);
+            if nieuw.is_null() {
+                mislukt += 1;
+            } else if host.remove_entity(oud) {
+                gelukt += 1;
+            } else {
+                // Het oude blok blijft staan, dan geen tweede eroverheen.
+                host.remove_entity(nieuw);
+                mislukt += 1;
+            }
+        }
+        host.end_undo_group();
+        (gelukt, mislukt, vreemd)
+    }
+
+    /// De laag die een blok krijgt. Hoort het bij het gekozen object, dan de laag
+    /// van de tool; anders zijn eigen laag met de status van de tool.
+    fn laag_voor_blok(
+        state: &mut PluginState,
+        host: &mut dyn HostApi,
+        entiteit: &EntityType,
+        naam: &str,
+        entries: &[SymbolEntry],
+    ) -> Option<String> {
+        let tool = state.wizard.clone();
+        let gekozen = Self::selected_object(state);
+        if LayerName::parse(&entiteit.common().layer).is_err() {
+            // Geen NLCS-laag: dan moet het symbool bij het gekozen object horen.
+            symbol_candidates_for_object(gekozen?, entries)
+                .iter()
+                .find(|entry| symboolstam(&entry.name).eq_ignore_ascii_case(symboolstam(naam)))?;
+        } else {
+            let gelezen = Self::lees_object(state, host, entiteit);
+            let eigen = Self::selected_object(state);
+            let zelfde = eigen.map(|obj| &obj.id) == gekozen.map(|obj| &obj.id);
+            if !matches!(gelezen, Ok((DrawMode::Symbolen, _))) || zelfde {
+                state.wizard = tool.clone();
+                if !zelfde || gelezen.is_err() {
+                    return None;
+                }
+            } else {
+                state.wizard.status_index = tool.status_index;
+                state.wizard.substatus_value = tool.substatus_value;
+            }
+        }
+        let laag = Self::compose_layer(state)
+            .ok()
+            .map(|spec| spec.layer_name)
+            .filter(|_| Self::maak_laag(state, host, false));
+        state.wizard = tool;
+        laag
+    }
+
+    /// `oud` met een ander blok: zelfde plek, schaal en draaiing. Ingevulde
+    /// attributen gaan mee op naam.
+    fn vervangend_blok(
+        oud: &Insert,
+        bloknaam: String,
+        attributen: Vec<AttributeEntity>,
+    ) -> EntityType {
+        let mut nieuw = oud.clone();
+        nieuw.block_name = bloknaam;
+        nieuw.seqend_handle = None;
+        nieuw.common = EntityCommon {
+            layer: oud.common.layer.clone(),
+            transparency: oud.common.transparency,
+            ..EntityCommon::default()
+        };
+        let schaal = Vector3::new(oud.x_scale(), oud.y_scale(), oud.z_scale());
+        nieuw.attributes = attributen
+            .into_iter()
+            .map(|mut attribuut| {
+                let ingevuld = oud
+                    .attributes
+                    .iter()
+                    .find(|a| a.tag.eq_ignore_ascii_case(&attribuut.tag));
+                if let Some(ingevuld) = ingevuld {
+                    attribuut.set_value(ingevuld.value.clone());
+                }
+                attribuut.apply_insert_transform(oud.insert_point, schaal, oud.rotation);
+                attribuut
+            })
+            .collect();
+        EntityType::Insert(nieuw)
+    }
+
+    /// Zet de keuzes van `entiteit` in de state en geeft de modus terug, met
+    /// opmerkingen over wat niet precies over te nemen is.
+    fn lees_object(
+        state: &mut PluginState,
+        host: &dyn HostApi,
+        entiteit: &EntityType,
+    ) -> Result<(DrawMode, Vec<String>), String> {
+        let gemeen = entiteit.common();
+        let laagnaam = gemeen.layer.as_str();
+        let laag = LayerName::parse(laagnaam).map_err(|_| {
+            format!("laag '{laagnaam}' is geen NLCS-laag. Er is niets overgenomen.")
+        })?;
+        let element = laag.variant.as_deref().unwrap_or_default();
+        let (basis, weergave) = match element {
+            "GD" | "AD" | "SD" => (&element[..1], 1),
+            "GN" | "SN" => (&element[..1], 2),
+            _ => (element, 0),
+        };
+        let mode = DrawMode::ALL
+            .into_iter()
+            .find(|mode| mode.matches(basis))
+            .ok_or_else(|| format!("voor laag '{laagnaam}' heeft de tool geen modus."))?;
+        state.wizard.active_mode = Some(mode);
+        state.wizard.weergave_index = weergave;
+        state.wizard.tree_search.clear();
+
+        // AL ligt vast op X-XX, zie `compose_layer`; de eigen keuze blijft staan.
+        if laag.hoofdgroep != "AL" {
+            state.wizard.status_index = STATUS_UI
+                .iter()
+                .position(|(_, code)| *code == laag.status)
+                .ok_or_else(|| format!("status '{}' is onbekend.", laag.status))?;
+            state.wizard.discipline_index = discipline_codes()
+                .iter()
+                .position(|code| *code == laag.discipline)
+                .ok_or_else(|| format!("vakdiscipline '{}' is onbekend.", laag.discipline))?;
+            state.wizard.discipline_initialized = true;
+            state.wizard.substatus_value = laag.substatus.map_or(0.0, f64::from);
+        }
+        let obj = object_tree()
+            .iter()
+            .find(|obj| {
+                obj.hoofdgroep == laag.hoofdgroep
+                    && obj.omschrijving.eq_ignore_ascii_case(&laag.object)
+                    && object_supports_mode(obj, mode, weergave)
+            })
+            .ok_or_else(|| {
+                format!(
+                    "object '{}' met {} staat niet in de NLCS-tabel van hoofdgroep {}.",
+                    laag.object,
+                    mode.label(),
+                    laag.hoofdgroep
+                )
+            })?;
+        Self::select_object_for_restore(state, obj);
+        if let Some(index) = state.wizard.variant_codes.iter().position(|c| c == basis) {
+            state.wizard.variant_index = index;
+        }
+
+        let mut opmerkingen = Vec::new();
+        if let Some(index) = laag
+            .schaal
+            .as_deref()
+            .and_then(|schaal| schaal.parse().ok())
+            .and_then(schaal_index_van)
+        {
+            state.wizard.schaal_index = index;
+        }
+        match mode {
+            DrawMode::Tekst => {
+                state.wizard.tekst_hoogte_index = TEKST_HOOGTE_OPTIES
+                    .iter()
+                    .position(|optie| optie.code == basis)
+                    .ok_or_else(|| format!("teksthoogte {basis} kan de tool niet maken."))?;
+                Self::lees_tekst(state, entiteit, &mut opmerkingen);
+            }
+            DrawMode::Maatvoering => {
+                Self::lees_maatvoering(state, host, entiteit, &mut opmerkingen);
+            }
+            DrawMode::Vlakvulling => {
+                let kleur = host
+                    .document()
+                    .layers
+                    .get(laagnaam)
+                    .and_then(|l| match l.color {
+                        Color::Index(aci) => Some(Vulkleur::Aci(aci)),
+                        Color::Rgb { r, g, b } => Some(Vulkleur::Rgb(r, g, b)),
+                        _ => None,
+                    });
+                let nlcs = Self::nlcs_vulkleur(obj, selected_status_code(state));
+                let eigen = kleur.is_some() && kleur != nlcs;
+                state.wizard.vlakvulling_kleur_index = usize::from(eigen);
+                if eigen {
+                    state.wizard.vlakvulling_eigen_kleur = kleur;
+                }
+            }
+            _ => {}
+        }
+
+        // Zelfde laag, anders is het geen match. Het schaaldeel laat de tool
+        // altijd weg.
+        let spec = Self::compose_layer(state)?;
+        let zonder_schaal = LayerName {
+            schaal: None,
+            ..laag.clone()
+        }
+        .to_layer_string();
+        if !spec.layer_name.eq_ignore_ascii_case(&zonder_schaal) {
+            return Err(format!(
+                "laag '{laagnaam}' kan de tool niet maken (wel '{}'). Er is niets overgenomen.",
+                spec.layer_name
+            ));
+        }
+        if laag.schaal.is_some() {
+            opmerkingen.push(format!(
+                "de schaal in de laagnaam vervalt; u tekent op laag '{}'.",
+                spec.layer_name
+            ));
+        }
+        let eigen_eigenschap = gemeen.color != Color::ByLayer
+            || gemeen.line_weight != LineWeight::ByLayer
+            || !(gemeen.linetype.is_empty() || gemeen.linetype.eq_ignore_ascii_case("ByLayer"));
+        if eigen_eigenschap {
+            opmerkingen.push(
+                "dit object heeft een eigen kleur, lijndikte of lijntype. Die is niet overgenomen; de laag bepaalt."
+                    .to_string(),
+            );
+        }
+        let discipline = discipline_code_at(state.wizard.discipline_index);
+        if !discipline_allows_with(&state.vakdiscipline_overrides, discipline, &obj.hoofdgroep) {
+            opmerkingen.push(format!(
+                "hoofdgroep {} staat uit bij Instellingen, daarom staat het object niet in de boom.",
+                obj.hoofdgroep
+            ));
+        }
+        Ok((mode, opmerkingen))
+    }
+
+    fn lees_tekst(state: &mut PluginState, entiteit: &EntityType, opmerkingen: &mut Vec<String>) {
+        let (stijl, masker) = match entiteit {
+            EntityType::Text(tekst) => (&tekst.style, false),
+            EntityType::MText(tekst) => (&tekst.style, tekst.background_fill_flags & 0x03 != 0),
+            _ => return,
+        };
+        state.wizard.tekst_maskeren = masker;
+        let units = UNITS_UI[state.wizard.drawing_units_index.min(1)].1;
+        // De hoogte volgt de laag; die twee horen gelijk te zijn.
+        match tekst_uit_naam(stijl, units) {
+            Some((schaal, hoogte, cursief)) if hoogte == state.wizard.tekst_hoogte_index => {
+                state.wizard.schaal_index = schaal;
+                state.wizard.tekst_cursief = cursief;
+            }
+            _ => opmerkingen.push(format!(
+                "tekststijl '{stijl}' past niet bij deze laag en tekeneenheid. De hoogte komt van de laag; controleer schaal en cursief."
+            )),
+        }
+    }
+
+    fn lees_maatvoering(
+        state: &mut PluginState,
+        host: &dyn HostApi,
+        entiteit: &EntityType,
+        opmerkingen: &mut Vec<String>,
+    ) {
+        let EntityType::Dimension(maat) = entiteit else {
+            return;
+        };
+        let stijl = &maat.base().style_name;
+        let units = UNITS_UI[state.wizard.drawing_units_index.min(1)].1;
+        let Some((schaal, index, cursief, lengte, hoek)) = maatvoering_uit_naam(stijl, units)
+        else {
+            opmerkingen.push(format!(
+                "maatstijl '{stijl}' is geen NLCS-stijl van deze tool; controleer de instellingen voor maatvoering."
+            ));
+            return;
+        };
+        let wizard = &mut state.wizard;
+        wizard.schaal_index = schaal;
+        // Vier symbolen per hoogte, zie `maatvoering_stijlen`.
+        wizard.maatvoering_hoogte_index = index / 4;
+        wizard.maatvoering_symbool_index = index % 4;
+        wizard.maatvoering_cursief = cursief;
+        wizard.maatvoering_lengtedecimalen = lengte;
+        wizard.maatvoering_hoekdecimalen = hoek;
+        // Staat niet in de naam, wel in de stijl.
+        wizard.maatvoering_maskeren = host
+            .document()
+            .dim_styles
+            .get(stijl)
+            .is_some_and(|stijl| stijl.dimtfill != 0);
+    }
+
+    /// Kiest na het openen van de modus het symbool of patroon van `entiteit`.
+    /// Staat het niet in de lijst van het object, dan komt het erbij.
+    fn kies_symbool_of_arcering(
+        state: &mut PluginState,
+        host: &mut dyn HostApi,
+        entiteit: &EntityType,
+        opmerkingen: &mut Vec<String>,
+    ) {
+        let (naam, maat) = match (state.wizard.active_mode, entiteit) {
+            (Some(DrawMode::Symbolen), EntityType::Insert(blok)) => {
+                let naam = symboolnaam_van_blok(&blok.block_name).to_string();
+                let zelfde = |entry: &SymbolEntry| entry.name.eq_ignore_ascii_case(&naam);
+                let kandidaten = &mut state.wizard.symbol_candidates;
+                let index = kandidaten.iter().position(zelfde).or_else(|| {
+                    let entry = collect_symbol_entries(&nlcs_symbols_dir(), &eigen_symbols_dir())
+                        .into_iter()
+                        .find(zelfde)?;
+                    kandidaten.push(entry);
+                    Some(kandidaten.len() - 1)
+                });
+                let Some(index) = index else {
+                    opmerkingen.push(format!(
+                        "symbool '{naam}' staat niet in de bibliotheek; kies zelf een symbool."
+                    ));
+                    return;
+                };
+                state.wizard.symbol_candidate_index = index;
+                Self::refresh_symbol_preview(state, host);
+                (naam, blok.x_scale().abs())
+            }
+            (Some(DrawMode::Arcering), EntityType::Hatch(hatch)) => {
+                let naam = hatch.pattern.name.clone();
+                let zelfde = |a: &Arcering| a.arcering.eq_ignore_ascii_case(&naam);
+                let kandidaten = &mut state.wizard.arcering_candidates;
+                let index = kandidaten.iter().position(zelfde).or_else(|| {
+                    let arcering = snapshot().arceringen.iter().find(|a| zelfde(a))?;
+                    kandidaten.push(arcering.clone());
+                    Some(kandidaten.len() - 1)
+                });
+                let Some(index) = index else {
+                    opmerkingen.push(format!(
+                        "patroon '{naam}' is geen NLCS-arcering; kies zelf een arcering."
+                    ));
+                    return;
+                };
+                let tabel = kandidaten[index]
+                    .schaal
+                    .trim()
+                    .parse::<f64>()
+                    .unwrap_or(1.0);
+                state.wizard.arcering_index = index;
+                Self::refresh_arcering_preview(state, host);
+                (naam, hatch.pattern_scale / tabel)
+            }
+            _ => return,
+        };
+        // Alleen bij een vaste maat op papier zegt de grootte iets over de schaal.
+        let units = Self::insert_units(state, host);
+        let per_meter = if units == 4 { 1000.0 } else { 1.0 };
+        let optie = naam.rsplit('-').next().unwrap_or("").to_ascii_uppercase();
+        if matches!(optie.as_str(), "SO" | "SOD" | "SOMM" | "SODMM") {
+            match schaal_index_van(maat * 1000.0 / per_meter) {
+                Some(index) => state.wizard.schaal_index = index,
+                None => opmerkingen.push(
+                    "de grootte van dit object past bij geen schaal uit de lijst; controleer de schaal."
+                        .to_string(),
+                ),
+            }
+        }
+    }
+
+    /// Zet de overgenomen keuzes in de velden van het paneel. De rest doen
+    /// `activate_draw_mode` en `update_panel_preview` al.
+    fn toon_overgenomen_keuzes(state: &PluginState, host: &mut dyn HostApi) {
+        let wizard = &state.wizard;
+        let lijst = |options: Vec<String>, selected_index: usize| DialogValue::ChoiceOptions {
+            options,
+            selected_index,
+        };
+        let labels = |namen: &mut dyn Iterator<Item = &str>| namen.map(str::to_string).collect();
+        let cijfers = || (0..=4).map(|n| n.to_string()).collect::<Vec<_>>();
+        let substatus = if wizard.substatus_value == 0.0 {
+            String::new()
+        } else {
+            format!("{:02}", wizard.substatus_value)
+        };
+        let values = [
+            (
+                "status",
+                lijst(
+                    labels(&mut STATUS_UI.iter().map(|(naam, _)| *naam)),
+                    wizard.status_index,
+                ),
+            ),
+            ("substatus", DialogValue::Text(substatus)),
+            (
+                "discipline",
+                lijst(discipline_labels(), wizard.discipline_index),
+            ),
+            (
+                "schaal",
+                lijst(
+                    labels(&mut SCHAAL_UI.iter().map(|(naam, _)| *naam)),
+                    wizard.schaal_index,
+                ),
+            ),
+            (
+                "weergave",
+                lijst(
+                    labels(&mut WEERGAVE_UI.iter().map(|(naam, _)| *naam)),
+                    wizard.weergave_index,
+                ),
+            ),
+            ("zoek_object", DialogValue::Text(String::new())),
+            (
+                "maatvoering_cursief",
+                DialogValue::Bool(wizard.maatvoering_cursief),
+            ),
+            (
+                "maatvoering_maskeren",
+                DialogValue::Bool(wizard.maatvoering_maskeren),
+            ),
+            (
+                "maatvoering_lengtedecimalen",
+                lijst(cijfers(), wizard.maatvoering_lengtedecimalen as usize),
+            ),
+            (
+                "maatvoering_hoekdecimalen",
+                lijst(cijfers(), wizard.maatvoering_hoekdecimalen as usize),
+            ),
+        ];
+        host.update_panel(
+            PANEL_ID,
+            values
+                .into_iter()
+                .map(|(id, waarde)| (id.to_string(), waarde))
+                .collect(),
+        );
+    }
+
     /// Tekeneenheid (INSUNITS 4 of 6) waarin een symbool terechtkomt.
     fn insert_units(state: &PluginState, host: &dyn HostApi) -> i16 {
         Self::current_drawing_units(host)
@@ -7284,6 +9204,56 @@ impl NlcsOpentoolPlugin {
         )
     }
 
+    /// De naam van het blok voor `entry`; maakt het als de tekening het nog niet
+    /// heeft.
+    fn zorg_voor_blok(
+        host: &mut dyn HostApi,
+        entry: &SymbolEntry,
+        base: [f64; 3],
+        entities: Vec<EntityType>,
+    ) -> Option<String> {
+        let block_name = Self::direct_symbol_block_name(host.document(), &entry.path);
+        let block_exists = host.document().block_records.get(&block_name).is_some();
+        if !block_exists {
+            host.begin_undo_group(&format!("NLCS symbool: blok {}", entry.name));
+            let expected = entities.len();
+            let handles = host.add_entities(entities);
+            let all_added =
+                handles.len() == expected && handles.iter().all(|handle| !handle.is_null());
+            if !all_added {
+                for handle in handles {
+                    if !handle.is_null() {
+                        let _ = host.remove_entity(handle);
+                    }
+                }
+                host.end_undo_group();
+                return None;
+            }
+            let description = Some(format!(
+                "{NLCS_BLOCK_DESCRIPTION_PREFIX}{}",
+                entry.path.display()
+            ));
+            let created = host.table_operation(TableOperation::BlockCreate {
+                name: block_name.clone(),
+                entities: handles.clone(),
+                base_point: base,
+                erase_originals: true,
+                description,
+            });
+            if created.is_err() {
+                for handle in handles {
+                    if !handle.is_null() {
+                        let _ = host.remove_entity(handle);
+                    }
+                }
+                host.end_undo_group();
+                return None;
+            }
+            host.end_undo_group();
+        }
+        Some(block_name)
+    }
+
     /// Tries the direct route: define/reuse the block with `BlockCreate`
     /// and start a point-picking command that commits a normal `Insert`.
     /// Returns `false` when the caller should fall back to `-INSERTFILE`.
@@ -7306,45 +9276,9 @@ impl NlcsOpentoolPlugin {
         else {
             return false;
         };
-        let block_name = Self::direct_symbol_block_name(host.document(), &entry.path);
-        let block_exists = host.document().block_records.get(&block_name).is_some();
-        if !block_exists {
-            host.begin_undo_group(&format!("NLCS symbool: blok {}", entry.name));
-            let expected = entities.len();
-            let handles = host.add_entities(entities);
-            let all_added =
-                handles.len() == expected && handles.iter().all(|handle| !handle.is_null());
-            if !all_added {
-                for handle in handles {
-                    if !handle.is_null() {
-                        let _ = host.remove_entity(handle);
-                    }
-                }
-                host.end_undo_group();
-                return false;
-            }
-            let description = Some(format!(
-                "{NLCS_BLOCK_DESCRIPTION_PREFIX}{}",
-                entry.path.display()
-            ));
-            let created = host.table_operation(TableOperation::BlockCreate {
-                name: block_name.clone(),
-                entities: handles.clone(),
-                base_point: base,
-                erase_originals: true,
-                description,
-            });
-            if created.is_err() {
-                for handle in handles {
-                    if !handle.is_null() {
-                        let _ = host.remove_entity(handle);
-                    }
-                }
-                host.end_undo_group();
-                return false;
-            }
-            host.end_undo_group();
-        }
+        let Some(block_name) = Self::zorg_voor_blok(host, entry, base, entities) else {
+            return false;
+        };
         host.start_interactive(Box::new(SymbolPlaceCommand {
             block_name,
             layer: layer.to_string(),
@@ -7531,38 +9465,33 @@ impl NlcsOpentoolPlugin {
     /// `DialogValue::Enabled` per ZICHTBARE rij (`tree_row_enabled_values`)
     /// — ongeschikte rijen worden grijs i.p.v. verborgen/(n.v.t.).
     fn render_tree(state: &mut PluginState, host: &mut dyn HostApi, focus_id: Option<&str>) {
-        let discipline = discipline_code_at(state.wizard.discipline_index);
-        let allowed = effective_discipline_list(&state.vakdiscipline_overrides, discipline);
         let needle = state.wizard.tree_search.trim().to_lowercase();
         let needle = (!needle.is_empty()).then_some(needle);
         // Achtste ronde (2026-12-24): mode/weergave gaan nu ook mee in de
         // flatten-stap, zodat een actief zoekwoord modus-ongeschikte
         // treffers overslaat (zie `tree_row_visible`'s doc).
-        let weergave = Self::selected_weergave_index(state);
-        let rows = Self::flatten_tree_filtered(
-            &state.wizard.tree_expanded,
-            allowed.as_deref(),
-            needle.as_deref(),
-            state.wizard.active_mode,
-            weergave,
-        );
+        if Self::focus_object(state).is_none() {
+            state.wizard.tree_focus = None;
+        }
+        let rows = Self::boom_rijen(state, state.wizard.active_mode);
         state.wizard.tree_node_ids = rows.iter().map(|(id, _, _)| id.clone()).collect();
+        // Staat de rij in een dichte tak, dan krijgt die tak de focus.
+        let rij = |id: &str| state.wizard.tree_node_ids.iter().position(|x| x == id);
         let selected_index = focus_id
-            .and_then(|id| state.wizard.tree_node_ids.iter().position(|x| x == id))
+            .and_then(|id| {
+                rij(id).or_else(|| {
+                    Self::takken_boven(object_tree().get(id)?)
+                        .iter()
+                        .find_map(|tak| rij(tak))
+                })
+            })
             .unwrap_or(0);
         state.wizard.tree_index = selected_index;
         let options: Vec<String> = if rows.is_empty() {
             match &needle {
                 Some(needle)
                     if state.wizard.active_mode != Some(DrawMode::Symbolen)
-                        && !Self::flatten_tree_filtered(
-                            &state.wizard.tree_expanded,
-                            allowed.as_deref(),
-                            Some(needle),
-                            Some(DrawMode::Symbolen),
-                            weergave,
-                        )
-                        .is_empty() =>
+                        && !Self::boom_rijen(state, Some(DrawMode::Symbolen)).is_empty() =>
                 {
                     vec![format!(
                         "('{needle}' is een symbool: klik eerst op Symbool)"
@@ -7608,10 +9537,21 @@ impl NlcsOpentoolPlugin {
         for (i, id) in node_ids.iter().enumerate() {
             values.insert(
                 list_row_id(BOOM_ID, i),
-                DialogValue::Enabled(Self::tree_row_supported(id, mode, weergave)),
+                DialogValue::Enabled(
+                    id == HELE_BOOM
+                        || Self::tree_row_supported(id, mode, weergave)
+                        || Self::open_tak(state, id),
+                ),
             );
         }
         values
+    }
+
+    /// Een opengeklapte tak blijft klikbaar, ook als er voor de modus niets
+    /// bruikbaars onder zit: de host meldt klikken op een grijze rij niet, dus
+    /// anders is hij niet meer dicht te klappen.
+    fn open_tak(state: &PluginState, id: &str) -> bool {
+        state.wizard.tree_expanded.contains(id) && !Self::tree_children_ids(id).is_empty()
     }
 
     /// Herrendert de volledige boom met de cursor op het gekozen object.
@@ -7635,43 +9575,12 @@ impl NlcsOpentoolPlugin {
         if needle.is_empty() {
             return None;
         }
-        let discipline = discipline_code_at(state.wizard.discipline_index);
-        let allowed = effective_discipline_list(&state.vakdiscipline_overrides, discipline);
         let mode = state.wizard.active_mode;
         let weergave = Self::selected_weergave_index(state);
-        for code in hoofdgroep_codes() {
-            if allowed.as_ref().is_some_and(|list| !list.contains(code)) {
-                continue;
-            }
-            if let Some(hit) = Self::zoek_treffer_in_subtree(code, &needle, mode, weergave) {
-                return Some(hit);
-            }
-        }
-        None
-    }
-
-    /// Diepte-eerst de eerste zelf-matchende rij onder (en inclusief)
-    /// `id` — pre-order, dus een ouder die zelf al matcht wint van zijn
-    /// kinderen (en staat in de weergave ook boven hen). Achtste ronde
-    /// (2026-12-24): een match telt alleen mee als het object ook de
-    /// actieve modus ondersteunt (zie `tree_row_matches_self_and_supported`)
-    /// — anders zou de eerste-treffer-sprong kunnen landen op een grijze,
-    /// niet-bruikbare rij die het gedeelde zoekfilter zelf al overslaat.
-    fn zoek_treffer_in_subtree(
-        id: &str,
-        needle: &str,
-        mode: Option<DrawMode>,
-        weergave_index: usize,
-    ) -> Option<String> {
-        if Self::tree_row_matches_self_and_supported(id, needle, mode, weergave_index) {
-            return Some(id.to_string());
-        }
-        for child in Self::tree_children_ids(id) {
-            if let Some(hit) = Self::zoek_treffer_in_subtree(&child, needle, mode, weergave_index) {
-                return Some(hit);
-            }
-        }
-        None
+        Self::boom_rijen(state, mode)
+            .into_iter()
+            .map(|(id, _, _)| id)
+            .find(|id| Self::tree_row_matches_self_and_supported(id, &needle, mode, weergave))
     }
 
     /// Zevende ronde (2026-12-24): de EERSTVOLGENDE treffer ná de
@@ -7732,12 +9641,37 @@ impl NlcsOpentoolPlugin {
         state.wizard.object_ids = vec![obj.id.clone()];
         state.wizard.object_index = 0;
         Self::recompute_variant_codes(state);
-        state.wizard.tree_expanded.insert(obj.hoofdgroep.clone());
+        state.wizard.tree_expanded.extend(Self::takken_boven(obj));
+    }
+
+    /// De takken waar een object onder staat, van dichtbij naar de hoofdgroep.
+    fn takken_boven(obj: &nlcs_core::object::NlcsObject) -> Vec<String> {
+        let mut takken = Vec::new();
         let mut parent_id = obj.kind_van.clone();
         while let Some(pid) = parent_id {
-            state.wizard.tree_expanded.insert(pid.clone());
             parent_id = object_tree().get(&pid).and_then(|o| o.kind_van.clone());
+            takken.push(pid);
         }
+        takken.push(obj.hoofdgroep.clone());
+        takken
+    }
+
+    /// Klapt bij een modus-wissel de takken dicht waar voor die modus niets
+    /// bruikbaars onder zit. Past het gekozen object wel, dan gaat zijn eigen
+    /// tak juist open, want die kan door een vorige modus dicht zijn.
+    fn klap_grijze_takken_dicht(state: &mut PluginState, mode: DrawMode) {
+        let weergave = Self::selected_weergave_index(state);
+        state
+            .wizard
+            .tree_expanded
+            .retain(|id| Self::tree_subtree_supported(id, mode, weergave));
+        let takken = Self::selected_object(state)
+            .filter(|obj| object_supports_mode(obj, mode, weergave))
+            .map(Self::takken_boven);
+        state
+            .wizard
+            .tree_expanded
+            .extend(takken.into_iter().flatten());
     }
 
     /// Restore the last object chosen in `mode` when it still exists, is
@@ -7785,6 +9719,10 @@ impl NlcsOpentoolPlugin {
             DrawMode::Maatvoering => object_tree()
                 .iter()
                 .find(|o| o.omschrijving == "(M)" && o.hoofdgroep == "ZZ"),
+            // Het beginobject: AL > AANKLEDING, laag X-XX-AL-AANKLEDING-G.
+            DrawMode::Geometrie => object_tree()
+                .iter()
+                .find(|o| o.omschrijving == "AANKLEDING" && o.hoofdgroep == "AL"),
             _ => None,
         }
     }
@@ -7905,21 +9843,26 @@ impl NlcsOpentoolPlugin {
         else {
             return Err("NLCS laag kiezen: geen vakdiscipline gekozen.".to_string());
         };
-        // The X-XX-AL pairing rule (requirementscadmodels: "De DISCIPLINE
-        // 'XX' mag alleen worden toegepast in combinatie met de hoofdgroep
-        // 'AL'" / "De HOOFDGROEP 'AL' mag alleen worden toegepast in
-        // combinatie met de STATUS 'X' en DISCIPLINE 'XX'") — see
-        // `nlcs_core::conformance::check_al_scope_rule` for the matching
-        // object-table-row check; this is the layer-creation-time version,
-        // checked against what the user actually chose.
-        let is_xx = discipline == "XX";
+        // §5.1.4e: AL mag alleen met status X en discipline XX. Die liggen dus
+        // vast en worden hier ingevuld; de eigen keuze van de gebruiker blijft
+        // staan voor het volgende object. Andersom hoort XX alleen bij AL.
         let is_al = hoofdgroep == "AL";
-        let is_x = status_code == "X";
-        if is_xx != is_al || (is_al && !is_x) {
+        let (status_label, status_code, discipline) = if is_al {
+            ("Onafhankelijk van status/fase", "X", "XX".to_string())
+        } else {
+            (status_label, status_code, discipline)
+        };
+        // §5.1.4e: status X hoort alleen bij XX en AL.
+        if status_code == "X" && !is_al {
             return Err(
-                "NLCS laag kiezen: discipline 'XX' (onafhankelijk van discipline) en hoofdgroep \
-                 'AL' (Algemeen) mogen alleen samen voorkomen, en dan alleen met status \
-                 'Onafhankelijk van status/fase' (X)."
+                "Status X mag alleen bij hoofdgroep AL. Kies een andere status, bijvoorbeeld Nieuw."
+                    .to_string(),
+            );
+        }
+        if discipline == "XX" && !is_al {
+            return Err(
+                "NLCS laag kiezen: vakdiscipline XX mag alleen bij hoofdgroep AL (Algemeen). \
+                 Kies voor dit object een andere vakdiscipline, bijvoorbeeld WE."
                     .to_string(),
             );
         }
@@ -7944,7 +9887,8 @@ impl NlcsOpentoolPlugin {
         // "no substatus" (see `WizardState::substatus_value`'s doc
         // comment); anything else must be a whole number in 1-99.
         let substatus_value = state.wizard.substatus_value;
-        let substatus = if substatus_value == 0.0 {
+        // Status X kent geen fase, dus ook geen substatus.
+        let substatus = if substatus_value == 0.0 || is_al {
             None
         } else if substatus_value.fract() == 0.0 && (1.0..=99.0).contains(&substatus_value) {
             Some(substatus_value as u8)
@@ -8100,6 +10044,12 @@ impl NlcsOpentoolPlugin {
     }
 
     fn create_layer(state: &mut PluginState, host: &mut dyn HostApi) -> bool {
+        Self::maak_laag(state, host, true)
+    }
+
+    /// Zorgt dat de laag van de huidige keuzes bestaat. Met `activeren` wordt hij
+    /// ook de actieve laag, met een melding.
+    fn maak_laag(state: &mut PluginState, host: &mut dyn HostApi, activeren: bool) -> bool {
         let spec = match Self::compose_layer(state) {
             Ok(spec) => spec,
             Err(msg) => {
@@ -8227,6 +10177,7 @@ impl NlcsOpentoolPlugin {
                 return false;
             }
             LayerPlan::Create => {
+                let niet_plotten = Self::laag_niet_plotten(host, &layer_name, &override_path);
                 let created = host.add_layer(LayerConfig {
                     name: layer_name.clone(),
                     color: Some(color),
@@ -8239,7 +10190,7 @@ impl NlcsOpentoolPlugin {
                     off: None,
                     frozen: None,
                     locked: None,
-                    plottable: None,
+                    plottable: Some(!niet_plotten),
                     transparency: None,
                     description: None,
                 });
@@ -8255,6 +10206,9 @@ impl NlcsOpentoolPlugin {
                 }
             }
             LayerPlan::AlreadyExists => {}
+        }
+        if !activeren {
+            return true;
         }
 
         let previous_layer = Self::current_layer_name(host);
@@ -8450,6 +10404,7 @@ impl NlcsOpentoolPlugin {
             Self::refresh_tekst_controls(state, host);
             Self::apply_selected_tekst_stijl(state, host);
         }
+        Self::klap_grijze_takken_dicht(state, mode);
         let focus_id = Self::selected_object(state).map(|obj| obj.id.clone());
         Self::render_tree(state, host, focus_id.as_deref());
         Self::update_panel_preview(state, host);
@@ -8618,6 +10573,62 @@ impl NlcsOpentoolPlugin {
         }
     }
 
+    /// Maakt de laag voor een tekencommando dat de gebruiker in OCS zelf
+    /// start. De modus gaat mee met het commando, want `compose_layer` bepaalt
+    /// daarmee het element: LINE in de modus Tekst zou anders op een T-laag
+    /// komen. Past het gekozen object niet bij geometrie, tekst of
+    /// maatvoering, dan geldt dezelfde terugval als bij de modusknop.
+    fn laag_voor_commando(
+        state: &mut PluginState,
+        host: &mut dyn HostApi,
+        (label, matches): VariantFamily,
+    ) -> bool {
+        let Some(mode) = DrawMode::ALL.into_iter().find(|m| m.label() == label) else {
+            return false;
+        };
+        // Een vlakvulling is voor OCS ook gewoon HATCH.
+        if mode == DrawMode::Arcering && state.wizard.active_mode == Some(DrawMode::Vlakvulling) {
+            return Self::create_layer(state, host);
+        }
+        let weergave = Self::selected_weergave_index(state);
+        let past = Self::selected_object(state)
+            .is_some_and(|obj| object_supports_mode(obj, mode, weergave));
+        let annotatie = matches!(mode, DrawMode::Tekst | DrawMode::Maatvoering);
+        let terugval = annotatie || mode == DrawMode::Geometrie;
+        if (past && state.wizard.active_mode != Some(mode)) || (!past && terugval) {
+            Self::activate_draw_mode(state, host, mode);
+        }
+        if !annotatie {
+            return Self::draw_trigger(state, host, label, matches);
+        }
+        if Self::selected_object(state).is_none_or(|obj| obj.hoofdgroep == "ZZ") {
+            Self::error(
+                state,
+                host,
+                "NLCS laag kiezen: kies eerst een object in de boom; tekst en maatvoering komen op de laag van dat object.",
+            );
+            return false;
+        }
+        Self::create_layer(state, host)
+    }
+
+    /// Stopt een tekencommando waarvoor geen NLCS-laag te maken is: met de
+    /// tool op Actief mag er niets op een andere laag komen. Lukt stoppen
+    /// niet, dan volgt de waarschuwing met de huidige laag.
+    fn stop_commando(state: &mut PluginState, host: &mut dyn HostApi, cmd: &str) {
+        if host.run_command(CommandRequest::Cancel).is_ok() {
+            Self::error(
+                state,
+                host,
+                &format!(
+                    "NLCS: {cmd} is gestopt, want er is geen NLCS-laag voor. Kies een ander object, of zet de tool uit met de knop Actief."
+                ),
+            );
+        } else {
+            Self::warn_current_layer(state, host);
+        }
+    }
+
     /// A clear warning when a native drawing command starts but the layer
     /// could not be set (v0.9.0, review point 2): names the layer the user
     /// is actually drawing on right now (CLAYER), because the command keeps
@@ -8660,9 +10671,36 @@ impl NlcsOpentoolPlugin {
     /// actually use either code (see the "direct tekenen" buttons' own
     /// v0.7.0 history), so this costs nothing in practice today.
     fn variant_family_for_native_command(cmd: &str) -> Option<VariantFamily> {
+        // De lintknoppen melden een eigen naam per tekenwijze: CIRCLE_2P,
+        // ARC_SCE, ELLIPSE_ARC, RECT_ROT, POLY_C (de `name()`'s in
+        // crates/ocs_commands/src/modules/draw/draw/). Het deel voor de `_`
+        // is het commando.
         const GEOMETRY_COMMANDS: &[&str] = &[
-            "LINE", "PLINE", "ARC", "CIRCLE", "ELLIPSE", "POINT", "SPLINE", "RECT", "RECTANG",
-            "POLYGON", "RAY", "XLINE", "3DPOLY", "MLINE",
+            "LINE",
+            "PLINE",
+            "ARC",
+            "CIRCLE",
+            "ELLIPSE",
+            "POINT",
+            "MULTIPOINT",
+            "SPLINE",
+            "SPLINECV",
+            "RECT",
+            "RECTANG",
+            "POLY",
+            "POLYGON",
+            "RAY",
+            "XLINE",
+            "3DPOLY",
+            "3DFACE",
+            "MLINE",
+            "DONUT",
+            "REVCLOUD",
+            "SKETCH",
+            "SOLID",
+            "TRACE",
+            "HELIX",
+            "BOUNDARY",
         ];
         const DIM_COMMANDS: &[&str] = &[
             "DIM",
@@ -8679,11 +10717,12 @@ impl NlcsOpentoolPlugin {
             "QDIM",
         ];
         const TEXT_COMMANDS: &[&str] = &["TEXT", "MTEXT"];
-        if GEOMETRY_COMMANDS.contains(&cmd) {
+        let basis = cmd.split('_').next().unwrap_or(cmd);
+        if GEOMETRY_COMMANDS.contains(&basis) {
             Some(("Geometrie", |c: &str| c == "G"))
-        } else if cmd == "HATCH" {
+        } else if matches!(cmd, "HATCH" | "GRADIENT") {
             Some(("Arcering", |c: &str| c == "A"))
-        } else if cmd == "INSERT" {
+        } else if matches!(cmd, "INSERT" | "-INSERT" | "MINSERT") {
             Some(("Symbolen", |c: &str| c == "S"))
         } else if DIM_COMMANDS.contains(&cmd) {
             Some(("Maatvoering", |c: &str| c == "M"))
@@ -8979,10 +11018,84 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
             // gaan tonen — en sinds de zevende ronde ook de
             // `drawing_units`-keuze van de Eenheden-tab
             // (`vakdiscipline_full_values` spiegelt hem mee).
+            CMD_EIGEN_OBJECT => {
+                let mut state = self.state.lock().unwrap();
+                *state.wizard.aangewezen.lock().unwrap() = None;
+                let Some(onder) = Self::selected_object(&state) else {
+                    Self::error(
+                        &mut state,
+                        host,
+                        "NLCS eigen subobject: kies eerst in de boom het object waar het onder komt.",
+                    );
+                    return true;
+                };
+                host.start_interactive(Box::new(EigenObjectDialoog {
+                    onder,
+                    keuze: Arc::clone(&state.wizard.aangewezen),
+                }));
+                true
+            }
+            CMD_PIPET => {
+                let mut state = self.state.lock().unwrap();
+                *state.wizard.aangewezen.lock().unwrap() = None;
+                // Is er al een object geselecteerd, dan hoeft klikken niet meer.
+                if let [handle] = host.selection()[..] {
+                    Self::neem_object_over(&mut state, host, handle);
+                } else {
+                    host.start_interactive(Box::new(ObjectKiezer {
+                        keuze: Arc::clone(&state.wizard.aangewezen),
+                    }));
+                }
+                true
+            }
+            CMD_MATCH => {
+                let mut state = self.state.lock().unwrap();
+                *state.wizard.aangewezen.lock().unwrap() = None;
+                let doel = match Self::compose_layer(&state) {
+                    Ok(_) if state.wizard.active_mode == Some(DrawMode::Symbolen) => {
+                        let status = STATUS_UI[state.wizard.status_index.min(5)].0;
+                        format!("status {status}")
+                    }
+                    Ok(spec) => format!("laag {}", spec.layer_name),
+                    Err(msg) => {
+                        Self::error(&mut state, host, &msg);
+                        return true;
+                    }
+                };
+                let selectie = host.selection();
+                if selectie.is_empty() {
+                    host.start_interactive(Box::new(SelectieKiezer {
+                        doel,
+                        gekozen: Vec::new(),
+                        keuze: Arc::clone(&state.wizard.aangewezen),
+                    }));
+                } else {
+                    Self::zet_over_op(&mut state, host, &selectie);
+                }
+                true
+            }
+            CMD_NIET_PLOTTEN => {
+                let mut state = self.state.lock().unwrap();
+                let path = override_store_path();
+                match Self::compose_layer(&state) {
+                    Ok(spec) => {
+                        let niet = !Self::laag_niet_plotten(host, &spec.layer_name, &path);
+                        Self::niet_plotten_gekozen(&mut state, host, niet, &path);
+                    }
+                    Err(msg) => Self::error(&mut state, host, &msg),
+                }
+                true
+            }
             CMD_ACTIEF => {
                 let mut state = self.state.lock().unwrap();
                 state.wizard.auto_layer = !state.wizard.auto_layer;
                 Self::update_panel_preview(&mut state, host);
+                let melding = if state.wizard.auto_layer {
+                    "NLCS Actief: u werkt verplicht met NLCS-lagen; alles komt op de laag van het gekozen object."
+                } else {
+                    "NLCS Inactief: u tekent vrij, op elke laag die u zelf kiest."
+                };
+                Self::info(&mut state, host, melding);
                 true
             }
             CMD_INSTELLINGEN => {
@@ -9467,6 +11580,36 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
         _command_id: Option<u64>,
         notification: HostNotification,
     ) {
+        if let HostNotification::PanelAction {
+            panel_id,
+            control_id,
+            action,
+            ..
+        } = &notification
+        {
+            let knop = INSTELKNOPPEN.iter().find(|(id, _)| id == control_id);
+            if let (true, "click", Some((_, commando))) =
+                (panel_id == PANEL_ID, action.as_str(), knop)
+            {
+                self.dispatch(host, commando);
+                return;
+            }
+        }
+        if matches!(notification, HostNotification::CommandStateChanged { .. }) {
+            let state = self.state.get_mut().unwrap();
+            let keuze = state.wizard.aangewezen.lock().unwrap().take();
+            match keuze {
+                Some(Aangewezen::Pipet(handle)) => Self::neem_object_over(state, host, handle),
+                Some(Aangewezen::Match(handles)) => Self::zet_over_op(state, host, &handles),
+                Some(Aangewezen::EigenObject { onder, deel }) => {
+                    Self::voeg_eigen_object_toe(state, host, &onder, &deel);
+                }
+                Some(Aangewezen::VerwijderEigen(id)) => {
+                    Self::verwijder_eigen_object(state, host, &id);
+                }
+                None => {}
+            }
+        }
         match notification {
             // De host meldt na het starten altijd welk tabblad voor staat (API
             // v65, `notify_plugins_tab_activated`), ook het startscherm. In
@@ -9476,10 +11619,14 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 let state = self.state.get_mut().unwrap();
                 if !state.wizard.paneel_getoond {
                     Self::toon_paneel(state, host, false);
-                } else if let Some(index) = Self::current_drawing_units(host)
-                    .and_then(|code| UNITS_UI.iter().position(|(_, c)| *c == code))
-                {
-                    state.wizard.drawing_units_index = index;
+                } else {
+                    if let Some(index) = Self::current_drawing_units(host)
+                        .and_then(|code| UNITS_UI.iter().position(|(_, c)| *c == code))
+                    {
+                        state.wizard.drawing_units_index = index;
+                    }
+                    // De printerknop volgt de laag in de tekening die nu voor staat.
+                    Self::update_panel_preview(state, host);
                 }
             }
             HostNotification::PanelAction {
@@ -9564,7 +11711,20 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                     // weg met de popups zelf — de icoonknoppen zijn gewone
                     // knoppen geworden die hun `CMD_TEKEN_*`-action via
                     // `dispatch` sturen, precies als vóór de popup-ronde.
+                    let lijn_keuze = match (control_id.as_str(), action.as_str(), &value) {
+                        ("eigenschap_lw", "change", Some(DialogValue::Choice { index, .. })) => {
+                            Some((Eigenschap::Lijndikte, *index))
+                        }
+                        ("eigenschap_lt", "change", Some(DialogValue::Choice { index, .. })) => {
+                            Some((Eigenschap::Lijntype, *index))
+                        }
+                        _ => None,
+                    };
                     Self::handle_panel_change(state, &control_id, &action, value);
+                    if let Some((welke, index)) = lijn_keuze {
+                        let path = override_store_path();
+                        Self::eigenschap_lijn_gekozen(state, host, welke, index, &path);
+                    }
                     if let Some(kleur) = kleur_keuze {
                         Self::eigenschap_kleur_gekozen(state, host, kleur, &override_store_path());
                     }
@@ -9686,7 +11846,9 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                             .tree_node_ids
                             .get(state.wizard.tree_index)
                             .cloned();
-                        if let Some(id) = row_id {
+                        if row_id.as_deref() == Some(HELE_BOOM) {
+                            Self::render_tree_op_keuze(state, host);
+                        } else if let Some(id) = row_id {
                             let has_children = !Self::tree_children_ids(&id).is_empty();
                             if action == "change" {
                                 if Self::tree_row_pickable(state, &id) {
@@ -9695,7 +11857,13 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                                 if has_children {
                                     Self::render_tree(state, host, Some(&id));
                                 }
-                            } else if action == "double_click" {
+                            } else if action == "double_click"
+                                && Self::tree_row_supported(
+                                    &id,
+                                    state.wizard.active_mode,
+                                    Self::selected_weergave_index(state),
+                                )
+                            {
                                 // De eerste klik van de dubbelklik kan een open
                                 // tak net hebben dichtgeklapt.
                                 if has_children && state.wizard.tree_expanded.insert(id.clone()) {
@@ -9741,9 +11909,8 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
             // every native interactive command, not just plugin ones — see
             // `Self::variant_family_for_native_command`'s doc comment for
             // the exact citations and the one real limitation this has).
-            // Only acts when an object is actually selected — starting an
-            // unrelated native command with nothing selected must do
-            // nothing, not demand one.
+            // Met de tool op Actief komt er niets buiten een NLCS-laag: lukt de
+            // laag niet, dan stopt het commando (2026-12-26, wens gebruiker).
             HostNotification::CommandStateChanged {
                 command: Some(cmd),
                 tab_id,
@@ -9768,11 +11935,11 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                     state.wizard.tekst_masker_wacht = None;
                 }
                 if !is_our_own && state.wizard.auto_layer {
-                    if let Some((label, matches)) = Self::variant_family_for_native_command(&cmd) {
-                        if Self::selected_object(state).is_some()
-                            && !Self::draw_trigger(state, host, label, matches)
-                        {
-                            Self::warn_current_layer(state, host);
+                    if let Some(familie) = Self::variant_family_for_native_command(&cmd) {
+                        if Self::laag_voor_commando(state, host, familie) {
+                            Self::update_panel_preview(state, host);
+                        } else {
+                            Self::stop_commando(state, host, &cmd);
                         }
                     }
                 }
@@ -9830,6 +11997,8 @@ mod tests {
 
     struct RecordingHost {
         doc: ocs_plugin_api::host::Document,
+        /// Elke `LayerModify`, op volgorde.
+        gewijzigde_lagen: Vec<LayerConfig>,
         /// Every `update_panel` call, in order: (panel_id, values).
         panel_updates: Vec<(String, HashMap<String, DialogValue>)>,
         /// Every `toggle_panel` call, in order: (panel_id, show) (tweede
@@ -9860,6 +12029,7 @@ mod tests {
         /// Regels via `run_command`, en of die geweigerd moeten worden.
         run_commands: Vec<String>,
         weiger_run_command: bool,
+        geannuleerd: usize,
         /// Synthetic handles returned by `add_entities`.
         next_handle: u64,
         /// Recorded `BlockCreate` operations.
@@ -9894,6 +12064,7 @@ mod tests {
     impl Default for RecordingHost {
         fn default() -> Self {
             Self {
+                gewijzigde_lagen: Vec::new(),
                 doc: Default::default(),
                 panel_updates: Vec::new(),
                 toggled_panels: Vec::new(),
@@ -9909,6 +12080,7 @@ mod tests {
                 updated_entities: Vec::new(),
                 run_commands: Vec::new(),
                 weiger_run_command: false,
+                geannuleerd: 0,
                 next_handle: 1,
                 created_blocks: Vec::new(),
                 interactive: None,
@@ -10052,8 +12224,10 @@ mod tests {
             if self.weiger_run_command {
                 return Err("a command is already active; cancel it first".to_string());
             }
-            if let CommandRequest::RunQuiet { line } = request {
-                self.run_commands.push(line);
+            match request {
+                CommandRequest::RunQuiet { line } => self.run_commands.push(line),
+                CommandRequest::Cancel => self.geannuleerd += 1,
+                _ => {}
             }
             Ok(CommandOutcome::default())
         }
@@ -10195,6 +12369,10 @@ mod tests {
         ) -> Result<ocs_plugin_api::host::Handle, String> {
             match operation {
                 TableOperation::LayerSetCurrent { .. } => Ok(ocs_plugin_api::host::Handle::NULL),
+                TableOperation::LayerModify { config } => {
+                    self.gewijzigde_lagen.push(config);
+                    Ok(ocs_plugin_api::host::Handle::NULL)
+                }
                 TableOperation::BlockCreate {
                     name,
                     entities,
@@ -10926,6 +13104,7 @@ mod tests {
         // geen object gekozen — precies de uitgangssituatie die deze test
         // nodig heeft ("een hoofdgroep-rij klikken mag niets kiezen").
         klik_modusknop(&mut plugin, &mut host, DrawMode::Geometrie);
+        zonder_object(&plugin);
         // tree_index defaults to 0, the first (alphabetically) hoofdgroep row.
         let id = {
             let state = plugin.state.lock().unwrap();
@@ -11363,55 +13542,27 @@ mod tests {
             ),
             "Status must be a Choice dropdown, per the user's sketch"
         );
-        let Some(DialogControl::Row {
-            controls: knoppen_rij,
-            ..
-        }) = status_rij.get(1)
-        else {
-            panic!("Sub, pipet and match share the second third of the row");
-        };
+        assert_eq!(
+            status_rij.len(),
+            DrawMode::ALL.len(),
+            "evenveel vakken als modusknoppen, zodat alles recht boven elkaar staat"
+        );
         assert!(
-            matches!(knoppen_rij.first(), Some(DialogControl::Text { id, .. }) if id == "substatus"),
+            matches!(status_rij.get(1), Some(DialogControl::Text { id, .. }) if id == "substatus"),
             "Sub must follow Status directly"
         );
-        // De twee placeholder-knoppen: zichtbaar (in de def) maar
-        // uitgeschakeld (in `disabled`), met een tooltip die uitlegt wat
-        // ze STRAKS doen — géén enkele functionaliteit deze ronde
-        // (uitdrukkelijke afbakening van de gebruiker).
-        for (kolom_index, knop_id) in [(1, "eigenschap_pipet"), (2, "eigenschap_match")] {
-            let Some(DialogControl::Column { controls: knop, .. }) = knoppen_rij.get(kolom_index)
-            else {
-                panic!("the placeholder buttons each sit in their own small Column");
-            };
-            assert!(
-                matches!(
-                    knop.first(),
-                    Some(DialogControl::ImageButton { id, label, svg, action, .. })
-                        if id == knop_id
-                            && label.is_none()
-                            && svg.contains("<svg")
-                            && action.is_none()
-                ),
-                "{knop_id} must be a visible icon-only ImageButton placeholder"
-            );
-            assert!(
-                panel.disabled.contains(&knop_id.to_string()),
-                "{knop_id} must be registered disabled — it is a placeholder this round"
-            );
-            let Some(tip) = panel.tooltips.get(knop_id) else {
-                panic!("{knop_id} needs a tooltip explaining what it will do later");
-            };
-            assert!(
-                tip.to_lowercase().contains("binnenkort"),
-                "{knop_id}'s tooltip must say the function is coming later, got {tip:?}"
-            );
+        for (kolom, knop_id, actie) in [
+            (2, "eigenschap_pipet", CMD_PIPET),
+            (3, "eigenschap_match", CMD_MATCH),
+        ] {
+            assert!(matches!(
+                find_control(&status_rij[kolom..=kolom], knop_id),
+                Some(DialogControl::ImageButton { action, .. }) if action.as_deref() == Some(actie)
+            ));
+            assert!(panel.tooltips.contains_key(knop_id));
+            assert!(!panel.disabled.contains(&knop_id.to_string()));
         }
-        let Some(DialogControl::Row {
-            controls: knoppen, ..
-        }) = status_rij.get(2)
-        else {
-            panic!("expected the wheel + Actief Row as status_rij's third control");
-        };
+        let knoppen = &status_rij[4..];
         assert!(
             find_control(&knoppen[1..], "actief_aan").is_some(),
             "the Actief button sits right next to the settings wheel"
@@ -11442,11 +13593,10 @@ mod tests {
                 }) if id == "instellingen_open"
                     && label.is_none()
                     && svg.contains("<svg")
-                    && svg.contains("preserveAspectRatio")
                     && *height == Some(INSTELLINGEN_KNOP_HOOGTE)
                     && action.as_deref() == Some(CMD_INSTELLINGEN)
             ),
-            "the settings button is an icon-only ImageButton with the self-drawn gear SVG"
+            "the settings button is an icon-only ImageButton with the gear SVG"
         );
         assert!(
             find_control(&panel.controls, "instellingen_open_actief").is_none(),
@@ -11569,7 +13719,7 @@ mod tests {
                 Some(DialogControl::Button { id, label, action, .. })
                     if id == "zoek_volgende"
                         && label == "Volgende"
-                        && action.as_deref() == Some(CMD_ZOEK_VOLGENDE)
+                        && action.is_none()
             ),
             "the Volgende button steps through the treffers (the Enter approximation)"
         );
@@ -11716,20 +13866,28 @@ mod tests {
             controls: small, ..
         }) = controls.get(2)
         else {
-            panic!("row 3 must be the compact lw/co/lt fields in one Row");
+            panic!("row 3 must be the compact lw/co fields in one Row");
         };
         let small_ids: Vec<&str> = small
             .iter()
             .filter_map(|c| match c {
-                DialogControl::Text { id, .. } => Some(id.as_str()),
+                DialogControl::Text { id, .. } | DialogControl::Choice { id, .. } => {
+                    Some(id.as_str())
+                }
                 _ => None,
             })
             .collect();
-        assert_eq!(
-            small_ids,
-            vec!["eigenschap_lw", "eigenschap_co", "eigenschap_lt"],
-            "row 2 must hold exactly the lw/co/lt fields"
+        assert_eq!(small_ids, vec!["eigenschap_lw", "eigenschap_co"]);
+        assert!(matches!(
+            controls.get(3),
+            Some(DialogControl::Choice { id, .. }) if id == "eigenschap_lt"
+        ));
+        assert!(
+            find_control(small, "eigenschap_plot_aan").is_some()
+                && find_control(small, "eigenschap_plot_uit").is_some(),
+            "de printerknop deelt een rij, zodat de groep niet hoger wordt"
         );
+        assert!(panel.searchable.contains(&"eigenschap_lt".to_string()));
         for id in [
             "resultaat",
             "eigenschap_lw",
@@ -11744,8 +13902,8 @@ mod tests {
 
         assert_eq!(
             controls.len(),
-            4,
-            "Eigenschappen: laagnaam, la, lw/co/lt en kleur"
+            5,
+            "Eigenschappen: laagnaam, la, lw/co/kleur, lt en AANGEPAST"
         );
 
         assert_eq!(
@@ -14109,6 +16267,7 @@ mod tests {
         let mut plugin = NlcsOpentoolPlugin::default();
         let mut host = RecordingHost::default();
         plugin.dispatch(&mut host, CMD_LAAG);
+        zonder_object(&plugin);
         klik_modusknop(&mut plugin, &mut host, DrawMode::Tekst);
         assert!(host.executed_commands.is_empty());
         {
@@ -14294,6 +16453,7 @@ mod tests {
         let mut plugin = NlcsOpentoolPlugin::default();
         let mut host = RecordingHost::default();
         plugin.dispatch(&mut host, CMD_LAAG);
+        zonder_object(&plugin);
         host.executed_commands.clear();
         host.info_messages.clear();
         host.added_layers.clear();
@@ -14811,27 +16971,245 @@ mod tests {
         );
     }
 
-    /// Starting a mapped native command with NO object selected at all
-    /// must do nothing — not demand one, not error. The automatic flow is
-    /// a convenience on top of an object already selected, not a
-    /// requirement that every native command go through this plugin.
-    #[test]
-    fn starting_a_mapped_native_command_with_no_object_selected_does_nothing() {
-        let mut plugin = NlcsOpentoolPlugin::default();
-        let mut host = RecordingHost::default();
-        plugin.dispatch(&mut host, CMD_LAAG);
+    /// Test-uitgangspunt: niets gekozen (na het starten staat AANKLEDING klaar).
+    fn zonder_object(plugin: &NlcsOpentoolPlugin) {
+        plugin.state.lock().unwrap().wizard.object_ids.clear();
+    }
 
+    fn start_commando(plugin: &mut NlcsOpentoolPlugin, host: &mut RecordingHost, naam: &str) {
         plugin.on_notification_with_host(
-            &mut host,
+            host,
             None,
             HostNotification::CommandStateChanged {
                 tab_id: 0,
-                command: Some("CIRCLE".to_string()),
+                command: Some(naam.to_string()),
             },
         );
+    }
 
-        assert!(host.info_messages.is_empty());
-        assert!(host.error_messages.is_empty());
+    /// Na het starten van OCS komt een klik op een tekenknop van OCS zelf
+    /// meteen op X-XX-AL-AANKLEDING-G; vooraf wordt er geen laag gemaakt.
+    #[test]
+    fn na_het_starten_tekent_ocs_op_aankleding() {
+        for commando in [
+            "LINE",
+            "PLINE",
+            "CIRCLE",
+            "CIRCLE_2P",
+            "ARC_3P",
+            "ELLIPSE_ARC",
+            "RECT_ROT",
+            "POLY",
+            "POLY_E",
+            "SPLINECV",
+            "MULTIPOINT",
+            "REVCLOUD",
+        ] {
+            let mut plugin = NlcsOpentoolPlugin::default();
+            let mut host = RecordingHost::default();
+            plugin.on_notification_with_host(
+                &mut host,
+                None,
+                HostNotification::TabActivated { tab_id: 0 },
+            );
+            assert!(host.added_layers.is_empty());
+            {
+                let state = plugin.state.lock().unwrap();
+                assert_eq!(state.wizard.active_mode, Some(DrawMode::Geometrie));
+                assert_eq!(
+                    NlcsOpentoolPlugin::selected_object(&state).map(|o| o.omschrijving.as_str()),
+                    Some("AANKLEDING")
+                );
+            }
+            start_commando(&mut plugin, &mut host, commando);
+            assert_eq!(host.added_layers.len(), 1, "{commando}");
+            assert_eq!(host.added_layers[0], "X-XX-AL-AANKLEDING-G", "{commando}");
+            assert!(host.error_messages.is_empty(), "{:?}", host.error_messages);
+        }
+    }
+
+    /// Een open tak zonder bruikbare objecten blijft klikbaar om hem dicht te
+    /// klappen; daarna is hij grijs. Kiezen kan zo'n rij niet.
+    #[test]
+    fn open_tak_zonder_arcering_kan_dicht() {
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+        let tak = object_tree()
+            .iter()
+            .find(|o| {
+                o.hoofdgroep == "VH"
+                    && o.kind_van.is_none()
+                    && !NlcsOpentoolPlugin::tree_children_ids(&o.id).is_empty()
+                    && !NlcsOpentoolPlugin::tree_subtree_supported(&o.id, DrawMode::Arcering, 0)
+            })
+            .expect("een tak zonder arceringen");
+        select_tree_row(&mut plugin, &mut host, "VH");
+        select_tree_row(&mut plugin, &mut host, &tak.id);
+        klik_modusknop(&mut plugin, &mut host, DrawMode::Arcering);
+        // De modus-wissel klapte hem al dicht; hier staat hij toch open.
+        {
+            let mut state = plugin.state.lock().unwrap();
+            state.wizard.tree_expanded.insert(tak.id.clone());
+            NlcsOpentoolPlugin::render_tree(&mut state, &mut host, Some(&tak.id));
+        }
+        let rij = |plugin: &NlcsOpentoolPlugin, host: &RecordingHost| {
+            let index = plugin
+                .state
+                .lock()
+                .unwrap()
+                .wizard
+                .tree_node_ids
+                .iter()
+                .position(|id| *id == tak.id)
+                .unwrap();
+            host.last_value(&list_row_id(BOOM_ID, index)).cloned()
+        };
+        assert_eq!(rij(&plugin, &host), Some(DialogValue::Enabled(true)));
+
+        host.error_messages.clear();
+        let keuze = plugin.state.lock().unwrap().wizard.object_ids.clone();
+        double_click_tree_row(&mut plugin, &mut host, &tak.id);
+        let state = plugin.state.lock().unwrap();
+        assert!(!state.wizard.tree_expanded.contains(&tak.id));
+        assert_eq!(state.wizard.object_ids, keuze);
+        drop(state);
+        assert_eq!(rij(&plugin, &host), Some(DialogValue::Enabled(false)));
+        assert!(host.error_messages.is_empty(), "{:?}", host.error_messages);
+    }
+
+    /// De getoonde laagnaam is in elke modus de laag waarop getekend wordt.
+    #[test]
+    fn laagnaam_volgt_de_modus() {
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+        kies(&plugin, &id_van("GR", "BEPLANTING"));
+        for (mode, weergave, laag) in [
+            (DrawMode::Symbolen, 0, "la: N-WE-GR-BEPLANTING-S"),
+            (DrawMode::Symbolen, 1, "la: N-WE-GR-BEPLANTING-SD"),
+            (DrawMode::Geometrie, 0, "la: N-WE-GR-BEPLANTING-G"),
+        ] {
+            plugin.state.lock().unwrap().wizard.weergave_index = weergave;
+            klik_modusknop(&mut plugin, &mut host, mode);
+            assert!(
+                matches!(host.last_value("resultaat"), Some(DialogValue::Text(t)) if t == laag),
+                "{laag}: {:?}",
+                host.last_value("resultaat")
+            );
+        }
+    }
+
+    /// §5.1.4e: status X hoort alleen bij AL.
+    #[test]
+    fn status_x_buiten_al_wordt_geweigerd() {
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+        plugin.state.lock().unwrap().wizard.status_index =
+            STATUS_UI.iter().position(|(_, code)| *code == "X").unwrap();
+        start_commando(&mut plugin, &mut host, "LINE");
+        assert_eq!(host.added_layers, vec!["X-XX-AL-AANKLEDING-G"]);
+
+        kies(&plugin, &id_van("VH", "MATERIAALGRENS"));
+        start_commando(&mut plugin, &mut host, "LINE");
+        assert_eq!(host.added_layers.len(), 1);
+        assert_eq!(host.geannuleerd, 1);
+        assert!(host
+            .error_messages
+            .iter()
+            .any(|m| m.contains("Status X mag alleen")));
+    }
+
+    /// Naar Arcering klapt takken zonder arceringen dicht en laat de andere
+    /// open. Terug in Geometrie is het gekozen object weer zichtbaar.
+    #[test]
+    fn moduswissel_klapt_grijze_takken_dicht() {
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+        select_tree_row(&mut plugin, &mut host, "VH");
+        let open = |plugin: &NlcsOpentoolPlugin, id: &str| {
+            plugin
+                .state
+                .lock()
+                .unwrap()
+                .wizard
+                .tree_expanded
+                .contains(id)
+        };
+        let focus = |plugin: &NlcsOpentoolPlugin| {
+            let state = plugin.state.lock().unwrap();
+            state.wizard.tree_node_ids[state.wizard.tree_index].clone()
+        };
+        assert!(open(&plugin, "AL") && open(&plugin, "VH"));
+
+        klik_modusknop(&mut plugin, &mut host, DrawMode::Arcering);
+        assert!(!open(&plugin, "AL"), "AL heeft geen arceringen");
+        assert!(open(&plugin, "VH"));
+        assert_eq!(focus(&plugin), "AL");
+
+        klik_modusknop(&mut plugin, &mut host, DrawMode::Geometrie);
+        assert!(open(&plugin, "AL"));
+        assert_eq!(focus(&plugin), id_van("AL", "AANKLEDING"));
+    }
+
+    /// Heropenen van het paneel laat een eigen keuze staan.
+    #[test]
+    fn heropenen_zet_de_keuze_niet_terug_op_aankleding() {
+        let plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+        let id = id_van("VH", "MATERIAALGRENS");
+        kies(&plugin, &id);
+        plugin.dispatch(&mut host, CMD_LAAG);
+        assert_eq!(plugin.state.lock().unwrap().wizard.object_ids, vec![id]);
+    }
+
+    /// De modus gaat mee met het commando van OCS: DIM en TEXT komen op de
+    /// annotatielaag van het object, LINE daarna weer op de G-laag.
+    #[test]
+    fn ocs_commando_bepaalt_het_element_van_de_laag() {
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+        kies(&plugin, &id_van("VH", "MATERIAALGRENS"));
+        for (commando, laag) in [
+            ("DIMLINEAR", "N-WE-VH-MATERIAALGRENS-M"),
+            ("TEXT", "N-WE-VH-MATERIAALGRENS-T25"),
+            ("LINE", "N-WE-VH-MATERIAALGRENS-G"),
+        ] {
+            start_commando(&mut plugin, &mut host, commando);
+            assert_eq!(
+                host.added_layers.last().map(String::as_str),
+                Some(laag),
+                "{commando}: {:?}",
+                host.error_messages
+            );
+        }
+        assert_eq!(
+            plugin.state.lock().unwrap().wizard.active_mode,
+            Some(DrawMode::Geometrie)
+        );
+    }
+
+    /// Geen NLCS-laag mogelijk: het commando stopt. Met Actief uit niet.
+    #[test]
+    fn commando_zonder_nlcs_laag_stopt() {
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+        start_commando(&mut plugin, &mut host, "HATCH");
+        assert_eq!(host.geannuleerd, 1);
+        assert!(host.added_layers.is_empty());
+        assert!(host
+            .error_messages
+            .iter()
+            .any(|m| m.contains("HATCH is gestopt")));
+
+        plugin.state.lock().unwrap().wizard.auto_layer = false;
+        start_commando(&mut plugin, &mut host, "HATCH");
+        assert_eq!(host.geannuleerd, 1);
     }
 
     /// Starting a mapped native command whose implied variant the selected
@@ -14987,6 +17365,7 @@ mod tests {
         let mut plugin = NlcsOpentoolPlugin::default();
         let mut host = RecordingHost {
             current_layer: Some("0".to_string()),
+            weiger_run_command: true,
             ..RecordingHost::default()
         };
         plugin.dispatch(&mut host, CMD_LAAG);
@@ -15033,7 +17412,7 @@ mod tests {
         for id in ["actief_aan", "actief_uit"] {
             assert!(matches!(
                 find_control(&panel.controls, id),
-                Some(DialogControl::ImageButton { action: Some(a), .. }) if a == CMD_ACTIEF
+                Some(DialogControl::ImageButton { action: None, .. })
             ));
         }
         plugin.dispatch(&mut host, CMD_LAAG);
@@ -15146,7 +17525,8 @@ mod tests {
         // NLCS-tabel (all-objects-5-2.csv, status Nieuw van dit object:
         // lw 0.35, kl 210, lt VH-TROTTOIRBAND-SO).
         assert!(
-            matches!(host.last_value("eigenschap_lw"), Some(DialogValue::Text(t)) if t == "0.35 mm"),
+            host.last_options("eigenschap_lw")
+                .is_some_and(|(o, i)| o[i].starts_with("0.35 mm")),
             "got {:?}",
             host.last_value("eigenschap_lw")
         );
@@ -15156,7 +17536,8 @@ mod tests {
             host.last_value("eigenschap_co")
         );
         assert!(
-            matches!(host.last_value("eigenschap_lt"), Some(DialogValue::Text(t)) if t == "VH-TROTTOIRBAND-SO"),
+            host.last_options("eigenschap_lt")
+                .is_some_and(|(o, i)| o[i].starts_with("VH-TROTTOIRBAND-SO")),
             "got {:?}",
             host.last_value("eigenschap_lt")
         );
@@ -15527,7 +17908,10 @@ mod tests {
         let _ = std::fs::remove_file(&pad);
 
         // Zonder override: de NLCS-standaard (kl 210 voor dit fixture).
-        let stand = NlcsOpentoolPlugin::eigenschap_kleur_stand(&spec, &pad);
+        let stand = NlcsOpentoolPlugin::eigenschap_kleur_stand(
+            &spec,
+            &GlobalOverrideStore::load(&pad).unwrap(),
+        );
         assert!(stand.kiezer_zichtbaar);
         assert!(!stand.aangepast);
         assert!(!stand.reset_beschikbaar);
@@ -15544,7 +17928,10 @@ mod tests {
             },
         );
         store.save(&pad).unwrap();
-        let stand = NlcsOpentoolPlugin::eigenschap_kleur_stand(&spec, &pad);
+        let stand = NlcsOpentoolPlugin::eigenschap_kleur_stand(
+            &spec,
+            &GlobalOverrideStore::load(&pad).unwrap(),
+        );
         assert!(stand.aangepast);
         assert!(stand.reset_beschikbaar);
         assert_eq!(stand.aci, 30);
@@ -15560,7 +17947,10 @@ mod tests {
             },
         );
         store.save(&pad).unwrap();
-        let stand = NlcsOpentoolPlugin::eigenschap_kleur_stand(&spec, &pad);
+        let stand = NlcsOpentoolPlugin::eigenschap_kleur_stand(
+            &spec,
+            &GlobalOverrideStore::load(&pad).unwrap(),
+        );
         assert!(stand.aangepast);
         assert!(stand.reset_beschikbaar);
         assert_eq!(stand.aci, 210);
@@ -15575,7 +17965,10 @@ mod tests {
             layer_name: format!("{laag}-V"),
             vlakvulling: true,
         };
-        let stand = NlcsOpentoolPlugin::eigenschap_kleur_stand(&spec_v, &pad);
+        let stand = NlcsOpentoolPlugin::eigenschap_kleur_stand(
+            &spec_v,
+            &GlobalOverrideStore::load(&pad).unwrap(),
+        );
         assert!(!stand.kiezer_zichtbaar);
 
         // Onbekende status: geen NLCS-eigenschappen bekend, dus is er
@@ -15588,7 +17981,10 @@ mod tests {
             layer_name: laag.to_string(),
             vlakvulling: false,
         };
-        let stand = NlcsOpentoolPlugin::eigenschap_kleur_stand(&spec_x, &pad);
+        let stand = NlcsOpentoolPlugin::eigenschap_kleur_stand(
+            &spec_x,
+            &GlobalOverrideStore::load(&pad).unwrap(),
+        );
         assert!(!stand.kiezer_zichtbaar);
         assert!(!stand.kiezer_zichtbaar);
         assert!(!stand.aangepast);
@@ -15608,23 +18004,30 @@ mod tests {
         let Some(DialogControl::Fields { controls, .. }) = panel.controls.last() else {
             panic!("de Eigenschappen-groep moet nog steeds de laatste control zijn");
         };
-        let Some(DialogControl::Row { controls: rij, .. }) = controls.get(3) else {
+        let Some(DialogControl::Row { controls: rij, .. }) = controls.get(2) else {
+            panic!("de kleurknoppen horen in de rij met lw en co");
+        };
+        let Some(DialogControl::Row {
+            controls: aangepast,
+            ..
+        }) = controls.get(4)
+        else {
             panic!("de laatste rij van de Eigenschappen-groep moet de kleur-override-rij zijn");
         };
         assert!(matches!(
-            rij.first(),
+            rij.get(3),
             Some(DialogControl::Button { id, .. }) if id == "eigenschap_kleur_wijzigen"
         ));
         assert!(
             matches!(
-                rij.get(1),
+                rij.get(4),
                 Some(DialogControl::CadColorPicker { id, .. }) if id == "eigenschap_kleur_kiezer"
             ),
             "dan de kleurkiezer"
         );
         assert!(
             matches!(
-                rij.get(2),
+                aangepast.first(),
                 Some(DialogControl::Label { id, text, .. })
                     if id == "eigenschap_aangepast" && text == "AANGEPAST"
             ),
@@ -15632,12 +18035,12 @@ mod tests {
         );
         assert!(
             matches!(
-                rij.get(3),
+                aangepast.get(2),
                 Some(DialogControl::Button { id, action, .. })
                     if id == "eigenschap_kleur_reset"
-                        && action.as_deref() == Some(CMD_EIGENSCHAP_KLEUR_RESET)
+                        && action.is_none()
             ),
-            "en de reset-knop met zijn eigen commando"
+            "en de reset-knop, zonder commando dat Enter zou herhalen"
         );
         assert!(
             panel
@@ -15730,6 +18133,810 @@ mod tests {
             );
             assert_eq!(host.last_visible("eigenschap_kleur_wijzigen"), Some(false));
         }
+    }
+
+    fn kies(plugin: &NlcsOpentoolPlugin, id: &str) {
+        let mut state = plugin.state.lock().unwrap();
+        state.wizard.discipline_index = discipline_codes().iter().position(|c| c == "WE").unwrap();
+        state.wizard.object_ids = vec![id.to_string()];
+        state.wizard.object_index = 0;
+        NlcsOpentoolPlugin::recompute_variant_codes(&mut state);
+    }
+
+    fn id_van(hoofdgroep: &str, naam: &str) -> String {
+        object_tree()
+            .iter()
+            .find(|o| o.hoofdgroep == hoofdgroep && o.omschrijving == naam)
+            .unwrap_or_else(|| panic!("{hoofdgroep} {naam}"))
+            .id
+            .clone()
+    }
+
+    #[test]
+    fn lijndikte_mag_een_stap_dunner_of_dikker() {
+        // De tabel uit Formele Beschrijving 5.0 §3.5.2c.
+        for (standaard, verwacht) in [
+            (0.18, vec![0.18, 0.13, 0.25]),
+            (0.35, vec![0.35, 0.25, 0.50]),
+            (0.70, vec![0.70, 0.50, 1.00]),
+            (0.13, vec![0.13, 0.18]),
+        ] {
+            assert_eq!(lijndikte_keuzes(standaard, standaard).waarden, verwacht);
+        }
+        let melding = |nu| lijndikte_waarschuwing(0.35, nu);
+        for goed in [0.25, 0.35, 0.50] {
+            assert_eq!(melding(goed), None);
+        }
+        assert_eq!(melding(0.70).unwrap(), "Lijndikte te dik: max. 0.50 mm");
+        assert_eq!(melding(0.18).unwrap(), "Lijndikte te dun: min. 0.25 mm");
+        assert_eq!(melding(0.30).unwrap(), "0.30 mm is geen NLCS-lijndikte");
+        let ruimer = lijndikte_keuzes(0.18, 0.70);
+        assert_eq!(ruimer.waarden[ruimer.gekozen], 0.70);
+
+        let typen = lijntype_keuzes("VH-TROTTOIRBAND-SO", "zz-hidden-so", "VH");
+        assert_eq!(typen.waarden[0], "VH-TROTTOIRBAND-SO");
+        assert_eq!(typen.waarden[typen.gekozen], "ZZ-HIDDEN-SO");
+        assert!(typen.waarden[1].contains("VH-"));
+        assert!(typen.waarden.len() > 600);
+    }
+
+    #[test]
+    fn lijndikte_en_lijntype_wijzigen_slaat_op_en_werkt_de_laag_bij() {
+        let pad =
+            std::env::temp_dir().join(format!("nlcs_plugin_lijn_{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&pad);
+        let plugin = NlcsOpentoolPlugin::default();
+        selecteer_trottoirband_op_de_kop(&plugin);
+        let mut state = plugin.state.lock().unwrap();
+        let laag = NlcsOpentoolPlugin::compose_layer(&state)
+            .unwrap()
+            .layer_name;
+        let mut host = RecordingHost::default();
+        let mut kies = |host: &mut RecordingHost, welke, index| {
+            NlcsOpentoolPlugin::eigenschap_lijn_gekozen(&mut state, host, welke, index, &pad);
+            let store = GlobalOverrideStore::load(&pad).unwrap();
+            store.get(&laag).cloned()
+        };
+
+        // Laag bestaat nog niet: alleen opslaan.
+        let entry = kies(&mut host, Eigenschap::Lijndikte, 2).unwrap();
+        assert_eq!((entry.lijndikte, entry.kleur), (Some(0.50), None));
+        assert!(host.gewijzigde_lagen.is_empty());
+
+        // Laag bestaat: het gekozen lijntype gaat er meteen op, de rest niet.
+        host.doc
+            .layers
+            .add(acadrust::tables::Layer::new(&laag))
+            .unwrap();
+        let entry = kies(&mut host, Eigenschap::Lijntype, 1).unwrap();
+        assert_eq!(entry.lijndikte, Some(0.50), "blijft staan");
+        let laatste = host.gewijzigde_lagen.last().unwrap();
+        assert_eq!(laatste.linetype, entry.lijntype);
+        assert!(laatste.color.is_none() && laatste.lineweight.is_none());
+        assert!(host.linetypes_loaded.contains(&entry.lijntype.unwrap()));
+
+        // Terug naar de standaard laat geen lege afwijking achter.
+        assert!(kies(&mut host, Eigenschap::Lijntype, 0).is_some());
+        assert_eq!(kies(&mut host, Eigenschap::Lijndikte, 0), None);
+        let laatste = host.gewijzigde_lagen.last().unwrap();
+        assert_eq!(laatste.lineweight, Some(LineWeight::from_value(35)));
+        std::fs::remove_file(&pad).unwrap();
+    }
+
+    /// Klikt `entiteit` aan met de pipet, via het commando en de melding.
+    fn pipet_object(
+        plugin: &mut NlcsOpentoolPlugin,
+        host: &mut RecordingHost,
+        mut entiteit: EntityType,
+        laag: &str,
+    ) {
+        let handle = Handle::from(0x51);
+        entiteit.common_mut().handle = handle;
+        entiteit.common_mut().layer = laag.to_string();
+        host.batch = vec![entiteit];
+        assert!(plugin.dispatch(host, CMD_PIPET));
+        let mut kiezer = host.interactive.take().unwrap();
+        assert!(kiezer.needs_object_pick());
+        assert!(matches!(kiezer.on_point([0.0; 3]), CommandStep::NeedPoint));
+        assert!(matches!(
+            kiezer.on_object_pick(handle, [0.0; 3]),
+            CommandStep::Done
+        ));
+        plugin.on_notification_with_host(
+            host,
+            None,
+            HostNotification::CommandStateChanged {
+                tab_id: 1,
+                command: None,
+            },
+        );
+    }
+
+    /// Selecteert `entiteiten` met de matchknop en drukt op Enter.
+    fn match_op(
+        plugin: &mut NlcsOpentoolPlugin,
+        host: &mut RecordingHost,
+        entiteiten: Vec<(EntityType, &str)>,
+    ) {
+        host.updated_entities.clear();
+        host.added_entities.clear();
+        host.removed_handles.clear();
+        host.batch = entiteiten
+            .into_iter()
+            .enumerate()
+            .map(|(i, (mut entiteit, laag))| {
+                entiteit.common_mut().handle = Handle::from(0x60 + i as u64);
+                entiteit.common_mut().layer = laag.to_string();
+                entiteit
+            })
+            .collect();
+        let handles = host.batch.iter().map(|e| e.common().handle).collect();
+        assert!(plugin.dispatch(host, CMD_MATCH));
+        let mut kiezer = host.interactive.take().unwrap();
+        assert!(kiezer.is_selection_gathering());
+        assert!(matches!(
+            kiezer.on_selection_complete(handles),
+            CommandStep::NeedPoint
+        ));
+        assert!(matches!(kiezer.on_enter(), CommandStep::Done));
+        plugin.on_notification_with_host(
+            host,
+            None,
+            HostNotification::CommandStateChanged {
+                tab_id: 1,
+                command: None,
+            },
+        );
+    }
+
+    #[test]
+    fn match_zet_de_laag_over_op_passende_objecten() {
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        kies(&plugin, &id_van("VH", "KANTVERHARDING"));
+        let mut lijn = EntityType::Line(acadrust::entities::Line::new());
+        lijn.common_mut().color = Color::Index(1);
+        let blok = EntityType::Insert(Insert::new("X", Vector3::new(0.0, 0.0, 0.0)));
+        match_op(
+            &mut plugin,
+            &mut host,
+            vec![(lijn, "0"), (blok.clone(), "0")],
+        );
+        let [nieuw] = &host.updated_entities[..] else {
+            panic!("alleen de lijn past bij Geometrie");
+        };
+        assert_eq!(nieuw.common().layer, "N-WE-VH-KANTVERHARDING-G");
+        assert_eq!(nieuw.common().color, Color::ByLayer);
+        assert!(host.removed_handles.is_empty());
+
+        let fouten = host.error_messages.len();
+        match_op(&mut plugin, &mut host, vec![(blok, "0")]);
+        assert!(host.updated_entities.is_empty());
+        assert_eq!(host.error_messages.len(), fouten + 1);
+    }
+
+    #[test]
+    fn match_zet_tekst_maat_en_arcering_over() {
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        kies(&plugin, &id_van("VH", "KANTVERHARDING"));
+        klik_modusknop(&mut plugin, &mut host, DrawMode::Tekst);
+        let tekst = EntityType::MText(Box::default());
+        match_op(&mut plugin, &mut host, vec![(tekst, "0")]);
+        let EntityType::MText(tekst) = &host.updated_entities[0] else {
+            panic!()
+        };
+        assert_eq!(tekst.style, "NLCS-ISO-M200-T25");
+        assert!((tekst.height - 0.5).abs() < 1e-9);
+        assert_eq!(tekst.common.layer, "N-WE-VH-KANTVERHARDING-T25");
+
+        klik_modusknop(&mut plugin, &mut host, DrawMode::Maatvoering);
+        let maat = acadrust::entities::Dimension::Linear(Default::default());
+        let maat = EntityType::Dimension(Box::new(maat));
+        match_op(&mut plugin, &mut host, vec![(maat, "0")]);
+        let EntityType::Dimension(maat) = &host.updated_entities[0] else {
+            panic!()
+        };
+        assert_eq!(maat.base().style_name, "NLCS-M200-T25-PIJL_L2_H2");
+        assert_eq!(maat.base().common.layer, "N-WE-VH-KANTVERHARDING-M");
+
+        let obj = object_tree()
+            .iter()
+            .find(|o| {
+                o.hoofdgroep == "VH"
+                    && object_supports_mode(o, DrawMode::Arcering, 0)
+                    && !arcering_candidates_for_aobject(&o.aobject, &snapshot().arceringen)
+                        .is_empty()
+            })
+            .unwrap();
+        kies(&plugin, &obj.id);
+        klik_modusknop(&mut plugin, &mut host, DrawMode::Arcering);
+        let hatch = acadrust::entities::Hatch {
+            is_solid: true,
+            ..Default::default()
+        };
+        let hatch = EntityType::Hatch(Box::new(hatch));
+        match_op(&mut plugin, &mut host, vec![(hatch, "0")]);
+        let EntityType::Hatch(hatch) = &host.updated_entities[0] else {
+            panic!()
+        };
+        let naam = &plugin.state.lock().unwrap().wizard.arcering_candidates[0].arcering;
+        assert_eq!(&hatch.pattern.name, naam);
+        assert!(!hatch.is_solid && hatch.pattern.lines.is_empty());
+    }
+
+    /// Een blok houdt zijn eigen object, ook als de tool op een ander object
+    /// staat, en krijgt de status van de tool.
+    #[test]
+    fn match_geeft_blokken_de_andere_status() {
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        let mut met_symbool = object_tree()
+            .iter()
+            .filter(|o| o.hoofdgroep == "RI" && object_supports_mode(o, DrawMode::Symbolen, 0));
+        let (tool, ander) = (met_symbool.next().unwrap(), met_symbool.next().unwrap());
+        kies(&plugin, &tool.id);
+        klik_modusknop(&mut plugin, &mut host, DrawMode::Symbolen);
+        plugin.state.lock().unwrap().wizard.status_index = 2;
+        let blok = EntityType::Insert(Insert::new("EIGEN BLOK", Vector3::new(1.0, 2.0, 0.0)));
+        let laag = format!("N-WE-RI-{}-S", ander.omschrijving);
+        match_op(
+            &mut plugin,
+            &mut host,
+            vec![(blok.clone(), &laag), (blok, "0")],
+        );
+        // Het tweede blok hoort nergens bij.
+        let [nieuw] = &host.updated_entities[..] else {
+            panic!("{:?}", host.updated_entities.len());
+        };
+        assert_eq!(
+            nieuw.common().layer,
+            format!("V-WE-RI-{}-S", ander.omschrijving)
+        );
+        assert_eq!(laag_nu(&plugin), format!("V-WE-RI-{}-S", tool.omschrijving));
+
+        let entries = ["SRI-PUT-SO", "V-SRI-PUT-SO"].map(fake_symbol);
+        let naam = |oud, status| {
+            symbool_voor_status(oud, status, &entries).map(|entry| entry.name.as_str())
+        };
+        assert_eq!(naam("SRI-PUT-SO", "V"), Some("V-SRI-PUT-SO"));
+        assert_eq!(naam("V-SRI-PUT-SO", "N"), Some("SRI-PUT-SO"));
+        // Geen B-versie: het gewone symbool.
+        assert_eq!(naam("V-SRI-PUT-SO", "B"), Some("SRI-PUT-SO"));
+        assert_eq!(naam("ONBEKEND", "V"), None);
+    }
+
+    #[test]
+    fn vervangend_blok_houdt_plek_en_attributen() {
+        let mut oud =
+            Insert::new("NLCS_SYM_SRI-PUT-SO", Vector3::new(1.0, 2.0, 0.0)).with_uniform_scale(0.2);
+        oud.common.handle = Handle::from(0x77);
+        oud.common.layer = "V-WE-RI-PUT-S".to_string();
+        oud.rotation = 0.5;
+        let attribuut = |waarde: &str| {
+            let mut a = AttributeEntity::new("NR".to_string(), waarde.to_string());
+            a.insertion_point = Vector3::new(1.0, 0.0, 0.0);
+            a
+        };
+        oud.attributes = vec![attribuut("P12")];
+        let nieuw = NlcsOpentoolPlugin::vervangend_blok(
+            &oud,
+            "NLCS_SYM_V-SRI-PUT-SO".to_string(),
+            vec![attribuut("")],
+        );
+        let EntityType::Insert(nieuw) = nieuw else {
+            panic!()
+        };
+        assert_eq!(nieuw.block_name, "NLCS_SYM_V-SRI-PUT-SO");
+        assert_eq!((nieuw.rotation, nieuw.x_scale()), (0.5, 0.2));
+        assert_eq!(nieuw.common.layer, oud.common.layer);
+        assert!(nieuw.common.handle.is_null());
+        assert_eq!(nieuw.attributes[0].value, "P12");
+        assert!((nieuw.attributes[0].insertion_point.x - 1.0 - 0.2 * 0.5_f64.cos()).abs() < 1e-9);
+    }
+
+    fn laag_nu(plugin: &NlcsOpentoolPlugin) -> String {
+        NlcsOpentoolPlugin::compose_layer(&plugin.state.lock().unwrap())
+            .unwrap()
+            .layer_name
+    }
+
+    #[test]
+    fn pipet_neemt_laag_modus_en_object_over() {
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        let lijn = || EntityType::Line(acadrust::entities::Line::new());
+        let discipline = discipline_codes()
+            .iter()
+            .find(|code| !["WE", "XX"].contains(&code.as_str()))
+            .unwrap();
+        let laag = &format!("B03-{discipline}-VH-KANTVERHARDING-G");
+        pipet_object(&mut plugin, &mut host, lijn(), laag);
+        assert_eq!(&laag_nu(&plugin), laag);
+        assert_eq!(host.added_layers.last().unwrap(), laag);
+        assert_eq!(host.last_options("status").unwrap().1, 1);
+        assert!(matches!(
+            host.last_value("substatus"),
+            Some(DialogValue::Text(t)) if t == "03"
+        ));
+
+        // Geen NLCS-laag of onbekend object: alles blijft staan.
+        for fout in ["0", "N-WE-VH-BESTAATNIET-G", "N-WE-VH-KANTVERHARDING-O"] {
+            let meldingen = host.error_messages.len();
+            pipet_object(&mut plugin, &mut host, lijn(), fout);
+            assert_eq!(host.error_messages.len(), meldingen + 1, "{fout}");
+            assert_eq!(&laag_nu(&plugin), laag);
+        }
+
+        // AL laat de eigen status en discipline staan.
+        pipet_object(&mut plugin, &mut host, lijn(), "X-XX-AL-AANKLEDING-G");
+        assert_eq!(laag_nu(&plugin), "X-XX-AL-AANKLEDING-G");
+        assert_eq!(plugin.state.lock().unwrap().wizard.status_index, 1);
+    }
+
+    /// De host kan de lijst niet laten scrollen; het pad past altijd in beeld.
+    #[test]
+    fn pipet_toont_alleen_het_pad_naar_het_object() {
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        let lijn = EntityType::Line(acadrust::entities::Line::new());
+        let laag = "N-WE-VH-KANTOPSLUITING_OPSLUITBAND-G";
+        pipet_object(&mut plugin, &mut host, lijn, laag);
+        let klik = |plugin: &mut NlcsOpentoolPlugin, host: &mut RecordingHost, index| {
+            plugin.on_notification_with_host(
+                host,
+                None,
+                HostNotification::PanelAction {
+                    panel_id: PANEL_ID.to_string(),
+                    control_id: BOOM_ID.to_string(),
+                    action: "change".to_string(),
+                    value: Some(DialogValue::Choice {
+                        index,
+                        text: String::new(),
+                    }),
+                },
+            );
+        };
+        let (rijen, gekozen) = host.last_options(BOOM_ID).unwrap();
+        assert!(rijen[0].contains("HELE BOOM"));
+        assert!(rijen[1].contains("VERHARDING"), "{rijen:?}");
+        assert!(rijen[2].contains("KANTOPSLUITING"));
+        assert!(rijen[3].contains("OPSLUITBAND"));
+        assert_eq!((rijen.len(), gekozen), (4, 3));
+
+        // Een tak erboven kiezen laat de rijen staan, zodat een dubbelklik klopt.
+        klik(&mut plugin, &mut host, 2);
+        assert_eq!(host.last_options(BOOM_ID).unwrap(), (rijen, 2));
+        assert_eq!(laag_nu(&plugin), "N-WE-VH-KANTOPSLUITING-G");
+
+        klik(&mut plugin, &mut host, 0);
+        let (rijen, gekozen) = host.last_options(BOOM_ID).unwrap();
+        assert!(rijen.len() > 20 && rijen[gekozen].contains("KANTOPSLUITING"));
+        assert!(plugin.state.lock().unwrap().wizard.tree_focus.is_none());
+    }
+
+    #[test]
+    fn eigen_subobject_toevoegen_en_verwijderen() {
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        let ouder = id_van("VH", "KANTOPSLUITING_TROTTOIRBAND_130X150");
+        kies(&plugin, &ouder);
+        klik_modusknop(&mut plugin, &mut host, DrawMode::Geometrie);
+        let antwoord = |plugin: &mut NlcsOpentoolPlugin,
+                        host: &mut RecordingHost,
+                        velden: Vec<(&str, DialogValue)>| {
+            assert!(plugin.dispatch(host, CMD_EIGEN_OBJECT));
+            let mut dialoog = host.interactive.take().unwrap();
+            assert!(dialoog.modal_dialog().is_some());
+            let velden = velden
+                .into_iter()
+                .map(|(id, waarde)| (id.to_string(), waarde))
+                .collect();
+            assert!(matches!(
+                dialoog.on_dialog_response(DialogResponse::Submitted(velden)),
+                CommandStep::Done
+            ));
+            plugin.on_notification_with_host(
+                host,
+                None,
+                HostNotification::CommandStateChanged {
+                    tab_id: 1,
+                    command: None,
+                },
+            );
+        };
+        let naam = |deel: &str| vec![("eigen_deel", DialogValue::Text(deel.to_string()))];
+
+        antwoord(&mut plugin, &mut host, naam("2-5"));
+        assert_eq!(host.error_messages.len(), 1);
+        antwoord(&mut plugin, &mut host, naam("250"));
+        let laag = "N-WE-VH-KANTOPSLUITING_TROTTOIRBAND_130X150_250-G";
+        assert_eq!(laag_nu(&plugin), laag);
+        let (rijen, gekozen) = host.last_options(BOOM_ID).unwrap();
+        assert!(
+            rijen[gekozen].ends_with("250 [eigen]"),
+            "{}",
+            rijen[gekozen]
+        );
+        let bestand = std::fs::read_to_string(eigen_objecten_path()).unwrap();
+        assert!(bestand.contains("KANTOPSLUITING_TROTTOIRBAND_130X150_250"));
+
+        let weg = vec![("eigen_verwijderen", DialogValue::Bool(true))];
+        antwoord(&mut plugin, &mut host, weg);
+        assert_eq!(
+            laag_nu(&plugin),
+            "N-WE-VH-KANTOPSLUITING_TROTTOIRBAND_130X150-G"
+        );
+        assert!(eigen_boom(None).is_none());
+        assert_eq!(host.error_messages.len(), 1);
+    }
+
+    #[test]
+    fn eigen_subobject_heeft_de_symbolen_van_het_object_erboven() {
+        let ouder = object_tree()
+            .iter()
+            .find(|o| object_has_symbol(o) && official_symbol_names(o).is_some())
+            .unwrap();
+        let eigen = EigenObject::onder(ouder, "SPECIAAL").unwrap();
+        wijzig_eigen_objecten(|lijst| lijst.push(eigen.clone())).unwrap();
+        let obj = object_tree().get(&eigen.id()).unwrap();
+        assert_eq!(official_symbol_names(obj), official_symbol_names(ouder));
+        assert_eq!(officieel_object(obj).id, ouder.id);
+    }
+
+    /// InfraDesign gaat bij banden een niveau dieper dan de tabel.
+    #[test]
+    fn pipet_leest_een_laag_met_een_onbekend_subobject() {
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        let lijn = || EntityType::Line(acadrust::entities::Line::new());
+        let laag = "N-WE-VH-KANTOPSLUITING_TROTTOIRBAND_130X150_250-G";
+        pipet_object(&mut plugin, &mut host, lijn(), laag);
+        assert_eq!(laag_nu(&plugin), laag);
+        assert!(host.error_messages.is_empty());
+
+        // Zonder modus voor de laag blijft er ook geen eigen object achter.
+        let fout = "N-WE-VH-KANTOPSLUITING_TROTTOIRBAND_130X150_300-O";
+        pipet_object(&mut plugin, &mut host, lijn(), fout);
+        assert_eq!(host.error_messages.len(), 1);
+        let eigen = nlcs_core::eigen_object::laad(&eigen_objecten_path()).unwrap();
+        assert_eq!(eigen.len(), 1);
+    }
+
+    /// Een knopcommando zou bij een lege Enter herhaald worden, ook na U.
+    #[test]
+    fn instelknoppen_werken_zonder_commando_dat_enter_herhaalt() {
+        let panel = NlcsOpentoolPlugin::panel_def();
+        for (id, _) in INSTELKNOPPEN {
+            assert!(
+                matches!(
+                    find_control(&panel.controls, id),
+                    Some(
+                        DialogControl::Button { action: None, .. }
+                            | DialogControl::ImageButton { action: None, .. }
+                    )
+                ),
+                "{id}"
+            );
+        }
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        let actief = plugin.state.lock().unwrap().wizard.auto_layer;
+        plugin.on_notification_with_host(
+            &mut host,
+            None,
+            HostNotification::PanelAction {
+                panel_id: PANEL_ID.to_string(),
+                control_id: "actief_aan".to_string(),
+                action: "click".to_string(),
+                value: None,
+            },
+        );
+        assert_eq!(plugin.state.lock().unwrap().wizard.auto_layer, !actief);
+    }
+
+    #[test]
+    fn pipet_neemt_tekst_en_maatvoering_over() {
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        let tekst = acadrust::entities::MText {
+            style: "NLCS-ISO-M500-T35_ITALIC".to_string(),
+            background_fill_flags: 0x03,
+            ..Default::default()
+        };
+        let laag = "N-WE-VH-KANTVERHARDING-T35";
+        pipet_object(
+            &mut plugin,
+            &mut host,
+            EntityType::MText(Box::new(tekst)),
+            laag,
+        );
+        assert_eq!(laag_nu(&plugin), laag);
+        assert!(plugin.state.lock().unwrap().wizard.tekst_maskeren);
+        assert_eq!(
+            host.current_styles.last().unwrap(),
+            &(false, "NLCS-ISO-M500-T35_ITALIC".to_string())
+        );
+        assert_eq!(SCHAAL_UI[host.last_options("schaal").unwrap().1].0, "1:500");
+
+        let naam = "NLCS-M100-T18_CURSIEF-BOL_L3_H1";
+        let mut stijl = acadrust::tables::DimStyle::new(naam);
+        stijl.dimtfill = 1;
+        host.doc.dim_styles.add(stijl).unwrap();
+        let mut maat = acadrust::entities::DimensionLinear::default();
+        maat.base.style_name = naam.to_string();
+        let maat = EntityType::Dimension(Box::new(acadrust::entities::Dimension::Linear(maat)));
+        let laag = "N-WE-VH-KANTVERHARDING-M";
+        pipet_object(&mut plugin, &mut host, maat, laag);
+        assert_eq!(laag_nu(&plugin), laag);
+        assert!(plugin.state.lock().unwrap().wizard.maatvoering_maskeren);
+        assert_eq!(
+            host.current_styles.last().unwrap(),
+            &(true, naam.to_string())
+        );
+        assert_eq!(
+            host.last_options("maatvoering_lengtedecimalen").unwrap().1,
+            3
+        );
+    }
+
+    #[test]
+    fn pipet_neemt_arcering_en_vulkleur_over() {
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        let (obj, arcering) = object_tree()
+            .iter()
+            .filter(|o| o.hoofdgroep == "VH" && object_supports_mode(o, DrawMode::Arcering, 0))
+            .find_map(|o| {
+                arcering_candidates_for_aobject(&o.aobject, &snapshot().arceringen)
+                    .into_iter()
+                    .find(|a| a.arcering.ends_with("-SO"))
+                    .map(|a| (o, a))
+            })
+            .unwrap();
+        let mut hatch = acadrust::entities::Hatch::default();
+        hatch.pattern.name = arcering.arcering.clone();
+        hatch.pattern_scale = arcering.schaal.trim().parse::<f64>().unwrap() * 0.5;
+        let laag = format!("N-WE-VH-{}-A", obj.omschrijving);
+        pipet_object(
+            &mut plugin,
+            &mut host,
+            EntityType::Hatch(Box::new(hatch)),
+            &laag,
+        );
+        assert_eq!(laag_nu(&plugin), laag);
+        {
+            let state = plugin.state.lock().unwrap();
+            let gekozen = &state.wizard.arcering_candidates[state.wizard.arcering_index];
+            assert_eq!(gekozen.arcering, arcering.arcering);
+            assert_eq!(SCHAAL_UI[state.wizard.schaal_index].0, "1:500");
+        }
+
+        let obj = object_tree()
+            .iter()
+            .find(|o| o.hoofdgroep == "VH" && NlcsOpentoolPlugin::nlcs_vulkleur(o, "N").is_some())
+            .unwrap();
+        let laag = format!("N-WE-VH-{}-V", obj.omschrijving);
+        let mut tabel = acadrust::tables::Layer::new(&laag);
+        tabel.color = Color::from_rgb(1, 2, 3);
+        host.doc.layers.add(tabel).unwrap();
+        let hatch = EntityType::Hatch(Box::default());
+        pipet_object(&mut plugin, &mut host, hatch, &laag);
+        assert_eq!(laag_nu(&plugin), laag);
+        assert_eq!(
+            plugin.state.lock().unwrap().wizard.vlakvulling_eigen_kleur,
+            Some(Vulkleur::Rgb(1, 2, 3))
+        );
+
+        assert_eq!(
+            symboolnaam_van_blok("NLCS_SYM_SVW-BORD-SO (2)"),
+            "SVW-BORD-SO"
+        );
+        assert_eq!(symboolnaam_van_blok("SVW-BORD (A)"), "SVW-BORD (A)");
+    }
+
+    /// Een laag die in het lagenvenster van OCS is gewijzigd, staat zo in het
+    /// paneel. De opgeslagen keuze blijft gelijk; resetten zet de laag terug.
+    #[test]
+    fn paneel_leest_de_laag_uit_de_tekening() {
+        let pad =
+            std::env::temp_dir().join(format!("nlcs_plugin_beeld_{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&pad);
+        let plugin = NlcsOpentoolPlugin::default();
+        kies(&plugin, &id_van("VH", "KANTVERHARDING"));
+        let mut state = plugin.state.lock().unwrap();
+        let spec = NlcsOpentoolPlugin::compose_layer(&state).unwrap();
+        let naam = spec.layer_name.clone();
+        let mut host = RecordingHost::default();
+        // Eerder zelf geel gekozen; de laag in de tekening gaat voor.
+        assert!(NlcsOpentoolPlugin::apply_kleur_override(
+            &mut state, &mut host, &pad, &naam, 2
+        ));
+        let mut laag = acadrust::tables::Layer::new(&naam);
+        laag.color = Color::Index(6);
+        laag.line_weight = LineWeight::Value(35);
+        host.doc.layers.add(laag).unwrap();
+
+        let beeld = NlcsOpentoolPlugin::laag_beeld(&host, &spec, &pad);
+        let stand = NlcsOpentoolPlugin::eigenschap_kleur_stand(&spec, &beeld.store);
+        assert_eq!((stand.aci, stand.aangepast), (6, true));
+        assert_eq!(beeld.kleur, Some(Vulkleur::Aci(6)));
+        let entry = beeld.store.get(&naam).unwrap();
+        assert_eq!((entry.lijndikte, &entry.lijntype), (None, &None));
+        let opgeslagen = GlobalOverrideStore::load(&pad).unwrap();
+        assert_eq!(opgeslagen.get(&naam).unwrap().kleur, Some(2));
+
+        host.doc.layers.get_mut(&naam).unwrap().color = Color::from_rgb(1, 2, 3);
+        NlcsOpentoolPlugin::update_panel_preview(&mut state, &mut host);
+        assert!(matches!(
+            host.last_value("eigenschap_co"),
+            Some(DialogValue::Text(t)) if t == "RGB 1,2,3"
+        ));
+
+        // Twee stappen te dik: de waarschuwing staat op de plek van AANGEPAST.
+        let te_zien = |host: &RecordingHost| {
+            matches!(
+                host.last_value("eigenschap_waarschuwing:visible"),
+                Some(DialogValue::Visible(true))
+            )
+        };
+        assert!(!te_zien(&host));
+        host.doc.layers.get_mut(&naam).unwrap().line_weight = LineWeight::Value(100);
+        NlcsOpentoolPlugin::update_panel_preview(&mut state, &mut host);
+        assert!(te_zien(&host));
+        assert_eq!(host.last_visible("eigenschap_aangepast"), Some(false));
+
+        // Ook zonder opgeslagen keuze werkt "Terug naar NLCS-standaard".
+        std::fs::remove_file(&pad).unwrap();
+        NlcsOpentoolPlugin::eigenschap_kleur_reset_gekozen(&mut state, &mut host, &pad);
+        let terug = host.gewijzigde_lagen.last().unwrap();
+        assert!(terug.color.is_some() && terug.color != Some(Color::Index(6)));
+        let _ = std::fs::remove_file(&pad);
+    }
+
+    /// HULPLIJN plot standaard niet, de rest wel; de eigen keuze wordt onthouden
+    /// en de laag in de tekening gaat altijd voor.
+    #[test]
+    fn niet_plotten_volgt_laag_keuze_en_standaard() {
+        let pad =
+            std::env::temp_dir().join(format!("nlcs_plugin_plot_{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&pad);
+        let plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        let niet = |host: &RecordingHost, laag: &str| {
+            NlcsOpentoolPlugin::laag_niet_plotten(host, laag, &pad)
+        };
+        assert!(niet(&host, "X-XX-AL-HULPLIJN-G"));
+        assert!(niet(&host, "N-WE-VH-HULPLIJN_RIJWEG-G"));
+        assert!(!niet(&host, "X-XX-AL-AANKLEDING-G"));
+
+        selecteer_trottoirband_op_de_kop(&plugin);
+        let mut state = plugin.state.lock().unwrap();
+        let laag = NlcsOpentoolPlugin::compose_layer(&state)
+            .unwrap()
+            .layer_name;
+        NlcsOpentoolPlugin::niet_plotten_gekozen(&mut state, &mut host, true, &pad);
+        assert!(niet(&host, &laag));
+        assert!(host.gewijzigde_lagen.is_empty());
+        let store = GlobalOverrideStore::load(&pad).unwrap();
+        assert!(store.get(&laag).is_none(), "geen NLCS-afwijking");
+
+        host.doc
+            .layers
+            .add(acadrust::tables::Layer::new(&laag))
+            .unwrap();
+        assert!(!niet(&host, &laag), "de laag in de tekening gaat voor");
+        NlcsOpentoolPlugin::niet_plotten_gekozen(&mut state, &mut host, true, &pad);
+        let laatste = host.gewijzigde_lagen.last().unwrap();
+        assert_eq!(laatste.plottable, Some(false));
+        assert!(laatste.color.is_none() && laatste.linetype.is_none());
+        std::fs::remove_file(&pad).unwrap();
+
+        // Het paneel toont een van de twee printers.
+        for (plot, aan) in [(false, false), (true, true)] {
+            host.doc.layers.get_mut(&laag).unwrap().is_plottable = plot;
+            NlcsOpentoolPlugin::update_panel_preview(&mut state, &mut host);
+            assert_eq!(
+                host.last_value("eigenschap_plot_aan:visible"),
+                Some(&DialogValue::Visible(aan))
+            );
+            assert_eq!(
+                host.last_value("eigenschap_plot_uit:visible"),
+                Some(&DialogValue::Visible(!aan))
+            );
+        }
+    }
+
+    #[test]
+    fn algemene_objecten_staan_onder_elke_hoofdgroep() {
+        for code in hoofdgroep_codes().iter().filter(|code| *code != "ZZ") {
+            let tak = format!("ZZ@{code}");
+            assert_eq!(
+                NlcsOpentoolPlugin::tree_children_ids(code).last(),
+                Some(&tak)
+            );
+            let namen: Vec<&str> = object_tree()
+                .iter()
+                .filter(|o| o.hoofdgroep == *code)
+                .map(|o| o.omschrijving.as_str())
+                .collect();
+            for naam in [
+                "HULPLIJN",
+                "PEIL_UITGIFTE",
+                "GRENS",
+                "GRENS_WERK",
+                "DETAIL5",
+            ] {
+                let aantal = namen.iter().filter(|n| **n == naam).count();
+                assert_eq!(aantal, 1, "{code} {naam}");
+            }
+            assert!(!namen.iter().any(|n| n.starts_with('(')), "{code}");
+        }
+        // KG heeft zelf GRENS; de algemene subgrenzen hangen dan los in de tak.
+        let kg = NlcsOpentoolPlugin::tree_children_ids("ZZ@KG");
+        assert!(kg.contains(&id_van("KG", "GRENS_WERK")));
+        assert!(!id_van("KG", "GRENS").contains('@'));
+        assert_eq!(
+            NlcsOpentoolPlugin::tree_node_label("ZZ@VH", Some("VH")),
+            "ALGEMENE OBJECTEN"
+        );
+        // De kop is geen object: grijs waar niets kan, open waar wel iets kan.
+        let kan = |mode| NlcsOpentoolPlugin::tree_row_supported("ZZ@VH", Some(mode), 0);
+        assert!(kan(DrawMode::Geometrie));
+        assert!(!kan(DrawMode::Symbolen));
+    }
+
+    #[test]
+    fn algemene_en_al_objecten_krijgen_de_goede_laag() {
+        for (hoofdgroep, naam, laag) in [
+            ("VH", "HULPLIJN", "N03-WE-VH-HULPLIJN-G"),
+            ("RI", "HULPLIJN", "N03-WE-RI-HULPLIJN-G"),
+            ("AL", "HULPLIJN", "X-XX-AL-HULPLIJN-G"),
+            ("AL", "LEGENDA", "X-XX-AL-LEGENDA-G"),
+        ] {
+            let plugin = NlcsOpentoolPlugin::default();
+            kies(&plugin, &id_van(hoofdgroep, naam));
+            let mut state = plugin.state.lock().unwrap();
+            state.wizard.substatus_value = 3.0;
+            let spec = NlcsOpentoolPlugin::compose_layer(&state).unwrap();
+            assert_eq!(spec.layer_name, laag);
+            // De lagen worden echt gemaakt, en de eigen keuzes blijven staan.
+            let mut host = RecordingHost::default();
+            assert!(
+                NlcsOpentoolPlugin::create_layer(&mut state, &mut host),
+                "{laag}"
+            );
+            assert_eq!(state.wizard.status_index, 0);
+            assert_eq!(discipline_code_at(state.wizard.discipline_index), "WE");
+        }
+        // XX blijft verboden buiten AL.
+        let plugin = NlcsOpentoolPlugin::default();
+        kies(&plugin, &id_van("VH", "HULPLIJN"));
+        let mut state = plugin.state.lock().unwrap();
+        state.wizard.discipline_index = discipline_codes().iter().position(|c| c == "XX").unwrap();
+        assert!(NlcsOpentoolPlugin::compose_layer(&state).is_err());
+    }
+
+    #[test]
+    fn zoeken_toont_algemene_objecten_bij_de_gekozen_hoofdgroep() {
+        let plugin = NlcsOpentoolPlugin::default();
+        kies(&plugin, "bestaat niet");
+        let hulplijnen = |plugin: &NlcsOpentoolPlugin| -> Vec<String> {
+            let mut state = plugin.state.lock().unwrap();
+            state.wizard.tree_search = "hulplijn".to_string();
+            let rows = NlcsOpentoolPlugin::boom_rijen(&state, None);
+            let eerste = NlcsOpentoolPlugin::eerste_zoek_treffer(&state);
+            assert!(rows.iter().any(|(id, _, _)| Some(id) == eerste.as_ref()));
+            rows.into_iter().map(|(id, _, _)| id).collect()
+        };
+        let alle = hulplijnen(&plugin);
+        assert!(
+            alle.contains(&id_van("RI", "HULPLIJN")) && alle.contains(&id_van("VH", "HULPLIJN"))
+        );
+        kies(&plugin, &id_van("RI", "PEIL"));
+        let bij_ri = hulplijnen(&plugin);
+        assert!(bij_ri.contains(&id_van("RI", "HULPLIJN")));
+        assert!(!bij_ri.iter().any(|id| id == "VH" || id.ends_with("@VH")));
     }
 
     #[test]
@@ -16106,6 +19313,7 @@ mod tests {
         let plugin = NlcsOpentoolPlugin::default();
         let mut host = RecordingHost::default();
         plugin.dispatch(&mut host, CMD_LAAG);
+        zonder_object(&plugin);
         plugin.dispatch(&mut host, "NLCS_GEOMETRIE_ARC");
         assert!(host.executed_commands.is_empty());
         assert!(!host.error_messages.is_empty());
@@ -16520,6 +19728,10 @@ mod tests {
             let Some(parent_id) = &obj.kind_van else {
                 continue;
             };
+            // De tak "Algemene objecten" is een kop zonder eigen objectnaam.
+            if parent_id.starts_with(ALGEMENE_TAK) {
+                continue;
+            }
             let label = NlcsOpentoolPlugin::tree_node_label(&obj.id, Some(parent_id));
             assert!(
                 !label.is_empty(),
@@ -17223,6 +20435,7 @@ mod tests {
         let mut plugin = NlcsOpentoolPlugin::default();
         let mut host = RecordingHost::default();
         plugin.dispatch(&mut host, CMD_LAAG);
+        zonder_object(&plugin);
         let obj = object_tree()
             .iter()
             .find(|o| o.omschrijving == "GESLOTENVERHARDING_BENTONIET")
@@ -17325,6 +20538,8 @@ mod tests {
         let mut host = RecordingHost::default();
         plugin.dispatch(&mut host, CMD_LAAG);
         klik_modusknop(&mut plugin, &mut host, DrawMode::Geometrie);
+        // De tak van het beginobject weer dicht, zodat de klik hieronder opent.
+        plugin.state.lock().unwrap().wizard.tree_expanded.clear();
         {
             let state = plugin.state.lock().unwrap();
             assert_eq!(state.wizard.active_mode, Some(DrawMode::Geometrie));

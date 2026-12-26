@@ -11,6 +11,7 @@ pub mod csv;
 pub mod database;
 pub mod discipline;
 pub mod eigen;
+pub mod eigen_object;
 pub mod error;
 pub mod hatch;
 pub mod layer_name;

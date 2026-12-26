@@ -2,6 +2,77 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## v0.32.0 — Pipet, match, eigen subobjecten en algemene objecten
+
+- **27 objecten die ontbraken staan nu in de boom**, zoals HULPLIJN, HARTLIJN,
+  PEIL, NAP, GRENS en DETAIL1 t/m 5. Elke hoofdgroep heeft onderaan een tak
+  "Algemene objecten". De laag krijgt de hoofdgroep waar u het object kiest:
+  onder VH wordt het `N-WE-VH-HULPLIJN-G`, onder RI `N-WE-RI-HULPLIJN-G`.
+- **Objecten onder AL (Algemeen) werken nu gewoon**: LEGENDA wordt vanzelf
+  `X-XX-AL-LEGENDA-G`, zoals de NLCS voorschrijft. Eerst volgde een foutmelding.
+  Uw eigen status en vakdiscipline blijven staan voor het volgende object.
+- **Lijndikte en lijntype wijzigen** kan nu ook, onder Eigenschappen. Bij
+  lijndikte kiest u een stap dunner of dikker; meer staat de NLCS niet toe. Bij
+  lijntype kiest u uit alle NLCS-lijntypen, met een zoekveld. De standaard staat
+  bovenaan met "(NLCS)" erachter.
+- **Een wijziging werkt meteen door** op de laag in de open tekening, ook bij
+  kleur en bij "Terug naar NLCS-standaard". Eerst gold die alleen voor nieuwe
+  lagen.
+- **Zoeken** op bijvoorbeeld "hulplijn" toont het algemene object alleen bij de
+  hoofdgroep van het laatst gekozen object.
+- **Meteen tekenen na het starten**: de tool staat in Geometrie met AL >
+  AANKLEDING gekozen. De laag `X-XX-AL-AANKLEDING-G` ontstaat bij het eerste
+  tekencommando.
+- **De tekenknoppen van Open CAD Studio zelf volgen nu altijd het gekozen
+  object**, ook de varianten zoals cirkel met 2 punten, boog met 3 punten,
+  gedraaide rechthoek en polygoon. Tekst en maatvoering komen op de eigen laag
+  van het object.
+- **Actief dwingt de NLCS af**: is er geen NLCS-laag mogelijk, bijvoorbeeld een
+  arcering op een object zonder arcering, dan stopt het commando met een uitleg.
+  Zet Actief uit om vrij te tekenen. De tekst bij de knop en een melding bij het
+  omzetten leggen dit uit.
+- **Wel of niet plotten** met een printerknop onder Eigenschappen, zoals in het
+  lagenvenster van Open CAD Studio. Met het rode kruisje blijft de laag zichtbaar
+  op het scherm, maar komt hij niet op de plot. HULPLIJN plot standaard niet. Uw
+  keuze geldt ook voor nieuwe tekeningen.
+- **Bovenste rij uitgelijnd met de modusknoppen**: Sub staat boven Symbolen, pipet
+  en match staan boven Arcering en Vlakvulling, even groot als Actief.
+- **Status X wordt geweigerd buiten AL**, zoals de NLCS voorschrijft. Eerst kon
+  een laag als `X-WE-GR-BEPLANTING-G` ontstaan.
+- **De getoonde laagnaam klopt in elke modus**: bij Symbool staat er nu de
+  symboollaag (S), bij Arcering de arceringslaag (A).
+- **Duidelijke labels** onder Eigenschappen: Lijndikte, Kleur en Lijntype in plaats
+  van lw, co en lt.
+- **Grijze takken klappen vanzelf dicht** als u van modus wisselt, bijvoorbeeld AL
+  bij Arcering. Takken waar wel iets bruikbaars onder zit, blijven open.
+- **Wijzigingen uit het lagenvenster van Open CAD Studio** staan nu ook in het
+  paneel: kleur, lijndikte, lijntype en plotten. Het paneel leest de laag opnieuw
+  als u een modus of object kiest of begint te tekenen.
+- **Waarschuwing bij een lijndikte die niet mag**: is een laag twee stappen of meer
+  dikker of dunner dan de NLCS-standaard, dan staat dat in rood onder
+  Eigenschappen, met de dikte die nog wel mag. Tekenen kan gewoon doorgaan.
+- **De pipet werkt**: klik een object in de tekening en de tool neemt laag,
+  modus, object en instellingen over (schaal, tekst- en maatstijl, symbool,
+  arcering, vulkleur). Daarna tekent u op dezelfde manier verder. De objectenboom
+  toont dan alleen het pad naar dat object; met de bovenste rij of een zoekwoord
+  krijgt u de hele boom terug.
+- **De matchknop werkt**: zet de laag en instellingen van de tool op objecten die
+  u selecteert. Alleen objecten die bij de modus passen veranderen. Symbolen
+  houden hun eigen object en krijgen de gekozen status: bij Vervallen komt de
+  V-versie van het symbool ervoor in de plaats, op de V-laag.
+- **Rustiger iconen voor pipet, match en instellingen**, uit Open CAD Studio zelf.
+  Alleen de zes modusknoppen vallen nu nog op.
+- **Eigen subobjecten**: met "+ Eigen" naast Volgende voegt u een niveau toe onder
+  het gekozen object, bijvoorbeeld 250 onder TROTTOIRBAND_130X150. Kleur,
+  lijndikte, lijntype en symbolen komen van het object erboven. In de boom staat er
+  [eigen] achter. De pipet voegt zo'n onbekend subobject zelf toe, bijvoorbeeld uit
+  een tekening die met een ander pakket is gemaakt.
+- **Ongedaan maken blijft ongedaan**: na "Terug naar NLCS-standaard" en "u" voerde
+  een extra Enter de knop opnieuw uit. Knoppen die alleen iets instellen, worden
+  niet meer door Enter herhaald.
+- **Een opengeklapte tak kan altijd dicht**, ook als er voor de gekozen modus
+  niets bruikbaars onder zit.
+
 ## v0.31.0 — Terug naar een permanente objectenboom, grijze n.v.t.-rijen, icoonknoppen
 
 - **De vaste objectenboom is TERUG** (na één versie popup-werken): één

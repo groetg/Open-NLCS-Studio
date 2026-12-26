@@ -3873,3 +3873,109 @@ labels hebben geen kleur per deel. De host meet geen tekst voor ons en gebruikt
 het systeemlettertype; `teken_breedte` benadert dat met gemeten maten van Adwaita
 Sans en DejaVu Sans. Een Sketch heeft een vaste breedte (410 px): in een smaller
 gesleept paneel valt het einde van een lange naam weg.
+
+## v0.32.0 — ZZ-objecten en X-XX-AL (2026-12-26)
+
+Aanleiding: InfraDesign toonde onder AL objecten die bij ons ontbraken. Die staan
+in de tabel onder ZZ, en ZZ viel bij ons altijd buiten het disciplinefilter.
+Formele Beschrijving 5.0 §5.1.4f: ZZ-objecten "worden op de gewenste HOOFDGROEP
+geplaatst". `algemene_objecten` maakt daarom per hoofdgroep een kopie met id
+`<id>@<hoofdgroep>`, onder de tak `ZZ@<hoofdgroep>`; de rest van de code ziet
+gewone objecten. `(M)`/`(T..)` doen niet mee (zie nl-digigo/NLCS#979). Heeft de
+hoofdgroep zelf een object met die naam (GRENS in KG en OG), dan gaat dat voor.
+
+§5.1.4e: AL mag alleen met status X en discipline XX. `compose_layer` vult die nu
+in (zonder substatus) in plaats van te weigeren. `X-XX-AL-HULPLIJN-G` is volgens
+een reactie in NLCS#421 toegestaan. Onze lezing ligt ter bevestiging bij
+nl-digigo/NLCS#982; het antwoord was er nog niet toen dit gebouwd werd.
+
+**Lijndikte en lijntype aanpassen.** `nlcs_core::overrides` kende beide velden
+al; nu is er een keuzelijst voor. De Functionele Specificatie 5.2 geeft "vrijheid
+om objecten een andere visuele presentatie (kleuren/lijntypes/lijndiktes) te
+geven". Voor lijndikte geldt een grens, Formele Beschrijving 5.0 §3.5.2c: een stap
+dunner of dikker (0,35 mag 0,25 of 0,50 worden). Dat zijn precies de buren in
+`LIJNDIKTEN`; voor standaardwaarden buiten die tabel (0,13/0,25/0,50) gebruiken we
+dezelfde regel. Een controletool mag een ander lijntype wel melden (eisen aan
+software 5.2), een stap lijndikte niet. `werk_bestaande_laag_bij` past met
+`LayerModify` alleen de gewijzigde eigenschap aan op een laag die al bestaat.
+
+**Beginobject en afdwingen.** Wens gebruiker: na het starten meteen op de
+AANKLEDING-laag kunnen tekenen, en de knoppen van OCS moeten de gekozen laag
+volgen. `toon_paneel` kiest AL > AANKLEDING als er nog niets gekozen is. De
+koppeling met OCS-commando's bestond al (v0.8.0), maar miste de lintknoppen: OCS
+meldt daar de `name()` van de tekenwijze (`CIRCLE_2P`, `ARC_SCE`, `RECT_ROT`,
+`POLY`), gecheckt in `crates/ocs_commands/src/modules/draw/draw/` op a9f1cba.
+Wij vergelijken nu het deel voor de `_`. `laag_voor_commando` zet ook de modus om,
+omdat `compose_layer` daarmee het element bepaalt. Wisselen na de start is op
+tijd: de host leest `active_layer` pas bij het vastleggen
+(`command_driver/entity_commit.rs`). Lukt de laag niet, dan
+`CommandRequest::Cancel`. Niet gekoppeld: bewerken (OFFSET, COPY; die houden de
+laag van het bronobject), LEADER/MLEADER, TABLE, WIPEOUT en 3D-solids.
+
+**Niet-plotbare geometrie.** De NLCS noemt geen Defpoints en geen algemene
+niet-plotbare laag, en de objecttabel heeft geen plotkolom. Wel staat in de
+"Eisen aan tekeningen en modellen 5.1" (nl-digigo.github.io/NLCS/
+requirementscadmodels/5-1/) bij element `O`: "extra hulpvlak dat niet geplot
+hoeft te worden", en bij Hulplijnen dat een toevoeging mag, zoals
+`X-XX-AL-HULPLIJN_RIJWEG-G`. Voor hulpgeometrie is `X-XX-AL-HULPLIJN-G`
+de plek, in plaats van Defpoints.
+
+De printerknop (`plot_knop`) zet `is_plottable` op de laag. HULPLIJN staat standaard
+op niet plotten: keuze van de gebruiker, geen NLCS-regel. De keuze staat in
+`GlobalOverrideStore.niet_plotten`, bewust buiten `PropertyOverride`: anders zou
+AANGEPAST verschijnen en de resetknop de plotkeuze wissen. De knop toont
+de laag in de open tekening als die bestaat. Hij staat in de rij van `lw`/`co`,
+omdat het paneeldeel niet hoger mocht worden en de host een ImageButton uitrekt
+(naast `lt` zou hij de helft innemen; `plugin_dialog/form_view.rs`, `svg_image`).
+
+**Status X en de getoonde laagnaam.** Op een schermafbeelding stond
+`X-WE-GR-BEPLANTING-GD` in de modus Symbool. Twee fouten: `compose_layer`
+controleerde §5.1.4e wel voor XX en AL, maar niet voor status X; en het paneel
+toonde het laatst gebruikte element, terwijl de startknop S gebruikte.
+`variant_volgt_modus` zet het element nu bij elke verversing gelijk aan de modus.
+
+**De laag in de tekening gaat voor.** `laag_beeld` vergelijkt de bestaande laag
+met de NLCS-standaard en levert het verschil als afwijking, alleen voor de
+weergave; `overrides.json` blijft gelijk. Verversen gebeurt bij modus, objectkeuze
+en commandostart, niet bij `DrawingChanged`: `document()` haalt via IPC de hele
+tekening op (`ipc/v4/client.rs`, `fetch_document`) en dat zou bij elke bewerking
+gebeuren.
+
+**Lijndikte buiten §3.5.2c.** `lijndikte_waarschuwing` gebruikt dezelfde lijst als
+de keuzelijst. De melding is een rode Sketch op de plek van AANGEPAST (een `Label`
+tekent de host altijd grijs, `plugin_dialog/form_view.rs`), dus zonder pop-up,
+blokkade of extra hoogte. Ook tussenmaten uit het lagenvenster, zoals 0,30 mm,
+geven een melding.
+
+**Pipet.** `lees_object` ontleedt de laagnaam en zet de keuzes in de state;
+`compose_layer` moet daarna dezelfde laagnaam geven, anders gaat alles terug. De
+instellingen komen uit de stijlnaam (`tekst_uit_naam`, `maatvoering_uit_naam`),
+de bloknaam of het patroon. `on_object_pick` krijgt geen host, dus de keuze gaat
+via `aangewezen` naar de eerstvolgende `CommandStateChanged`. Niet overgenomen:
+eigen kleur, lijndikte of lijntype van het object, en de draaiing van een symbool
+of arcering.
+
+Een plugin kan een `ListBox` niet laten scrollen (API v81: de `scrollable` in
+`plugin_panel.rs` heeft geen id en `ChoiceOptions` zet alleen de markering). Na de
+pipet toont de boom daarom alleen het pad naar het object (`tree_focus`). Gevraagd in
+OCS #5933; komt die er, dan kan dit pad weg.
+
+**Match.** De omgekeerde richting (`zet_over_op`), alleen voor soorten objecten
+die bij de modus passen. Een blok houdt zijn eigen object en symbool en krijgt de
+status van de tool; anders zou een selectie met verschillende symbolen in een en
+hetzelfde symbool veranderen. Alle 1896 V-symbolen heten `V-` plus de gewone naam,
+op vier zonder gewone versie na. De host weigert een andere bloknaam op een
+bestaand blok (`validate_entity_mutation`), dus er komt een nieuw blok en het oude
+gaat weg. Schaal en draaiing van het blok blijven gelijk.
+
+**Eigen subobjecten.** De tabel stopt bij `KANTOPSLUITING_TROTTOIRBAND_130X150`;
+InfraDesign gaat door tot `_250` (de hoogte). Functionele specificatie §3.4.1 staat
+eigen objecten toe en de eisen aan software vragen erom. Opslag op naam in
+`eigen_objecten.json` naast `overrides.json`, want ids horen bij een NLCS-versie;
+komt een naam later in de officiële tabel, dan gaat die voor (`met_eigen`).
+
+**Undo en Enter.** De host onthoudt een knop met een `action` als laatste commando
+en herhaalt dat bij een lege Enter; `U` wordt niet onthouden (v2026.52,
+`remember_command` in `src/app/commands/mod.rs`). Uit het logboek van de gebruiker
+afgeleid, niet nagespeeld. Zonder `action` stuurt de host een `click`, zie
+`INSTELKNOPPEN`.
