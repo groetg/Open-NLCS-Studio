@@ -339,8 +339,18 @@ De donaties worden op twee manieren gebruikt:
 
 - een deel dekt de kosten van de ontwikkeling van Open NLCS Studio;
 - een deel wordt weer gedoneerd aan de makers en beheerders van
-  [Open CAD Studio](https://github.com/HakanSeven12/OpenCADStudio) en van de
-  NLCS-systematiek ([nl-digigo](https://github.com/nl-digigo/NLCS)).
+  [Open CAD Studio](https://github.com/HakanSeven12/OpenCADStudio).
+
+### Steun ook de NLCS zelf
+
+Zonder de NLCS zou deze plugin er niet zijn. digiGO beheert de standaard en
+vraagt daarvoor een bescheiden, kostendekkende bijdrage per werkplek. Gebruik je
+de NLCS in je werk, meld je dan bij digiGO aan als supporter. Dat staat los van
+een donatie aan Open NLCS Studio.
+
+<p>
+  <a href="https://www.digigo.nu/standaarden/nlcs/beheer/#support%20NLCS"><img alt="Word supporter van de NLCS bij digiGO" src="https://img.shields.io/badge/Word%20supporter%20van%20de%20NLCS-digiGO-15393b?style=for-the-badge"></a>
+</p>
 
 ## Over het initiatief
 
