@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 300" width="760" height="300" role="img" aria-label="Downloads van Open NLCS Studio: 14 op 26 dec 2026">
+<style>text{font:13px system-ui,-apple-system,'Segoe UI',sans-serif;fill:#52514e}.v{fill:#fcfcfb}.k{font-size:16px;font-weight:600;fill:#0b0b0b}.w{font-weight:600;fill:#0b0b0b}.r{stroke:#e1e0d9}.l{fill:none;stroke:#2a78d6;stroke-width:2;stroke-linejoin:round}.p{fill:#2a78d6;stroke:#fcfcfb;stroke-width:2}.s{fill:#2a78d6}@media(prefers-color-scheme:dark){text{fill:#c3c2b7}.v{fill:#1a1a19}.k,.w{fill:#fff}.r{stroke:#383835}.l{stroke:#3987e5}.p{fill:#3987e5;stroke:#1a1a19}.s{fill:#3987e5}}</style>
+<rect class="v" width="760" height="300" rx="8"/>
+<text class="k" x="20" y="30">Totaal aantal downloads van de plugin</text>
+<text x="20" y="50">Windows, Linux en macOS samen, gemeten t/m 26 dec 2026</text>
+<line class="r" x1="56" x2="700" y1="250.0" y2="250.0"/>
+<text x="46" y="254.0" text-anchor="end">0</text>
+<line class="r" x1="56" x2="700" y1="193.3" y2="193.3"/>
+<text x="46" y="197.3" text-anchor="end">5</text>
+<line class="r" x1="56" x2="700" y1="136.7" y2="136.7"/>
+<text x="46" y="140.7" text-anchor="end">10</text>
+<line class="r" x1="56" x2="700" y1="80.0" y2="80.0"/>
+<text x="46" y="84.0" text-anchor="end">15</text>
+<text x="378.0" y="274" text-anchor="middle">De meting is net gestart; elke dag komt er een punt bij.</text>
+<text x="56" y="274" text-anchor="start">26 dec</text>
+<circle class="p" cx="56.0" cy="91.3" r="5"/>
+<text class="w" x="67.0" y="95.3">14</text>
+</svg>
