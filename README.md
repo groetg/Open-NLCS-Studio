@@ -12,7 +12,6 @@
   <a href="https://opennlcs.studio"><img alt="Website" src="https://img.shields.io/badge/website-opennlcs.studio-15393b?style=flat-square"></a>
   <a href="https://matrix.to/#/%23opennlcs-studio:matrix.groet-infra.nl"><img alt="Matrix" src="https://img.shields.io/badge/Matrix-%23opennlcs--studio%3Amatrix.groet--infra.nl-15393b?logo=matrix&logoColor=white&style=flat-square"></a>
   <a href="https://github.com/groetg/Open-NLCS-Studio/releases"><img alt="Release" src="https://img.shields.io/github/v/release/groetg/Open-NLCS-Studio?style=flat-square&color=15393b&label=release"></a>
-  <a href="https://github.com/groetg/Open-NLCS-Studio/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/groetg/Open-NLCS-Studio/total?style=flat-square&color=15393b&label=downloads"></a>
   <a href="https://github.com/groetg/Open-NLCS-Studio/issues"><img alt="Issues" src="https://img.shields.io/github/issues/groetg/Open-NLCS-Studio?style=flat-square&color=15393b"></a>
   <img alt="NLCS 5.2" src="https://img.shields.io/badge/NLCS-5.2-15393b?style=flat-square">
   <a href="https://ko-fi.com/opennlcs"><img alt="Support us on Ko-fi" src="https://img.shields.io/badge/Support%20us%20on%20Ko--fi-72A4F2?logo=kofi&logoColor=white&style=flat-square"></a>
@@ -328,6 +327,16 @@ ingelezen — niet met de hand overgetypt.)
   [issues](https://github.com/groetg/Open-NLCS-Studio/issues) of in de
   openbare Matrix-kamer
   [#opennlcs-studio:matrix.groet-infra.nl](https://matrix.to/#/%23opennlcs-studio:matrix.groet-infra.nl).
+
+## Downloads
+
+<p align="center">
+  <a href="https://github.com/groetg/Open-NLCS-Studio/blob/statistieken/downloads.csv"><img src="https://raw.githubusercontent.com/groetg/Open-NLCS-Studio/statistieken/downloads.svg" alt="Grafiek met het aantal downloads van Open NLCS Studio" width="760"></a>
+</p>
+
+De grafiek wordt elke dag bijgewerkt en telt alleen de plugin zelf. Een download
+is niet hetzelfde als een gebruiker: wie een nieuwe versie installeert, telt
+opnieuw mee. De plugin verstuurt zelf geen gebruiksgegevens.
 
 ## Steun het project
 
