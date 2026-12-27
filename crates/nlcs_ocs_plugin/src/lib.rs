@@ -122,6 +122,8 @@
 //! zes smalle Column-wrappers, net als het tandwiel). Zie
 //! DEVELOPMENT_CONTEXT.md voor de volledige motivering.
 
+mod bedrijf;
+
 use acadrust::entities::{AttributeEntity, EntityCommon, Insert};
 use acadrust::objects::ObjectType;
 use acadrust::render::{compile as compile_scene, CompileOptions, DrawPath};
@@ -136,7 +138,7 @@ use nlcs_core::snapshot::NlcsSnapshot;
 use nlcs_core::status::Status;
 use ocs_plugin_api::dialog::{
     list_row_id, ButtonStyle, CadColor, DialogControl, DialogDef, DialogResponse, DialogValue,
-    HorizontalAlign, PanelDef, PanelStyle, SketchItem, VerticalAlign,
+    PanelDef, PanelStyle, SketchItem, VerticalAlign,
 };
 use ocs_plugin_api::host::document::types::{Color, LineWeight};
 use ocs_plugin_api::host::{
@@ -285,12 +287,19 @@ const CMD_EIGEN_WEG: &str = "NLCS_EIGEN_VERWIJDEREN";
 /// Een eigen DWG als symbool bij het gekozen object zetten, en weer weghalen.
 const CMD_SYMBOOL_ERBIJ: &str = "NLCS_SYMBOOL_TOEVOEGEN";
 const CMD_SYMBOOL_WEG: &str = "NLCS_SYMBOOL_VERWIJDEREN";
+/// De knoppen bij de bedrijfsmap in de tab Instellingen, zie `bedrijf`.
+const CMD_BEDRIJF_GEBRUIKEN: &str = "NLCS_BEDRIJF_GEBRUIKEN";
+const CMD_BEDRIJF_BIJWERKEN: &str = "NLCS_BEDRIJF_BIJWERKEN";
+const CMD_BEDRIJF_INRICHTEN: &str = "NLCS_BEDRIJF_INRICHTEN";
 /// Knoppen die alleen iets instellen, met hun commando. Ze hebben zelf geen
 /// `action`: de host onthoudt een knopcommando als "laatste commando" en
 /// herhaalt dat bij een lege Enter. Na "u" met spatie en Enter kwam een net
 /// ongedaan gemaakte wijziging zo meteen weer terug, want U wordt niet
 /// onthouden (OCS v2026.52, `remember_command` in commands/mod.rs).
-const INSTELKNOPPEN: [(&str, &str); 7] = [
+const INSTELKNOPPEN: [(&str, &str); 10] = [
+    ("bedrijf_gebruiken", CMD_BEDRIJF_GEBRUIKEN),
+    ("bedrijf_bijwerken", CMD_BEDRIJF_BIJWERKEN),
+    ("bedrijf_inrichten", CMD_BEDRIJF_INRICHTEN),
     ("eigenschap_kleur_reset", CMD_EIGENSCHAP_KLEUR_RESET),
     ("eigenschap_kleur_wijzigen", CMD_EIGENSCHAP_KLEUR_WIJZIGEN),
     ("eigenschap_plot_aan", CMD_NIET_PLOTTEN),
@@ -352,12 +361,6 @@ const ACTIEF_ICON_HOOGTE: f32 = 14.0;
 /// tegen `crates/nlcs_core/src/snapshot.rs`), dus er is niets programmatisch
 /// te leiden — bij een data-update moet deze string met de hand meebewegen.
 const NLCS_DATA_VERSIE: &str = "NLCS 5.2";
-/// Hoogte (logische pixels) van het tandwiel-`ImageButton` rechtsboven in
-/// de middenkolom (vijfde ronde, 2026-12-22). Geen width-constante:
-/// `ImageButton` heeft geen width-veld in dit API (gecheckt tegen de
-/// gepinde bron, dialog.rs:435-444) — de host tekent de knop over de
-/// beschikbare breedte en houdt het SVG vierkant.
-const INSTELLINGEN_KNOP_HOOGTE: f32 = BALK_ICON_HOOGTE;
 const VLAKVULLING_KLEUR_OPTIES: [&str; 2] = ["NLCS-kleur", "Eigen kleur"];
 const VLAKVULLING_TOOLTIP: &str = "Vlakvulling — effen vulkleur (SOLID) op een eigen -V-laag";
 /// Size of the Sketch preview control (logical pixels) and its inner margin.
@@ -787,16 +790,24 @@ fn snapshot() -> &'static NlcsSnapshot {
     })
 }
 
-/// De boom met de eigen subobjecten erbij; `None` als die er niet zijn. Bij elke
-/// wijziging komt er een nieuwe boom en blijft de oude (een paar MB) staan, want
-/// overal in de plugin wijzen `&'static`-verwijzingen erheen. Dat gebeurt alleen
-/// als de gebruiker zelf een object toevoegt of verwijdert.
-#[cfg(not(test))]
-static EIGEN_BOOM: OnceLock<Mutex<Option<&'static ObjectTree>>> = OnceLock::new();
+/// De eigen objecten in de boom: die van het bedrijf en die van de gebruiker.
+#[derive(Clone, Copy, Default)]
+struct EigenBoom {
+    /// De boom met de eigen objecten erbij; `None` als die er niet zijn. Bij elke
+    /// wijziging komt er een nieuwe boom en blijft de oude (een paar MB) staan,
+    /// want overal in de plugin wijzen `&'static`-verwijzingen erheen. Dat
+    /// gebeurt alleen als er een eigen object bij komt of weg gaat.
+    boom: Option<&'static ObjectTree>,
+    /// Welke daarvan van het bedrijf zijn.
+    bedrijf: &'static [EigenObject],
+}
 
 #[cfg(not(test))]
-fn eigen_boom(nieuw: Option<Option<&'static ObjectTree>>) -> Option<&'static ObjectTree> {
-    let boom = EIGEN_BOOM.get_or_init(|| Mutex::new(boom_met_eigen(&laad_eigen_objecten())));
+static EIGEN_BOOM: OnceLock<Mutex<EigenBoom>> = OnceLock::new();
+
+#[cfg(not(test))]
+fn eigen_boom(nieuw: Option<EigenBoom>) -> EigenBoom {
+    let boom = EIGEN_BOOM.get_or_init(|| Mutex::new(laad_boom()));
     let mut boom = boom.lock().unwrap();
     if let Some(nieuw) = nieuw {
         *boom = nieuw;
@@ -807,9 +818,9 @@ fn eigen_boom(nieuw: Option<Option<&'static ObjectTree>>) -> Option<&'static Obj
 /// Elke test heeft zijn eigen instellingenmap (`settings_dir`), dus ook zijn
 /// eigen boom.
 #[cfg(test)]
-fn eigen_boom(nieuw: Option<Option<&'static ObjectTree>>) -> Option<&'static ObjectTree> {
+fn eigen_boom(nieuw: Option<EigenBoom>) -> EigenBoom {
     thread_local! {
-        static BOOM: std::cell::Cell<Option<&'static ObjectTree>> = const { std::cell::Cell::new(None) };
+        static BOOM: std::cell::Cell<EigenBoom> = std::cell::Cell::new(EigenBoom::default());
     }
     if let Some(nieuw) = nieuw {
         BOOM.set(nieuw);
@@ -817,17 +828,73 @@ fn eigen_boom(nieuw: Option<Option<&'static ObjectTree>>) -> Option<&'static Obj
     BOOM.get()
 }
 
-fn boom_met_eigen(eigen: &[EigenObject]) -> Option<&'static ObjectTree> {
-    (!eigen.is_empty()).then(|| &*Box::leak(Box::new(nlcs_boom().met_eigen(eigen))))
+fn laad_boom() -> EigenBoom {
+    let eigen = nlcs_core::eigen_object::laad(&eigen_objecten_path()).unwrap_or_default();
+    boom_met_eigen(&eigen)
+}
+
+/// Heeft het bedrijf een object ook, dan gaat dat voor (`ObjectTree::met_eigen`).
+fn boom_met_eigen(eigen: &[EigenObject]) -> EigenBoom {
+    let mut alles = bedrijf::objecten(&bedrijfskopie_dir());
+    let bedrijf: &'static [EigenObject] = Box::leak(alles.clone().into_boxed_slice());
+    alles.extend_from_slice(eigen);
+    EigenBoom {
+        boom: (!alles.is_empty()).then(|| &*Box::leak(Box::new(nlcs_boom().met_eigen(&alles)))),
+        bedrijf,
+    }
+}
+
+fn is_van_bedrijf(obj: &nlcs_core::object::NlcsObject) -> bool {
+    obj.is_eigen() && eigen_boom(None).bedrijf.iter().any(|e| e.id() == obj.id)
+}
+
+/// De kopie van de bedrijfsmap op deze computer; hier leest de plugin uit.
+fn bedrijfskopie_dir() -> PathBuf {
+    settings_dir().join("bedrijf-kopie")
+}
+
+fn bedrijfsmap_path() -> PathBuf {
+    settings_dir().join("bedrijfsmap.txt")
+}
+
+/// Hier kan ICT de bedrijfsmap voor iedereen vastleggen: alleen een beheerder
+/// van de computer kan dit bestand wijzigen.
+fn bedrijfsmap_ict_path() -> PathBuf {
+    if cfg!(windows) {
+        let map = std::env::var("ProgramData").unwrap_or_else(|_| r"C:\ProgramData".to_string());
+        PathBuf::from(map)
+            .join("Open-NLCS-Studio")
+            .join("bedrijfsmap.txt")
+    } else {
+        PathBuf::from("/etc/open-nlcs-studio/bedrijfsmap.txt")
+    }
+}
+
+/// De ingestelde bedrijfsmap, en of ICT hem heeft vastgelegd.
+fn bedrijfsmap() -> Option<(PathBuf, bool)> {
+    let lees = |pad: PathBuf| bedrijf::pad_uit_tekst(&std::fs::read_to_string(pad).ok()?);
+    lees(bedrijfsmap_ict_path())
+        .map(|map| (map, true))
+        .or_else(|| lees(bedrijfsmap_path()).map(|map| (map, false)))
+}
+
+/// Wat het bijwerken van de kopie opleverde.
+struct BedrijfUitkomst {
+    /// Of er iets veranderd is, of waarom het niet lukte.
+    veranderd: Result<bool, String>,
+    beheer: bool,
+}
+
+fn werk_bedrijf_bij(map: &Path, kopie: &Path) -> BedrijfUitkomst {
+    let veranderd = bedrijf::werk_kopie_bij(map, kopie);
+    BedrijfUitkomst {
+        beheer: veranderd.is_ok() && bedrijf::mag_beheren(map),
+        veranderd,
+    }
 }
 
 fn eigen_objecten_path() -> PathBuf {
     settings_dir().join("eigen_objecten.json")
-}
-
-#[cfg(not(test))]
-fn laad_eigen_objecten() -> Vec<EigenObject> {
-    nlcs_core::eigen_object::laad(&eigen_objecten_path()).unwrap_or_default()
 }
 
 /// Leest het bestand opnieuw, wijzigt de lijst, bewaart hem en ververst de boom.
@@ -840,6 +907,10 @@ fn wijzig_eigen_objecten(wijzig: impl FnOnce(&mut Vec<EigenObject>)) -> Result<(
     eigen_boom(Some(boom_met_eigen(&eigen)));
     Ok(())
 }
+
+const GEEN_BEDRIJFSMAP: &str = "Er is geen bedrijfsmap in gebruik.";
+const ALLEEN_BEHEER: &str =
+    "NLCS: dit is een afspraak van het bedrijf. Alleen een beheerder kan die verwijderen.";
 
 /// Is `naam` het object `boven` zelf, of een subobject daarvan?
 fn valt_onder(naam: &str, boven: &str) -> bool {
@@ -863,7 +934,7 @@ fn officieel_object(obj: &nlcs_core::object::NlcsObject) -> &nlcs_core::object::
 }
 
 fn object_tree() -> &'static ObjectTree {
-    eigen_boom(None).unwrap_or_else(nlcs_boom)
+    eigen_boom(None).boom.unwrap_or_else(nlcs_boom)
 }
 
 /// Alleen de officiële objecten.
@@ -1448,9 +1519,24 @@ fn eigen_symbool_geldt(naam: &str, status_code: &str, weergave_index: usize) -> 
         && symbol_is_cross_section(naam) == (weergave_index == 1)
 }
 
-/// Zet `bron` als eigen symbool bij `obj`, voor een status en wel of niet voor
-/// Doorsnede, en geeft de naam terug.
+/// Alle symbolen: van het bedrijf, van de gebruiker en van de NLCS.
+fn alle_symbolen() -> Vec<SymbolEntry> {
+    let map = bedrijf::symbolen(&bedrijfskopie_dir());
+    let mut entries = collect_symbol_entries(Path::new(""), &map);
+    for entry in &mut entries {
+        entry.bedrijf = true;
+    }
+    entries.extend(collect_symbol_entries(
+        &nlcs_symbols_dir(),
+        &eigen_symbols_dir(),
+    ));
+    entries
+}
+
+/// Zet `bron` als eigen symbool bij `obj` in `doelmap`, voor een status en wel of
+/// niet voor Doorsnede, en geeft de naam terug.
 fn bewaar_eigen_symbool(
+    doelmap: &Path,
     obj: &nlcs_core::object::NlcsObject,
     bron: &Path,
     naam: &str,
@@ -1495,8 +1581,7 @@ fn bewaar_eigen_symbool(
             doorsnede
         )
     );
-    let eigen_dir = eigen_symbols_dir();
-    if collect_symbol_entries(&nlcs_symbols_dir(), &eigen_dir)
+    if alle_symbolen()
         .iter()
         .any(|entry| entry.name.eq_ignore_ascii_case(&naam))
     {
@@ -1507,7 +1592,7 @@ fn bewaar_eigen_symbool(
     if render_symbol_preview(bron)?.is_empty() {
         return Err("in dit bestand staat geen tekenwerk in de modelruimte.".to_string());
     }
-    let map = symboolmap(&eigen_dir, obj);
+    let map = symboolmap(doelmap, obj);
     let doel = map.join(format!("{naam}.dwg"));
     std::fs::create_dir_all(&map)
         .and_then(|()| std::fs::copy(bron, &doel))
@@ -1515,15 +1600,20 @@ fn bewaar_eigen_symbool(
     Ok(naam)
 }
 
-/// Haalt een eigen symbool weg. Het bestand gaat naar `symbolen/verwijderd`,
-/// want het kan de enige kopie zijn.
-fn verwijder_eigen_symbool(path: &Path) -> Result<PathBuf, String> {
+/// Haalt een eigen symbool weg. Het bestand gaat naar de map `verwijderd`, want
+/// het kan de enige kopie zijn. `beheer` is de bedrijfsmap als de gebruiker die
+/// mag wijzigen; het pad van een bedrijfssymbool wijst naar de kopie.
+fn verwijder_eigen_symbool(path: &Path, beheer: Option<&Path>) -> Result<PathBuf, String> {
     let eigen_dir = eigen_symbols_dir();
-    if !path.starts_with(&eigen_dir) {
-        return Err("alleen eigen symbolen kunnen weg.".to_string());
-    }
+    let kopie = bedrijf::symbolen(&bedrijfskopie_dir());
+    let (path, map) = if path.starts_with(&eigen_dir) {
+        (path.to_path_buf(), eigen_dir.with_file_name("verwijderd"))
+    } else if let (Ok(pad), Some(map)) = (path.strip_prefix(&kopie), beheer) {
+        (bedrijf::symbolen(map).join(pad), map.join("verwijderd"))
+    } else {
+        return Err("dit symbool kunt u niet verwijderen.".to_string());
+    };
     let fout = |e: std::io::Error| format!("het bestand kon niet worden verplaatst: {e}.");
-    let map = eigen_dir.with_file_name("verwijderd");
     std::fs::create_dir_all(&map).map_err(fout)?;
     let stam = path
         .file_stem()
@@ -1535,7 +1625,7 @@ fn verwijder_eigen_symbool(path: &Path) -> Result<PathBuf, String> {
         doel = map.join(format!("{stam} ({nr}).dwg"));
         nr += 1;
     }
-    std::fs::rename(path, &doel).map_err(fout)?;
+    std::fs::rename(&path, &doel).map_err(fout)?;
     Ok(doel)
 }
 
@@ -1548,6 +1638,8 @@ struct SymbolEntry {
     path: PathBuf,
     /// True for files from `symbolen/eigen`.
     eigen: bool,
+    /// Uit de bedrijfsmap; `eigen` is dan ook waar.
+    bedrijf: bool,
     /// Het id van het object waar een eigen symbool aan gekoppeld is; zonder
     /// koppeling telt de naam.
     object: Option<String>,
@@ -1555,7 +1647,9 @@ struct SymbolEntry {
 
 impl SymbolEntry {
     fn label(&self) -> String {
-        if self.eigen {
+        if self.bedrijf {
+            format!("{}  [bedrijf]", self.name)
+        } else if self.eigen {
             format!("{}  [eigen]", self.name)
         } else {
             format!("{}  [NLCS]", self.name)
@@ -1588,6 +1682,7 @@ fn scan_dwg_dir(dir: &Path, eigen: bool, out: &mut Vec<SymbolEntry>) {
             name: name.to_string(),
             path,
             eigen,
+            bedrijf: false,
             object: None,
         });
     }
@@ -3582,6 +3677,16 @@ fn render_symbol_preview(path: &Path) -> Result<Vec<SketchItem>, String> {
 struct WizardState {
     /// Wat er met de pipet of de matchknop is aangewezen, zie `ObjectKiezer`.
     aangewezen: Arc<Mutex<Option<Aangewezen>>>,
+    /// Hier zet de achtergrondtaak neer wat het bijwerken van de bedrijfsmap
+    /// opleverde; een netwerkmap kan traag zijn.
+    bedrijf_uitkomst: Arc<Mutex<Option<BedrijfUitkomst>>>,
+    /// De gebruiker mag de bedrijfsmap wijzigen.
+    bedrijf_beheer: bool,
+    /// Wat er in het veld Bedrijfsmap staat, en de regel eronder.
+    bedrijf_veld: String,
+    bedrijf_melding: String,
+    /// De gekozen map is nog geen bedrijfsmap; toon de knop om hem in te richten.
+    bedrijf_inrichten: bool,
     /// "Laag automatisch meesturen" (v0.9.0, review point 3): when on
     /// (the default), starting a native drawing command with an object
     /// chosen sets that object's NLCS layer active, overwriting a layer the
@@ -3750,6 +3855,11 @@ impl Default for WizardState {
     fn default() -> Self {
         Self {
             aangewezen: Arc::default(),
+            bedrijf_uitkomst: Arc::default(),
+            bedrijf_beheer: false,
+            bedrijf_veld: String::new(),
+            bedrijf_melding: String::new(),
+            bedrijf_inrichten: false,
             auto_layer: true,
             self_started_command: None,
             status_index: 0,
@@ -3852,6 +3962,7 @@ enum Aangewezen {
     EigenObject {
         onder: String,
         deel: String,
+        bedrijf: bool,
     },
     VerwijderEigen(String),
     /// Uit `SymboolDialoog`.
@@ -3861,8 +3972,26 @@ enum Aangewezen {
         bron: PathBuf,
         naam: String,
         op_papier: bool,
+        bedrijf: bool,
     },
     SymboolWeg(PathBuf),
+}
+
+/// De keuze "voor mij" of "voor het bedrijf" in een dialoog. Alleen wie de
+/// bedrijfsmap mag wijzigen, krijgt hem te zien.
+fn met_bedrijfskeuze(dialoog: DialogDef, beheer: bool) -> DialogDef {
+    if !beheer {
+        return dialoog;
+    }
+    dialoog.with_control(DialogControl::Checkbox {
+        id: "voor_bedrijf".to_string(),
+        label: "Voor het hele bedrijf".to_string(),
+        default: false,
+    })
+}
+
+fn voor_bedrijf(velden: &HashMap<String, DialogValue>) -> bool {
+    matches!(velden.get("voor_bedrijf"), Some(DialogValue::Bool(true)))
 }
 
 /// Vraagt welk DWG-bestand als symbool bij het gekozen object komt.
@@ -3871,6 +4000,7 @@ struct SymboolDialoog {
     /// De status en weergave waarvoor het symbool geldt.
     status_code: &'static str,
     weergave_index: usize,
+    beheer: bool,
     keuze: Arc<Mutex<Option<Aangewezen>>>,
 }
 
@@ -3897,7 +4027,7 @@ impl InteractiveCommand for SymboolDialoog {
         } else {
             "Bovenaanzicht"
         };
-        Some(
+        Some(met_bedrijfskeuze(
             DialogDef::new("Eigen symbool toevoegen")
                 .submit_label("Toevoegen")
                 .cancel_label("Annuleren")
@@ -3944,7 +4074,8 @@ impl InteractiveCommand for SymboolDialoog {
                     "symbool_uitleg_punt",
                     "Het punt 0,0 van het bestand is het invoegpunt.",
                 )),
-        )
+            self.beheer,
+        ))
     }
 
     fn on_dialog_response(&mut self, antwoord: DialogResponse) -> CommandStep {
@@ -3960,6 +4091,7 @@ impl InteractiveCommand for SymboolDialoog {
             bron: PathBuf::from(tekst("symbool_bestand")),
             naam: tekst("symbool_naam"),
             op_papier: matches!(velden.get("symbool_papier"), Some(DialogValue::Bool(true))),
+            bedrijf: voor_bedrijf(&velden),
         });
         CommandStep::Done
     }
@@ -3972,6 +4104,7 @@ impl InteractiveCommand for SymboolDialoog {
 /// Vraagt een bevestiging voordat een eigen symbool uit de lijst gaat.
 struct SymboolWegDialoog {
     naam: String,
+    bedrijf: bool,
     path: PathBuf,
     keuze: Arc<Mutex<Option<Aangewezen>>>,
 }
@@ -3987,8 +4120,12 @@ impl InteractiveCommand for SymboolWegDialoog {
             .cancel_label("Annuleren");
         for (nr, text) in [
             format!("{} verwijderen?", self.naam),
+            if self.bedrijf {
+                "Het verdwijnt voor het hele bedrijf.".to_string()
+            } else {
+                "Het bestand gaat naar de map symbolen/verwijderd.".to_string()
+            },
             "Symbolen die al in een tekening staan, blijven staan.".to_string(),
-            "Het bestand gaat naar de map symbolen/verwijderd.".to_string(),
         ]
         .into_iter()
         .enumerate()
@@ -4019,6 +4156,7 @@ impl InteractiveCommand for SymboolWegDialoog {
 /// alleen zo krijgt de plugin het antwoord van OK binnen.
 struct EigenObjectDialoog {
     onder: &'static nlcs_core::object::NlcsObject,
+    beheer: bool,
     keuze: Arc<Mutex<Option<Aangewezen>>>,
 }
 
@@ -4053,7 +4191,7 @@ impl InteractiveCommand for EigenObjectDialoog {
                 "NLCS staat eigen objecten toe; een controle kan ze als onbekend melden."
                     .to_string(),
             ));
-        Some(dialoog)
+        Some(met_bedrijfskeuze(dialoog, self.beheer))
     }
 
     fn on_dialog_response(&mut self, antwoord: DialogResponse) -> CommandStep {
@@ -4065,7 +4203,11 @@ impl InteractiveCommand for EigenObjectDialoog {
             _ => String::new(),
         };
         let onder = self.onder.id.clone();
-        *self.keuze.lock().unwrap() = Some(Aangewezen::EigenObject { onder, deel });
+        *self.keuze.lock().unwrap() = Some(Aangewezen::EigenObject {
+            onder,
+            deel,
+            bedrijf: voor_bedrijf(&velden),
+        });
         CommandStep::Done
     }
 
@@ -4089,6 +4231,9 @@ impl InteractiveCommand for EigenWegDialoog {
 
     fn modal_dialog(&self) -> Option<DialogDef> {
         let mut regels = vec![format!("{} verwijderen?", self.object.omschrijving)];
+        if is_van_bedrijf(self.object) {
+            regels.push("Het verdwijnt voor het hele bedrijf.".to_string());
+        }
         if self.eronder > 0 {
             regels.push(format!(
                 "Ook wat eronder hangt verdwijnt ({} eigen).",
@@ -4713,6 +4858,16 @@ impl NlcsOpentoolPlugin {
     /// tekening geopend, en die hoort niet ongevraagd te wijzigen.
     fn toon_paneel(state: &mut PluginState, host: &mut dyn HostApi, eenheden_zetten: bool) {
         state.wizard.paneel_getoond = true;
+        state.wizard.bedrijf_veld = bedrijfsmap()
+            .map(|(map, _)| map.display().to_string())
+            .unwrap_or_default();
+        if state.wizard.bedrijf_veld.is_empty() {
+            state.wizard.bedrijf_melding = GEEN_BEDRIJFSMAP.to_string();
+        } else {
+            state.wizard.bedrijf_melding = "Bezig met bijwerken...".to_string();
+            Self::werk_bedrijf_later_bij(state);
+        }
+        Self::toon_bedrijf(state, host);
         // Fill in the real discipline list here, not in on_load -
         // this is the first point where parsing the embedded NLCS
         // snapshot cannot block the host's init handshake. Reusing
@@ -5585,7 +5740,9 @@ impl NlcsOpentoolPlugin {
         // eigen doc comment.
         values.insert(
             "eigen_weg".to_string(),
-            DialogValue::Visible(Self::selected_object(state).is_some_and(|obj| obj.is_eigen())),
+            DialogValue::Visible(Self::selected_object(state).is_some_and(|obj| {
+                obj.is_eigen() && (state.wizard.bedrijf_beheer || !is_van_bedrijf(obj))
+            })),
         );
         values.insert(
             "actief_aan".to_string(),
@@ -5942,7 +6099,14 @@ impl NlcsOpentoolPlugin {
     /// de actieve modus is al zichtbaar via het blauwe icoon zelf (zie
     /// `mode_column`) en de schets had sowieso nooit zo'n los label.
     fn status_rij() -> DialogControl {
+        let paar = |links, rechts| DialogControl::Row {
+            controls: vec![links, rechts],
+            align_h: None,
+            align_v: None,
+        };
         DialogControl::Row {
+            // Drie paren: Status is zo breed als twee modusknoppen, de rest staat
+            // precies boven een modusknop.
             controls: vec![
                 DialogControl::Choice {
                     id: "status".to_string(),
@@ -5966,27 +6130,26 @@ impl NlcsOpentoolPlugin {
                 // "substatus is ingevuld". The placeholder shows the
                 // expected form while the field is empty.
                 //
-                // De host verdeelt een rij gelijk. Zes vakken, net als de
-                // modusknoppen eronder, zet dus alles recht boven elkaar:
-                // Sub boven Symbolen, pipet en match boven Arcering en
-                // Vlakvulling.
-                DialogControl::Text {
-                    id: "substatus".to_string(),
-                    label: "Sub".to_string(),
-                    default: String::new(),
-                },
-                Self::balk_icoon(
-                    "eigenschap_pipet",
-                    Self::ocs_icoon(include_str!("../assets/icons/ocs/eyedropper.svg")),
-                    CMD_PIPET,
+                paar(
+                    DialogControl::Text {
+                        id: "substatus".to_string(),
+                        label: "Sub".to_string(),
+                        default: String::new(),
+                    },
+                    Self::balk_icoon(
+                        "eigenschap_pipet",
+                        Self::ocs_icoon(include_str!("../assets/icons/ocs/eyedropper.svg")),
+                        CMD_PIPET,
+                    ),
                 ),
-                Self::balk_icoon(
-                    "eigenschap_match",
-                    Self::ocs_icoon(include_str!("../assets/icons/ocs/match_prop.svg")),
-                    CMD_MATCH,
+                paar(
+                    Self::balk_icoon(
+                        "eigenschap_match",
+                        Self::ocs_icoon(include_str!("../assets/icons/ocs/match_prop.svg")),
+                        CMD_MATCH,
+                    ),
+                    Self::actief_knop(),
                 ),
-                Self::instellingen_bovenaan(),
-                Self::actief_knop(),
             ],
             align_h: None,
             align_v: None,
@@ -6110,41 +6273,82 @@ impl NlcsOpentoolPlugin {
         }
     }
 
-    /// De tandwiel-instellingenknop rechtsboven in de middenkolom (vijfde
-    /// ronde, 2026-12-22): vervangt de tekstknop "Instellingen ▸" die
-    /// onderaan de linkerkolom stond. `ImageButton` heeft géén width-veld
-    /// in dit API (gecheckt tegen de gepine bron, dialog.rs:435-444) — de
-    /// host tekent de knop over de beschikbare breedte van zijn
-    /// container. Daarom staat hij als ENIGE control in een eigen, kleine
-    /// `Column` met `align_h: Some(Right)` (de opdracht's eigen
-    /// inbeddingsadvies), bovenin de middenkolom op een vaste plek die
-    /// niet met de overige content meebeweegt. Zelfde id (`instellingen_open`)
-    /// en zelfde action (`CMD_INSTELLINGEN`) als de oude tekstknop, dus
-    /// `dispatch` en de bestaande tooltip blijven zonder wijziging
-    /// werken; `label: None` maakt het een icoon-only knop en
-    /// `INSTELLINGEN_KNOP_HOOGTE` houdt de hoogte vast.
-    fn instellingen_bovenaan() -> DialogControl {
-        DialogControl::Column {
-            controls: vec![DialogControl::ImageButton {
-                id: "instellingen_open".to_string(),
-                label: None,
-                svg: Self::ocs_icoon(include_str!("../assets/icons/ocs/gear.svg")),
-                height: Some(INSTELLINGEN_KNOP_HOOGTE),
-                action: Some(CMD_INSTELLINGEN.to_string()),
-            }],
-            align_h: Some(HorizontalAlign::Right),
-            align_v: None,
-        }
-    }
-
     /// De tabbladen van het paneel. De host wisselt zelf van tab; de plugin
-    /// hoeft daar niets voor te doen. Een nieuwe tab is een label en een pagina.
+    /// hoeft daar niets voor te doen. Een nieuwe tab is een label en een pagina;
+    /// Instellingen blijft altijd rechts (verzoek van de gebruiker).
     fn tabbladen() -> DialogControl {
         DialogControl::Tabs {
             id: PANEEL_TABS_ID.to_string(),
-            labels: vec!["Tekenen".to_string(), "Extra".to_string()],
-            pages: vec![Self::hoofdkolom(), Self::extra_tab()],
+            labels: ["Tekenen", "Extra", "Instellingen"]
+                .map(str::to_string)
+                .to_vec(),
+            pages: vec![
+                Self::hoofdkolom(),
+                Self::extra_tab(),
+                Self::instellingen_tab(),
+            ],
             default_index: 0,
+        }
+    }
+
+    fn instellingen_tab() -> DialogControl {
+        let knop = |id: &str, label: &str| DialogControl::Button {
+            id: id.to_string(),
+            label: label.to_string(),
+            action: None,
+            align_h: None,
+            width: None,
+        };
+        DialogControl::Column {
+            controls: vec![
+                DialogControl::Fields {
+                    id: "bedrijf_groep".to_string(),
+                    title: Some("Bedrijfsmap".to_string()),
+                    controls: vec![
+                        DialogControl::InfoText {
+                            text: "Objecten en symbolen die voor het hele bedrijf gelden. \
+                                   Een netwerkmap, of een map van SharePoint, OneDrive of \
+                                   Nextcloud op deze computer."
+                                .to_string(),
+                            align_h: None,
+                        },
+                        DialogControl::FolderPicker {
+                            id: "bedrijfsmap".to_string(),
+                            label: "Map".to_string(),
+                            default_path: String::new(),
+                        },
+                        DialogControl::Row {
+                            controls: vec![
+                                knop("bedrijf_gebruiken", "Gebruiken"),
+                                knop("bedrijf_bijwerken", "Bijwerken"),
+                                knop("bedrijf_inrichten", "Inrichten"),
+                            ],
+                            align_h: None,
+                            align_v: None,
+                        },
+                        DialogControl::Label {
+                            id: "bedrijf_melding".to_string(),
+                            text: GEEN_BEDRIJFSMAP.to_string(),
+                            align_h: None,
+                        },
+                    ],
+                    collapsed: false,
+                },
+                DialogControl::Fields {
+                    id: "instellingen_groep".to_string(),
+                    title: Some("Tekenen".to_string()),
+                    controls: vec![DialogControl::Button {
+                        id: "instellingen_open".to_string(),
+                        label: "Vakdisciplines en eenheden...".to_string(),
+                        action: Some(CMD_INSTELLINGEN.to_string()),
+                        align_h: None,
+                        width: None,
+                    }],
+                    collapsed: false,
+                },
+            ],
+            align_h: None,
+            align_v: None,
         }
     }
 
@@ -6907,11 +7111,22 @@ impl NlcsOpentoolPlugin {
         .with_disabled("tekst_start")
         .with_disabled("tekst_start_uit")
         // Tooltips (API 59, dialog.rs:1209-1212) explain what a click does.
-        // Tweede ronde (2026-12-22): de Instellingen-knop in de tabrij —
-        // verwijst naar het aparte paneel, geen tabpaar-mechanisme.
         .with_tooltip(
             "instellingen_open",
-            "Opent het aparte NLCS Instellingen-venster: per vakdiscipline aanvinken welke hoofdgroepen zichtbaar zijn.",
+            "Per vakdiscipline aanvinken welke hoofdgroepen zichtbaar zijn, en meters of millimeters kiezen.",
+        )
+        .with_placeholder("bedrijfsmap", "kies een map, of laat leeg")
+        .with_tooltip(
+            "bedrijf_gebruiken",
+            "Neemt deze map in gebruik. Is het veld leeg, dan wordt de bedrijfsmap losgekoppeld.",
+        )
+        .with_tooltip(
+            "bedrijf_bijwerken",
+            "Haalt de laatste afspraken op. Dat gebeurt ook vanzelf bij het starten.",
+        )
+        .with_tooltip(
+            "bedrijf_inrichten",
+            "Maakt van deze map een bedrijfsmap. Dat hoeft maar één keer, door de beheerder.",
         )
         // Derde ronde (2026-12-22): tooltips voor de twee ingekorte
         // linkerkolom-labels — de API kent geen per-RadioGroup-optie-
@@ -7617,7 +7832,12 @@ impl NlcsOpentoolPlugin {
         };
         if obj.is_eigen() {
             let deel = obj.omschrijving.rsplit('_').next().unwrap_or_default();
-            return format!("{} [eigen]", deel.to_uppercase());
+            let van = if is_van_bedrijf(obj) {
+                "bedrijf"
+            } else {
+                "eigen"
+            };
+            return format!("{} [{van}]", deel.to_uppercase());
         }
         let full = obj.omschrijving.as_str();
         if let Some(parent_id) = parent_id {
@@ -8010,7 +8230,7 @@ impl NlcsOpentoolPlugin {
     /// symbols only exist in Doorsnede).
     fn refresh_symbol_candidates_for_selected(state: &mut PluginState, host: &mut dyn HostApi) {
         if let Some(obj) = Self::selected_object(state) {
-            let entries = collect_symbol_entries(&nlcs_symbols_dir(), &eigen_symbols_dir());
+            let entries = alle_symbolen();
             state.wizard.symbol_candidates = symbol_candidates_for_object_status_weergave(
                 obj,
                 &entries,
@@ -8600,16 +8820,179 @@ impl NlcsOpentoolPlugin {
         }
     }
 
+    /// De bedrijfsmap, als de gebruiker die mag wijzigen.
+    fn beheerde_map(state: &PluginState) -> Option<PathBuf> {
+        bedrijfsmap()
+            .filter(|_| state.wizard.bedrijf_beheer)
+            .map(|(map, _)| map)
+    }
+
+    /// Werkt de kopie van de bedrijfsmap bij zonder dat Open CAD Studio erop
+    /// wacht. De uitkomst wordt verwerkt bij de eerstvolgende melding van de host.
+    fn werk_bedrijf_later_bij(state: &PluginState) {
+        let Some((map, _)) = bedrijfsmap() else {
+            return;
+        };
+        let uitkomst = Arc::clone(&state.wizard.bedrijf_uitkomst);
+        let kopie = bedrijfskopie_dir();
+        std::thread::spawn(move || {
+            let nieuw = werk_bedrijf_bij(&map, &kopie);
+            *uitkomst.lock().unwrap() = Some(nieuw);
+        });
+    }
+
+    fn werk_bedrijf_nu_bij(state: &mut PluginState, host: &mut dyn HostApi) {
+        if let Some((map, _)) = bedrijfsmap() {
+            let uitkomst = werk_bedrijf_bij(&map, &bedrijfskopie_dir());
+            Self::verwerk_bedrijf(state, host, uitkomst);
+        }
+    }
+
+    fn verwerk_bedrijf(state: &mut PluginState, host: &mut dyn HostApi, uitkomst: BedrijfUitkomst) {
+        state.wizard.bedrijf_beheer = uitkomst.beheer;
+        let kopie = bedrijfskopie_dir();
+        let inhoud = format!(
+            "{} objecten en {} symbolen",
+            bedrijf::objecten(&kopie).len(),
+            bedrijf::aantal_symbolen(&kopie)
+        );
+        state.wizard.bedrijf_melding = match &uitkomst.veranderd {
+            Ok(_) if uitkomst.beheer => format!("In gebruik: {inhoud}. U kunt deze map beheren."),
+            Ok(_) => format!("In gebruik: {inhoud}. Alleen een beheerder kan ze wijzigen."),
+            Err(e) => format!("Niet bijgewerkt ({e}). De laatste kopie geldt: {inhoud}."),
+        };
+        if uitkomst.veranderd.is_err() {
+            let melding = format!("NLCS bedrijfsmap: {}", state.wizard.bedrijf_melding);
+            Self::info(state, host, &melding);
+        }
+        if uitkomst.veranderd != Ok(false) {
+            Self::herlaad_eigen(state, host);
+        } else {
+            Self::update_panel_preview(state, host);
+        }
+    }
+
+    /// Leest de eigen objecten en symbolen opnieuw en ververst het paneel.
+    fn herlaad_eigen(state: &mut PluginState, host: &mut dyn HostApi) {
+        eigen_boom(Some(laad_boom()));
+        Self::render_tree_op_keuze(state, host);
+        if state.wizard.active_mode == Some(DrawMode::Symbolen) {
+            Self::refresh_symbol_candidates_for_selected(state, host);
+        }
+        Self::update_panel_preview(state, host);
+    }
+
+    /// Neemt de map uit het veld Bedrijfsmap in gebruik; een leeg veld koppelt de
+    /// bedrijfsmap los.
+    fn kies_bedrijfsmap(state: &mut PluginState, host: &mut dyn HostApi, inrichten: bool) {
+        state.wizard.bedrijf_inrichten = false;
+        if bedrijfsmap().is_some_and(|(_, vast)| vast) {
+            state.wizard.bedrijf_melding =
+                "ICT heeft de bedrijfsmap voor deze computer vastgelegd.".to_string();
+            return;
+        }
+        let uitkomst = match bedrijf::pad_uit_tekst(&state.wizard.bedrijf_veld) {
+            None => Self::koppel_bedrijf_los(state, host),
+            Some(map) => {
+                let klaar = if inrichten {
+                    bedrijf::richt_in(&map)
+                } else {
+                    Ok(())
+                };
+                klaar.and_then(|()| {
+                    if !map.is_dir() {
+                        return Err("Deze map is niet te vinden.".to_string());
+                    }
+                    if !bedrijf::is_ingericht(&map) {
+                        state.wizard.bedrijf_inrichten = true;
+                        return Err(
+                            "Dit is nog geen bedrijfsmap. Bent u de beheerder, klik dan op \
+                             Inrichten."
+                                .to_string(),
+                        );
+                    }
+                    let path = bedrijfsmap_path();
+                    path.parent()
+                        .map_or(Ok(()), std::fs::create_dir_all)
+                        .and_then(|()| std::fs::write(&path, state.wizard.bedrijf_veld.trim()))
+                        .map_err(|e| format!("De keuze kon niet worden bewaard: {e}."))?;
+                    Self::werk_bedrijf_nu_bij(state, host);
+                    Ok(())
+                })
+            }
+        };
+        if let Err(melding) = uitkomst {
+            state.wizard.bedrijf_melding = melding;
+        }
+    }
+
+    fn koppel_bedrijf_los(state: &mut PluginState, host: &mut dyn HostApi) -> Result<(), String> {
+        for uitkomst in [
+            std::fs::remove_file(bedrijfsmap_path()),
+            std::fs::remove_dir_all(bedrijfskopie_dir()),
+        ] {
+            match uitkomst {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(format!("De bedrijfsmap kon niet worden losgekoppeld: {e}."));
+                }
+                _ => {}
+            }
+        }
+        state.wizard.bedrijf_beheer = false;
+        state.wizard.bedrijf_melding = GEEN_BEDRIJFSMAP.to_string();
+        Self::herlaad_eigen(state, host);
+        Ok(())
+    }
+
+    /// Zet de tab Instellingen op de huidige stand van de bedrijfsmap.
+    fn toon_bedrijf(state: &PluginState, host: &mut dyn HostApi) {
+        let vast = bedrijfsmap().is_some_and(|(_, vast)| vast);
+        let wizard = &state.wizard;
+        let mut values = HashMap::from([
+            (
+                "bedrijfsmap".to_string(),
+                DialogValue::FilePath(wizard.bedrijf_veld.clone()),
+            ),
+            (
+                "bedrijfsmap:enabled".to_string(),
+                DialogValue::Enabled(!vast),
+            ),
+            (
+                "bedrijf_melding".to_string(),
+                DialogValue::Text(wizard.bedrijf_melding.clone()),
+            ),
+            (
+                "bedrijf_inrichten".to_string(),
+                DialogValue::Visible(wizard.bedrijf_inrichten),
+            ),
+        ]);
+        values.insert("bedrijf_gebruiken".to_string(), DialogValue::Enabled(!vast));
+        host.update_panel(PANEL_ID, values);
+    }
+
     fn voeg_eigen_object_toe(
         state: &mut PluginState,
         host: &mut dyn HostApi,
         onder: &str,
         deel: &str,
+        bedrijf: bool,
     ) {
+        let beheer = Self::beheerde_map(state).filter(|_| bedrijf);
         let uitkomst = object_tree()
             .get(onder)
             .ok_or_else(|| "het object erboven bestaat niet meer.".to_string())
-            .and_then(|ouder| EigenObject::onder(ouder, deel))
+            .and_then(|ouder| {
+                if bedrijf && beheer.is_none() {
+                    return Err("u kunt de bedrijfsmap niet wijzigen.".to_string());
+                }
+                if bedrijf && ouder.is_eigen() && !is_van_bedrijf(ouder) {
+                    return Err(format!(
+                        "{} is alleen van u. Zet dat eerst bij het bedrijf.",
+                        ouder.omschrijving
+                    ));
+                }
+                EigenObject::onder(ouder, deel)
+            })
             .and_then(|nieuw| {
                 if object_tree()
                     .op_naam(&nieuw.hoofdgroep, &nieuw.object)
@@ -8617,9 +9000,15 @@ impl NlcsOpentoolPlugin {
                 {
                     return Err(format!("{} bestaat al.", nieuw.object));
                 }
-                wijzig_eigen_objecten(|lijst| lijst.push(nieuw.clone()))?;
+                match &beheer {
+                    Some(map) => bedrijf::bewaar_object(map, &nieuw)?,
+                    None => wijzig_eigen_objecten(|lijst| lijst.push(nieuw.clone()))?,
+                }
                 Ok(nieuw)
             });
+        if beheer.is_some() && uitkomst.is_ok() {
+            Self::werk_bedrijf_nu_bij(state, host);
+        }
         match uitkomst {
             Ok(nieuw) => {
                 let id = nieuw.id();
@@ -8645,14 +9034,28 @@ impl NlcsOpentoolPlugin {
         bron: &Path,
         naam: &str,
         op_papier: bool,
+        bedrijf: bool,
     ) {
+        let beheer = Self::beheerde_map(state).filter(|_| bedrijf);
+        let doelmap = match &beheer {
+            Some(map) => bedrijf::symbolen(map),
+            None if bedrijf => {
+                Self::error(
+                    state,
+                    host,
+                    "NLCS eigen symbool: u kunt de bedrijfsmap niet wijzigen.",
+                );
+                return;
+            }
+            None => eigen_symbols_dir(),
+        };
         let status_code = selected_status_code(state);
         let doorsnede = Self::selected_weergave_index(state) == 1;
         let uitkomst = object_tree()
             .get(object)
             .ok_or_else(|| "het object bestaat niet meer.".to_string())
             .and_then(|obj| {
-                bewaar_eigen_symbool(obj, bron, naam, op_papier, status_code, doorsnede)
+                bewaar_eigen_symbool(&doelmap, obj, bron, naam, op_papier, status_code, doorsnede)
             });
         let naam = match uitkomst {
             Ok(naam) => naam,
@@ -8661,6 +9064,9 @@ impl NlcsOpentoolPlugin {
                 return;
             }
         };
+        if beheer.is_some() {
+            Self::werk_bedrijf_nu_bij(state, host);
+        }
         Self::refresh_symbol_candidates_for_selected(state, host);
         let kandidaten = &state.wizard.symbol_candidates;
         if let Some(index) = kandidaten.iter().position(|entry| entry.name == naam) {
@@ -8675,8 +9081,12 @@ impl NlcsOpentoolPlugin {
     }
 
     fn haal_symbool_weg(state: &mut PluginState, host: &mut dyn HostApi, path: &Path) {
-        match verwijder_eigen_symbool(path) {
+        let beheer = Self::beheerde_map(state);
+        match verwijder_eigen_symbool(path, beheer.as_deref()) {
             Ok(doel) => {
+                if !path.starts_with(eigen_symbols_dir()) {
+                    Self::werk_bedrijf_nu_bij(state, host);
+                }
                 Self::refresh_symbol_candidates_for_selected(state, host);
                 Self::info(
                     state,
@@ -8738,11 +9148,17 @@ impl NlcsOpentoolPlugin {
         let Some(obj) = object_tree().get(id).filter(|obj| obj.is_eigen()) else {
             return;
         };
-        let uitkomst = wijzig_eigen_objecten(|lijst| {
-            lijst.retain(|e| {
-                e.hoofdgroep != obj.hoofdgroep || !valt_onder(&e.object, &obj.omschrijving)
-            });
-        });
+        let weg = |e: &EigenObject| {
+            e.hoofdgroep == obj.hoofdgroep && valt_onder(&e.object, &obj.omschrijving)
+        };
+        let uitkomst = if is_van_bedrijf(obj) {
+            Self::beheerde_map(state)
+                .ok_or_else(|| "u kunt de bedrijfsmap niet wijzigen.".to_string())
+                .and_then(|map| bedrijf::verwijder_objecten(&map, weg))
+                .map(|()| Self::werk_bedrijf_nu_bij(state, host))
+        } else {
+            wijzig_eigen_objecten(|lijst| lijst.retain(|e| !weg(e)))
+        };
         if let Err(msg) = uitkomst {
             Self::error(state, host, &format!("NLCS eigen subobject: {msg}"));
             return;
@@ -9078,7 +9494,7 @@ impl NlcsOpentoolPlugin {
         host: &mut dyn HostApi,
         blokken: Vec<EntityType>,
     ) -> (usize, usize, usize) {
-        let entries = collect_symbol_entries(&nlcs_symbols_dir(), &eigen_symbols_dir());
+        let entries = alle_symbolen();
         let mut lagen: HashMap<(String, String), Option<String>> = HashMap::new();
         let mut plannen: HashMap<String, Option<(String, Vec<AttributeEntity>)>> = HashMap::new();
         let mut wijzigen = Vec::new();
@@ -9430,9 +9846,7 @@ impl NlcsOpentoolPlugin {
                 let zelfde = |entry: &SymbolEntry| entry.name.eq_ignore_ascii_case(&naam);
                 let kandidaten = &mut state.wizard.symbol_candidates;
                 let index = kandidaten.iter().position(zelfde).or_else(|| {
-                    let entry = collect_symbol_entries(&nlcs_symbols_dir(), &eigen_symbols_dir())
-                        .into_iter()
-                        .find(zelfde)?;
+                    let entry = alle_symbolen().into_iter().find(zelfde)?;
                     kandidaten.push(entry);
                     Some(kandidaten.len() - 1)
                 });
@@ -9963,7 +10377,9 @@ impl NlcsOpentoolPlugin {
             .symbol_candidates
             .get(state.wizard.symbol_candidate_index)
             .cloned();
-        let is_eigen = selected.as_ref().is_some_and(|entry| entry.eigen);
+        let mag_weg = selected
+            .as_ref()
+            .is_some_and(|entry| entry.eigen && (state.wizard.bedrijf_beheer || !entry.bedrijf));
         let (mut label, has_candidate) = match selected.clone() {
             Some(entry) => (entry.label(), true),
             None => (
@@ -10024,7 +10440,7 @@ impl NlcsOpentoolPlugin {
             },
         );
         Self::zet_start_knop(&mut values, "symbool_object_invoegen", has_candidate);
-        values.insert("symbool_weg".to_string(), DialogValue::Visible(is_eigen));
+        values.insert("symbool_weg".to_string(), DialogValue::Visible(mag_weg));
         host.update_panel(PANEL_ID, values);
         host.update_panel(
             PANEL_ID,
@@ -11621,8 +12037,22 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 };
                 host.start_interactive(Box::new(EigenObjectDialoog {
                     onder,
+                    beheer: state.wizard.bedrijf_beheer,
                     keuze: Arc::clone(&state.wizard.aangewezen),
                 }));
+                true
+            }
+            CMD_BEDRIJF_GEBRUIKEN | CMD_BEDRIJF_BIJWERKEN | CMD_BEDRIJF_INRICHTEN => {
+                let mut state = self.state.lock().unwrap();
+                if cmd != CMD_BEDRIJF_BIJWERKEN {
+                    let inrichten = cmd == CMD_BEDRIJF_INRICHTEN;
+                    Self::kies_bedrijfsmap(&mut state, host, inrichten);
+                } else if bedrijfsmap().is_some() {
+                    Self::werk_bedrijf_nu_bij(&mut state, host);
+                } else {
+                    state.wizard.bedrijf_melding = "Kies eerst een map.".to_string();
+                }
+                Self::toon_bedrijf(&state, host);
                 true
             }
             CMD_EIGEN_WEG => {
@@ -11637,6 +12067,10 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                     );
                     return true;
                 };
+                if is_van_bedrijf(object) && !state.wizard.bedrijf_beheer {
+                    Self::error(&mut state, host, ALLEEN_BEHEER);
+                    return true;
+                }
                 let eronder = object_tree()
                     .iter()
                     .filter(|o| {
@@ -11669,6 +12103,7 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                     object,
                     status_code: selected_status_code(&state),
                     weergave_index: Self::selected_weergave_index(&state),
+                    beheer: state.wizard.bedrijf_beheer,
                     keuze: Arc::clone(&state.wizard.aangewezen),
                 }));
                 true
@@ -11690,8 +12125,13 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                     );
                     return true;
                 };
+                if entry.bedrijf && !state.wizard.bedrijf_beheer {
+                    Self::error(&mut state, host, ALLEEN_BEHEER);
+                    return true;
+                }
                 host.start_interactive(Box::new(SymboolWegDialoog {
                     naam: entry.name,
+                    bedrijf: entry.bedrijf,
                     path: entry.path,
                     keuze: Arc::clone(&state.wizard.aangewezen),
                 }));
@@ -12257,14 +12697,26 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 return;
             }
         }
+        {
+            let state = self.state.get_mut().unwrap();
+            let uitkomst = state.wizard.bedrijf_uitkomst.lock().unwrap().take();
+            if let Some(uitkomst) = uitkomst {
+                Self::verwerk_bedrijf(state, host, uitkomst);
+                Self::toon_bedrijf(state, host);
+            }
+        }
         if matches!(notification, HostNotification::CommandStateChanged { .. }) {
             let state = self.state.get_mut().unwrap();
             let keuze = state.wizard.aangewezen.lock().unwrap().take();
             match keuze {
                 Some(Aangewezen::Pipet(handle)) => Self::neem_object_over(state, host, handle),
                 Some(Aangewezen::Match(handles)) => Self::zet_over_op(state, host, &handles),
-                Some(Aangewezen::EigenObject { onder, deel }) => {
-                    Self::voeg_eigen_object_toe(state, host, &onder, &deel);
+                Some(Aangewezen::EigenObject {
+                    onder,
+                    deel,
+                    bedrijf,
+                }) => {
+                    Self::voeg_eigen_object_toe(state, host, &onder, &deel, bedrijf);
                 }
                 Some(Aangewezen::VerwijderEigen(id)) => {
                     Self::verwijder_eigen_object(state, host, &id);
@@ -12274,7 +12726,10 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                     bron,
                     naam,
                     op_papier,
-                }) => Self::voeg_symbool_toe(state, host, &object, &bron, &naam, op_papier),
+                    bedrijf,
+                }) => {
+                    Self::voeg_symbool_toe(state, host, &object, &bron, &naam, op_papier, bedrijf)
+                }
                 Some(Aangewezen::SymboolWeg(path)) => {
                     Self::haal_symbool_weg(state, host, &path);
                 }
@@ -12391,6 +12846,17 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                         }
                         _ => None,
                     };
+                    if let ("bedrijfsmap", Some(DialogValue::FilePath(pad))) =
+                        (control_id.as_str(), &value)
+                    {
+                        state.wizard.bedrijf_veld.clone_from(pad);
+                        // Een map uit het keuzevenster geldt meteen; getypte
+                        // tekst pas na de knop Gebruiken.
+                        if action != "change" {
+                            Self::kies_bedrijfsmap(state, host, false);
+                            Self::toon_bedrijf(state, host);
+                        }
+                    }
                     Self::handle_panel_change(state, &control_id, &action, value);
                     if let Some((welke, index)) = lijn_keuze {
                         let path = override_store_path();
@@ -14226,66 +14692,37 @@ mod tests {
             ),
             "Status must be a Choice dropdown, per the user's sketch"
         );
-        assert_eq!(
-            status_rij.len(),
-            DrawMode::ALL.len(),
-            "evenveel vakken als modusknoppen, zodat alles recht boven elkaar staat"
-        );
-        assert!(
-            matches!(status_rij.get(1), Some(DialogControl::Text { id, .. }) if id == "substatus"),
-            "Sub must follow Status directly"
-        );
-        for (kolom, knop_id, actie) in [
-            (2, "eigenschap_pipet", CMD_PIPET),
-            (3, "eigenschap_match", CMD_MATCH),
+        // Drie paren boven zes modusknoppen: Status neemt er twee in beslag.
+        assert_eq!(status_rij.len() * 2, DrawMode::ALL.len());
+        let ids = |paar: &DialogControl| match paar {
+            DialogControl::Row { controls, .. } => controls.len(),
+            _ => 0,
+        };
+        assert_eq!((ids(&status_rij[1]), ids(&status_rij[2])), (2, 2));
+        assert!(find_control(&status_rij[1..2], "substatus").is_some());
+        for (paar, knop_id, actie) in [
+            (1, "eigenschap_pipet", CMD_PIPET),
+            (2, "eigenschap_match", CMD_MATCH),
         ] {
             assert!(matches!(
-                find_control(&status_rij[kolom..=kolom], knop_id),
+                find_control(&status_rij[paar..=paar], knop_id),
                 Some(DialogControl::ImageButton { action, .. }) if action.as_deref() == Some(actie)
             ));
             assert!(panel.tooltips.contains_key(knop_id));
             assert!(!panel.disabled.contains(&knop_id.to_string()));
         }
-        let knoppen = &status_rij[4..];
-        assert!(
-            find_control(&knoppen[1..], "actief_aan").is_some(),
-            "the Actief button sits right next to the settings wheel"
-        );
-        let Some(DialogControl::Column {
-            controls: tandwiel_col,
-            align_h: tandwiel_align,
-            ..
-        }) = knoppen.first()
-        else {
-            panic!("expected the settings-wheel column as status_rij's third control");
+        assert!(find_control(&status_rij[2..], "actief_aan").is_some());
+        // Instellingen is een eigen tab, altijd rechts.
+        let Some(DialogControl::Tabs { labels, pages, .. }) = panel.controls.first() else {
+            unreachable!()
         };
-        assert_eq!(
-            *tandwiel_align,
-            Some(HorizontalAlign::Right),
-            "the wheel column must right-align its (single) content"
-        );
-        assert_eq!(
-            tandwiel_col.len(),
-            1,
-            "the wheel column holds exactly one control (the opdracht's own embedding advice)"
-        );
-        assert!(
-            matches!(
-                tandwiel_col.first(),
-                Some(DialogControl::ImageButton {
-                    id, label, svg, height, action, ..
-                }) if id == "instellingen_open"
-                    && label.is_none()
-                    && svg.contains("<svg")
-                    && *height == Some(INSTELLINGEN_KNOP_HOOGTE)
-                    && action.as_deref() == Some(CMD_INSTELLINGEN)
-            ),
-            "the settings button is an icon-only ImageButton with the gear SVG"
-        );
-        assert!(
-            find_control(&panel.controls, "instellingen_open_actief").is_none(),
-            "the settings wheel is deliberately NOT an active/inactive tab pair"
-        );
+        assert_eq!(labels.last().map(String::as_str), Some("Instellingen"));
+        let laatste = &pages[pages.len() - 1..];
+        assert!(find_control(laatste, "bedrijfsmap").is_some());
+        assert!(matches!(
+            find_control(laatste, "instellingen_open"),
+            Some(DialogControl::Button { action, .. }) if action.as_deref() == Some(CMD_INSTELLINGEN)
+        ));
         // Rij 1: de vaste-plek-groep — Vakdiscipline, Elementcode, Schaal,
         // nu een Row (tweede helft van de achtste ronde: opnieuw
         // geprobeerd met de volle breedte van de hoofdkolom, zie
@@ -19262,7 +19699,7 @@ mod tests {
             dialoog.on_dialog_response(DialogResponse::Cancelled),
             CommandStep::Cancel
         ));
-        assert!(eigen_boom(None).is_some());
+        assert!(eigen_boom(None).boom.is_some());
 
         assert!(plugin.dispatch(&mut host, CMD_EIGEN_WEG));
         let mut dialoog = host.interactive.take().unwrap();
@@ -19283,7 +19720,7 @@ mod tests {
             laag_nu(&plugin),
             "N-WE-VH-KANTOPSLUITING_TROTTOIRBAND_130X150-G"
         );
-        assert!(eigen_boom(None).is_none());
+        assert!(eigen_boom(None).boom.is_none());
         assert_eq!(host.error_messages.len(), 1);
     }
 
@@ -19317,6 +19754,152 @@ mod tests {
         assert_eq!(host.error_messages.len(), 1);
         let eigen = nlcs_core::eigen_object::laad(&eigen_objecten_path()).unwrap();
         assert_eq!(eigen.len(), 1);
+    }
+
+    /// De beheerder zet een object en een symbool in de bedrijfsmap; een gewone
+    /// gebruiker ziet ze en kan ze niet verwijderen.
+    #[test]
+    fn bedrijfsmap_van_kiezen_tot_loskoppelen() {
+        let _ = std::fs::remove_dir_all(settings_dir());
+        let map = settings_dir().join("server");
+        std::fs::create_dir_all(&map).unwrap();
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        let klik = |plugin: &mut NlcsOpentoolPlugin,
+                    host: &mut RecordingHost,
+                    id: &str,
+                    action: &str,
+                    value: Option<DialogValue>| {
+            plugin.on_notification_with_host(
+                host,
+                None,
+                HostNotification::PanelAction {
+                    panel_id: PANEL_ID.to_string(),
+                    control_id: id.to_string(),
+                    action: action.to_string(),
+                    value,
+                },
+            );
+        };
+        let antwoord = |plugin: &mut NlcsOpentoolPlugin,
+                        host: &mut RecordingHost,
+                        commando: &str,
+                        velden: Vec<(&str, DialogValue)>| {
+            assert!(plugin.dispatch(host, commando));
+            let mut dialoog = host.interactive.take().unwrap();
+            assert!(dialoog.modal_dialog().is_some());
+            let velden = velden
+                .into_iter()
+                .map(|(id, waarde)| (id.to_string(), waarde))
+                .collect();
+            dialoog.on_dialog_response(DialogResponse::Submitted(velden));
+            plugin.on_notification_with_host(
+                host,
+                None,
+                HostNotification::CommandStateChanged {
+                    tab_id: 1,
+                    command: None,
+                },
+            );
+        };
+        let beheer =
+            |plugin: &NlcsOpentoolPlugin| plugin.state.lock().unwrap().wizard.bedrijf_beheer;
+        plugin.dispatch(&mut host, CMD_LAAG);
+        kies(&plugin, &id_van("OG", "BEBOUWING_ENTREE"));
+        klik_modusknop(&mut plugin, &mut host, DrawMode::Symbolen);
+
+        // Een gewone map wordt pas een bedrijfsmap na Inrichten.
+        let pad = DialogValue::FilePath(map.display().to_string());
+        klik(
+            &mut plugin,
+            &mut host,
+            "bedrijfsmap",
+            "file_picked",
+            Some(pad),
+        );
+        assert_eq!(host.last_visible("bedrijf_inrichten"), Some(true));
+        assert!(bedrijfsmap().is_none() && std::fs::read_dir(&map).unwrap().count() == 0);
+        klik(&mut plugin, &mut host, "bedrijf_inrichten", "click", None);
+        assert_eq!(host.last_visible("bedrijf_inrichten"), Some(false));
+        assert_eq!(bedrijfsmap(), Some((map.clone(), false)));
+        assert!(beheer(&plugin));
+
+        // Toevoegen voor het bedrijf.
+        let ja = || ("voor_bedrijf", DialogValue::Bool(true));
+        let bron = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../data/nlcs/symbolen/autocad/SOG/SOG-BEBOUWING_ENTREE-SO.dwg");
+        antwoord(
+            &mut plugin,
+            &mut host,
+            CMD_SYMBOOL_ERBIJ,
+            vec![
+                (
+                    "symbool_bestand",
+                    DialogValue::FilePath(bron.display().to_string()),
+                ),
+                ("symbool_naam", DialogValue::Text("DEUR".to_string())),
+                ja(),
+            ],
+        );
+        let symbool = "symbolen/OG/BEBOUWING_ENTREE/SOG-BEBOUWING_ENTREE_DEUR-SO.dwg";
+        let zonder_so = "symbolen/OG/BEBOUWING_ENTREE/SOG-BEBOUWING_ENTREE_DEUR.dwg";
+        assert!(!map.join(symbool).exists() && map.join(zonder_so).exists());
+        assert_eq!(host.last_visible("symbool_weg"), Some(true));
+        assert!(alle_symbolen()
+            .first()
+            .unwrap()
+            .label()
+            .ends_with("[bedrijf]"));
+        antwoord(
+            &mut plugin,
+            &mut host,
+            CMD_EIGEN_OBJECT,
+            vec![
+                ("eigen_deel", DialogValue::Text("KANTOOR".to_string())),
+                ja(),
+            ],
+        );
+        assert!(host.error_messages.is_empty(), "{:?}", host.error_messages);
+        assert!(map
+            .join("objecten/OG/BEBOUWING_ENTREE_KANTOOR.json")
+            .exists());
+        assert!(!eigen_objecten_path().exists());
+        let object = id_van("OG", "BEBOUWING_ENTREE_KANTOOR");
+        assert_eq!(
+            NlcsOpentoolPlugin::tree_node_label(&object, None),
+            "KANTOOR [bedrijf]"
+        );
+        assert_eq!(host.last_visible("eigen_weg"), Some(true));
+
+        // Zonder schrijfrecht: zien wel, verwijderen niet.
+        let kenmerk = map.join("open-nlcs-bedrijf.json");
+        let mut rechten = std::fs::metadata(&kenmerk).unwrap().permissions();
+        rechten.set_readonly(true);
+        std::fs::set_permissions(&kenmerk, rechten).unwrap();
+        klik(&mut plugin, &mut host, "bedrijf_bijwerken", "click", None);
+        assert!(!beheer(&plugin));
+        assert_eq!(host.last_visible("eigen_weg"), Some(false));
+        assert_eq!(host.last_visible("symbool_weg"), Some(false));
+        plugin.dispatch(&mut host, CMD_EIGEN_WEG);
+        plugin.dispatch(&mut host, CMD_SYMBOOL_WEG);
+        assert!(host.interactive.is_none());
+        assert_eq!(host.error_messages.len(), 2);
+
+        // De map valt weg: alles blijft werken met de kopie.
+        let weg = map.with_file_name("server-weg");
+        std::fs::rename(&map, &weg).unwrap();
+        klik(&mut plugin, &mut host, "bedrijf_bijwerken", "click", None);
+        assert_eq!(eigen_boom(None).bedrijf.len(), 1);
+        assert_eq!(bedrijf::aantal_symbolen(&bedrijfskopie_dir()), 1);
+
+        // Een leeg veld koppelt los.
+        let leeg = Some(DialogValue::FilePath(String::new()));
+        klik(&mut plugin, &mut host, "bedrijfsmap", "change", leeg);
+        assert_eq!(eigen_boom(None).bedrijf.len(), 1);
+        klik(&mut plugin, &mut host, "bedrijf_gebruiken", "click", None);
+        assert!(eigen_boom(None).boom.is_none() && bedrijfsmap().is_none());
+        assert!(!bedrijfskopie_dir().exists());
+        let _ = std::fs::remove_dir_all(settings_dir());
     }
 
     #[test]
@@ -20730,12 +21313,14 @@ mod tests {
             name: "SRI-PUT_INSPECTIE-SO".to_string(),
             path: real_symbol("SRI/SRI-PUT_INSPECTIE-SO.dwg"),
             eigen: false,
+            bedrijf: false,
             object: None,
         };
         let tweede = SymbolEntry {
             name: "SRI-PUT_INSPECTIE_01-SO".to_string(),
             path: real_symbol("SRI/SRI-PUT_INSPECTIE_01-SO.dwg"),
             eigen: false,
+            bedrijf: false,
             object: None,
         };
         {
@@ -21006,6 +21591,7 @@ mod tests {
                 name: "SVH-KOLK-SO".to_string(),
                 path: path.clone(),
                 eigen: false,
+                bedrijf: false,
                 object: None,
             }];
             state.wizard.symbol_candidate_index = 0;
@@ -21083,6 +21669,7 @@ mod tests {
             name: name.to_string(),
             path: std::path::PathBuf::from(format!("/tmp/{name}.dwg")),
             eigen: false,
+            bedrijf: false,
             object: None,
         }
     }
@@ -21671,6 +22258,7 @@ mod tests {
                 name: "SVH-KOLK-SO".to_string(),
                 path: path.clone(),
                 eigen: false,
+                bedrijf: false,
                 object: None,
             }];
             state.wizard.symbol_candidate_index = 0;
@@ -21723,6 +22311,7 @@ mod tests {
             name: name.to_string(),
             path: path.to_path_buf(),
             eigen: false,
+            bedrijf: false,
             object: None,
         }];
         state.wizard.symbol_candidate_index = 0;
@@ -22003,6 +22592,7 @@ mod tests {
                 name: "SOG-BEBOUWING_ENTREE-SO".to_string(),
                 path: path.clone(),
                 eigen: false,
+                bedrijf: false,
                 object: None,
             }];
             state.wizard.symbol_candidate_index = 0;

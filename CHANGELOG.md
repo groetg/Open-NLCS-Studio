@@ -17,7 +17,13 @@ In gewone taal, nieuwste bovenaan.
   gekozen object, alleen bij de status en elementcode waarin u het toevoegde. De naam begint vanzelf zoals de NLCS dat doet,
   bijvoorbeeld `SAL-AANKLEDING_`. Met "−" ernaast haalt u het weer weg; het bestand blijft
   bewaard in de map `symbolen/verwijderd`.
-- **Het paneel heeft tabbladen**: alles van voorheen staat in "Tekenen".
+- **Bedrijfsmap**: eigen objecten en symbolen kunnen voor het hele bedrijf gelden.
+  Ze staan bij iedereen in de lijst met `[bedrijf]` erachter, en alleen wie in de
+  map mag schrijven kan ze toevoegen of verwijderen. Het mag een netwerkmap zijn,
+  of een map die SharePoint, OneDrive of Nextcloud synchroniseert. Is de map niet
+  bereikbaar, dan geldt de laatste kopie.
+- **Het paneel heeft tabbladen**: het tekenen staat in "Tekenen". De instellingen
+  hebben een eigen tab rechts; het tandwiel is daarmee vervallen.
 
 ## v0.32.0 — Pipet, match, eigen subobjecten en algemene objecten
 

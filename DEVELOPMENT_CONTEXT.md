@@ -3994,12 +3994,20 @@ op naam. Dat ging vaak mis: geteld met een symbool `<object>_MIJN` bij alle 1424
 objecten met symbolen was het zichtbaar bij 1218 (Nieuw), 1091 (Bestaand) en 398
 (Vervallen).
 
-**Bedrijfsafspraken (plan, nog niet gebouwd).** Een bedrijf wil afspraken voor alle
-tekenaars vastleggen, die alleen beheerders kunnen wijzigen. Het plan is een
-bedrijfsmap met dezelfde vorm als de eigen map. Het maakt niet uit of dat een
-netwerkmap is of een map die SharePoint, OneDrive of Nextcloud synchroniseert: de
-plugin leest een gewone map, en de rechten regelt dat systeem. Daarom liever losse
-bestanden dan een gezamenlijk bestand, want twee beheerders tegelijk geeft anders
-conflictkopieen. Wie in de map mag schrijven krijgt een tab "Beheer". Per afspraak:
-vast, of standaard (de gebruiker mag afwijken). De plugin houdt een kopie bij voor
-werken zonder netwerk.
+**Bedrijfsmap.** Zie `src/bedrijf.rs`. Een gewone map met een bestand per object en
+per symbool, zodat twee beheerders geen conflictkopieën maken. De rechten regelt de
+netwerkschijf, SharePoint, OneDrive of Nextcloud; de plugin kijkt alleen of hij het
+kenmerkbestand mag openen om te schrijven, en verandert daarbij niets. Hij leest
+altijd uit `bedrijf-kopie` op de computer. Zonder kenmerkbestand wordt er niets
+bijgewerkt: een niet-gekoppelde netwerkmap is vaak leeg, en dan zou de kopie leeg
+raken. Bij het starten gebeurt het bijwerken in een eigen thread, want een
+netwerkmap kan traag zijn; de uitkomst wordt verwerkt bij de volgende melding van
+de host. In een dock-paneel heet de actie van een FolderPicker `file_picked`, niet
+`pick` zoals in een dialoog (OCS v2026.52, `plugin_panel.rs`).
+
+Nog niet gebouwd: laageigenschappen (kleur, lijndikte, lijntype) voor het bedrijf,
+met de keuze vast of standaard (de gebruiker mag afwijken).
+
+**Tab Instellingen.** Altijd rechts, op verzoek van de gebruiker. Het tandwiel is weg.
+De statusrij heeft daardoor drie paren: Status zo breed als twee modusknoppen, dan
+Sub en pipet, dan match en Actief. Zo blijft alles recht boven de modusknoppen.

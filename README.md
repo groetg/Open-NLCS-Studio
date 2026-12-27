@@ -188,6 +188,12 @@ bruikbaar voor NLCS-werk. Dit project is open source en blijft dat.
   `%APPDATA%\Open-NLCS-Studio\vakdisciplines.txt`).
 - **NLCS diagnose**: kopieerbare technische info (versie, databron, laatste
   meldingen) voor als er iets misgaat.
+- **Bedrijfsmap** (tab Instellingen): objecten en symbolen die voor het hele
+  bedrijf gelden, uit een netwerkmap of een map van SharePoint, OneDrive of
+  Nextcloud. Alleen wie in die map mag schrijven kan ze wijzigen. ICT kan de map
+  vastleggen in `/etc/open-nlcs-studio/bedrijfsmap.txt` (Windows:
+  `%ProgramData%\Open-NLCS-Studio\bedrijfsmap.txt`), met `~` of bijvoorbeeld
+  `%USERPROFILE%` in het pad.
 - **Eigen afwijkingen**: een kleur/lijndikte/lijntype bewust laten afwijken
   van de NLCS-standaard, opgeslagen en herkenbaar gelabeld als "AANGEPAST" —
   precies zoals NLCS dat toestaat.
