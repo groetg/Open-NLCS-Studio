@@ -21,6 +21,7 @@ pub mod properties;
 pub mod snapshot;
 pub mod status;
 pub mod symbol;
+pub mod talud;
 
 pub use database::NlcsDatabase;
 pub use error::NlcsError;

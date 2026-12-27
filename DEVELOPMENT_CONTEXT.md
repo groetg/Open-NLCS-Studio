@@ -4018,3 +4018,27 @@ bedrijfsmap niet.
 **Tab Instellingen.** Altijd rechts, op verzoek van de gebruiker. Het tandwiel is weg.
 De statusrij heeft daardoor drie paren: Status zo breed als twee modusknoppen, dan
 Sub en pipet, dan match en Actief. Zo blijft alles recht boven de modusknoppen.
+
+## Tools: taludroutine — 2026-12-27
+
+**Rekenkern** (`nlcs_core/src/talud.rs`). Een loodlijn vanaf de kruin raakt in een
+U-vorm het verkeerde been. Daarom worden kruin en teen als geheel gekoppeld, met een
+reeks die langs de teen nooit terugloopt, en alleen met lijnen die kruin en teen
+nergens kruisen. De laatste stap controleert dat nog eens en laat een foute lijn weg:
+liever een gat dan een lijn dwars door de tekening. De test `willekeurige_taluds_
+kruisen_nooit` doet met `--release` 3000 willekeurige taluds. Met
+`TALUD_SVG=<map> cargo test -p nlcs_core talud` komen er plaatjes uit.
+
+**In de tekening** (`nlcs_ocs_plugin/src/talud.rs`). Eén blok per talud, met de
+handles van kruin en teen, de afstand en de eigen handle in XDATA. Klopt de eigen
+handle niet, dan is het een kopie; die wordt overgeslagen, want hij hoort niet bij
+de lijnen van het origineel. Status en vakdiscipline komen bij het bijwerken van de
+laag van het blok, niet uit het paneel.
+
+**Bijwerken vervangt het blok.** `validate_entity_mutation` in de host (v2026.52)
+weigert een andere bloknaam in `update_entity`. Dus: nieuw blok, oud blok weg.
+
+**`BlockCreate` krijgt basispunt 0.** De host verschuift de objecten met het
+basispunt en zet het daarna ook in `record.base_point` (`tables.rs`, v2026.52). Bij
+RD-coördinaten zou een dubbele verschuiving het talud kilometers verplaatsen. De
+plugin rekent zelf om naar blokcoördinaten. Uit de bron gelezen, niet nagespeeld.

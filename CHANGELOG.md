@@ -25,6 +25,15 @@ In gewone taal, nieuwste bovenaan.
 - **Kleur, lijndikte en lijntype voor het hele bedrijf**: een beheerder legt een
   laag vast met "Vastleggen voor het bedrijf..." onder Eigenschappen. Vast betekent
   dat niemand kan afwijken; bij standaard mag dat wel.
+- **Taluds tekenen** (tab Tools): kies de afstand tussen de taludlijnen (standaard
+  1 meter), klik de kruin en klik de teen. De lange en korte lijnen komen als één
+  blok op `...-GW-TALUD-S`, met de lijnen zelf op de NLCS-lagen
+  `TALUDARCERING_LANG` en `TALUDARCERING_KORT`. Liggen kruin en teen op hoogte, dan
+  worden het 3D-polylijnen van hoog naar laag. Ook in een U-vorm kruisen de lijnen
+  elkaar, de kruin en de teen niet.
+- **Taluds bijwerken**: kruin of teen gewijzigd? Dubbelklik op het talud, of kies
+  "NLCS talud bijwerken" met de rechtermuisknop. "Alles bijwerken" in de tab Tools
+  doet alle taluds in de tekening.
 - **Het paneel heeft tabbladen**: het tekenen staat in "Tekenen". De instellingen
   hebben een eigen tab rechts; het tandwiel is daarmee vervallen.
 

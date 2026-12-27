@@ -188,6 +188,9 @@ bruikbaar voor NLCS-werk. Dit project is open source en blijft dat.
   `%APPDATA%\Open-NLCS-Studio\vakdisciplines.txt`).
 - **NLCS diagnose**: kopieerbare technische info (versie, databron, laatste
   meldingen) voor als er iets misgaat.
+- **Taluds** (tab Tools): taludlijnen tussen een kruin en een teen, in 2D of 3D, op de
+  NLCS-lagen. Na een wijziging van de kruin of teen werkt u het talud bij met een
+  dubbelklik.
 - **Bedrijfsmap** (tab Instellingen): objecten, symbolen, kleuren, lijndikten en
   lijntypen die voor het hele bedrijf gelden, uit een netwerkmap of een gesynchroniseerde map van SharePoint,
   OneDrive of Nextcloud. **Kies een map die gebruikers alleen kunnen lezen en

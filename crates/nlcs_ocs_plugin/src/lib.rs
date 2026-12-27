@@ -123,6 +123,7 @@
 //! DEVELOPMENT_CONTEXT.md voor de volledige motivering.
 
 mod bedrijf;
+mod talud;
 
 use acadrust::entities::{AttributeEntity, EntityCommon, Insert};
 use acadrust::objects::ObjectType;
@@ -152,6 +153,7 @@ use ocs_plugin_api::ribbon::{CadModule, IconKind, ModuleEvent, RibbonGroup, Ribb
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
+use talud::{CMD_TALUD, CMD_TALUD_BIJWERKEN, MENU_TALUD_BIJWERKEN};
 
 static MANIFEST: PluginManifest = PluginManifest {
     id: "nl.groet.open_nlcs_studio",
@@ -4019,6 +4021,8 @@ enum Aangewezen {
         bedrijf: bool,
     },
     SymboolWeg(PathBuf),
+    /// Uit `TaludCommando`.
+    Talud(talud::TaludOpdracht),
     /// Uit `LaagDialoog`: de laag en de nieuwe afspraak (`None`: geen afspraak),
     /// of waarom de keuze niet kan.
     Laagafspraak {
@@ -6572,12 +6576,12 @@ impl NlcsOpentoolPlugin {
     fn tabbladen() -> DialogControl {
         DialogControl::Tabs {
             id: PANEEL_TABS_ID.to_string(),
-            labels: ["Tekenen", "Extra", "Instellingen"]
+            labels: ["Tekenen", "Tools", "Instellingen"]
                 .map(str::to_string)
                 .to_vec(),
             pages: vec![
                 Self::hoofdkolom(),
-                Self::extra_tab(),
+                Self::tools_tab(),
                 Self::instellingen_tab(),
             ],
             default_index: 0,
@@ -6640,18 +6644,6 @@ impl NlcsOpentoolPlugin {
                     collapsed: false,
                 },
             ],
-            align_h: None,
-            align_v: None,
-        }
-    }
-
-    /// Plek voor nieuwe functies; nu alleen om de indeling te beoordelen.
-    fn extra_tab() -> DialogControl {
-        DialogControl::Column {
-            controls: vec![DialogControl::InfoText {
-                text: "Hier komen nieuwe functies.".to_string(),
-                align_h: None,
-            }],
             align_h: None,
             align_v: None,
         }
@@ -7381,6 +7373,14 @@ impl NlcsOpentoolPlugin {
         .with_disabled("eigenschap_plot_aan")
         .with_disabled("eigenschap_plot_uit")
         .with_searchable("eigenschap_lt")
+        .with_tooltip(
+            "talud_tekenen",
+            "Vraagt de afstand en laat u de kruin en de teen aanklikken.",
+        )
+        .with_tooltip(
+            "taluds_bijwerken",
+            "Maakt alle taluds in de tekening opnieuw uit hun kruin en teen.",
+        )
         .with_tooltip(
             "eigenschap_plot_aan",
             "Deze laag wordt geplot. Klik om hem niet te plotten.",
@@ -12247,6 +12247,30 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
         Box::new(NlcsModule)
     }
 
+    fn declarations(&self) -> Option<&'static str> {
+        static JSON: OnceLock<String> = OnceLock::new();
+        Some(JSON.get_or_init(|| {
+            serde_json::json!({
+                "context_menu": [{ "id": MENU_TALUD_BIJWERKEN, "label": "NLCS talud bijwerken" }]
+            })
+            .to_string()
+        }))
+    }
+
+    // De host zet om deze twee al een undo-stap.
+    fn on_double_click(&mut self, host: &mut dyn HostApi, handle: Handle, _: [f64; 3]) -> bool {
+        Self::werk_taluds_bij(self.state.get_mut().unwrap(), host, Some(&[handle]));
+        true
+    }
+
+    fn on_context_menu(&mut self, host: &mut dyn HostApi, id: &str, handles: &[Handle]) -> bool {
+        if id != MENU_TALUD_BIJWERKEN {
+            return false;
+        }
+        Self::werk_taluds_bij(self.state.get_mut().unwrap(), host, Some(handles));
+        true
+    }
+
     fn on_load(&mut self, host: &mut dyn HostApi) {
         if !host.register_panel(Self::panel_def()) {
             host.push_error(
@@ -12270,6 +12294,7 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
             CMD_TEKST_START,
             CMD_MAATVOERING_START,
             CMD_SYMBOOL_OBJECT_INVOEGEN,
+            CMD_TALUD,
         ]
         .contains(&cmd)
             || GEOMETRIE_KNOPPEN.iter().any(|knop| knop.command_id == cmd);
@@ -12417,6 +12442,16 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                     state.wizard.bedrijf_melding = "Kies eerst een map.".to_string();
                 }
                 Self::toon_bedrijf(&state, host);
+                true
+            }
+            CMD_TALUD => {
+                Self::start_talud(&self.state.lock().unwrap(), host);
+                true
+            }
+            CMD_TALUD_BIJWERKEN => {
+                host.begin_undo_group("NLCS taluds bijwerken");
+                Self::werk_taluds_bij(&mut self.state.lock().unwrap(), host, None);
+                host.end_undo_group();
                 true
             }
             CMD_BEDRIJF_LAAG => {
@@ -13114,6 +13149,7 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
             match keuze {
                 Some(Aangewezen::Pipet(handle)) => Self::neem_object_over(state, host, handle),
                 Some(Aangewezen::Match(handles)) => Self::zet_over_op(state, host, &handles),
+                Some(Aangewezen::Talud(opdracht)) => Self::maak_talud(state, host, opdracht),
                 Some(Aangewezen::EigenObject {
                     onder,
                     deel,
@@ -13573,6 +13609,8 @@ mod tests {
         run_commands: Vec<String>,
         weiger_run_command: bool,
         geannuleerd: usize,
+        /// Objecten, blokken en XDATA komen echt in `doc`, zoals in de host.
+        echt: bool,
         /// Synthetic handles returned by `add_entities`.
         next_handle: u64,
         /// Recorded `BlockCreate` operations.
@@ -13624,6 +13662,7 @@ mod tests {
                 run_commands: Vec::new(),
                 weiger_run_command: false,
                 geannuleerd: 0,
+                echt: false,
                 next_handle: 1,
                 created_blocks: Vec::new(),
                 interactive: None,
@@ -13775,16 +13814,34 @@ mod tests {
             Ok(CommandOutcome::default())
         }
         fn entities_batch(&self, handles: &[Handle]) -> Result<Vec<Option<EntityType>>, String> {
+            if self.echt {
+                let lees = |h: &Handle| self.doc.get_entity(*h).cloned();
+                return Ok(handles.iter().map(lees).collect());
+            }
             Ok(handles
                 .iter()
                 .map(|h| self.batch.iter().find(|e| e.common().handle == *h).cloned())
                 .collect())
         }
         fn update_entity(&mut self, entity: EntityType) -> bool {
+            if self.echt {
+                let Some(oud) = self.doc.get_entity_mut(entity.common().handle) else {
+                    return false;
+                };
+                *oud = entity;
+                return true;
+            }
             self.updated_entities.push(entity);
             true
         }
         fn add_entities(&mut self, entities: Vec<EntityType>) -> Vec<Handle> {
+            if self.echt {
+                self.added_entities.extend(entities.iter().cloned());
+                return entities
+                    .into_iter()
+                    .map(|entity| self.doc.add_entity(entity).unwrap())
+                    .collect();
+            }
             entities
                 .into_iter()
                 .map(|entity| {
@@ -13797,7 +13854,7 @@ mod tests {
         }
         fn remove_entity(&mut self, handle: Handle) -> bool {
             self.removed_handles.push(handle);
-            true
+            !self.echt || self.doc.remove_entity(handle).is_some()
         }
         fn begin_undo_group(&mut self, label: &str) {
             self.undo_groups.push(format!("begin:{label}"));
@@ -13815,10 +13872,14 @@ mod tests {
         }
         fn write_record(
             &mut self,
-            _handle: ocs_plugin_api::host::Handle,
-            _record: ExtendedDataRecord,
+            handle: ocs_plugin_api::host::Handle,
+            record: ExtendedDataRecord,
         ) -> bool {
-            false
+            let Some(entity) = self.doc.get_entity_mut(handle).filter(|_| self.echt) else {
+                return false;
+            };
+            entity.common_mut().extended_data.add_record(record);
+            true
         }
         fn remove_record(
             &mut self,
@@ -13916,6 +13977,16 @@ mod tests {
                     self.doc.layers.remove(&name);
                     Ok(ocs_plugin_api::host::Handle::NULL)
                 }
+                TableOperation::BlockDelete { name } => {
+                    let gebruikt = self.doc.entities().any(
+                        |e| matches!(e, EntityType::Insert(insert) if insert.block_name == name),
+                    );
+                    if gebruikt {
+                        return Err("the block is referenced".to_string());
+                    }
+                    self.doc.block_records.remove(&name);
+                    Ok(Handle::NULL)
+                }
                 TableOperation::LayerModify { config } => {
                     self.gewijzigde_lagen.push(config);
                     Ok(ocs_plugin_api::host::Handle::NULL)
@@ -13927,6 +13998,11 @@ mod tests {
                     erase_originals,
                     description,
                 } => {
+                    if self.echt {
+                        self.doc.remove_entities(entities.iter().copied());
+                        let blok = acadrust::tables::BlockRecord::new(&name);
+                        self.doc.block_records.add(blok).unwrap();
+                    }
                     self.created_blocks.push((
                         name,
                         entities,
@@ -23127,6 +23203,223 @@ mod tests {
 
     /// v0.12.0: a block name collision with a block this plugin did not
     /// create gets a counter instead of reusing it.
+    /// Tekent een talud zoals de gebruiker: knop, dialoog, kruin, teen.
+    fn teken_talud(
+        plugin: &mut NlcsOpentoolPlugin,
+        host: &mut RecordingHost,
+        afstand: f64,
+        kruin: Handle,
+        teen: Handle,
+    ) {
+        assert!(plugin.dispatch(host, CMD_TALUD));
+        let mut commando = host.interactive.take().expect("commando");
+        assert!(!commando.needs_object_pick());
+        let dialoog = commando.modal_dialog().expect("dialoog");
+        assert!(matches!(
+            dialoog.rows[0].controls.first(),
+            Some(DialogControl::Number { default, .. }) if *default == 1.0
+        ));
+        let velden = HashMap::from([
+            ("talud_afstand".to_string(), DialogValue::Number(afstand)),
+            ("talud_op_laag".to_string(), DialogValue::Bool(true)),
+        ]);
+        commando.on_dialog_response(DialogResponse::Submitted(velden));
+        assert!(commando.modal_dialog().is_none() && commando.needs_object_pick());
+        commando.on_object_pick(kruin, [0.0; 3]);
+        // Twee keer dezelfde lijn telt niet.
+        assert!(matches!(
+            commando.on_object_pick(kruin, [0.0; 3]),
+            CommandStep::NeedPoint
+        ));
+        assert!(matches!(
+            commando.on_object_pick(teen, [0.0; 3]),
+            CommandStep::Done
+        ));
+        plugin.on_notification_with_host(
+            host,
+            None,
+            HostNotification::CommandStateChanged {
+                tab_id: 0,
+                command: None,
+            },
+        );
+    }
+
+    fn taludblokken(host: &RecordingHost) -> Vec<Insert> {
+        host.doc
+            .entities()
+            .filter_map(|e| match e {
+                EntityType::Insert(insert) => Some(insert.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn lijn_3d(punten: &[[f64; 3]]) -> EntityType {
+        let punten = punten.iter().map(|p| Vector3::new(p[0], p[1], p[2]));
+        EntityType::Polyline3D(
+            ocs_plugin_api::host::document::entities::Polyline3D::from_points(punten.collect()),
+        )
+    }
+
+    #[test]
+    fn talud_tekenen_en_bijwerken() {
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost {
+            echt: true,
+            ..RecordingHost::default()
+        };
+        plugin.dispatch(&mut host, CMD_LAAG);
+        // RD-coördinaten, 20 m lang, van 5 m naar 1 m hoogte.
+        let (x, y) = (155_000.0, 463_000.0);
+        let kruin = host.add_entities(vec![lijn_3d(&[[x, y, 5.0], [x + 20.0, y, 5.0]])])[0];
+        let teen = host.add_entities(vec![lijn_3d(&[
+            [x, y - 6.0, 1.0],
+            [x + 20.0, y - 6.0, 1.0],
+        ])])[0];
+        host.added_entities.clear();
+        teken_talud(&mut plugin, &mut host, 1.0, kruin, teen);
+        assert!(host.error_messages.is_empty(), "{:?}", host.error_messages);
+
+        let blokken = taludblokken(&host);
+        assert_eq!(blokken.len(), 1);
+        let blok = blokken[0].clone();
+        assert_eq!(blok.common.layer, "N-WE-GW-TALUD-S");
+        // Basispunt 0: de lijnen staan al op blokcoördinaten.
+        assert_eq!(host.created_blocks[0].2, [0.0; 3]);
+        let lijnen: Vec<_> = host
+            .added_entities
+            .iter()
+            .filter_map(|e| match e {
+                EntityType::Polyline3D(p) => Some(p.clone()),
+                _ => None,
+            })
+            .collect();
+        assert!((20..=21).contains(&lijnen.len()), "{}", lijnen.len());
+        for lijn in &lijnen {
+            let p = lijn.positions();
+            let lang = lijn.common.layer == "N-WE-GW-TALUDARCERING_LANG-G";
+            assert!(lang || lijn.common.layer == "N-WE-GW-TALUDARCERING_KORT-G");
+            // Van hoog naar laag, en met het invoegpunt op de goede plek.
+            assert!((p[0].z - 5.0).abs() < 1e-9 && p[1].z < p[0].z);
+            assert!((p[0].y + blok.insert_point.y - y).abs() < 1e-6);
+            if lang {
+                assert!((p[1].z - 1.0).abs() < 1e-9);
+                assert!((p[1].y + blok.insert_point.y - (y - 6.0)).abs() < 1e-6);
+            }
+        }
+        let laag_van =
+            |host: &RecordingHost, h| host.doc.get_entity(h).unwrap().common().layer.clone();
+        assert_eq!(laag_van(&host, kruin), "N-WE-GW-TALUD_KRUIN-G");
+        assert_eq!(laag_van(&host, teen), "N-WE-GW-TALUD_TEEN-G");
+
+        // De teen schuift op; dubbelklikken herstelt het talud. Het paneel staat
+        // intussen op Bestaand, maar het talud houdt zijn eigen status.
+        plugin.state.get_mut().unwrap().wizard.status_index =
+            STATUS_UI.iter().position(|(_, code)| *code == "B").unwrap();
+        let mut nieuw = lijn_3d(&[[x, y - 9.0, 0.0], [x + 30.0, y - 9.0, 0.0]]);
+        nieuw.common_mut().handle = teen;
+        nieuw.common_mut().layer = laag_van(&host, teen);
+        assert!(host.update_entity(nieuw));
+        host.added_entities.clear();
+        assert!(plugin.on_double_click(&mut host, blok.common.handle, [0.0; 3]));
+        assert!(host.error_messages.is_empty(), "{:?}", host.error_messages);
+        let na = taludblokken(&host);
+        assert_eq!(na.len(), 1);
+        assert_ne!(na[0].common.handle, blok.common.handle);
+        assert_eq!(na[0].common.layer, "N-WE-GW-TALUD-S");
+        assert!(host.doc.block_records.get(&blok.block_name).is_none());
+        assert!(host
+            .added_entities
+            .iter()
+            .any(|e| matches!(e, EntityType::Polyline3D(p) if p.positions()[1].z.abs() < 1e-9)));
+
+        // Een kopie blijft staan, en houdt het blok van het origineel vast.
+        let mut kopie = na[0].clone();
+        kopie.common.handle = Handle::NULL;
+        host.doc.add_entity(EntityType::Insert(kopie)).unwrap();
+        plugin.dispatch(&mut host, CMD_TALUD_BIJWERKEN);
+        assert_eq!(taludblokken(&host).len(), 2);
+        assert!(host
+            .info_messages
+            .last()
+            .unwrap()
+            .contains("1 overgeslagen"));
+
+        // Zonder teen verandert er niets, en volgt een melding.
+        host.doc.remove_entity(teen);
+        let voor: Vec<_> = taludblokken(&host)
+            .iter()
+            .map(|b| b.common.handle)
+            .collect();
+        assert!(plugin.on_context_menu(&mut host, MENU_TALUD_BIJWERKEN, &voor));
+        let na: Vec<_> = taludblokken(&host)
+            .iter()
+            .map(|b| b.common.handle)
+            .collect();
+        assert_eq!(voor, na);
+        assert!(host.error_messages[0].contains("bestaat niet meer"));
+    }
+
+    #[test]
+    fn talud_in_2d_en_millimeters() {
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost {
+            echt: true,
+            insunits: 4.0,
+            ..RecordingHost::default()
+        };
+        let lijn = |y: f64| {
+            EntityType::Line(Line::from_points(
+                Vector3::new(0.0, y, 0.0),
+                Vector3::new(10_000.0, y, 0.0),
+            ))
+        };
+        let handles = host.add_entities(vec![lijn(0.0), lijn(4000.0)]);
+        host.added_entities.clear();
+        teken_talud(&mut plugin, &mut host, 1.0, handles[0], handles[1]);
+        let plat = host
+            .added_entities
+            .iter()
+            .filter(|e| matches!(e, EntityType::LwPolyline(_)))
+            .count();
+        assert!((10..=11).contains(&plat), "{plat}");
+        assert_eq!(taludblokken(&host).len(), 1);
+
+        // Een cirkel van een blok is geen lijn: een duidelijke melding.
+        let blok = taludblokken(&host)[0].common.handle;
+        teken_talud(&mut plugin, &mut host, 1.0, handles[0], blok);
+        assert!(host.error_messages[0].contains("kies voor de kruin"));
+    }
+
+    /// De taludlagen bestaan bij elke status die de gebruiker kan kiezen.
+    #[test]
+    fn talud_kan_bij_elke_status() {
+        for (index, (label, code)) in STATUS_UI.iter().enumerate() {
+            if *code == "X" {
+                continue;
+            }
+            let mut plugin = NlcsOpentoolPlugin::default();
+            let mut host = RecordingHost {
+                echt: true,
+                ..RecordingHost::default()
+            };
+            plugin.dispatch(&mut host, CMD_LAAG);
+            plugin.state.get_mut().unwrap().wizard.status_index = index;
+            let a = host.add_entities(vec![
+                lijn_3d(&[[0.0, 0.0, 2.0], [9.0, 0.0, 2.0]]),
+                lijn_3d(&[[0.0, 5.0, 0.0], [9.0, 5.0, 0.0]]),
+            ]);
+            teken_talud(&mut plugin, &mut host, 1.0, a[0], a[1]);
+            assert!(
+                host.error_messages.is_empty(),
+                "{label}: {:?}",
+                host.error_messages
+            );
+            assert!(taludblokken(&host)[0].common.layer.starts_with(code));
+        }
+    }
+
     #[test]
     fn direct_symbol_block_name_avoids_a_foreign_block() {
         let path = Path::new("/tmp/SVH-KOLK-SO.dwg");
