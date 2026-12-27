@@ -165,7 +165,8 @@ bruikbaar voor NLCS-werk. Dit project is open source en blijft dat.
 - **Symbolen (blocks)**: kies de modus **Symbolen** en een object met een
   NLCS `S`-variant; de preview, **Volgende** en **Symbool invoegen**
   verschijnen onder de boom. Met **+ Eigen** ernaast zet je een eigen DWG bij het
-  gekozen object; die staat daarna in elke tekening in de lijst, bij elke status.
+  gekozen object; die staat daarna in elke tekening in de lijst, bij de status en
+  elementcode waarin je hem toevoegde.
   Eigen symbolen staan in `~/.config/open-nlcs-studio/symbolen/eigen`, in een map
   per hoofdgroep en object.
   Symbolen met `-D` in de naam zijn doorsnede-symbolen: ze verschijnen alleen

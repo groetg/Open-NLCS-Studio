@@ -1419,12 +1419,44 @@ fn nlcs_symboolnaam(obj: &nlcs_core::object::NlcsObject, naam: &str) -> String {
     format!("{bibliotheek}{ervoor}{naam}")
 }
 
-/// Zet `bron` als eigen symbool bij `obj` en geeft de naam terug.
+/// Zet achter een symboolnaam de optie volgens de NLCS: `SO` voor een vaste maat
+/// op papier, `D` voor een doorsnede, `MM` voor een bestand in millimeters. Een
+/// optie die er al achter staat wordt vervangen; alleen `SO` en `MM` tellen mee.
+fn met_symbooloptie(naam: &str, op_papier: bool, doorsnede: bool) -> String {
+    const OPTIES: [&str; 7] = ["SO", "SOD", "SOMM", "SODMM", "MM", "DMM", "D"];
+    let (stam, oud) = match naam.rsplit_once('-') {
+        Some((stam, optie)) if OPTIES.contains(&optie) => (stam, optie),
+        _ => (naam, ""),
+    };
+    let op_papier = op_papier || oud.starts_with("SO");
+    let optie = match (op_papier, doorsnede, oud.ends_with("MM")) {
+        (true, true, _) => "-SOD",
+        (true, false, _) => "-SO",
+        (false, true, true) => "-DMM",
+        (false, true, false) => "-D",
+        (false, false, true) => "-MM",
+        (false, false, false) => "",
+    };
+    format!("{stam}{optie}")
+}
+
+/// Geldt een gekoppeld eigen symbool hier? Alleen bij de status en de weergave
+/// waarin het is toegevoegd. Beide staan in de naam: `V-` ervoor, `-D` erachter.
+/// Anders dan bij de NLCS-symbolen is er dus geen terugval op Nieuw.
+fn eigen_symbool_geldt(naam: &str, status_code: &str, weergave_index: usize) -> bool {
+    symbol_status_prefix(naam) == prefix_for_status(status_code)
+        && symbol_is_cross_section(naam) == (weergave_index == 1)
+}
+
+/// Zet `bron` als eigen symbool bij `obj`, voor een status en wel of niet voor
+/// Doorsnede, en geeft de naam terug.
 fn bewaar_eigen_symbool(
     obj: &nlcs_core::object::NlcsObject,
     bron: &Path,
     naam: &str,
     op_papier: bool,
+    status_code: &str,
+    doorsnede: bool,
 ) -> Result<String, String> {
     if !bron
         .extension()
@@ -1439,7 +1471,7 @@ fn bewaar_eigen_symbool(
             .unwrap_or_default(),
         naam => naam,
     };
-    let mut naam: String = naam
+    let naam: String = naam
         .trim()
         .chars()
         .map(|c| {
@@ -1453,16 +1485,16 @@ fn bewaar_eigen_symbool(
     if !naam.chars().any(|c| c.is_ascii_alphanumeric()) {
         return Err("vul een naam in met letters of cijfers.".to_string());
     }
-    if let Some(prefix) = symbol_status_prefix(&naam) {
-        return Err(format!(
-            "een naam die met {prefix} begint hoort bij een status. Kies een andere naam."
-        ));
-    }
-    naam = nlcs_symboolnaam(obj, &naam);
-    // De schaal volgt uit het eind van de naam, zie `nlcs_schaalfactor`.
-    if op_papier && !naam.ends_with("-SO") {
-        naam.push_str("-SO");
-    }
+    // De gekozen status telt, niet die in de naam van het bestand.
+    let naam = format!(
+        "{}{}",
+        prefix_for_status(status_code).unwrap_or_default(),
+        met_symbooloptie(
+            &nlcs_symboolnaam(obj, symboolstam(&naam)),
+            op_papier,
+            doorsnede
+        )
+    );
     let eigen_dir = eigen_symbols_dir();
     if collect_symbol_entries(&nlcs_symbols_dir(), &eigen_dir)
         .iter()
@@ -3379,7 +3411,6 @@ fn symbol_candidates_for_object_status_weergave(
 ) -> Vec<SymbolEntry> {
     // Filter the view type first so a status-specific -D set does not hide
     // the ordinary status fallback in Bovenaanzicht.
-    // Een gekoppeld eigen symbool geldt bij elke status en weergave.
     let (gekoppeld, rest): (Vec<_>, Vec<_>) = symbol_candidates_for_object(obj, entries)
         .into_iter()
         .partition(|entry| entry.object.is_some());
@@ -3388,7 +3419,11 @@ fn symbol_candidates_for_object_status_weergave(
     if weergave_index == 1 {
         selected.sort_by_key(|entry| !symbol_is_cross_section(&entry.name));
     }
-    selected.extend(gekoppeld);
+    selected.extend(
+        gekoppeld
+            .into_iter()
+            .filter(|entry| eigen_symbool_geldt(&entry.name, status_code, weergave_index)),
+    );
     selected
 }
 
@@ -3833,6 +3868,9 @@ enum Aangewezen {
 /// Vraagt welk DWG-bestand als symbool bij het gekozen object komt.
 struct SymboolDialoog {
     object: &'static nlcs_core::object::NlcsObject,
+    /// De status en weergave waarvoor het symbool geldt.
+    status_code: &'static str,
+    weergave_index: usize,
     keuze: Arc<Mutex<Option<Aangewezen>>>,
 }
 
@@ -3847,6 +3885,18 @@ impl InteractiveCommand for SymboolDialoog {
             text: text.to_string(),
             align_h: None,
         };
+        let status = match self.status_code {
+            "X" => "elke status",
+            code => STATUS_UI
+                .iter()
+                .find(|(_, c)| *c == code)
+                .map_or(code, |(naam, _)| naam),
+        };
+        let weergave = if self.weergave_index == 1 {
+            "Doorsnede"
+        } else {
+            "Bovenaanzicht"
+        };
         Some(
             DialogDef::new("Eigen symbool toevoegen")
                 .submit_label("Toevoegen")
@@ -3854,6 +3904,10 @@ impl InteractiveCommand for SymboolDialoog {
                 .with_control(label(
                     "symbool_bij",
                     &format!("Symbool bij {}", self.object.omschrijving),
+                ))
+                .with_control(label(
+                    "symbool_geldt",
+                    &format!("Alleen zichtbaar bij: {status}, {weergave}"),
                 ))
                 .with_control(DialogControl::FilePicker {
                     id: "symbool_bestand".to_string(),
@@ -3871,7 +3925,11 @@ impl InteractiveCommand for SymboolDialoog {
                 .placeholder("symbool_naam", "leeg: de naam van het bestand")
                 .with_control(label(
                     "symbool_uitleg_naam",
-                    &format!("Ervoor komt vanzelf {}", nlcs_symboolnaam(self.object, "")),
+                    &format!(
+                        "Ervoor komt vanzelf {}{}",
+                        prefix_for_status(self.status_code).unwrap_or_default(),
+                        nlcs_symboolnaam(self.object, "")
+                    ),
                 ))
                 .with_control(DialogControl::Checkbox {
                     id: "symbool_papier".to_string(),
@@ -6894,7 +6952,7 @@ impl NlcsOpentoolPlugin {
         .with_tooltip(
             "symbool_erbij",
             "Zet een eigen DWG-bestand als symbool bij het gekozen object. Het staat daarna in \
-             elke tekening in de lijst, bij elke status.",
+             elke tekening in de lijst, bij de status en elementcode die u nu gekozen hebt.",
         )
         .with_tooltip(
             "symbool_weg",
@@ -8588,10 +8646,14 @@ impl NlcsOpentoolPlugin {
         naam: &str,
         op_papier: bool,
     ) {
+        let status_code = selected_status_code(state);
+        let doorsnede = Self::selected_weergave_index(state) == 1;
         let uitkomst = object_tree()
             .get(object)
             .ok_or_else(|| "het object bestaat niet meer.".to_string())
-            .and_then(|obj| bewaar_eigen_symbool(obj, bron, naam, op_papier));
+            .and_then(|obj| {
+                bewaar_eigen_symbool(obj, bron, naam, op_papier, status_code, doorsnede)
+            });
         let naam = match uitkomst {
             Ok(naam) => naam,
             Err(msg) => {
@@ -11605,6 +11667,8 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 };
                 host.start_interactive(Box::new(SymboolDialoog {
                     object,
+                    status_code: selected_status_code(&state),
+                    weergave_index: Self::selected_weergave_index(&state),
                     keuze: Arc::clone(&state.wizard.aangewezen),
                 }));
                 true
@@ -19282,8 +19346,25 @@ mod tests {
         );
     }
 
-    /// Een DWG toevoegen: hij staat bij zijn object, bij elke status, en bij geen
-    /// ander object. Verwijderen bewaart het bestand.
+    #[test]
+    fn eigen_symbool_krijgt_de_optie_van_de_weergave() {
+        for (naam, op_papier, doorsnede, goed) in [
+            ("SAL-A", false, false, "SAL-A"),
+            ("SAL-A", false, true, "SAL-A-D"),
+            ("SAL-A-D", false, true, "SAL-A-D"),
+            ("SAL-A-D", false, false, "SAL-A"),
+            ("SAL-A", true, true, "SAL-A-SOD"),
+            ("SAL-A-SO", false, false, "SAL-A-SO"),
+            ("SAL-A-MM", false, true, "SAL-A-DMM"),
+        ] {
+            assert_eq!(met_symbooloptie(naam, op_papier, doorsnede), goed);
+            assert_eq!(symbol_is_cross_section(goed), doorsnede);
+        }
+    }
+
+    /// Een DWG toevoegen: hij staat alleen bij zijn object, en alleen bij de
+    /// status en weergave waarin hij is toegevoegd. Verwijderen bewaart het
+    /// bestand.
     #[test]
     fn eigen_symbool_toevoegen_en_verwijderen() {
         let _ = std::fs::remove_dir_all(settings_dir());
@@ -19325,10 +19406,9 @@ mod tests {
             ]
         };
 
-        // Een naam die bij een status hoort, en een leeg bestandsveld.
-        antwoord(&mut plugin, &mut host, CMD_SYMBOOL_ERBIJ, velden("V-DEUR"));
+        // Zonder bestand gebeurt er niets.
         antwoord(&mut plugin, &mut host, CMD_SYMBOOL_ERBIJ, Vec::new());
-        assert_eq!(host.error_messages.len(), 2);
+        assert_eq!(host.error_messages.len(), 1);
 
         antwoord(
             &mut plugin,
@@ -19336,7 +19416,7 @@ mod tests {
             CMD_SYMBOOL_ERBIJ,
             velden("mijn deur"),
         );
-        assert_eq!(host.error_messages.len(), 2, "{:?}", host.error_messages);
+        assert_eq!(host.error_messages.len(), 1, "{:?}", host.error_messages);
         let gekozen = |plugin: &NlcsOpentoolPlugin| {
             let state = plugin.state.lock().unwrap();
             let wizard = &state.wizard;
@@ -19352,28 +19432,62 @@ mod tests {
             .ends_with("eigen/OG/BEBOUWING_ENTREE/SOG-BEBOUWING_ENTREE_MIJN_DEUR-SO.dwg"));
         assert_eq!(host.last_visible("symbool_weg"), Some(true));
 
-        // Dezelfde naam kan niet nog eens.
+        // Dezelfde naam kan niet nog eens, wel bij een andere status en weergave.
         antwoord(
             &mut plugin,
             &mut host,
             CMD_SYMBOOL_ERBIJ,
             velden("MIJN DEUR"),
         );
-        assert_eq!(host.error_messages.len(), 3);
+        assert_eq!(host.error_messages.len(), 2);
+        {
+            let mut state = plugin.state.lock().unwrap();
+            state.wizard.status_index = 2;
+            state.wizard.weergave_index = 1;
+        }
+        antwoord(
+            &mut plugin,
+            &mut host,
+            CMD_SYMBOOL_ERBIJ,
+            velden("mijn deur"),
+        );
+        assert_eq!(
+            gekozen(&plugin).unwrap().name,
+            "V-SOG-BEBOUWING_ENTREE_MIJN_DEUR-SOD"
+        );
 
         let entries = collect_symbol_entries(Path::new("/bestaat-niet"), &eigen_symbols_dir());
+        assert_eq!(entries.len(), 2);
         for obj in object_tree().iter().filter(|obj| object_has_symbol(obj)) {
             let hoort = obj.hoofdgroep == "OG" && obj.omschrijving == "BEBOUWING_ENTREE";
-            for status in ["N", "B", "V", "T", "R", "X"] {
-                for weergave in [0, 1] {
+            for status in ["N", "B", "V", "T", "R"] {
+                for weergave in [0, 1, 2] {
                     let lijst = symbol_candidates_for_object_status_weergave(
                         obj, &entries, status, weergave,
                     );
-                    assert_eq!(!lijst.is_empty(), hoort, "{} {status}", obj.omschrijving);
+                    let hier = matches!((status, weergave), ("N", 0 | 2) | ("V", 1));
+                    assert_eq!(
+                        lijst.len(),
+                        usize::from(hoort && hier),
+                        "{} {status} {weergave}",
+                        obj.omschrijving
+                    );
                 }
             }
         }
 
+        {
+            let mut state = plugin.state.lock().unwrap();
+            state.wizard.status_index = 0;
+            state.wizard.weergave_index = 0;
+            NlcsOpentoolPlugin::refresh_symbol_candidates_for_selected(&mut state, &mut host);
+            state.wizard.symbol_candidate_index = state
+                .wizard
+                .symbol_candidates
+                .iter()
+                .position(|kandidaat| kandidaat.name == entry.name)
+                .unwrap();
+        }
         antwoord(&mut plugin, &mut host, CMD_SYMBOOL_WEG, Vec::new());
         assert!(!entry.path.exists());
         assert!(settings_dir()
@@ -19381,7 +19495,7 @@ mod tests {
             .exists());
         assert!(gekozen(&plugin).is_none_or(|entry| !entry.eigen));
         assert_eq!(host.last_visible("symbool_weg"), Some(false));
-        assert_eq!(host.error_messages.len(), 3);
+        assert_eq!(host.error_messages.len(), 2);
         let _ = std::fs::remove_dir_all(settings_dir());
     }
 

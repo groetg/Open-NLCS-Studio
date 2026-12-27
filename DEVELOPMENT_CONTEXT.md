@@ -3985,7 +3985,11 @@ afgeleid, niet nagespeeld. Zonder `action` stuurt de host een `click`, zie
 **Eigen symbool.** De koppeling met een object is de map:
 `symbolen/eigen/<hoofdgroep>/<object>/naam.dwg` (`symboolmap`, `koppeling_uit_pad`).
 Een gekoppeld symbool staat alleen bij dat object en de eigen subobjecten eronder,
-en gaat langs de filters voor status en weergave. Losse DWG's in `eigen` werken nog
+en alleen bij de status en weergave waarin het is toegevoegd (`eigen_symbool_geldt`,
+op verzoek van de gebruiker). Die staan in de naam zoals de NLCS dat doet: `V-`
+ervoor, `-D` of `-SOD` erachter. Anders dan bij de NLCS-symbolen valt Vervallen
+niet terug op het gewone symbool. AL-lagen zijn altijd X-XX, dus daar telt de
+status niet. Losse DWG's in `eigen` werken nog
 op naam. Dat ging vaak mis: geteld met een symbool `<object>_MIJN` bij alle 1424
 objecten met symbolen was het zichtbaar bij 1218 (Nieuw), 1091 (Bestaand) en 398
 (Vervallen).

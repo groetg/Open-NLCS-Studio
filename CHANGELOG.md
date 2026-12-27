@@ -14,7 +14,7 @@ In gewone taal, nieuwste bovenaan.
   getekend is blijven staan.
 - **Eigen symbolen toevoegen** kan nu met een knop, "+ Eigen" naast "Invoegen",
   in de modus Symbolen. U kiest een DWG-bestand en het symbool staat bij het
-  gekozen object, bij elke status. De naam begint vanzelf zoals de NLCS dat doet,
+  gekozen object, alleen bij de status en elementcode waarin u het toevoegde. De naam begint vanzelf zoals de NLCS dat doet,
   bijvoorbeeld `SAL-AANKLEDING_`. Met "−" ernaast haalt u het weer weg; het bestand blijft
   bewaard in de map `symbolen/verwijderd`.
 - **Het paneel heeft tabbladen**: alles van voorheen staat in "Tekenen".
