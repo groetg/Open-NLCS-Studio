@@ -57,6 +57,10 @@ const OVERSLAAN: f64 = 150.0;
 const MIN_COS: f64 = 0.26;
 /// En hij loopt niet langs de teen (sinus van 6°).
 const MIN_SIN_TEEN: f64 = 0.1;
+/// Een lijn op het eindpunt van de teen staat hooguit zo scheef (25°), en wijkt
+/// hooguit zoveel af van de lijn ernaast (5°).
+const MAX_SCHEEF_EIND: f64 = 0.436;
+const MAX_KNIK_EIND: f64 = 0.087;
 
 fn min(a: Vlak, b: Vlak) -> Vlak {
     [a[0] - b[0], a[1] - b[1]]
@@ -604,9 +608,15 @@ impl Vak {
             nu = knopen[n].vorige;
         }
         paren.reverse();
-        self.verfijn(&mut paren);
-        self.zonder_scheve_einden(&mut paren);
-        paren
+        loop {
+            self.verfijn(&mut paren);
+            let aantal = paren.len();
+            self.zonder_scheve_einden(&mut paren);
+            // Zonder scheve laatste lijn kunnen zijn buren weer recht gaan staan.
+            if paren.len() == aantal {
+                return paren;
+            }
+        }
     }
 
     /// Schuift de punten op de teen naar hun beste plek tussen de stappen van
@@ -648,19 +658,29 @@ impl Vak {
         }
     }
 
-    /// Steekt de kruin verder door dan de teen, dan waaieren de laatste lijnen
-    /// allemaal naar het eindpunt van de teen. Die horen er niet.
+    /// Steekt de kruin verder door dan de teen, dan worden de laatste lijnen naar
+    /// het eindpunt van de teen getrokken. Wat daar schever staat dan de lijn
+    /// ernaast, hoort er niet.
     fn zonder_scheve_einden(&self, paren: &mut Vec<Paar>) {
         if self.teen.gesloten {
             return;
         }
         let totaal = self.teen.totaal();
-        paren.retain(|p| {
-            if p.t > self.afstand * 0.05 && p.t < totaal - self.afstand * 0.05 {
-                return true;
-            }
+        let klein = self.afstand * 0.05;
+        let binnen = |p: &Paar| p.t > klein && p.t < totaal - klein;
+        // De hoek met de loodlijn op de kruin.
+        let hoek = |p: &Paar| {
             let v = min(vlak(self.teen.op(p.t)), vlak(self.kruin.op(p.k)));
-            punt(self.normaal(p.k), v) / lengte(v) > 0.9
+            let n = self.normaal(p.k);
+            kruis(n, v).atan2(punt(n, v))
+        };
+        let eerste = paren.iter().find(|p| binnen(p)).map(hoek);
+        let laatste = paren.iter().rev().find(|p| binnen(p)).map(hoek);
+        paren.retain(|p| {
+            let naast = if p.t <= klein { eerste } else { laatste };
+            binnen(p)
+                || hoek(p).abs() < MAX_SCHEEF_EIND
+                    && naast.is_none_or(|naast| (hoek(p) - naast).abs() < MAX_KNIK_EIND)
         });
     }
 
@@ -1158,6 +1178,34 @@ mod tests {
             1.0,
             "korte teen",
         );
+    }
+
+    /// Uit de praktijk: de teen stopt eerder dan de kruin. De laatste lijn werd
+    /// naar het eindpunt van de teen getrokken en stond scheef.
+    #[test]
+    fn laatste_lijn_staat_niet_scheef() {
+        // Nagetekend van een schermafdruk; een meter is ongeveer 14 pixels.
+        let kruin = [(851.0, -923.0), (903.0, -692.0), (1365.0, -675.0)];
+        for eind in 0..12 {
+            let f = f64::from(eind) * 0.03;
+            let teen = [
+                (797.0 + 96.0 * f, -833.0 + 155.0 * f),
+                (893.0, -678.0),
+                (1387.0, -659.0),
+            ];
+            let talud = maak(
+                &lijn(&kruin, 0.0),
+                &lijn(&teen, 0.0),
+                14.4,
+                &format!("teen stopt eerder {eind}"),
+            );
+            let hoek = |l: &Taludlijn| (l.naar[1] - l.van[1]).atan2(l.naar[0] - l.van[0]);
+            // Bij de korte teen horen de eerste lijnen bijna evenwijdig te zijn.
+            for w in talud.lijnen[..5].windows(2) {
+                let verschil = (hoek(&w[0]) - hoek(&w[1])).sin().abs().to_degrees();
+                assert!(verschil < 6.0, "{eind}: {verschil}");
+            }
+        }
     }
 
     /// Van ophoging naar ontgraving: de lijnen kruisen, en aan elke kant loopt
