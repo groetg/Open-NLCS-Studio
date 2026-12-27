@@ -4042,3 +4042,11 @@ weigert een andere bloknaam in `update_entity`. Dus: nieuw blok, oud blok weg.
 basispunt en zet het daarna ook in `record.base_point` (`tables.rs`, v2026.52). Bij
 RD-coördinaten zou een dubbele verschuiving het talud kilometers verplaatsen. De
 plugin rekent zelf om naar blokcoördinaten. Uit de bron gelezen, niet nagespeeld.
+
+## Voor de volgende OCS-versie: eigen icoon in de zijbalk — 2026-12-27
+
+In v2026.52 (API v81) heeft elk pluginpaneel hetzelfde icoon (`PanelId::Plugin` in
+`ocs_ui/src/ui/dock.rs`). Vanaf API v94 kan een paneel er zelf een geven:
+`PanelDef::with_icon(IconKind::Svg(..))`, getekend in één kleur (gelezen op `main` van
+OCS). Bij de overstap: `assets/icons/paneel.svg`, het N-logo zonder tegel, door de
+gebruiker gekozen.
