@@ -2,7 +2,7 @@
 
 In gewone taal, nieuwste bovenaan.
 
-## Openstaand
+## v0.33.0 — Taluds, bedrijfsmap en eigen symbolen
 
 - **Publieke identiteit bijgewerkt naar Open NLCS Studio B.V.**: README,
   licentie en pluginauteurschap noemen nu Open NLCS Studio B.V.

@@ -8,7 +8,7 @@ Met een bedrijfsmap maak je tekenafspraken voor het hele bedrijf:
 
 Alleen de beheerders kunnen er iets aan veranderen.
 
-> De bedrijfsmap zit in de eerstvolgende versie na v0.32.0.
+> De bedrijfsmap werkt vanaf v0.33.0.
 
 ## Welke map kies je?
 
