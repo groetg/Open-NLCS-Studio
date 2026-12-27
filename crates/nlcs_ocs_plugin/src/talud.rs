@@ -39,6 +39,11 @@ pub(super) struct TaludOpdracht {
     pub op_laag: bool,
 }
 
+/// Of dit blok een talud van deze tool is.
+pub(super) fn is_talud(insert: &Insert) -> bool {
+    Herkomst::van(insert).is_some()
+}
+
 /// Vraagt de afstand en laat daarna de kruin en de teen aanwijzen.
 pub(super) struct TaludCommando {
     pub keuze: Arc<Mutex<Option<Aangewezen>>>,
@@ -520,38 +525,60 @@ impl NlcsOpentoolPlugin {
             align_v: None,
         };
         DialogControl::Column {
-            controls: vec![DialogControl::Fields {
-                id: "talud_groep".to_string(),
-                title: Some("Talud".to_string()),
-                controls: vec![
-                    DialogControl::InfoText {
-                        text: "Tekent taludlijnen tussen een kruin en een teen. Liggen die op \
+            controls: vec![
+                DialogControl::Fields {
+                    id: "status_groep".to_string(),
+                    title: Some("Status".to_string()),
+                    controls: vec![
+                        knop(
+                            "status_wijzigen",
+                            "Status wijzigen",
+                            status::ICOON_STATUS,
+                            status::CMD_STATUS_WIJZIGEN,
+                        ),
+                        DialogControl::InfoText {
+                            text:
+                                "Bijvoorbeeld van Nieuw naar Bestaand. Selecteer eerst wat u wilt \
+                               wijzigen; zonder selectie geldt het voor de hele tekening."
+                                    .to_string(),
+                            align_h: None,
+                        },
+                    ],
+                    collapsed: false,
+                },
+                DialogControl::Fields {
+                    id: "talud_groep".to_string(),
+                    title: Some("Talud".to_string()),
+                    controls: vec![
+                        DialogControl::InfoText {
+                            text: "Tekent taludlijnen tussen een kruin en een teen. Liggen die op \
                                hoogte, dan worden het 3D-lijnen van hoog naar laag."
-                            .to_string(),
-                        align_h: None,
-                    },
-                    DialogControl::Row {
-                        controls: vec![
-                            knop("talud_tekenen", "Talud tekenen", ICOON_TEKENEN, CMD_TALUD),
-                            knop(
-                                "taluds_bijwerken",
-                                "Alles bijwerken",
-                                ICOON_BIJWERKEN,
-                                CMD_TALUD_BIJWERKEN,
-                            ),
-                        ],
-                        align_h: None,
-                        align_v: None,
-                    },
-                    DialogControl::InfoText {
-                        text: "Kruin of teen gewijzigd? Dubbelklik op het talud om het bij te \
+                                .to_string(),
+                            align_h: None,
+                        },
+                        DialogControl::Row {
+                            controls: vec![
+                                knop("talud_tekenen", "Talud tekenen", ICOON_TEKENEN, CMD_TALUD),
+                                knop(
+                                    "taluds_bijwerken",
+                                    "Alles bijwerken",
+                                    ICOON_BIJWERKEN,
+                                    CMD_TALUD_BIJWERKEN,
+                                ),
+                            ],
+                            align_h: None,
+                            align_v: None,
+                        },
+                        DialogControl::InfoText {
+                            text: "Kruin of teen gewijzigd? Dubbelklik op het talud om het bij te \
                                werken."
-                            .to_string(),
-                        align_h: None,
-                    },
-                ],
-                collapsed: false,
-            }],
+                                .to_string(),
+                            align_h: None,
+                        },
+                    ],
+                    collapsed: false,
+                },
+            ],
             align_h: None,
             align_v: None,
         }

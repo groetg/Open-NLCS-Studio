@@ -5,6 +5,11 @@ In gewone taal, nieuwste bovenaan.
 ## Openstaand
 
 - **De pipet heeft een nieuw icoon**, dat meer op een pipet lijkt.
+- **Status wijzigen** (tab Tools): zet objecten over van bijvoorbeeld Nieuw naar
+  Bestaand, of van Bestaand naar Vervallen voor een opbreektekening. De lagen en de
+  symbolen gaan mee: een nieuwe boom wordt een bestaande boom. U ziet vooraf hoeveel
+  objecten het zijn. Selecteer eerst wat u wilt wijzigen; zonder selectie geldt het
+  voor de hele tekening. Terug naar Nieuw kan niet, wel ongedaan maken.
 
 ## v0.33.0 — Taluds, bedrijfsmap en eigen symbolen
 

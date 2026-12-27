@@ -123,6 +123,7 @@
 //! DEVELOPMENT_CONTEXT.md voor de volledige motivering.
 
 mod bedrijf;
+mod status;
 mod talud;
 
 use acadrust::entities::{AttributeEntity, EntityCommon, Insert};
@@ -150,6 +151,7 @@ use ocs_plugin_api::host::{
 };
 use ocs_plugin_api::manifest::{ApiVersion, PluginManifest};
 use ocs_plugin_api::ribbon::{CadModule, IconKind, ModuleEvent, RibbonGroup, RibbonItem, ToolDef};
+use status::CMD_STATUS_WIJZIGEN;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -4021,6 +4023,8 @@ enum Aangewezen {
         bedrijf: bool,
     },
     SymboolWeg(PathBuf),
+    /// Uit `StatusDialoog`.
+    Status(status::StatusOpdracht),
     /// Uit `TaludCommando`.
     Talud(talud::TaludOpdracht),
     /// Uit `LaagDialoog`: de laag en de nieuwe afspraak (`None`: geen afspraak),
@@ -9893,12 +9897,26 @@ impl NlcsOpentoolPlugin {
                 _ => mislukt += 1,
             }
         }
-        // De host laat een bestaand blok niet van bloknaam wisselen
-        // (`validate_entity_mutation`), dus: nieuw blok erin, oude eruit.
         host.begin_undo_group("NLCS match");
+        let (gelukt, fout) = Self::wissel_objecten(host, wijzigen, vervangen);
+        host.end_undo_group();
+        mislukt += fout;
+        (gelukt, mislukt, vreemd)
+    }
+
+    /// Werkt `wijzigen` bij en vervangt de blokken in `vervangen` (de oude, en
+    /// wat ervoor komt). Geeft terug hoeveel er gelukt en mislukt zijn. De
+    /// aanroeper opent de undo-groep.
+    fn wissel_objecten(
+        host: &mut dyn HostApi,
+        wijzigen: Vec<EntityType>,
+        vervangen: Vec<(Handle, EntityType)>,
+    ) -> (usize, usize) {
         let uitkomst = host.update_entities(wijzigen);
         let mut gelukt = uitkomst.iter().filter(|ok| **ok).count();
-        mislukt += uitkomst.len() - gelukt;
+        let mut mislukt = uitkomst.len() - gelukt;
+        // De host laat een bestaand blok niet van bloknaam wisselen
+        // (`validate_entity_mutation`), dus: nieuw blok erin, oude eruit.
         let (oude, nieuwe): (Vec<Handle>, Vec<EntityType>) = vervangen.into_iter().unzip();
         let toegevoegd = host.add_entities(nieuwe);
         for (index, oud) in oude.into_iter().enumerate() {
@@ -9913,8 +9931,7 @@ impl NlcsOpentoolPlugin {
                 mislukt += 1;
             }
         }
-        host.end_undo_group();
-        (gelukt, mislukt, vreemd)
+        (gelukt, mislukt)
     }
 
     /// De laag die een blok krijgt. Hoort het bij het gekozen object, dan de laag
@@ -9968,6 +9985,13 @@ impl NlcsOpentoolPlugin {
         nieuw.common = EntityCommon {
             layer: oud.common.layer.clone(),
             transparency: oud.common.transparency,
+            color: oud.common.color,
+            color_name: oud.common.color_name.clone(),
+            line_weight: oud.common.line_weight,
+            linetype: oud.common.linetype.clone(),
+            linetype_scale: oud.common.linetype_scale,
+            // Blijft zo op zijn eigen papierblad.
+            owner_handle: oud.common.owner_handle,
             ..EntityCommon::default()
         };
         let schaal = Vector3::new(oud.x_scale(), oud.y_scale(), oud.z_scale());
@@ -10562,10 +10586,31 @@ impl NlcsOpentoolPlugin {
         base: [f64; 3],
         entities: Vec<EntityType>,
     ) -> Option<String> {
+        let bestaat = {
+            let naam = Self::direct_symbol_block_name(host.document(), &entry.path);
+            host.document().block_records.get(&naam).is_some()
+        };
+        if !bestaat {
+            host.begin_undo_group(&format!("NLCS symbool: blok {}", entry.name));
+        }
+        let naam = Self::zorg_voor_blok_in_groep(host, entry, base, entities);
+        if !bestaat {
+            host.end_undo_group();
+        }
+        naam
+    }
+
+    /// `zorg_voor_blok` binnen een undo-groep van de aanroeper: de host kent
+    /// maar één groep tegelijk, dus een groep hierbinnen zou die sluiten.
+    fn zorg_voor_blok_in_groep(
+        host: &mut dyn HostApi,
+        entry: &SymbolEntry,
+        base: [f64; 3],
+        entities: Vec<EntityType>,
+    ) -> Option<String> {
         let block_name = Self::direct_symbol_block_name(host.document(), &entry.path);
         let block_exists = host.document().block_records.get(&block_name).is_some();
         if !block_exists {
-            host.begin_undo_group(&format!("NLCS symbool: blok {}", entry.name));
             let expected = entities.len();
             let handles = host.add_entities(entities);
             let all_added =
@@ -10576,7 +10621,6 @@ impl NlcsOpentoolPlugin {
                         let _ = host.remove_entity(handle);
                     }
                 }
-                host.end_undo_group();
                 return None;
             }
             let description = Some(format!(
@@ -10596,10 +10640,8 @@ impl NlcsOpentoolPlugin {
                         let _ = host.remove_entity(handle);
                     }
                 }
-                host.end_undo_group();
                 return None;
             }
-            host.end_undo_group();
         }
         Some(block_name)
     }
@@ -11432,15 +11474,32 @@ impl NlcsOpentoolPlugin {
                 return false;
             }
         };
+        let vulling = spec.vlakvulling.then(|| {
+            let eigen = state.wizard.vlakvulling_kleur_index == 1
+                && state.wizard.vlakvulling_eigen_kleur.is_some();
+            let kleur = Self::resolved_vulkleur(state, spec.obj, spec.status_code);
+            (kleur, eigen)
+        });
+        Self::maak_laag_van(state, host, spec, vulling, activeren)
+    }
+
+    /// `maak_laag` voor een laag die niet uit de keuzes in het paneel komt.
+    /// `vulling`: bij een `-V`-laag de vulkleur, en of die door de gebruiker
+    /// gekozen is.
+    fn maak_laag_van(
+        state: &mut PluginState,
+        host: &mut dyn HostApi,
+        spec: LayerSpec,
+        vulling: Option<(Option<Vulkleur>, bool)>,
+        activeren: bool,
+    ) -> bool {
         let override_path = override_store_path();
         let global_store = eigen_keuzes(&spec, &override_path);
         let standaard = laag_standaard(&spec);
         let LayerSpec {
             status_label,
-            status_code,
-            obj,
             layer_name,
-            vlakvulling,
+            ..
         } = spec;
 
         let Some(standaard) = standaard else {
@@ -11455,8 +11514,8 @@ impl NlcsOpentoolPlugin {
         let global_override = global_store.get(&layer_name);
         let effective = effective_properties(&standaard.geldt, global_override, None);
 
-        let (color, eigen_vulkleur) = if vlakvulling {
-            let Some(fill) = Self::resolved_vulkleur(state, obj, status_code) else {
+        let (color, eigen_vulkleur) = if let Some((fill, eigen)) = vulling {
+            let Some(fill) = fill else {
                 Self::error(
                     state,
                     host,
@@ -11466,12 +11525,7 @@ impl NlcsOpentoolPlugin {
                 );
                 return false;
             };
-            (
-                Self::vulkleur_naar_lagkleur(fill),
-                !standaard.vast
-                    && state.wizard.vlakvulling_kleur_index == 1
-                    && state.wizard.vlakvulling_eigen_kleur.is_some(),
-            )
+            (Self::vulkleur_naar_lagkleur(fill), !standaard.vast && eigen)
         } else {
             (Color::from_index(effective.kleur.value as i16), false)
         };
@@ -12445,6 +12499,10 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 Self::toon_bedrijf(&state, host);
                 true
             }
+            CMD_STATUS_WIJZIGEN => {
+                Self::start_status(&mut self.state.lock().unwrap(), host);
+                true
+            }
             CMD_TALUD => {
                 Self::start_talud(&self.state.lock().unwrap(), host);
                 true
@@ -13150,6 +13208,7 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
             match keuze {
                 Some(Aangewezen::Pipet(handle)) => Self::neem_object_over(state, host, handle),
                 Some(Aangewezen::Match(handles)) => Self::zet_over_op(state, host, &handles),
+                Some(Aangewezen::Status(opdracht)) => Self::wijzig_status(state, host, &opdracht),
                 Some(Aangewezen::Talud(opdracht)) => Self::maak_talud(state, host, opdracht),
                 Some(Aangewezen::EigenObject {
                     onder,
@@ -23360,6 +23419,127 @@ mod tests {
             .collect();
         assert_eq!(voor, na);
         assert!(host.error_messages[0].contains("bestaat niet meer"));
+    }
+
+    const BOOM: &str = "SGR-BOOM_10JR_1E GROOTTE_BREED_SNEL";
+
+    /// Klikt op "Status wijzigen" en kiest `keuze` in de dialoog. Geeft de
+    /// regels uit de dialoog terug.
+    fn wijzig_status(
+        plugin: &mut NlcsOpentoolPlugin,
+        host: &mut RecordingHost,
+        keuze: &str,
+    ) -> Vec<String> {
+        host.undo_groups.clear();
+        assert!(plugin.dispatch(host, CMD_STATUS_WIJZIGEN));
+        let mut commando = host.interactive.take().expect("dialoog");
+        let dialoog = commando.modal_dialog().unwrap();
+        let options = dialoog
+            .rows
+            .iter()
+            .flat_map(|rij| &rij.controls)
+            .find_map(|control| match control {
+                DialogControl::Choice { options, .. } => Some(options.clone()),
+                _ => None,
+            })
+            .unwrap();
+        let index = options.iter().position(|o| o.starts_with(keuze)).unwrap();
+        let velden = HashMap::from([(
+            "status_omzetting".to_string(),
+            DialogValue::Choice {
+                index,
+                text: options[index].clone(),
+            },
+        )]);
+        commando.on_dialog_response(DialogResponse::Submitted(velden));
+        plugin.on_notification_with_host(
+            host,
+            None,
+            HostNotification::CommandStateChanged {
+                tab_id: 0,
+                command: None,
+            },
+        );
+        options
+    }
+
+    #[test]
+    fn status_wijzigen_zet_lagen_symbolen_en_taluds_om() {
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost {
+            echt: true,
+            ..RecordingHost::default()
+        };
+        plugin.dispatch(&mut host, CMD_LAAG);
+        let op_laag = |mut e: EntityType, laag: &str| {
+            e.common_mut().layer = laag.to_string();
+            e
+        };
+        let lijn = || EntityType::Line(Line::new());
+        let mut gekleurd = lijn();
+        gekleurd.common_mut().color = Color::Index(1);
+        let mut boom = Insert::new(BOOM, Vector3::new(5.0, 6.0, 0.0)).with_uniform_scale(0.2);
+        boom.rotation = 0.5;
+        let handles = host.add_entities(vec![
+            op_laag(gekleurd, "N03-WE-VH-KANTVERHARDING-G"),
+            op_laag(lijn(), "B-WE-VH-KANTVERHARDING-G"),
+            op_laag(lijn(), "X-XX-AL-AANKLEDING-G"),
+            op_laag(lijn(), "0"),
+            op_laag(lijn(), "N-WE-VH-BESTAAT_NIET-G"),
+            op_laag(EntityType::Insert(boom), "N-WE-GR-BOOM-S"),
+            lijn_3d(&[[0.0, 0.0, 5.0], [20.0, 0.0, 5.0]]),
+            lijn_3d(&[[0.0, -6.0, 1.0], [20.0, -6.0, 1.0]]),
+        ]);
+        teken_talud(&mut plugin, &mut host, 1.0, handles[6], handles[7]);
+        assert!(host.error_messages.is_empty(), "{:?}", host.error_messages);
+        let laag = |host: &RecordingHost, i: usize| {
+            let e = host.doc.get_entity(handles[i]).unwrap();
+            e.common().layer.clone()
+        };
+        let boom_nu = |host: &RecordingHost| {
+            taludblokken(host)
+                .into_iter()
+                .find(|b| b.common.layer.contains("-GR-"))
+                .unwrap()
+        };
+
+        // Lijn, lijn buiten de tabel, boom, kruin, teen en talud.
+        let options = wijzig_status(&mut plugin, &mut host, "Nieuw naar Bestaand");
+        assert_eq!(options[0], "Nieuw naar Bestaand (6 objecten)");
+        assert!(options.iter().all(|o| !o.contains("naar Nieuw")));
+        assert_eq!(laag(&host, 0), "B03-WE-VH-KANTVERHARDING-G");
+        assert_eq!(
+            host.doc.get_entity(handles[0]).unwrap().common().color,
+            Color::Index(1)
+        );
+        assert_eq!(laag(&host, 2), "X-XX-AL-AANKLEDING-G");
+        assert_eq!(laag(&host, 3), "0");
+        assert_eq!(laag(&host, 4), "N-WE-VH-BESTAAT_NIET-G");
+        assert!(host.error_messages[0].contains("N-WE-VH-BESTAAT_NIET-G"));
+        assert_eq!(laag(&host, 6), "B-WE-GW-TALUD_KRUIN-G");
+        assert_eq!(laag(&host, 7), "B-WE-GW-TALUD_TEEN-G");
+        let boom = boom_nu(&host);
+        assert_eq!(boom.common.layer, "B-WE-GR-BOOM-S");
+        assert_eq!(boom.block_name, format!("NLCS_SYM_B-{BOOM}"));
+        assert_eq!((boom.rotation, boom.x_scale()), (0.5, 0.2));
+        assert_eq!(boom.insert_point, Vector3::new(5.0, 6.0, 0.0));
+        // Het talud zelf en de lijnen erin.
+        assert_eq!(taludblokken(&host).len(), 2);
+        assert!(taludblokken(&host)
+            .iter()
+            .any(|b| b.common.layer == "B-WE-GW-TALUD-S"));
+        let laatste = host.added_entities.iter().rev();
+        let lijnen: Vec<_> = laatste
+            .filter(|e| e.common().layer.contains("TALUDARCERING"))
+            .take(10)
+            .collect();
+        assert!(lijnen.iter().all(|e| e.common().layer.starts_with("B-")));
+        // Alles is samen een keer ongedaan te maken.
+        assert_eq!(host.undo_groups, ["begin:NLCS status wijzigen", "end"]);
+
+        wijzig_status(&mut plugin, &mut host, "Bestaand naar Vervallen");
+        assert_eq!(laag(&host, 1), "V-WE-VH-KANTVERHARDING-G");
+        assert_eq!(boom_nu(&host).block_name, format!("NLCS_SYM_V-{BOOM}"));
     }
 
     #[test]
