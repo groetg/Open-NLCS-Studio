@@ -2,6 +2,10 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## Openstaand
+
+- **De pipet heeft een nieuw icoon**, dat meer op een pipet lijkt.
+
 ## v0.33.0 — Taluds, bedrijfsmap en eigen symbolen
 
 - **Publieke identiteit bijgewerkt naar Open NLCS Studio B.V.**: README,

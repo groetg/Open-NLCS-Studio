@@ -6435,7 +6435,7 @@ impl NlcsOpentoolPlugin {
                     },
                     Self::balk_icoon(
                         "eigenschap_pipet",
-                        Self::ocs_icoon(include_str!("../assets/icons/ocs/eyedropper.svg")),
+                        include_str!("../assets/icons/pipet.svg").to_string(),
                         CMD_PIPET,
                     ),
                 ),
@@ -6453,8 +6453,9 @@ impl NlcsOpentoolPlugin {
         }
     }
 
-    /// Een icoon van Open CAD Studio voor pipet, match en instellingen: rustig,
-    /// zodat de zes modusknoppen de aandacht houden. De rand eromheen maakt het
+    /// Een icoon van Open CAD Studio voor de matchknop: rustig, zodat de zes
+    /// modusknoppen de aandacht houden. De pipet is in dezelfde stijl zelf
+    /// getekend, want die van OCS leek te weinig op een pipet. De rand eromheen maakt het
     /// op `BALK_ICON_HOOGTE` even groot als de iconen van `GEOMETRIE_KNOPPEN`.
     fn ocs_icoon(svg: &str) -> String {
         svg.replace(
