@@ -24,14 +24,14 @@ nlcs_core = { path = "../nlcs_core" }
 # DEVELOPMENT_CONTEXT.md for the original v46/v66 pin history. Do not
 # trust a GitHub issue thread's version numbers at face value - always
 # confirm against the real tagged source.
-ocs_plugin_api = { git = "https://github.com/HakanSeven12/OpenCADStudio", rev = "a9f1cba740f1cf0665d356f4d4ab710a8258600b", features = [
+ocs_plugin_api = { git = "https://github.com/HakanSeven12/OpenCADStudio", rev = "33c05e52559605b5f6481fcbd7930f6d60ec2b51", features = [
     "host",
 ] }
 # Same acadrust revision the host's opencaddocument already resolves; the
 # render feature compiles a DWG's model space to strokes/polylines for the
 # Symbolen preview (Sketch control, API v64). Without render we could only
 # read entities ourselves and would miss nested INSERT transforms.
-acadrust = { git = "https://github.com/hakanaktt/acadrust.git", rev = "c5af96adb99b52a05f39b1aed813fc1a46a2b38a", features = [
+acadrust = { git = "https://github.com/hakanaktt/acadrust.git", rev = "7ffa0932b109f9f6a79245c1c0ddb27933dfb949", features = [
     "render",
 ] }
 serde = { version = "1", features = ["derive"] }

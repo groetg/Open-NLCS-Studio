@@ -171,6 +171,9 @@ static MANIFEST: PluginManifest = PluginManifest {
 
 const PANEL_ID: &str = "nlcs_laag";
 const PANEEL_TABS_ID: &str = "paneel_tabs";
+const ONDER_BOOM_ID: &str = "onder_boom";
+/// Lager wordt de boom niet; past dat niet, dan scrolt het paneel.
+const BOOM_MIN_HOOGTE: f32 = 200.0;
 /// Het id van de ENE permanente objectenboom-ListBox (zevende ronde,
 /// 2026-12-24). Was in de vijfde/zesde ronde (2026-12-22) zes keer
 /// afgeleid (`boom_<mode>`, één per modus-popup); de schets van de
@@ -996,8 +999,6 @@ fn nlcs_boom() -> &'static ObjectTree {
 
 /// Begin van het id van de tak "Algemene objecten": `ZZ@VH` onder VH.
 const ALGEMENE_TAK: &str = "ZZ@";
-/// De bovenste rij als de boom alleen het pad naar één object toont.
-const HELE_BOOM: &str = "hele_boom";
 
 /// De ZZ-objecten (HULPLIJN, PEIL, ...) als kopie onder elke hoofdgroep. NLCS
 /// §5.1.4f: ze "worden op de gewenste HOOFDGROEP geplaatst", ZZ zelf wordt
@@ -3863,9 +3864,6 @@ struct WizardState {
     /// this replaced, which collapsed everything else whenever you went
     /// up or down a level.
     tree_expanded: HashSet<String>,
-    /// Na de pipet toont de boom alleen het pad naar dit object. De host kan een
-    /// lijst niet laten scrollen, dus zo staat het toch in beeld.
-    tree_focus: Option<String>,
     /// Node ids for the CURRENT flattened, indented rendering of the tree
     /// (`Self::flatten_tree`), parallel to the options of the permanent
     /// "boom" ListBox that was rendered last (zevende ronde, 2026-12-24:
@@ -3946,7 +3944,6 @@ impl Default for WizardState {
             schaal_index: DEFAULT_SCHAAL_INDEX,
             drawing_units_index: DEFAULT_UNITS_INDEX,
             tree_expanded: HashSet::new(),
-            tree_focus: None,
             tree_node_ids: Vec::new(),
             tree_index: 0,
             // Er is altijd een modus actief: uitzetten kan niet, dus een start
@@ -6772,7 +6769,6 @@ impl NlcsOpentoolPlugin {
         // worden verborgen, maar zonder de andere pagina's is dat niet
         // meer nodig.
         .with_control(Self::boom_page())
-        .with_control(Self::eigenschappen_groep())
         // "Laag aanmaken" (CMD_AANMAKEN) is gone (v0.8.0): it was a
         // generic trigger for exactly what the six "direct tekenen"
         // buttons now each do more specifically (create+activate one
@@ -6810,13 +6806,6 @@ impl NlcsOpentoolPlugin {
     /// inhoudelijk zijn ze ongewijzigd (zie de opdracht: "alleen hun
     /// plek in de boom kan verschuiven").
     fn boom_page() -> DialogControl {
-        let knop = |id: &str, label: &str, commando: &str| DialogControl::Button {
-            id: id.to_string(),
-            label: label.to_string(),
-            action: Some(commando.to_string()),
-            align_h: None,
-            width: None,
-        };
         DialogControl::Column {
             controls: vec![
                 // De zes modus-icoonknoppen, direct boven de boom.
@@ -6870,21 +6859,40 @@ impl NlcsOpentoolPlugin {
                     align_h: None,
                     align_v: None,
                 },
-                // De PERMANENTE boom zelf (id "boom"): dezelfde vorm als
-                // vóór de popup-ronde, hoogte `BOOM_TREE_HEIGHT` (360 —
-                // de host-clamp-maximum, zie die constante). Ongeschikte
-                // rijen in de actieve modus worden hierin per-rij grijs
-                // gezet (`list_row_id` + `DialogValue::Enabled`, zie
-                // `tree_row_enabled_values`) — de boom verbergt ze niet
-                // meer en plakt er geen "(n.v.t.)" achter.
-                DialogControl::ListBox {
-                    id: BOOM_ID.to_string(),
-                    label: String::new(),
-                    options: vec!["(laden...)".to_string()],
-                    default_selected: vec![0],
-                    multi_select: false,
-                    height: Some(BOOM_TREE_HEIGHT),
-                },
+            ],
+            align_h: None,
+            align_v: None,
+        }
+    }
+
+    /// De objectenboom. Een lijst krijgt alleen de vrije hoogte als hij los
+    /// in het paneel staat (`PanelDef::with_fill_height`, API v91), dus niet
+    /// in de tab "Tekenen"; `toon_tab` verbergt hem bij de andere tabs.
+    fn boom_lijst() -> DialogControl {
+        DialogControl::ListBox {
+            id: BOOM_ID.to_string(),
+            label: String::new(),
+            options: vec!["(laden...)".to_string()],
+            default_selected: vec![0],
+            multi_select: false,
+            height: Some(BOOM_TREE_HEIGHT),
+        }
+    }
+
+    /// Wat bij de tab "Tekenen" onder de boom staat.
+    fn onder_boom() -> DialogControl {
+        let knop = |id: &str, label: &str, commando: &str| DialogControl::Button {
+            id: id.to_string(),
+            label: label.to_string(),
+            action: Some(commando.to_string()),
+            align_h: None,
+            width: None,
+        };
+        DialogControl::Fields {
+            id: ONDER_BOOM_ID.to_string(),
+            title: None,
+            collapsed: false,
+            controls: vec![
                 // Elke knop in een eigen `Column`, zelfde breedte-aanpak als
                 // `mode_column`.
                 DialogControl::Row {
@@ -7181,9 +7189,8 @@ impl NlcsOpentoolPlugin {
                     ],
                     collapsed: false,
                 },
+                Self::eigenschappen_groep(),
             ],
-            align_h: None,
-            align_v: None,
         }
     }
 
@@ -7371,6 +7378,10 @@ impl NlcsOpentoolPlugin {
         // 2026-12-27: de tabbladen staan helemaal bovenaan, op verzoek van de
         // gebruiker; al het bestaande staat in de tab "Tekenen".
         .with_control(Self::tabbladen())
+        .with_control(Self::boom_lijst())
+        .with_control(Self::onder_boom())
+        .with_fill_height(BOOM_ID, BOOM_MIN_HOOGTE)
+        .with_icon(IconKind::Svg(include_bytes!("../assets/icons/paneel.svg")))
         .with_disabled("resultaat")
         .with_disabled("eigenschap_lw")
         .with_disabled("eigenschap_co")
@@ -7953,7 +7964,6 @@ impl NlcsOpentoolPlugin {
             // boom er direct mee (live filteren).
             ("zoek_object", "change", Some(DialogValue::Text(text))) => {
                 state.wizard.tree_search = text;
-                state.wizard.tree_focus = None;
             }
             ("arcering_lijst", "change", Some(DialogValue::Choice { index, .. })) => {
                 state.wizard.arcering_index = index;
@@ -8036,10 +8046,7 @@ impl NlcsOpentoolPlugin {
             ("boom", "change", Some(DialogValue::Choice { index, .. })) => {
                 state.wizard.tree_index = index;
                 if let Some(id) = state.wizard.tree_node_ids.get(index).cloned() {
-                    if id == HELE_BOOM {
-                        state.wizard.tree_focus = None;
-                    } else if !Self::tree_children_ids(&id).is_empty()
-                        && !Self::boven_focus(state, &id)
+                    if !Self::tree_children_ids(&id).is_empty()
                         && !state.wizard.tree_expanded.remove(&id)
                     {
                         state.wizard.tree_expanded.insert(id);
@@ -8276,9 +8283,6 @@ impl NlcsOpentoolPlugin {
     /// elke hoofdgroep; is er al een object gekozen, dan blijven de algemene
     /// objecten alleen staan bij de hoofdgroep daarvan.
     fn boom_rijen(state: &PluginState, mode: Option<DrawMode>) -> Vec<(String, String, usize)> {
-        if let Some(obj) = Self::focus_object(state) {
-            return Self::pad_rijen(state, obj, mode);
-        }
         let discipline = discipline_code_at(state.wizard.discipline_index);
         let allowed = effective_discipline_list(&state.vakdiscipline_overrides, discipline);
         let needle = state.wizard.tree_search.trim().to_lowercase();
@@ -8303,49 +8307,6 @@ impl NlcsOpentoolPlugin {
                 dieptes[i - 1] > 0 || dieptes.get(i).is_some_and(|volgende| *volgende > 0)
             });
         }
-        rows
-    }
-
-    /// Het object van `tree_focus`, zolang de keuze daar op, boven of onder ligt.
-    fn focus_object(state: &PluginState) -> Option<&'static nlcs_core::object::NlcsObject> {
-        let focus = object_tree().get(state.wizard.tree_focus.as_ref()?)?;
-        let keuze = Self::selected_object(state)?;
-        (keuze.id == focus.id
-            || Self::takken_boven(focus).contains(&keuze.id)
-            || Self::takken_boven(keuze).contains(&focus.id))
-        .then_some(focus)
-    }
-
-    /// Of `id` een tak is op het pad naar `tree_focus`. Die blijft open.
-    fn boven_focus(state: &PluginState, id: &str) -> bool {
-        Self::focus_object(state)
-            .is_some_and(|obj| Self::takken_boven(obj).iter().any(|tak| tak == id))
-    }
-
-    /// Alleen de takken boven `obj`, `obj` zelf en wat daaronder open staat.
-    fn pad_rijen(
-        state: &PluginState,
-        obj: &nlcs_core::object::NlcsObject,
-        mode: Option<DrawMode>,
-    ) -> Vec<(String, String, usize)> {
-        let label = "\u{25C2} TOON DE HELE BOOM".to_string();
-        let mut rows = vec![(HELE_BOOM.to_string(), label, 0)];
-        let mut ouder: Option<String> = None;
-        let mut diepte = 0;
-        for tak in Self::takken_boven(obj).into_iter().rev() {
-            let naam = Self::tree_node_label(&tak, ouder.as_deref());
-            let label = format!("{}\u{25BE} {naam}", "  ".repeat(diepte));
-            rows.push((tak.clone(), label, diepte));
-            ouder = Some(tak);
-            diepte += 1;
-        }
-        let ctx = TreeRenderCtx {
-            expanded: &state.wizard.tree_expanded,
-            needle: None,
-            mode,
-            weergave_index: Self::selected_weergave_index(state),
-        };
-        Self::push_tree_node(&mut rows, &obj.id, ouder.as_deref(), diepte, &ctx);
         rows
     }
 
@@ -9600,7 +9561,6 @@ impl NlcsOpentoolPlugin {
                 return;
             }
         };
-        state.wizard.tree_focus = Self::selected_object(state).map(|obj| obj.id.clone());
         Self::activate_draw_mode(state, host, mode);
         Self::kies_symbool_of_arcering(state, host, &entiteit, &mut opmerkingen);
         Self::toon_overgenomen_keuzes(state, host);
@@ -10866,9 +10826,6 @@ impl NlcsOpentoolPlugin {
         // Achtste ronde (2026-12-24): mode/weergave gaan nu ook mee in de
         // flatten-stap, zodat een actief zoekwoord modus-ongeschikte
         // treffers overslaat (zie `tree_row_visible`'s doc).
-        if Self::focus_object(state).is_none() {
-            state.wizard.tree_focus = None;
-        }
         let rows = Self::boom_rijen(state, state.wizard.active_mode);
         state.wizard.tree_node_ids = rows.iter().map(|(id, _, _)| id.clone()).collect();
         // Staat de rij in een dichte tak, dan krijgt die tak de focus.
@@ -10908,6 +10865,12 @@ impl NlcsOpentoolPlugin {
                 selected_index,
             },
         );
+        if focus_id.is_some() {
+            values.insert(
+                format!("{BOOM_ID}:scroll"),
+                DialogValue::ScrollToRow(selected_index),
+            );
+        }
         host.update_panel(PANEL_ID, values);
     }
 
@@ -10934,9 +10897,7 @@ impl NlcsOpentoolPlugin {
             values.insert(
                 list_row_id(BOOM_ID, i),
                 DialogValue::Enabled(
-                    id == HELE_BOOM
-                        || Self::tree_row_supported(id, mode, weergave)
-                        || Self::open_tak(state, id),
+                    Self::tree_row_supported(id, mode, weergave) || Self::open_tak(state, id),
                 ),
             );
         }
@@ -10948,6 +10909,22 @@ impl NlcsOpentoolPlugin {
     /// anders is hij niet meer dicht te klappen.
     fn open_tak(state: &PluginState, id: &str) -> bool {
         state.wizard.tree_expanded.contains(id) && !Self::tree_children_ids(id).is_empty()
+    }
+
+    /// De boom en wat eronder staat horen bij de tab "Tekenen".
+    fn toon_tab(state: &mut PluginState, host: &mut dyn HostApi, index: usize) {
+        let tekenen = index == 0;
+        let values = [BOOM_ID, ONDER_BOOM_ID]
+            .map(|id| (format!("{id}:visible"), DialogValue::Visible(tekenen)));
+        host.update_panel(PANEL_ID, HashMap::from(values));
+        if tekenen {
+            // Een lijst die weg is geweest, staat weer bovenaan.
+            let rij = DialogValue::ScrollToRow(state.wizard.tree_index);
+            host.update_panel(
+                PANEL_ID,
+                HashMap::from([(format!("{BOOM_ID}:scroll"), rij)]),
+            );
+        }
     }
 
     /// Herrendert de volledige boom met de cursor op het gekozen object.
@@ -13359,6 +13336,11 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                             Self::toon_bedrijf(state, host);
                         }
                     }
+                    if let (PANEEL_TABS_ID, Some(DialogValue::Choice { index, .. })) =
+                        (control_id.as_str(), &value)
+                    {
+                        Self::toon_tab(state, host, *index);
+                    }
                     Self::handle_panel_change(state, &control_id, &action, value);
                     if let Some((welke, index)) = lijn_keuze {
                         let path = override_store_path();
@@ -13485,9 +13467,7 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                             .tree_node_ids
                             .get(state.wizard.tree_index)
                             .cloned();
-                        if row_id.as_deref() == Some(HELE_BOOM) {
-                            Self::render_tree_op_keuze(state, host);
-                        } else if let Some(id) = row_id {
+                        if let Some(id) = row_id {
                             let has_children = !Self::tree_children_ids(&id).is_empty();
                             if action == "change" {
                                 if Self::tree_row_pickable(state, &id) {
@@ -15182,7 +15162,16 @@ mod tests {
         controls
     }
 
-    /// Sinds 2026-12-27 staat alles in de tab "Tekenen".
+    /// Wat bij de tab "Tekenen" onder de boom staat.
+    fn onder_boom(panel: &PanelDef) -> &[DialogControl] {
+        match panel.controls.last() {
+            Some(DialogControl::Fields { id, controls, .. }) if id == ONDER_BOOM_ID => controls,
+            _ => panic!("onder de boom hoort de groep van de tab Tekenen"),
+        }
+    }
+
+    /// Sinds 2026-12-27 staat alles in de tab "Tekenen", en de boom met wat
+    /// eronder hoort los in het paneel, zodat hij de vrije hoogte krijgt.
     #[test]
     fn layout_is_a_single_column_with_status_as_a_choice_dropdown() {
         let panel = NlcsOpentoolPlugin::panel_def();
@@ -15190,8 +15179,8 @@ mod tests {
         let hoofd = tekenen_tab(&panel);
         assert_eq!(
             hoofd.len(),
-            4,
-            "statusrij, vaste groep, boom en Eigenschappen, got {}",
+            3,
+            "statusrij, vaste groep en modusknoppen met zoekveld, got {}",
             hoofd.len()
         );
         assert!(
@@ -15390,16 +15379,19 @@ mod tests {
         // boom-hoogte.
         assert!(
             matches!(
-                inhoud.get(2),
+                panel.controls.get(1),
                 Some(DialogControl::ListBox { id, height, .. })
                     if id == BOOM_ID && *height == Some(BOOM_TREE_HEIGHT)
             ),
             "the permanent tree ListBox (id boom, BOOM_TREE_HEIGHT) must sit under the \
              search row, got {:?}",
-            inhoud.get(2).map(|c| c.id())
+            panel.controls.get(1).map(|c| c.id())
         );
+        assert_eq!(panel.fill_height(BOOM_ID), Some(BOOM_MIN_HOOGTE));
+        assert_eq!((inhoud.len(), panel.controls.len()), (2, 3));
+        let inhoud = onder_boom(&panel);
         assert!(
-            matches!(inhoud.get(3), Some(DialogControl::Row { controls, .. })
+            matches!(inhoud.first(), Some(DialogControl::Row { controls, .. })
                 if find_control(controls, "geometrie_line").is_some()),
             "directly under the tree come the Geometrie draw buttons"
         );
@@ -15408,7 +15400,6 @@ mod tests {
         // de Geometrie-knoppen mogen daarom los in de hoofdkolom staan.
         let losse_rijen = inhoud
             .iter()
-            .skip(3)
             .filter(|c| matches!(c, DialogControl::Row { .. }))
             .count();
         assert_eq!(
@@ -15501,7 +15492,7 @@ mod tests {
         // meer) en de lw/co/lt-rij daarnaast.
         let Some(DialogControl::Fields {
             title, controls, ..
-        }) = hoofd.last()
+        }) = onder_boom(&panel).last()
         else {
             panic!("expected the Eigenschappen Fields group as the last control");
         };
@@ -15569,7 +15560,7 @@ mod tests {
             "Eigenschappen: laagnaam, la, lw/co/kleur, lt, AANGEPAST en de bedrijfsknop"
         );
 
-        assert_eq!(panel.controls.len(), 1, "bovenaan alleen de tabbladen");
+        assert_eq!(panel.controls.len(), 3, "tabbladen, boom en wat eronder hoort");
     }
 
     /// v0.9.4: the discipline filter (same effect as InfraCAD's
@@ -19660,7 +19651,7 @@ mod tests {
     #[test]
     fn panel_def_heeft_de_kleur_override_rij() {
         let panel = NlcsOpentoolPlugin::panel_def();
-        let Some(DialogControl::Fields { controls, .. }) = tekenen_tab(&panel).last() else {
+        let Some(DialogControl::Fields { controls, .. }) = onder_boom(&panel).last() else {
             panic!("de Eigenschappen-groep moet nog steeds de laatste control zijn");
         };
         let Some(DialogControl::Row { controls: rij, .. }) = controls.get(2) else {
@@ -20133,45 +20124,43 @@ mod tests {
         assert_eq!(plugin.state.lock().unwrap().wizard.status_index, 1);
     }
 
-    /// De host kan de lijst niet laten scrollen; het pad past altijd in beeld.
+    /// De boom blijft heel; de host scrolt naar het gekozen object.
     #[test]
-    fn pipet_toont_alleen_het_pad_naar_het_object() {
+    fn gekozen_object_blijft_in_beeld() {
         let mut plugin = NlcsOpentoolPlugin::default();
         let mut host = RecordingHost::default();
         let lijn = EntityType::Line(acadrust::entities::Line::new());
         let laag = "N-WE-VH-KANTOPSLUITING_OPSLUITBAND-G";
         pipet_object(&mut plugin, &mut host, lijn, laag);
-        let klik = |plugin: &mut NlcsOpentoolPlugin, host: &mut RecordingHost, index| {
+        let (rijen, gekozen) = host.last_options(BOOM_ID).unwrap();
+        assert!(rijen.len() > 20 && rijen[gekozen].contains("OPSLUITBAND"));
+        let scroll = |host: &RecordingHost| match host.last_value("boom:scroll") {
+            Some(DialogValue::ScrollToRow(rij)) => *rij,
+            anders => panic!("geen scroll: {anders:?}"),
+        };
+        assert_eq!(scroll(&host), gekozen);
+
+        // Bij een andere tab gaat de boom weg, en daarna staat het object er weer.
+        for (tab, zichtbaar) in [(1, false), (0, true)] {
+            host.panel_updates.clear();
             plugin.on_notification_with_host(
-                host,
+                &mut host,
                 None,
                 HostNotification::PanelAction {
                     panel_id: PANEL_ID.to_string(),
-                    control_id: BOOM_ID.to_string(),
+                    control_id: PANEEL_TABS_ID.to_string(),
                     action: "change".to_string(),
                     value: Some(DialogValue::Choice {
-                        index,
+                        index: tab,
                         text: String::new(),
                     }),
                 },
             );
-        };
-        let (rijen, gekozen) = host.last_options(BOOM_ID).unwrap();
-        assert!(rijen[0].contains("HELE BOOM"));
-        assert!(rijen[1].contains("VERHARDING"), "{rijen:?}");
-        assert!(rijen[2].contains("KANTOPSLUITING"));
-        assert!(rijen[3].contains("OPSLUITBAND"));
-        assert_eq!((rijen.len(), gekozen), (4, 3));
-
-        // Een tak erboven kiezen laat de rijen staan, zodat een dubbelklik klopt.
-        klik(&mut plugin, &mut host, 2);
-        assert_eq!(host.last_options(BOOM_ID).unwrap(), (rijen, 2));
-        assert_eq!(laag_nu(&plugin), "N-WE-VH-KANTOPSLUITING-G");
-
-        klik(&mut plugin, &mut host, 0);
-        let (rijen, gekozen) = host.last_options(BOOM_ID).unwrap();
-        assert!(rijen.len() > 20 && rijen[gekozen].contains("KANTOPSLUITING"));
-        assert!(plugin.state.lock().unwrap().wizard.tree_focus.is_none());
+            for id in ["boom:visible", "onder_boom:visible"] {
+                assert_eq!(host.last_value(id), Some(&DialogValue::Visible(zichtbaar)));
+            }
+        }
+        assert_eq!(scroll(&host), gekozen);
     }
 
     #[test]

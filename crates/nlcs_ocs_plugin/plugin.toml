@@ -17,9 +17,9 @@ repository = "groetg/Open-NLCS-Studio"
 # earlier v46/v66 pin history. acadrust_source bumped to match: the
 # host's own Cargo.lock at this tag resolves opencaddocument to this
 # exact commit.
-api_version = 81
+api_version = 107
 rustc_version = "__RUSTC_VERSION__"
-acadrust_source = "git+https://github.com/HakanSeven12/opencaddocument.git?rev=d3f38625c2c33f0af751a4c9bf0a58aee2540676#d3f38625c2c33f0af751a4c9bf0a58aee2540676"
+acadrust_source = "git+https://github.com/HakanSeven12/opencaddocument.git?rev=dd247e2582454644f9dc35d093330c7f7d73b628#dd247e2582454644f9dc35d093330c7f7d73b628"
 ribbon_order = 70
 command_prefixes = ["NLCS_"]
 xdata_apps = ["OPEN_NLCS_STUDIO"]
