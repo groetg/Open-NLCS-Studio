@@ -20,6 +20,11 @@ pub(super) const MENU_TALUD_BIJWERKEN: &str = "talud_bijwerken";
 const XDATA_APP: &str = "OPEN_NLCS_STUDIO";
 const XDATA_SOORT: &str = "TALUD";
 const BLOK_PREFIX: &str = "NLCS_TALUD_";
+const KNOP_HOOGTE: f32 = 40.0;
+/// Kruin en teen in geel, met om en om een lange en een korte taludlijn.
+const ICOON_TEKENEN: &str = r##"<path stroke="#fefefe" stroke-width="1.1" d="M7.6 6L4.6 18M12 6V18M16.4 6L19.4 18M9.8 6L9 12M14.2 6L15 12"/><path d="M6.5 6H17.5M3.8 18.3H20.2"/>"##;
+/// Hetzelfde talud, met een ronde pijl op de plek waar het opnieuw komt.
+const ICOON_BIJWERKEN: &str = r##"<path stroke="#fefefe" stroke-width="1.1" d="M7.6 6L4.6 18M9.8 6L9 12M12 6V9"/><path d="M6.5 6H17.5M3.8 18.3H7.6"/><path stroke-width="1.8" d="M19.8 15.8A4.2 4.2 0 1 1 17.9 12.3"/><path d="M19.4 10.2V13.2H16.4Z" fill="#ffd23f" stroke-width="0.8"/>"##;
 /// Vertex van een vloeiende polylijn die zelf niet op de lijn ligt.
 const STUURPUNT: u8 = 16;
 
@@ -502,12 +507,17 @@ fn bereken_tussen(
 
 impl NlcsOpentoolPlugin {
     pub(super) fn tools_tab() -> DialogControl {
-        let knop = |id: &str, label: &str, commando: &str| DialogControl::Button {
-            id: id.to_string(),
-            label: label.to_string(),
-            action: Some(commando.to_string()),
+        // Elk in een kolom, zodat ze even breed zijn; zie `GEOMETRIE_KNOPPEN`.
+        let knop = |id: &str, label: &str, icoon: &str, commando: &str| DialogControl::Column {
+            controls: vec![DialogControl::ImageButton {
+                id: id.to_string(),
+                label: Some(label.to_string()),
+                svg: tegel_svg(icoon, &[], false, false),
+                height: Some(KNOP_HOOGTE),
+                action: Some(commando.to_string()),
+            }],
             align_h: None,
-            width: None,
+            align_v: None,
         };
         DialogControl::Column {
             controls: vec![DialogControl::Fields {
@@ -522,8 +532,13 @@ impl NlcsOpentoolPlugin {
                     },
                     DialogControl::Row {
                         controls: vec![
-                            knop("talud_tekenen", "Talud tekenen...", CMD_TALUD),
-                            knop("taluds_bijwerken", "Alles bijwerken", CMD_TALUD_BIJWERKEN),
+                            knop("talud_tekenen", "Talud tekenen", ICOON_TEKENEN, CMD_TALUD),
+                            knop(
+                                "taluds_bijwerken",
+                                "Alles bijwerken",
+                                ICOON_BIJWERKEN,
+                                CMD_TALUD_BIJWERKEN,
+                            ),
                         ],
                         align_h: None,
                         align_v: None,
