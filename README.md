@@ -5,7 +5,8 @@
 <p align="center">
   <strong>Minder zoeken, meer tekenen.</strong><br>
   Een <a href="https://github.com/HakanSeven12/OpenCADStudio">Open CAD Studio</a>-plugin die tekent volgens de
-  <strong>Nederlandse CAD Standaard (NLCS)</strong>.
+  <strong>Nederlandse CAD Standaard (NLCS)</strong>.<br>
+  Een initiatief van <a href="https://opennlcs.studio">Open NLCS Studio B.V.</a>
 </p>
 
 <p align="center">
@@ -322,8 +323,9 @@ ingelezen — niet met de hand overgetypt.)
 
 ## Bijdragen
 
-- **[Groet Infra BV](https://www.groet-infra.nl)** — initiatief, eisen,
-  praktijktests en beheer; de maker van Open NLCS Studio.
+- **[Open NLCS Studio B.V.](https://opennlcs.studio)** — initiatief, eisen,
+  praktijktests en beheer; de maker van Open NLCS Studio. Handelsnaam van
+  [Groet Infra B.V.](https://www.groet-infra.nl).
 - **[SEGSO-InfraBuild](https://www.segso.nl/)** — ontwerp van de huisstijl en
   hosting van de website [opennlcs.studio](https://opennlcs.studio).
 - **Hermes Agent** — AI-assistent voor onderzoek, code, tests en documentatie.
@@ -370,7 +372,8 @@ een donatie aan Open NLCS Studio.
 ## Over het initiatief
 
 Open NLCS Studio is een onafhankelijk initiatief van
-[Groet Infra](https://www.groet-infra.nl) — civiel ontwerp in de Nederlandse
+[Open NLCS Studio B.V.](https://opennlcs.studio), handelsnaam van
+[Groet Infra B.V.](https://www.groet-infra.nl) — civiel ontwerp in de Nederlandse
 weg- en waterbouw. Meer over projecten en werkzaamheden staat op
 [groet-infra.nl](https://www.groet-infra.nl). De projectpagina staat op
 [opennlcs.studio](https://opennlcs.studio).

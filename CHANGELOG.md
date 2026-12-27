@@ -2,6 +2,13 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## Openstaand
+
+- **Publieke identiteit bijgewerkt naar Open NLCS Studio B.V.**: README,
+  licentie en pluginauteurschap noemen nu Open NLCS Studio B.V.
+  (handelsnaam van Groet Infra B.V.). De plugin-id en repo-naam blijven
+  ongewijzigd.
+
 ## v0.32.0 — Pipet, match, eigen subobjecten en algemene objecten
 
 - **27 objecten die ontbraken staan nu in de boom**, zoals HULPLIJN, HARTLIJN,
