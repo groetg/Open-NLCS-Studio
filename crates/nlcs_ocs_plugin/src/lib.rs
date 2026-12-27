@@ -164,6 +164,7 @@ static MANIFEST: PluginManifest = PluginManifest {
 };
 
 const PANEL_ID: &str = "nlcs_laag";
+const PANEEL_TABS_ID: &str = "paneel_tabs";
 /// Het id van de ENE permanente objectenboom-ListBox (zevende ronde,
 /// 2026-12-24). Was in de vijfde/zesde ronde (2026-12-22) zes keer
 /// afgeleid (`boom_<mode>`, één per modus-popup); de schets van de
@@ -5714,6 +5715,29 @@ impl NlcsOpentoolPlugin {
         }
     }
 
+    /// De tabbladen van het paneel. De host wisselt zelf van tab; de plugin
+    /// hoeft daar niets voor te doen. Een nieuwe tab is een label en een pagina.
+    fn tabbladen() -> DialogControl {
+        DialogControl::Tabs {
+            id: PANEEL_TABS_ID.to_string(),
+            labels: vec!["Tekenen".to_string(), "Extra".to_string()],
+            pages: vec![Self::hoofdkolom(), Self::extra_tab()],
+            default_index: 0,
+        }
+    }
+
+    /// Plek voor nieuwe functies; nu alleen om de indeling te beoordelen.
+    fn extra_tab() -> DialogControl {
+        DialogControl::Column {
+            controls: vec![DialogControl::InfoText {
+                text: "Hier komen nieuwe functies.".to_string(),
+                align_h: None,
+            }],
+            align_h: None,
+            align_v: None,
+        }
+    }
+
     /// De ENE hoofdkolom van het paneel (achtste ronde, 2026-12-24).
     /// Verving de "linkerkolom + middenkolom naast elkaar in een Row"-
     /// indeling van de tweede ronde van de Infradesign-indeling
@@ -5832,6 +5856,7 @@ impl NlcsOpentoolPlugin {
         // worden verborgen, maar zonder de andere pagina's is dat niet
         // meer nodig.
         .with_control(Self::boom_page())
+        .with_control(Self::eigenschappen_groep())
         // "Laag aanmaken" (CMD_AANMAKEN) is gone (v0.8.0): it was a
         // generic trigger for exactly what the six "direct tekenen"
         // buttons now each do more specifically (create+activate one
@@ -6240,34 +6265,8 @@ impl NlcsOpentoolPlugin {
     // door de gebruiker geaccepteerd functieverlies — zie
     // DEVELOPMENT_CONTEXT.md en de verwijderde tests' doc comments.
 
-    fn panel_def() -> PanelDef {
-        // The version is shown passively in the panel title itself, not
-        // only via NLCS_DIAG - a stale-plugin-process incident (see
-        // DEVELOPMENT_CONTEXT.md, v0.5.2) showed the user has no way to
-        // tell which version is actually running without typing a command.
-        // Vijfde ronde (2026-12-22): ook de NLCS-publicatieversie van de
-        // ingebedde data (`NLCS_DATA_VERSIE`) staat nu in de titel, naast
-        // het pluginversienummer — daarvoor stond hij als prefix in het
-        // `modus_compact`-statuslabel, wat met de nieuwe lege
-        // geen-modus-tekst dubbelop zou zijn.
-        PanelDef::new(
-            PANEL_ID,
-            format!("NLCS laag kiezen — v{} ({NLCS_DATA_VERSIE})", MANIFEST.version),
-        )
-        .with_style(PanelStyle::Form)
-        .with_width(460.0)
-        .with_command(CMD_LAAG)
-        // Tweede ronde van de Infradesign-indeling (2026-12-22): precies
-        // TWEE kolommen naast elkaar in één Row — links de (smallere)
-        // status-kolom en in het midden alles over de volle vrijgekomen
-        // breedte. Achtste ronde (2026-12-24, op de nieuwe schets van de
-        // gebruiker): die twee-kolommen-Row is WEG — de schets toont geen
-        // twee kolommen over de volledige paneelhoogte naast elkaar, dus
-        // alles staat nu in `hoofdkolom()`, één enkele `Column` van
-        // bovenaf naar beneden. `VerticalAlign::Top` (derde ronde) en de
-        // bijbehorende centreer-correctie zijn daarmee ook vervallen: een
-        // enkele Column heeft geen buur om tegen uit te lijnen.
-        .with_control(Self::hoofdkolom())
+    /// Onderaan de tab "Tekenen".
+    fn eigenschappen_groep() -> DialogControl {
         // STAP 3 van de Infradesign-indeling (2026-12-21): de
         // Eigenschappen-onderbalk, als LAATSTE control van het paneel. Eén
         // `Fields`-groep met titel (het enige control met een titelveld —
@@ -6299,7 +6298,7 @@ impl NlcsOpentoolPlugin {
         // bekend is — `update_panel_preview` stuurt die meteen mee in een
         // losse update (CadColor kan niet in dezelfde waarde-map, zie
         // daar).
-        .with_control(DialogControl::Fields {
+        DialogControl::Fields {
             id: "eigenschappen".to_string(),
             title: Some("Eigenschappen".to_string()),
             controls: vec![
@@ -6390,7 +6389,40 @@ impl NlcsOpentoolPlugin {
                 },
             ],
             collapsed: false,
-        })
+        }
+    }
+
+    fn panel_def() -> PanelDef {
+        // The version is shown passively in the panel title itself, not
+        // only via NLCS_DIAG - a stale-plugin-process incident (see
+        // DEVELOPMENT_CONTEXT.md, v0.5.2) showed the user has no way to
+        // tell which version is actually running without typing a command.
+        // Vijfde ronde (2026-12-22): ook de NLCS-publicatieversie van de
+        // ingebedde data (`NLCS_DATA_VERSIE`) staat nu in de titel, naast
+        // het pluginversienummer — daarvoor stond hij als prefix in het
+        // `modus_compact`-statuslabel, wat met de nieuwe lege
+        // geen-modus-tekst dubbelop zou zijn.
+        PanelDef::new(
+            PANEL_ID,
+            format!("NLCS laag kiezen — v{} ({NLCS_DATA_VERSIE})", MANIFEST.version),
+        )
+        .with_style(PanelStyle::Form)
+        .with_width(460.0)
+        .with_command(CMD_LAAG)
+        // Tweede ronde van de Infradesign-indeling (2026-12-22): precies
+        // TWEE kolommen naast elkaar in één Row — links de (smallere)
+        // status-kolom en in het midden alles over de volle vrijgekomen
+        // breedte. Achtste ronde (2026-12-24, op de nieuwe schets van de
+        // gebruiker): die twee-kolommen-Row is WEG — de schets toont geen
+        // twee kolommen over de volledige paneelhoogte naast elkaar, dus
+        // alles staat nu in `hoofdkolom()`, één enkele `Column` van
+        // bovenaf naar beneden. `VerticalAlign::Top` (derde ronde) en de
+        // bijbehorende centreer-correctie zijn daarmee ook vervallen: een
+        // enkele Column heeft geen buur om tegen uit te lijnen.
+        //
+        // 2026-12-27: de tabbladen staan helemaal bovenaan, op verzoek van de
+        // gebruiker; al het bestaande staat in de tab "Tekenen".
+        .with_control(Self::tabbladen())
         .with_disabled("resultaat")
         .with_disabled("eigenschap_lw")
         .with_disabled("eigenschap_co")
@@ -13486,20 +13518,29 @@ mod tests {
     /// (Vakdiscipline, Elementcode, Schaal — nu ook een Row) en de enige
     /// inhoudspagina (boom voorop). Het losse `modus_compact`-label is
     /// helemaal geschrapt.
+    /// De inhoud van de tab "Tekenen".
+    fn tekenen_tab(panel: &PanelDef) -> &[DialogControl] {
+        let Some(DialogControl::Tabs { labels, pages, .. }) = panel.controls.first() else {
+            panic!("de tabbladen horen bovenaan");
+        };
+        assert_eq!(labels.len(), pages.len());
+        assert_eq!(labels[0], "Tekenen");
+        let DialogControl::Column { controls, .. } = &pages[0] else {
+            panic!("de tab Tekenen moet een Column zijn");
+        };
+        controls
+    }
+
+    /// Sinds 2026-12-27 staat alles in de tab "Tekenen".
     #[test]
     fn layout_is_a_single_column_with_status_as_a_choice_dropdown() {
         let panel = NlcsOpentoolPlugin::panel_def();
 
-        let Some(DialogControl::Column {
-            controls: hoofd, ..
-        }) = panel.controls.first()
-        else {
-            panic!("expected the single hoofdkolom Column as the first top-level control");
-        };
+        let hoofd = tekenen_tab(&panel);
         assert_eq!(
             hoofd.len(),
-            3,
-            "achtste ronde (tweede helft): status_rij + fixed group + boom page, got {}",
+            4,
+            "statusrij, vaste groep, boom en Eigenschappen, got {}",
             hoofd.len()
         );
         assert!(
@@ -13533,7 +13574,7 @@ mod tests {
             ..
         }) = hoofd.first()
         else {
-            panic!("expected status_rij() as the first control of the hoofdkolom");
+            panic!("expected status_rij() as the first control of the tab Tekenen");
         };
         assert!(
             matches!(
@@ -13615,7 +13656,7 @@ mod tests {
             ..
         }) = hoofd.get(1)
         else {
-            panic!("expected the fixed group Row as the second control of the hoofdkolom");
+            panic!("expected the fixed group Row as the second control of the tab Tekenen");
         };
         let vaste_plek_ids: Vec<&str> = vaste_plek.iter().filter_map(|c| c.id()).collect();
         assert_eq!(
@@ -13833,12 +13874,12 @@ mod tests {
             }
         }
 
-        // STAP 3: de Eigenschappen-balk is de laatste top-level control,
+        // STAP 3: de Eigenschappen-balk is de laatste control van de tab,
         // mét de oude `resultaat`-rij erin (als disabled Text, geen Label
         // meer) en de lw/co/lt-rij daarnaast.
         let Some(DialogControl::Fields {
             title, controls, ..
-        }) = panel.controls.last()
+        }) = hoofd.last()
         else {
             panic!("expected the Eigenschappen Fields group as the last control");
         };
@@ -13906,11 +13947,7 @@ mod tests {
             "Eigenschappen: laagnaam, la, lw/co/kleur, lt en AANGEPAST"
         );
 
-        assert_eq!(
-            panel.controls.len(),
-            2,
-            "top level is exactly: main Column, properties Fields"
-        );
+        assert_eq!(panel.controls.len(), 1, "bovenaan alleen de tabbladen");
     }
 
     /// v0.9.4: the discipline filter (same effect as InfraCAD's
@@ -18001,7 +18038,7 @@ mod tests {
     #[test]
     fn panel_def_heeft_de_kleur_override_rij() {
         let panel = NlcsOpentoolPlugin::panel_def();
-        let Some(DialogControl::Fields { controls, .. }) = panel.controls.last() else {
+        let Some(DialogControl::Fields { controls, .. }) = tekenen_tab(&panel).last() else {
             panic!("de Eigenschappen-groep moet nog steeds de laatste control zijn");
         };
         let Some(DialogControl::Row { controls: rij, .. }) = controls.get(2) else {
@@ -20266,7 +20303,11 @@ mod tests {
     /// regular one.
     #[test]
     fn symbol_candidates_hide_d_variants_outside_doorsnede() {
-        let entries = collect_symbol_entries(&nlcs_symbols_dir(), &eigen_symbols_dir());
+        // Uit de submodule, niet uit de geïnstalleerde bibliotheek: die is er
+        // niet op een computer zonder Open CAD Studio.
+        let symbolen =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/nlcs/symbolen/autocad");
+        let entries = collect_symbol_entries(&symbolen, &eigen_symbols_dir());
         let obj = object_tree()
             .iter()
             .find(|o| o.omschrijving == "SPOOR_DWARSLIGGER_MONOBLOK_HOUT")
