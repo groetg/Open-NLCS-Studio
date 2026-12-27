@@ -8,6 +8,16 @@ In gewone taal, nieuwste bovenaan.
   licentie en pluginauteurschap noemen nu Open NLCS Studio B.V.
   (handelsnaam van Groet Infra B.V.). De plugin-id en repo-naam blijven
   ongewijzigd.
+- **Eigen object verwijderen** heeft een eigen knop, "− Eigen". Die verschijnt
+  als u in de boom een eigen object kiest. Na een bevestiging verdwijnt het
+  object uit de boom, met de lege lagen ervan in de open tekening. Lagen waarop
+  getekend is blijven staan.
+- **Eigen symbolen toevoegen** kan nu met een knop, "+ Eigen" naast "Invoegen",
+  in de modus Symbolen. U kiest een DWG-bestand en het symbool staat bij het
+  gekozen object, bij elke status. De naam begint vanzelf zoals de NLCS dat doet,
+  bijvoorbeeld `SAL-AANKLEDING_`. Met "−" ernaast haalt u het weer weg; het bestand blijft
+  bewaard in de map `symbolen/verwijderd`.
+- **Het paneel heeft tabbladen**: alles van voorheen staat in "Tekenen".
 
 ## v0.32.0 — Pipet, match, eigen subobjecten en algemene objecten
 

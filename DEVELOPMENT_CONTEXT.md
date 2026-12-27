@@ -3979,3 +3979,23 @@ en herhaalt dat bij een lege Enter; `U` wordt niet onthouden (v2026.52,
 `remember_command` in `src/app/commands/mod.rs`). Uit het logboek van de gebruiker
 afgeleid, niet nagespeeld. Zonder `action` stuurt de host een `click`, zie
 `INSTELKNOPPEN`.
+
+## Eigen symbolen en bedrijfsafspraken — 2026-12-27
+
+**Eigen symbool.** De koppeling met een object is de map:
+`symbolen/eigen/<hoofdgroep>/<object>/naam.dwg` (`symboolmap`, `koppeling_uit_pad`).
+Een gekoppeld symbool staat alleen bij dat object en de eigen subobjecten eronder,
+en gaat langs de filters voor status en weergave. Losse DWG's in `eigen` werken nog
+op naam. Dat ging vaak mis: geteld met een symbool `<object>_MIJN` bij alle 1424
+objecten met symbolen was het zichtbaar bij 1218 (Nieuw), 1091 (Bestaand) en 398
+(Vervallen).
+
+**Bedrijfsafspraken (plan, nog niet gebouwd).** Een bedrijf wil afspraken voor alle
+tekenaars vastleggen, die alleen beheerders kunnen wijzigen. Het plan is een
+bedrijfsmap met dezelfde vorm als de eigen map. Het maakt niet uit of dat een
+netwerkmap is of een map die SharePoint, OneDrive of Nextcloud synchroniseert: de
+plugin leest een gewone map, en de rechten regelt dat systeem. Daarom liever losse
+bestanden dan een gezamenlijk bestand, want twee beheerders tegelijk geeft anders
+conflictkopieen. Wie in de map mag schrijven krijgt een tab "Beheer". Per afspraak:
+vast, of standaard (de gebruiker mag afwijken). De plugin houdt een kopie bij voor
+werken zonder netwerk.

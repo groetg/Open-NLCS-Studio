@@ -164,9 +164,10 @@ bruikbaar voor NLCS-werk. Dit project is open source en blijft dat.
   de `...-V`-laag is daarom een gekozen implementatie.
 - **Symbolen (blocks)**: kies de modus **Symbolen** en een object met een
   NLCS `S`-variant; de preview, **Volgende** en **Symbool invoegen**
-  verschijnen onder de boom. De 5910 standaard NLCS-symbolen en je eigen DWG's
-  uit `~/.config/open-nlcs-studio/symbolen/eigen` staan in het tabblad
-  **Bibliotheek**, met vrije zoeklijst en invoegen via `_-INSERTFILE`.
+  verschijnen onder de boom. Met **+ Eigen** ernaast zet je een eigen DWG bij het
+  gekozen object; die staat daarna in elke tekening in de lijst, bij elke status.
+  Eigen symbolen staan in `~/.config/open-nlcs-studio/symbolen/eigen`, in een map
+  per hoofdgroep en object.
   Symbolen met `-D` in de naam zijn doorsnede-symbolen: ze verschijnen alleen
   bij Elementcode **Doorsnede**, niet bij **Bovenaanzicht** of **Niet
   zichtbaar** (NLCS 5.2 noemt dit `SD`, tegenover `S` in bovenaanzichten).

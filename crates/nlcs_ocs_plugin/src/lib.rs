@@ -278,8 +278,13 @@ const CMD_MATCH: &str = "NLCS_MATCH";
 /// eerstvolgende treffer ná de huidige focus (cyclisch). Zie het
 /// commentaar bij de dispatch-arm.
 const CMD_ZOEK_VOLGENDE: &str = "NLCS_ZOEK_VOLGENDE";
-/// Een eigen subobject onder het gekozen object toevoegen of weer verwijderen.
+/// Een eigen subobject onder het gekozen object toevoegen.
 const CMD_EIGEN_OBJECT: &str = "NLCS_EIGEN_OBJECT";
+/// Het gekozen eigen object verwijderen, na een bevestiging.
+const CMD_EIGEN_WEG: &str = "NLCS_EIGEN_VERWIJDEREN";
+/// Een eigen DWG als symbool bij het gekozen object zetten, en weer weghalen.
+const CMD_SYMBOOL_ERBIJ: &str = "NLCS_SYMBOOL_TOEVOEGEN";
+const CMD_SYMBOOL_WEG: &str = "NLCS_SYMBOOL_VERWIJDEREN";
 /// Knoppen die alleen iets instellen, met hun commando. Ze hebben zelf geen
 /// `action`: de host onthoudt een knopcommando als "laatste commando" en
 /// herhaalt dat bij een lege Enter. Na "u" met spatie en Enter kwam een net
@@ -836,6 +841,12 @@ fn wijzig_eigen_objecten(wijzig: impl FnOnce(&mut Vec<EigenObject>)) -> Result<(
     Ok(())
 }
 
+/// Is `naam` het object `boven` zelf, of een subobject daarvan?
+fn valt_onder(naam: &str, boven: &str) -> bool {
+    naam.strip_prefix(boven)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('_'))
+}
+
 /// Het officiële object waar een eigen subobject onder hangt; een gewoon object
 /// is zichzelf. De symbolen horen bij dat object.
 fn officieel_object(obj: &nlcs_core::object::NlcsObject) -> &nlcs_core::object::NlcsObject {
@@ -1343,7 +1354,157 @@ fn nlcs_symbols_dir() -> PathBuf {
 /// The user's own symbol folder: drop `.dwg` files (flat or in subfolders)
 /// here and the Symbolen tab lists them next to the NLCS symbols.
 fn eigen_symbols_dir() -> PathBuf {
-    config_dir().join("symbolen").join("eigen")
+    settings_dir().join("symbolen").join("eigen")
+}
+
+/// De map met de eigen symbolen van een object, bijvoorbeeld
+/// `eigen/OG/BEBOUWING_ENTREE`. De map is de koppeling; er is geen apart
+/// bestand voor nodig. Zo kan een bedrijfsmap straks dezelfde vorm hebben, ook
+/// als SharePoint, OneDrive of Nextcloud hem synchroniseert: twee beheerders
+/// schrijven dan nooit in hetzelfde bestand.
+fn symboolmap(eigen_dir: &Path, obj: &nlcs_core::object::NlcsObject) -> PathBuf {
+    eigen_dir.join(&obj.hoofdgroep).join(&obj.omschrijving)
+}
+
+/// Het object waar een eigen DWG door zijn map bij hoort, zie `symboolmap`.
+fn koppeling_uit_pad(eigen_dir: &Path, path: &Path) -> Option<String> {
+    let mut delen = path
+        .strip_prefix(eigen_dir)
+        .ok()?
+        .iter()
+        .map(|deel| deel.to_str());
+    let (hoofdgroep, naam) = (delen.next()??, delen.next()??);
+    delen.next()?;
+    object_tree()
+        .op_naam(&hoofdgroep.to_uppercase(), naam)
+        .map(|obj| obj.id.clone())
+}
+
+/// Hoort een symbool dat aan object `id` gekoppeld is bij `obj`? Een eigen
+/// subobject heeft ook de symbolen van de objecten erboven, tot en met het
+/// officiële object.
+fn symbool_hoort_bij(id: &str, obj: &nlcs_core::object::NlcsObject) -> bool {
+    let mut obj = obj;
+    loop {
+        if obj.id == id {
+            return true;
+        }
+        let ouder = obj.kind_van.as_ref().filter(|_| obj.is_eigen());
+        let Some(ouder) = ouder.and_then(|id| object_tree().get(id)) else {
+            return false;
+        };
+        obj = ouder;
+    }
+}
+
+/// Een symboolnaam zoals de NLCS ze maakt: `S`, de hoofdgroep, het object en
+/// dan de eigen naam, bijvoorbeeld `SAL-AANKLEDING_AUTO3_VOORAANZICHT`. Wat de
+/// gebruiker zelf al van die naam heeft getypt, komt er niet nog eens voor.
+fn nlcs_symboolnaam(obj: &nlcs_core::object::NlcsObject, naam: &str) -> String {
+    let naam = naam.to_uppercase();
+    let bibliotheek = format!("S{}-", obj.hoofdgroep);
+    if naam.starts_with(&bibliotheek) {
+        return naam;
+    }
+    let object = obj.omschrijving.replace(' ', "_").to_uppercase();
+    let begint_met = |deel: &str| {
+        naam.strip_prefix(deel)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(['_', '-']))
+    };
+    // Bij AANKLEDING_AUTO3 en de naam AUTO3_ZIJ blijft er AANKLEDING_ over.
+    let ervoor = std::iter::once(0)
+        .chain(object.match_indices('_').map(|(i, _)| i + 1))
+        .find(|&i| begint_met(&object[i..]))
+        .map_or(format!("{object}_"), |i| object[..i].to_string());
+    format!("{bibliotheek}{ervoor}{naam}")
+}
+
+/// Zet `bron` als eigen symbool bij `obj` en geeft de naam terug.
+fn bewaar_eigen_symbool(
+    obj: &nlcs_core::object::NlcsObject,
+    bron: &Path,
+    naam: &str,
+    op_papier: bool,
+) -> Result<String, String> {
+    if !bron
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("dwg"))
+    {
+        return Err("kies een DWG-bestand.".to_string());
+    }
+    let naam = match naam.trim() {
+        "" => bron
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default(),
+        naam => naam,
+    };
+    let mut naam: String = naam
+        .trim()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '+') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if !naam.chars().any(|c| c.is_ascii_alphanumeric()) {
+        return Err("vul een naam in met letters of cijfers.".to_string());
+    }
+    if let Some(prefix) = symbol_status_prefix(&naam) {
+        return Err(format!(
+            "een naam die met {prefix} begint hoort bij een status. Kies een andere naam."
+        ));
+    }
+    naam = nlcs_symboolnaam(obj, &naam);
+    // De schaal volgt uit het eind van de naam, zie `nlcs_schaalfactor`.
+    if op_papier && !naam.ends_with("-SO") {
+        naam.push_str("-SO");
+    }
+    let eigen_dir = eigen_symbols_dir();
+    if collect_symbol_entries(&nlcs_symbols_dir(), &eigen_dir)
+        .iter()
+        .any(|entry| entry.name.eq_ignore_ascii_case(&naam))
+    {
+        return Err(format!(
+            "er is al een symbool {naam}. Kies een andere naam."
+        ));
+    }
+    if render_symbol_preview(bron)?.is_empty() {
+        return Err("in dit bestand staat geen tekenwerk in de modelruimte.".to_string());
+    }
+    let map = symboolmap(&eigen_dir, obj);
+    let doel = map.join(format!("{naam}.dwg"));
+    std::fs::create_dir_all(&map)
+        .and_then(|()| std::fs::copy(bron, &doel))
+        .map_err(|e| format!("het bestand kon niet worden bewaard: {e}."))?;
+    Ok(naam)
+}
+
+/// Haalt een eigen symbool weg. Het bestand gaat naar `symbolen/verwijderd`,
+/// want het kan de enige kopie zijn.
+fn verwijder_eigen_symbool(path: &Path) -> Result<PathBuf, String> {
+    let eigen_dir = eigen_symbols_dir();
+    if !path.starts_with(&eigen_dir) {
+        return Err("alleen eigen symbolen kunnen weg.".to_string());
+    }
+    let fout = |e: std::io::Error| format!("het bestand kon niet worden verplaatst: {e}.");
+    let map = eigen_dir.with_file_name("verwijderd");
+    std::fs::create_dir_all(&map).map_err(fout)?;
+    let stam = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("symbool");
+    let mut doel = map.join(format!("{stam}.dwg"));
+    let mut nr = 2;
+    while doel.exists() {
+        doel = map.join(format!("{stam} ({nr}).dwg"));
+        nr += 1;
+    }
+    std::fs::rename(path, &doel).map_err(fout)?;
+    Ok(doel)
 }
 
 /// One symbol available in the Symbolen tab: an installed NLCS DWG or a
@@ -1355,6 +1516,9 @@ struct SymbolEntry {
     path: PathBuf,
     /// True for files from `symbolen/eigen`.
     eigen: bool,
+    /// Het id van het object waar een eigen symbool aan gekoppeld is; zonder
+    /// koppeling telt de naam.
+    object: Option<String>,
 }
 
 impl SymbolEntry {
@@ -1392,6 +1556,7 @@ fn scan_dwg_dir(dir: &Path, eigen: bool, out: &mut Vec<SymbolEntry>) {
             name: name.to_string(),
             path,
             eigen,
+            object: None,
         });
     }
 }
@@ -1402,6 +1567,9 @@ fn scan_dwg_dir(dir: &Path, eigen: bool, out: &mut Vec<SymbolEntry>) {
 fn collect_symbol_entries(nlcs_dir: &Path, eigen_dir: &Path) -> Vec<SymbolEntry> {
     let mut entries = Vec::new();
     scan_dwg_dir(eigen_dir, true, &mut entries);
+    for entry in &mut entries {
+        entry.object = koppeling_uit_pad(eigen_dir, &entry.path);
+    }
     scan_dwg_dir(nlcs_dir, false, &mut entries);
     entries.sort_by(|a, b| {
         b.eigen
@@ -1668,7 +1836,27 @@ fn object_supports_mode(
 ///
 /// The official entries are never truncated by `MAX_SYMBOL_CANDIDATES`; the
 /// cap only limits the name-match fallback.
+///
+/// Gekoppelde eigen symbolen staan achteraan en alleen bij hun eigen object.
 fn symbol_candidates_for_object(
+    obj: &nlcs_core::object::NlcsObject,
+    entries: &[SymbolEntry],
+) -> Vec<SymbolEntry> {
+    let (gekoppeld, op_naam): (Vec<SymbolEntry>, Vec<SymbolEntry>) = entries
+        .iter()
+        .cloned()
+        .partition(|entry| entry.object.is_some());
+    let mut out = symbolen_op_naam(obj, &op_naam);
+    out.extend(gekoppeld.into_iter().filter(|entry| {
+        entry
+            .object
+            .as_ref()
+            .is_some_and(|id| symbool_hoort_bij(id, obj))
+    }));
+    out
+}
+
+fn symbolen_op_naam(
     obj: &nlcs_core::object::NlcsObject,
     entries: &[SymbolEntry],
 ) -> Vec<SymbolEntry> {
@@ -3191,14 +3379,16 @@ fn symbol_candidates_for_object_status_weergave(
 ) -> Vec<SymbolEntry> {
     // Filter the view type first so a status-specific -D set does not hide
     // the ordinary status fallback in Bovenaanzicht.
-    let view_filtered = filter_symbol_candidates_by_weergave(
-        symbol_candidates_for_object(obj, entries),
-        weergave_index,
-    );
+    // Een gekoppeld eigen symbool geldt bij elke status en weergave.
+    let (gekoppeld, rest): (Vec<_>, Vec<_>) = symbol_candidates_for_object(obj, entries)
+        .into_iter()
+        .partition(|entry| entry.object.is_some());
+    let view_filtered = filter_symbol_candidates_by_weergave(rest, weergave_index);
     let mut selected = filter_symbol_candidates_by_status(view_filtered, status_code);
     if weergave_index == 1 {
         selected.sort_by_key(|entry| !symbol_is_cross_section(&entry.name));
     }
+    selected.extend(gekoppeld);
     selected
 }
 
@@ -3629,6 +3819,142 @@ enum Aangewezen {
         deel: String,
     },
     VerwijderEigen(String),
+    /// Uit `SymboolDialoog`.
+    SymboolErbij {
+        /// Het id van het object.
+        object: String,
+        bron: PathBuf,
+        naam: String,
+        op_papier: bool,
+    },
+    SymboolWeg(PathBuf),
+}
+
+/// Vraagt welk DWG-bestand als symbool bij het gekozen object komt.
+struct SymboolDialoog {
+    object: &'static nlcs_core::object::NlcsObject,
+    keuze: Arc<Mutex<Option<Aangewezen>>>,
+}
+
+impl InteractiveCommand for SymboolDialoog {
+    fn prompt(&self) -> String {
+        "NLCS: kies het DWG-bestand van het eigen symbool".to_string()
+    }
+
+    fn modal_dialog(&self) -> Option<DialogDef> {
+        let label = |id: &str, text: &str| DialogControl::Label {
+            id: id.to_string(),
+            text: text.to_string(),
+            align_h: None,
+        };
+        Some(
+            DialogDef::new("Eigen symbool toevoegen")
+                .submit_label("Toevoegen")
+                .cancel_label("Annuleren")
+                .with_control(label(
+                    "symbool_bij",
+                    &format!("Symbool bij {}", self.object.omschrijving),
+                ))
+                .with_control(DialogControl::FilePicker {
+                    id: "symbool_bestand".to_string(),
+                    label: "DWG-bestand".to_string(),
+                    default_path: String::new(),
+                    filter_name: "DWG-tekening".to_string(),
+                    extensions: vec!["dwg".to_string()],
+                    save: false,
+                })
+                .with_control(DialogControl::Text {
+                    id: "symbool_naam".to_string(),
+                    label: "Naam".to_string(),
+                    default: String::new(),
+                })
+                .placeholder("symbool_naam", "leeg: de naam van het bestand")
+                .with_control(label(
+                    "symbool_uitleg_naam",
+                    &format!("Ervoor komt vanzelf {}", nlcs_symboolnaam(self.object, "")),
+                ))
+                .with_control(DialogControl::Checkbox {
+                    id: "symbool_papier".to_string(),
+                    label: "Vaste maat op papier (getekend in millimeters)".to_string(),
+                    default: false,
+                })
+                .with_control(label(
+                    "symbool_uitleg",
+                    "Zonder vinkje komt het symbool op ware grootte in de tekening.",
+                ))
+                .with_control(label(
+                    "symbool_uitleg_punt",
+                    "Het punt 0,0 van het bestand is het invoegpunt.",
+                )),
+        )
+    }
+
+    fn on_dialog_response(&mut self, antwoord: DialogResponse) -> CommandStep {
+        let DialogResponse::Submitted(velden) = antwoord else {
+            return CommandStep::Cancel;
+        };
+        let tekst = |id: &str| match velden.get(id) {
+            Some(DialogValue::FilePath(t) | DialogValue::Text(t)) => t.trim().to_string(),
+            _ => String::new(),
+        };
+        *self.keuze.lock().unwrap() = Some(Aangewezen::SymboolErbij {
+            object: self.object.id.clone(),
+            bron: PathBuf::from(tekst("symbool_bestand")),
+            naam: tekst("symbool_naam"),
+            op_papier: matches!(velden.get("symbool_papier"), Some(DialogValue::Bool(true))),
+        });
+        CommandStep::Done
+    }
+
+    fn on_point(&mut self, _pt: [f64; 3]) -> CommandStep {
+        CommandStep::NeedPoint
+    }
+}
+
+/// Vraagt een bevestiging voordat een eigen symbool uit de lijst gaat.
+struct SymboolWegDialoog {
+    naam: String,
+    path: PathBuf,
+    keuze: Arc<Mutex<Option<Aangewezen>>>,
+}
+
+impl InteractiveCommand for SymboolWegDialoog {
+    fn prompt(&self) -> String {
+        "NLCS: bevestig het verwijderen van het eigen symbool".to_string()
+    }
+
+    fn modal_dialog(&self) -> Option<DialogDef> {
+        let mut dialoog = DialogDef::new("Eigen symbool verwijderen")
+            .submit_label("Verwijderen")
+            .cancel_label("Annuleren");
+        for (nr, text) in [
+            format!("{} verwijderen?", self.naam),
+            "Symbolen die al in een tekening staan, blijven staan.".to_string(),
+            "Het bestand gaat naar de map symbolen/verwijderd.".to_string(),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            dialoog = dialoog.with_control(DialogControl::Label {
+                id: format!("symbool_weg_{nr}"),
+                text,
+                align_h: None,
+            });
+        }
+        Some(dialoog)
+    }
+
+    fn on_dialog_response(&mut self, antwoord: DialogResponse) -> CommandStep {
+        if !matches!(antwoord, DialogResponse::Submitted(_)) {
+            return CommandStep::Cancel;
+        }
+        *self.keuze.lock().unwrap() = Some(Aangewezen::SymboolWeg(self.path.clone()));
+        CommandStep::Done
+    }
+
+    fn on_point(&mut self, _pt: [f64; 3]) -> CommandStep {
+        CommandStep::NeedPoint
+    }
 }
 
 /// Vraagt de naam van een eigen subobject. Een commando met een dialoog, want
@@ -3650,7 +3976,7 @@ impl InteractiveCommand for EigenObjectDialoog {
             align_h: None,
         };
         let naam = &self.onder.omschrijving;
-        let mut dialoog = DialogDef::new("Eigen subobject")
+        let dialoog = DialogDef::new("Eigen subobject")
             .submit_label("OK")
             .cancel_label("Annuleren")
             .with_control(label("eigen_onder", format!("Toevoegen onder {naam}")))
@@ -3669,13 +3995,6 @@ impl InteractiveCommand for EigenObjectDialoog {
                 "NLCS staat eigen objecten toe; een controle kan ze als onbekend melden."
                     .to_string(),
             ));
-        if self.onder.is_eigen() {
-            dialoog = dialoog.with_control(DialogControl::Checkbox {
-                id: "eigen_verwijderen".to_string(),
-                label: format!("{naam} uit de boom verwijderen"),
-                default: false,
-            });
-        }
         Some(dialoog)
     }
 
@@ -3683,20 +4002,61 @@ impl InteractiveCommand for EigenObjectDialoog {
         let DialogResponse::Submitted(velden) = antwoord else {
             return CommandStep::Cancel;
         };
-        let weg = matches!(
-            velden.get("eigen_verwijderen"),
-            Some(DialogValue::Bool(true))
-        );
         let deel = match velden.get("eigen_deel") {
             Some(DialogValue::Text(deel)) => deel.clone(),
             _ => String::new(),
         };
-        let id = self.onder.id.clone();
-        *self.keuze.lock().unwrap() = Some(if weg {
-            Aangewezen::VerwijderEigen(id)
-        } else {
-            Aangewezen::EigenObject { onder: id, deel }
-        });
+        let onder = self.onder.id.clone();
+        *self.keuze.lock().unwrap() = Some(Aangewezen::EigenObject { onder, deel });
+        CommandStep::Done
+    }
+
+    fn on_point(&mut self, _pt: [f64; 3]) -> CommandStep {
+        CommandStep::NeedPoint
+    }
+}
+
+/// Vraagt een bevestiging voordat een eigen object verdwijnt.
+struct EigenWegDialoog {
+    object: &'static nlcs_core::object::NlcsObject,
+    /// Hoeveel eigen objecten er nog onder hangen; die gaan mee.
+    eronder: usize,
+    keuze: Arc<Mutex<Option<Aangewezen>>>,
+}
+
+impl InteractiveCommand for EigenWegDialoog {
+    fn prompt(&self) -> String {
+        "NLCS: bevestig het verwijderen van het eigen object".to_string()
+    }
+
+    fn modal_dialog(&self) -> Option<DialogDef> {
+        let mut regels = vec![format!("{} verwijderen?", self.object.omschrijving)];
+        if self.eronder > 0 {
+            regels.push(format!(
+                "Ook wat eronder hangt verdwijnt ({} eigen).",
+                self.eronder
+            ));
+        }
+        regels.push("Lege lagen van dit object in deze tekening gaan mee.".to_string());
+        regels.push("Lagen met tekenwerk erop blijven staan.".to_string());
+        let mut dialoog = DialogDef::new("Eigen object verwijderen")
+            .submit_label("Verwijderen")
+            .cancel_label("Annuleren");
+        for (nr, text) in regels.into_iter().enumerate() {
+            dialoog = dialoog.with_control(DialogControl::Label {
+                id: format!("eigen_weg_{nr}"),
+                text,
+                align_h: None,
+            });
+        }
+        Some(dialoog)
+    }
+
+    fn on_dialog_response(&mut self, antwoord: DialogResponse) -> CommandStep {
+        if !matches!(antwoord, DialogResponse::Submitted(_)) {
+            return CommandStep::Cancel;
+        }
+        *self.keuze.lock().unwrap() = Some(Aangewezen::VerwijderEigen(self.object.id.clone()));
         CommandStep::Done
     }
 
@@ -5166,6 +5526,10 @@ impl NlcsOpentoolPlugin {
         // als pure functie (ongebruikt hier, maar nog getest) — zie zijn
         // eigen doc comment.
         values.insert(
+            "eigen_weg".to_string(),
+            DialogValue::Visible(Self::selected_object(state).is_some_and(|obj| obj.is_eigen())),
+        );
+        values.insert(
             "actief_aan".to_string(),
             DialogValue::Visible(state.wizard.auto_layer),
         );
@@ -5894,6 +6258,13 @@ impl NlcsOpentoolPlugin {
     /// inhoudelijk zijn ze ongewijzigd (zie de opdracht: "alleen hun
     /// plek in de boom kan verschuiven").
     fn boom_page() -> DialogControl {
+        let knop = |id: &str, label: &str, commando: &str| DialogControl::Button {
+            id: id.to_string(),
+            label: label.to_string(),
+            action: Some(commando.to_string()),
+            align_h: None,
+            width: None,
+        };
         DialogControl::Column {
             controls: vec![
                 // De zes modus-icoonknoppen, direct boven de boom.
@@ -5932,6 +6303,14 @@ impl NlcsOpentoolPlugin {
                             id: "eigen_object".to_string(),
                             label: "+ Eigen".to_string(),
                             action: Some(CMD_EIGEN_OBJECT.to_string()),
+                            align_h: None,
+                            width: None,
+                        },
+                        // Staat er alleen als er een eigen object gekozen is.
+                        DialogControl::Button {
+                            id: "eigen_weg".to_string(),
+                            label: "− Eigen".to_string(),
+                            action: Some(CMD_EIGEN_WEG.to_string()),
                             align_h: None,
                             width: None,
                         },
@@ -5992,15 +6371,24 @@ impl NlcsOpentoolPlugin {
                                         options: vec!["(kies eerst een object)".to_string()],
                                         default_index: 0,
                                     },
-                                    Self::start_knop(
-                                        "symbool_object_invoegen",
-                                        "Symbool invoegen",
-                                        CMD_SYMBOOL_OBJECT_INVOEGEN,
-                                    ),
-                                    Self::start_knop_uit(
-                                        "symbool_object_invoegen",
-                                        "Symbool invoegen",
-                                    ),
+                                    DialogControl::Row {
+                                        controls: vec![
+                                            Self::start_knop(
+                                                "symbool_object_invoegen",
+                                                "Invoegen",
+                                                CMD_SYMBOOL_OBJECT_INVOEGEN,
+                                            ),
+                                            Self::start_knop_uit(
+                                                "symbool_object_invoegen",
+                                                "Invoegen",
+                                            ),
+                                            knop("symbool_erbij", "+ Eigen", CMD_SYMBOOL_ERBIJ),
+                                            // Alleen bij een eigen symbool.
+                                            knop("symbool_weg", "−", CMD_SYMBOOL_WEG),
+                                        ],
+                                        align_h: None,
+                                        align_v: None,
+                                    },
                                 ],
                                 align_h: None,
                                 align_v: None,
@@ -6501,7 +6889,21 @@ impl NlcsOpentoolPlugin {
         .with_tooltip(
             "eigen_object",
             "Voegt een eigen subobject toe onder het gekozen object, bijvoorbeeld 250 onder \
-             TROTTOIRBAND_130X150. Kies een eigen object om het weer te verwijderen.",
+             TROTTOIRBAND_130X150.",
+        )
+        .with_tooltip(
+            "symbool_erbij",
+            "Zet een eigen DWG-bestand als symbool bij het gekozen object. Het staat daarna in \
+             elke tekening in de lijst, bij elke status.",
+        )
+        .with_tooltip(
+            "symbool_weg",
+            "Haalt het gekozen eigen symbool uit de lijst, na een bevestiging.",
+        )
+        .with_tooltip(
+            "eigen_weg",
+            "Verwijdert het gekozen eigen object uit de boom, na een bevestiging. Lagen met \
+             tekenwerk erop blijven in de tekening staan.",
         )
         .with_tooltip("geometrie_line", "Start LINE op de NLCS-laag van het gekozen object.")
         .with_tooltip("geometrie_pline", "Start PLINE op de NLCS-laag van het gekozen object.")
@@ -8178,17 +8580,105 @@ impl NlcsOpentoolPlugin {
         }
     }
 
-    /// Haalt een eigen object met alles eronder uit de boom. Lagen in tekeningen
-    /// blijven bestaan.
+    fn voeg_symbool_toe(
+        state: &mut PluginState,
+        host: &mut dyn HostApi,
+        object: &str,
+        bron: &Path,
+        naam: &str,
+        op_papier: bool,
+    ) {
+        let uitkomst = object_tree()
+            .get(object)
+            .ok_or_else(|| "het object bestaat niet meer.".to_string())
+            .and_then(|obj| bewaar_eigen_symbool(obj, bron, naam, op_papier));
+        let naam = match uitkomst {
+            Ok(naam) => naam,
+            Err(msg) => {
+                Self::error(state, host, &format!("NLCS eigen symbool: {msg}"));
+                return;
+            }
+        };
+        Self::refresh_symbol_candidates_for_selected(state, host);
+        let kandidaten = &state.wizard.symbol_candidates;
+        if let Some(index) = kandidaten.iter().position(|entry| entry.name == naam) {
+            state.wizard.symbol_candidate_index = index;
+            Self::refresh_symbol_preview(state, host);
+        }
+        Self::info(
+            state,
+            host,
+            &format!("NLCS eigen symbool: {naam} toegevoegd."),
+        );
+    }
+
+    fn haal_symbool_weg(state: &mut PluginState, host: &mut dyn HostApi, path: &Path) {
+        match verwijder_eigen_symbool(path) {
+            Ok(doel) => {
+                Self::refresh_symbol_candidates_for_selected(state, host);
+                Self::info(
+                    state,
+                    host,
+                    &format!(
+                        "NLCS eigen symbool: verwijderd. Het bestand staat nu in {}.",
+                        doel.display()
+                    ),
+                );
+            }
+            Err(msg) => Self::error(state, host, &format!("NLCS eigen symbool: {msg}")),
+        }
+    }
+
+    /// Haalt de lege lagen van een eigen object uit de open tekening. Geeft de
+    /// lagen terug die blijven staan, omdat er iets op getekend is of omdat de
+    /// host ze niet weg wil doen.
+    fn verwijder_lege_lagen(
+        host: &mut dyn HostApi,
+        obj: &nlcs_core::object::NlcsObject,
+    ) -> Vec<String> {
+        let doc = host.document();
+        let lagen: Vec<String> = doc
+            .layers
+            .iter()
+            .filter(|laag| {
+                LayerName::parse(&laag.name).is_ok_and(|naam| {
+                    naam.hoofdgroep == obj.hoofdgroep && valt_onder(&naam.object, &obj.omschrijving)
+                })
+            })
+            .map(|laag| laag.name.clone())
+            .collect();
+        let (vol, leeg): (Vec<String>, Vec<String>) = lagen.into_iter().partition(|naam| {
+            doc.entities()
+                .any(|e| e.common().layer.eq_ignore_ascii_case(naam))
+        });
+        let mut blijft = vol;
+        for name in leeg {
+            // De host verwijdert de huidige laag niet.
+            if Self::current_layer_name(host).is_some_and(|nu| nu.eq_ignore_ascii_case(&name)) {
+                let _ = host.table_operation(TableOperation::LayerSetCurrent {
+                    name: "0".to_string(),
+                });
+            }
+            let weg = host.table_operation(TableOperation::LayerDelete {
+                name: name.clone(),
+                erase_objects: false,
+            });
+            if weg.is_err() {
+                blijft.push(name);
+            }
+        }
+        blijft
+    }
+
+    /// Haalt een eigen object met alles eronder uit de boom, en de lege lagen
+    /// ervan uit de open tekening.
     fn verwijder_eigen_object(state: &mut PluginState, host: &mut dyn HostApi, id: &str) {
         let Some(obj) = object_tree().get(id).filter(|obj| obj.is_eigen()) else {
             return;
         };
-        let eronder = format!("{}_", obj.omschrijving);
         let uitkomst = wijzig_eigen_objecten(|lijst| {
             lijst.retain(|e| {
-                e.hoofdgroep != obj.hoofdgroep
-                    || (e.object != obj.omschrijving && !e.object.starts_with(&eronder))
+                e.hoofdgroep != obj.hoofdgroep || !valt_onder(&e.object, &obj.omschrijving)
             });
         });
         if let Err(msg) = uitkomst {
@@ -8206,14 +8696,18 @@ impl NlcsOpentoolPlugin {
         if let Some(ouder) = &obj.kind_van {
             Self::pick_tree_row(state, host, ouder);
         }
+        let blijft = Self::verwijder_lege_lagen(host, obj);
         Self::render_tree_op_keuze(state, host);
+        Self::update_panel_preview(state, host);
+        let lagen = if blijft.is_empty() {
+            String::new()
+        } else {
+            format!(" In deze tekening blijft staan: {}.", blijft.join(", "))
+        };
         Self::info(
             state,
             host,
-            &format!(
-                "NLCS eigen subobject: {} verwijderd. Lagen in tekeningen blijven staan.",
-                obj.omschrijving
-            ),
+            &format!("NLCS eigen object: {} verwijderd.{lagen}", obj.omschrijving),
         );
     }
 
@@ -9407,6 +9901,7 @@ impl NlcsOpentoolPlugin {
             .symbol_candidates
             .get(state.wizard.symbol_candidate_index)
             .cloned();
+        let is_eigen = selected.as_ref().is_some_and(|entry| entry.eigen);
         let (mut label, has_candidate) = match selected.clone() {
             Some(entry) => (entry.label(), true),
             None => (
@@ -9467,6 +9962,7 @@ impl NlcsOpentoolPlugin {
             },
         );
         Self::zet_start_knop(&mut values, "symbool_object_invoegen", has_candidate);
+        values.insert("symbool_weg".to_string(), DialogValue::Visible(is_eigen));
         host.update_panel(PANEL_ID, values);
         host.update_panel(
             PANEL_ID,
@@ -11067,6 +11563,76 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 }));
                 true
             }
+            CMD_EIGEN_WEG => {
+                let mut state = self.state.lock().unwrap();
+                *state.wizard.aangewezen.lock().unwrap() = None;
+                let Some(object) = Self::selected_object(&state).filter(|obj| obj.is_eigen())
+                else {
+                    Self::error(
+                        &mut state,
+                        host,
+                        "NLCS eigen object: kies eerst in de boom een object met [eigen] erachter.",
+                    );
+                    return true;
+                };
+                let eronder = object_tree()
+                    .iter()
+                    .filter(|o| {
+                        o.is_eigen()
+                            && o.id != object.id
+                            && o.hoofdgroep == object.hoofdgroep
+                            && valt_onder(&o.omschrijving, &object.omschrijving)
+                    })
+                    .count();
+                host.start_interactive(Box::new(EigenWegDialoog {
+                    object,
+                    eronder,
+                    keuze: Arc::clone(&state.wizard.aangewezen),
+                }));
+                true
+            }
+            CMD_SYMBOOL_ERBIJ => {
+                let mut state = self.state.lock().unwrap();
+                *state.wizard.aangewezen.lock().unwrap() = None;
+                let Some(object) = Self::selected_object(&state).filter(|o| object_has_symbol(o))
+                else {
+                    Self::error(
+                        &mut state,
+                        host,
+                        "NLCS eigen symbool: kies eerst in de boom een object dat symbolen kan hebben.",
+                    );
+                    return true;
+                };
+                host.start_interactive(Box::new(SymboolDialoog {
+                    object,
+                    keuze: Arc::clone(&state.wizard.aangewezen),
+                }));
+                true
+            }
+            CMD_SYMBOOL_WEG => {
+                let mut state = self.state.lock().unwrap();
+                *state.wizard.aangewezen.lock().unwrap() = None;
+                let gekozen = state
+                    .wizard
+                    .symbol_candidates
+                    .get(state.wizard.symbol_candidate_index)
+                    .filter(|entry| entry.eigen)
+                    .cloned();
+                let Some(entry) = gekozen else {
+                    Self::error(
+                        &mut state,
+                        host,
+                        "NLCS eigen symbool: kies eerst een symbool met [eigen] erachter.",
+                    );
+                    return true;
+                };
+                host.start_interactive(Box::new(SymboolWegDialoog {
+                    naam: entry.name,
+                    path: entry.path,
+                    keuze: Arc::clone(&state.wizard.aangewezen),
+                }));
+                true
+            }
             CMD_PIPET => {
                 let mut state = self.state.lock().unwrap();
                 *state.wizard.aangewezen.lock().unwrap() = None;
@@ -11638,6 +12204,15 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 }
                 Some(Aangewezen::VerwijderEigen(id)) => {
                     Self::verwijder_eigen_object(state, host, &id);
+                }
+                Some(Aangewezen::SymboolErbij {
+                    object,
+                    bron,
+                    naam,
+                    op_papier,
+                }) => Self::voeg_symbool_toe(state, host, &object, &bron, &naam, op_papier),
+                Some(Aangewezen::SymboolWeg(path)) => {
+                    Self::haal_symbool_weg(state, host, &path);
                 }
                 None => {}
             }
@@ -12401,6 +12976,10 @@ mod tests {
         ) -> Result<ocs_plugin_api::host::Handle, String> {
             match operation {
                 TableOperation::LayerSetCurrent { .. } => Ok(ocs_plugin_api::host::Handle::NULL),
+                TableOperation::LayerDelete { name, .. } => {
+                    self.doc.layers.remove(&name);
+                    Ok(ocs_plugin_api::host::Handle::NULL)
+                }
                 TableOperation::LayerModify { config } => {
                     self.gewijzigde_lagen.push(config);
                     Ok(ocs_plugin_api::host::Handle::NULL)
@@ -18598,8 +19177,44 @@ mod tests {
         let bestand = std::fs::read_to_string(eigen_objecten_path()).unwrap();
         assert!(bestand.contains("KANTOPSLUITING_TROTTOIRBAND_130X150_250"));
 
-        let weg = vec![("eigen_verwijderen", DialogValue::Bool(true))];
-        antwoord(&mut plugin, &mut host, weg);
+        assert_eq!(host.last_visible("eigen_weg"), Some(true));
+
+        // Eén lege laag en één met een lijn erop.
+        let vol = "B-WE-VH-KANTOPSLUITING_TROTTOIRBAND_130X150_250-G";
+        let ander = "N-WE-VH-KANTOPSLUITING_TROTTOIRBAND_130X150-G";
+        for naam in [laag, vol, ander] {
+            host.doc
+                .layers
+                .add_or_replace(acadrust::tables::Layer::new(naam));
+        }
+        let mut lijn = EntityType::Line(acadrust::entities::Line::new());
+        lijn.common_mut().layer = vol.to_string();
+        host.doc.add_entity(lijn).unwrap();
+
+        // Annuleren verandert niets.
+        assert!(plugin.dispatch(&mut host, CMD_EIGEN_WEG));
+        let mut dialoog = host.interactive.take().unwrap();
+        assert!(matches!(
+            dialoog.on_dialog_response(DialogResponse::Cancelled),
+            CommandStep::Cancel
+        ));
+        assert!(eigen_boom(None).is_some());
+
+        assert!(plugin.dispatch(&mut host, CMD_EIGEN_WEG));
+        let mut dialoog = host.interactive.take().unwrap();
+        assert!(dialoog.modal_dialog().is_some());
+        dialoog.on_dialog_response(DialogResponse::Submitted(HashMap::new()));
+        plugin.on_notification_with_host(
+            &mut host,
+            None,
+            HostNotification::CommandStateChanged {
+                tab_id: 1,
+                command: None,
+            },
+        );
+        assert_eq!(host.last_visible("eigen_weg"), Some(false));
+        assert!(!host.doc.layers.contains(laag));
+        assert!(host.doc.layers.contains(vol) && host.doc.layers.contains(ander));
         assert_eq!(
             laag_nu(&plugin),
             "N-WE-VH-KANTOPSLUITING_TROTTOIRBAND_130X150-G"
@@ -18638,6 +19253,136 @@ mod tests {
         assert_eq!(host.error_messages.len(), 1);
         let eigen = nlcs_core::eigen_object::laad(&eigen_objecten_path()).unwrap();
         assert_eq!(eigen.len(), 1);
+    }
+
+    #[test]
+    fn eigen_symbool_krijgt_een_nlcs_naam() {
+        let mut obj = object_tree()
+            .get(&id_van("AL", "AANKLEDING"))
+            .unwrap()
+            .clone();
+        let goed = "SAL-AANKLEDING_AUTO3_VOORAANZICHT";
+        for naam in [
+            "AUTO3_VOORAANZICHT",
+            "auto3_vooraanzicht",
+            "AANKLEDING_AUTO3_VOORAANZICHT",
+            goed,
+        ] {
+            assert_eq!(nlcs_symboolnaam(&obj, naam), goed);
+        }
+        assert_eq!(nlcs_symboolnaam(&obj, ""), "SAL-AANKLEDING_");
+        obj.omschrijving = "AANKLEDING_AUTO3".to_string();
+        for naam in ["VOORAANZICHT", "AUTO3_VOORAANZICHT", goed] {
+            assert_eq!(nlcs_symboolnaam(&obj, naam), goed);
+        }
+        assert_eq!(nlcs_symboolnaam(&obj, "AUTO3"), "SAL-AANKLEDING_AUTO3");
+        assert_eq!(
+            nlcs_symboolnaam(&obj, "AUTO30"),
+            "SAL-AANKLEDING_AUTO3_AUTO30"
+        );
+    }
+
+    /// Een DWG toevoegen: hij staat bij zijn object, bij elke status, en bij geen
+    /// ander object. Verwijderen bewaart het bestand.
+    #[test]
+    fn eigen_symbool_toevoegen_en_verwijderen() {
+        let _ = std::fs::remove_dir_all(settings_dir());
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        kies(&plugin, &id_van("OG", "BEBOUWING_ENTREE"));
+        klik_modusknop(&mut plugin, &mut host, DrawMode::Symbolen);
+        let bron = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../data/nlcs/symbolen/autocad/SOG/SOG-BEBOUWING_ENTREE-SO.dwg");
+        let antwoord = |plugin: &mut NlcsOpentoolPlugin,
+                        host: &mut RecordingHost,
+                        commando: &str,
+                        velden: Vec<(&str, DialogValue)>| {
+            assert!(plugin.dispatch(host, commando));
+            let mut dialoog = host.interactive.take().unwrap();
+            assert!(dialoog.modal_dialog().is_some());
+            let velden = velden
+                .into_iter()
+                .map(|(id, waarde)| (id.to_string(), waarde))
+                .collect();
+            dialoog.on_dialog_response(DialogResponse::Submitted(velden));
+            plugin.on_notification_with_host(
+                host,
+                None,
+                HostNotification::CommandStateChanged {
+                    tab_id: 1,
+                    command: None,
+                },
+            );
+        };
+        let velden = |naam: &str| {
+            vec![
+                (
+                    "symbool_bestand",
+                    DialogValue::FilePath(bron.display().to_string()),
+                ),
+                ("symbool_naam", DialogValue::Text(naam.to_string())),
+                ("symbool_papier", DialogValue::Bool(true)),
+            ]
+        };
+
+        // Een naam die bij een status hoort, en een leeg bestandsveld.
+        antwoord(&mut plugin, &mut host, CMD_SYMBOOL_ERBIJ, velden("V-DEUR"));
+        antwoord(&mut plugin, &mut host, CMD_SYMBOOL_ERBIJ, Vec::new());
+        assert_eq!(host.error_messages.len(), 2);
+
+        antwoord(
+            &mut plugin,
+            &mut host,
+            CMD_SYMBOOL_ERBIJ,
+            velden("mijn deur"),
+        );
+        assert_eq!(host.error_messages.len(), 2, "{:?}", host.error_messages);
+        let gekozen = |plugin: &NlcsOpentoolPlugin| {
+            let state = plugin.state.lock().unwrap();
+            let wizard = &state.wizard;
+            wizard
+                .symbol_candidates
+                .get(wizard.symbol_candidate_index)
+                .cloned()
+        };
+        let entry = gekozen(&plugin).unwrap();
+        assert_eq!(entry.name, "SOG-BEBOUWING_ENTREE_MIJN_DEUR-SO");
+        assert!(entry
+            .path
+            .ends_with("eigen/OG/BEBOUWING_ENTREE/SOG-BEBOUWING_ENTREE_MIJN_DEUR-SO.dwg"));
+        assert_eq!(host.last_visible("symbool_weg"), Some(true));
+
+        // Dezelfde naam kan niet nog eens.
+        antwoord(
+            &mut plugin,
+            &mut host,
+            CMD_SYMBOOL_ERBIJ,
+            velden("MIJN DEUR"),
+        );
+        assert_eq!(host.error_messages.len(), 3);
+
+        let entries = collect_symbol_entries(Path::new("/bestaat-niet"), &eigen_symbols_dir());
+        for obj in object_tree().iter().filter(|obj| object_has_symbol(obj)) {
+            let hoort = obj.hoofdgroep == "OG" && obj.omschrijving == "BEBOUWING_ENTREE";
+            for status in ["N", "B", "V", "T", "R", "X"] {
+                for weergave in [0, 1] {
+                    let lijst = symbol_candidates_for_object_status_weergave(
+                        obj, &entries, status, weergave,
+                    );
+                    assert_eq!(!lijst.is_empty(), hoort, "{} {status}", obj.omschrijving);
+                }
+            }
+        }
+
+        antwoord(&mut plugin, &mut host, CMD_SYMBOOL_WEG, Vec::new());
+        assert!(!entry.path.exists());
+        assert!(settings_dir()
+            .join("symbolen/verwijderd/SOG-BEBOUWING_ENTREE_MIJN_DEUR-SO.dwg")
+            .exists());
+        assert!(gekozen(&plugin).is_none_or(|entry| !entry.eigen));
+        assert_eq!(host.last_visible("symbool_weg"), Some(false));
+        assert_eq!(host.error_messages.len(), 3);
+        let _ = std::fs::remove_dir_all(settings_dir());
     }
 
     /// Een knopcommando zou bij een lege Enter herhaald worden, ook na U.
@@ -19871,11 +20616,13 @@ mod tests {
             name: "SRI-PUT_INSPECTIE-SO".to_string(),
             path: real_symbol("SRI/SRI-PUT_INSPECTIE-SO.dwg"),
             eigen: false,
+            object: None,
         };
         let tweede = SymbolEntry {
             name: "SRI-PUT_INSPECTIE_01-SO".to_string(),
             path: real_symbol("SRI/SRI-PUT_INSPECTIE_01-SO.dwg"),
             eigen: false,
+            object: None,
         };
         {
             let mut state = plugin.state.lock().unwrap();
@@ -20145,6 +20892,7 @@ mod tests {
                 name: "SVH-KOLK-SO".to_string(),
                 path: path.clone(),
                 eigen: false,
+                object: None,
             }];
             state.wizard.symbol_candidate_index = 0;
             state.wizard.schaal_index = SCHAAL_UI
@@ -20221,6 +20969,7 @@ mod tests {
             name: name.to_string(),
             path: std::path::PathBuf::from(format!("/tmp/{name}.dwg")),
             eigen: false,
+            object: None,
         }
     }
 
@@ -20808,6 +21557,7 @@ mod tests {
                 name: "SVH-KOLK-SO".to_string(),
                 path: path.clone(),
                 eigen: false,
+                object: None,
             }];
             state.wizard.symbol_candidate_index = 0;
         }
@@ -20859,6 +21609,7 @@ mod tests {
             name: name.to_string(),
             path: path.to_path_buf(),
             eigen: false,
+            object: None,
         }];
         state.wizard.symbol_candidate_index = 0;
         state.wizard.schaal_index = SCHAAL_UI
@@ -21138,6 +21889,7 @@ mod tests {
                 name: "SOG-BEBOUWING_ENTREE-SO".to_string(),
                 path: path.clone(),
                 eigen: false,
+                object: None,
             }];
             state.wizard.symbol_candidate_index = 0;
         }
