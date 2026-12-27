@@ -139,8 +139,8 @@ use nlcs_core::properties::Vulkleur;
 use nlcs_core::snapshot::NlcsSnapshot;
 use nlcs_core::status::Status;
 use ocs_plugin_api::dialog::{
-    list_row_id, ButtonStyle, CadColor, DialogControl, DialogDef, DialogResponse, DialogValue,
-    PanelDef, PanelStyle, SketchItem, VerticalAlign,
+    list_row_id, ButtonStyle, CadColor, ControlWidth, DialogControl, DialogDef, DialogResponse,
+    DialogValue, PanelDef, PanelStyle, SketchItem, VerticalAlign,
 };
 use ocs_plugin_api::host::document::types::{Color, LineWeight};
 use ocs_plugin_api::host::{
@@ -171,7 +171,30 @@ static MANIFEST: PluginManifest = PluginManifest {
 
 const PANEL_ID: &str = "nlcs_laag";
 const PANEEL_TABS_ID: &str = "paneel_tabs";
-const ONDER_BOOM_ID: &str = "onder_boom";
+const TAB_TEKENEN: usize = 0;
+const TAB_EIGENSCHAPPEN: usize = 1;
+/// Alleen bij de tab "Tekenen" zichtbaar, elk volgens zijn eigen modus.
+const BIJ_TEKENEN: [&str; 9] = [
+    "geometrie_line",
+    "geometrie_pline",
+    "geometrie_circle",
+    "geometrie_arc",
+    "symbool_groep",
+    "arcering_groep",
+    "vlakvulling_groep",
+    "maatvoering_groep",
+    "tekst_groep",
+];
+/// De laagbalk: onderaan bij "Tekenen" en bij "Eigenschappen".
+const LAAGBALK: [&str; 7] = [
+    "laagnaam:visible",
+    "resultaat:visible",
+    "eigenschap_kleur_vakje:visible",
+    "eigenschap_plot_aan:visible",
+    "eigenschap_plot_uit:visible",
+    "bedrijf_laag",
+    "aangepast_groep",
+];
 /// Lager wordt de boom niet; past dat niet, dan scrolt het paneel.
 const BOOM_MIN_HOOGTE: f32 = 200.0;
 /// Het id van de ENE permanente objectenboom-ListBox (zevende ronde,
@@ -461,7 +484,6 @@ fn lint_icoon(svg: String) -> IconKind {
 /// `assets/icons/ocs/` zijn ongewijzigde kopieën uit Open CAD Studio.
 struct GeometrieKnop {
     id: &'static str,
-    label: &'static str,
     command_id: &'static str,
     native: &'static str,
     svg: &'static str,
@@ -470,34 +492,30 @@ struct GeometrieKnop {
 const GEOMETRIE_KNOPPEN: [GeometrieKnop; 4] = [
     GeometrieKnop {
         id: "geometrie_line",
-        label: "Line",
         command_id: "NLCS_GEOMETRIE_LINE",
         native: "LINE",
         svg: include_str!("../assets/icons/ocs/line.svg"),
     },
     GeometrieKnop {
         id: "geometrie_pline",
-        label: "Pline",
         command_id: "NLCS_GEOMETRIE_PLINE",
         native: "PLINE",
         svg: include_str!("../assets/icons/ocs/polyline.svg"),
     },
     GeometrieKnop {
         id: "geometrie_circle",
-        label: "Circle",
         command_id: "NLCS_GEOMETRIE_CIRCLE",
         native: "CIRCLE",
         svg: include_str!("../assets/icons/ocs/circle.svg"),
     },
     GeometrieKnop {
         id: "geometrie_arc",
-        label: "Arc",
         command_id: "NLCS_GEOMETRIE_ARC",
         native: "ARC",
         svg: include_str!("../assets/icons/ocs/arc.svg"),
     },
 ];
-const GEOMETRIE_KNOP_HOOGTE: f32 = 24.0;
+const GEOMETRIE_KNOP_HOOGTE: f32 = 16.0;
 
 /// The six status labels shown in the UI, in the order the opdracht asks
 /// for (Nieuw/Bestaand/Vervallen/Tijdelijk/Revisie/Onafhankelijk), each
@@ -2983,8 +3001,11 @@ fn render_arcering_preview(pattern: &str) -> Result<Vec<SketchItem>, String> {
     ))
 }
 
-/// Breedte en hoogte van de gekleurde laagnaam; past in het paneel van 460 px.
-const LAAGNAAM_BREEDTE: f32 = 410.0;
+/// Breedte van een knop in de laagbalk.
+const LAAGBALK_KNOP: f32 = 44.0;
+/// Breedte en hoogte van de gekleurde laagnaam; met het kleurvakje en twee
+/// knoppen ernaast past hij in het paneel van 460 px.
+const LAAGNAAM_BREEDTE: f32 = 290.0;
 const LAAGNAAM_HOOGTE: f32 = 26.0;
 /// Kleur per deel van de laagnaam, als op www.nlcstool.nl: status, discipline,
 /// hoofdgroep, object, element (met eventuele schaal).
@@ -3042,7 +3063,7 @@ fn teken_breedte(teken: char) -> f32 {
 /// koppeltekens zijn getekende lijntjes, zodat elk deel op een vaste plek
 /// begint. Een lange naam krijgt kleinere letters.
 fn render_laagnaam(delen: [&str; 5]) -> Vec<SketchItem> {
-    const TUSSEN: f32 = 14.0;
+    const TUSSEN: f32 = 12.0;
     let breedte = |deel: &str| deel.chars().map(teken_breedte).sum::<f32>();
     let totaal: f32 = delen.iter().map(|deel| breedte(deel)).sum();
     let grootte = ((LAAGNAAM_BREEDTE - 4.0 * TUSSEN) / totaal.max(1.0)).min(13.0);
@@ -3872,6 +3893,8 @@ struct WizardState {
     /// altijd maar één boom tegelijk in beeld).
     tree_node_ids: Vec<String>,
     tree_index: usize,
+    /// De tab die het paneel nu toont.
+    paneel_tab: usize,
     /// Active drawing mode above the object tree (v0.18.0). None means
     /// normal browsing; a mode lets a click on a suitable object run it.
     /// Zevende ronde (2026-12-24): ongeschikte rijen zijn niet langer
@@ -3946,6 +3969,7 @@ impl Default for WizardState {
             tree_expanded: HashSet::new(),
             tree_node_ids: Vec::new(),
             tree_index: 0,
+            paneel_tab: TAB_TEKENEN,
             // Er is altijd een modus actief: uitzetten kan niet, dus een start
             // zonder modus zou een stand zijn waar je nooit meer in terugkomt.
             active_mode: Some(DrawMode::Geometrie),
@@ -5982,9 +6006,10 @@ impl NlcsOpentoolPlugin {
                 (kleur_stand.aangepast || kleur_stand.bedrijf) && waarschuwing.is_none(),
             ),
         );
+        let waarschuwt = waarschuwing.is_some();
         values.insert(
             "eigenschap_waarschuwing:visible".to_string(),
-            DialogValue::Visible(waarschuwing.is_some()),
+            DialogValue::Visible(waarschuwt),
         );
         values.insert(
             "eigenschap_waarschuwing".to_string(),
@@ -6106,6 +6131,30 @@ impl NlcsOpentoolPlugin {
             "maatvoering_hoekdecimalen",
         ] {
             values.insert(id.to_string(), DialogValue::Visible(maatvoering_mode));
+        }
+        let afwijkend = waarschuwt
+            || kleur_stand.aangepast
+            || kleur_stand.bedrijf
+            || kleur_stand.reset_beschikbaar;
+        values.insert(
+            "aangepast_groep".to_string(),
+            DialogValue::Visible(afwijkend),
+        );
+        values.insert(
+            "eigenschap_kleur_vakje:visible".to_string(),
+            DialogValue::Visible(true),
+        );
+        let tab = state.wizard.paneel_tab;
+        values.insert(
+            format!("{BOOM_ID}:visible"),
+            DialogValue::Visible(tab == TAB_TEKENEN),
+        );
+        let weg = BIJ_TEKENEN
+            .iter()
+            .filter(|_| tab != TAB_TEKENEN)
+            .chain(LAAGBALK.iter().filter(|_| tab > TAB_EIGENSCHAPPEN));
+        for id in weg {
+            values.insert(id.to_string(), DialogValue::Visible(false));
         }
         host.update_panel(PANEL_ID, values);
         // Apart: één waarde per control per update. In dezelfde map zouden
@@ -6578,11 +6627,12 @@ impl NlcsOpentoolPlugin {
     fn tabbladen() -> DialogControl {
         DialogControl::Tabs {
             id: PANEEL_TABS_ID.to_string(),
-            labels: ["Tekenen", "Tools", "Instellingen"]
+            labels: ["Tekenen", "Eigenschappen", "Tools", "Instellingen"]
                 .map(str::to_string)
                 .to_vec(),
             pages: vec![
                 Self::hoofdkolom(),
+                Self::eigenschappen_tab(),
                 Self::tools_tab(),
                 Self::instellingen_tab(),
             ],
@@ -6880,7 +6930,7 @@ impl NlcsOpentoolPlugin {
     }
 
     /// Wat bij de tab "Tekenen" onder de boom staat.
-    fn onder_boom() -> DialogControl {
+    fn onder_boom() -> Vec<DialogControl> {
         let knop = |id: &str, label: &str, commando: &str| DialogControl::Button {
             id: id.to_string(),
             label: label.to_string(),
@@ -6888,310 +6938,303 @@ impl NlcsOpentoolPlugin {
             align_h: None,
             width: None,
         };
-        DialogControl::Fields {
-            id: ONDER_BOOM_ID.to_string(),
-            title: None,
-            collapsed: false,
-            controls: vec![
-                // Elke knop in een eigen `Column`, zelfde breedte-aanpak als
-                // `mode_column`.
-                DialogControl::Row {
-                    controls: GEOMETRIE_KNOPPEN
-                        .iter()
-                        .map(|knop| DialogControl::Column {
-                            controls: vec![DialogControl::ImageButton {
-                                id: knop.id.to_string(),
-                                label: Some(knop.label.to_string()),
-                                svg: knop.svg.to_string(),
-                                height: Some(GEOMETRIE_KNOP_HOOGTE),
-                                action: Some(knop.command_id.to_string()),
-                            }],
-                            align_h: None,
-                            align_v: None,
-                        })
-                        .collect(),
-                    align_h: None,
-                    align_v: None,
-                },
-                DialogControl::Fields {
-                    id: "symbool_groep".to_string(),
-                    title: None,
-                    controls: vec![DialogControl::Row {
-                        controls: vec![
-                            DialogControl::Column {
-                                controls: vec![
-                                    DialogControl::Label {
-                                        id: "symbool_keuze".to_string(),
-                                        text: "Kies een object in de boom.".to_string(),
-                                        align_h: None,
-                                    },
-                                    DialogControl::Choice {
-                                        id: "symbool_kandidaten".to_string(),
-                                        label: "Symbool".to_string(),
-                                        options: vec!["(kies eerst een object)".to_string()],
-                                        default_index: 0,
-                                    },
-                                    DialogControl::Row {
-                                        controls: vec![
-                                            Self::start_knop(
-                                                "symbool_object_invoegen",
-                                                "Invoegen",
-                                                CMD_SYMBOOL_OBJECT_INVOEGEN,
-                                            ),
-                                            Self::start_knop_uit(
-                                                "symbool_object_invoegen",
-                                                "Invoegen",
-                                            ),
-                                            knop("symbool_erbij", "+ Eigen", CMD_SYMBOOL_ERBIJ),
-                                            // Alleen bij een eigen symbool.
-                                            knop("symbool_weg", "−", CMD_SYMBOOL_WEG),
-                                        ],
-                                        align_h: None,
-                                        align_v: None,
-                                    },
-                                ],
-                                align_h: None,
-                                align_v: None,
-                            },
-                            DialogControl::Sketch {
-                                id: "symbool_preview".to_string(),
-                                width: SYMBOL_PREVIEW_WIDTH,
-                                height: SYMBOL_PREVIEW_HEIGHT,
-                                items: Vec::new(),
-                            },
-                        ],
+        vec![
+            // Elke knop in een eigen `Column`, zelfde breedte-aanpak als
+            // `mode_column`.
+            DialogControl::Row {
+                controls: GEOMETRIE_KNOPPEN
+                    .iter()
+                    .map(|knop| DialogControl::Column {
+                        controls: vec![DialogControl::ImageButton {
+                            id: knop.id.to_string(),
+                            label: None,
+                            svg: knop.svg.to_string(),
+                            height: Some(GEOMETRIE_KNOP_HOOGTE),
+                            action: Some(knop.command_id.to_string()),
+                        }],
                         align_h: None,
-                        align_v: Some(VerticalAlign::Top),
-                    }],
-                    collapsed: false,
-                },
-                DialogControl::Fields {
-                    id: "arcering_groep".to_string(),
-                    title: None,
-                    controls: vec![DialogControl::Row {
-                        controls: vec![
-                            DialogControl::Column {
-                                controls: vec![
-                                    DialogControl::Label {
-                                        id: "arcering_info".to_string(),
-                                        text: "Kies een object in de boom.".to_string(),
-                                        align_h: None,
-                                    },
-                                    DialogControl::Choice {
-                                        id: "arcering_lijst".to_string(),
-                                        label: "Arcering".to_string(),
-                                        options: vec!["(kies eerst een object)".to_string()],
-                                        default_index: 0,
-                                    },
-                                    Self::start_knop(
-                                        "arcering_start",
-                                        "Start HATCH",
-                                        CMD_ARCERING_START,
-                                    ),
-                                    Self::start_knop_uit("arcering_start", "Start HATCH"),
-                                ],
-                                align_h: None,
-                                align_v: None,
-                            },
-                            DialogControl::Sketch {
-                                id: "arcering_preview".to_string(),
-                                width: SYMBOL_PREVIEW_WIDTH,
-                                height: ARCERING_PREVIEW_HEIGHT,
-                                items: Vec::new(),
-                            },
-                        ],
-                        align_h: None,
-                        align_v: Some(VerticalAlign::Top),
-                    }],
-                    collapsed: false,
-                },
-                DialogControl::Fields {
-                    id: "vlakvulling_groep".to_string(),
-                    title: None,
-                    controls: vec![DialogControl::Row {
-                        controls: vec![
-                            DialogControl::Column {
-                                controls: vec![
-                                    DialogControl::Label {
-                                        id: "vlakvulling_info".to_string(),
-                                        text: "Kies een object in de boom.".to_string(),
-                                        align_h: None,
-                                    },
-                                    DialogControl::Choice {
-                                        id: "vlakvulling_kleur".to_string(),
-                                        label: "Kleur".to_string(),
-                                        options: VLAKVULLING_KLEUR_OPTIES
-                                            .iter()
-                                            .map(|optie| optie.to_string())
-                                            .collect(),
-                                        default_index: 0,
-                                    },
-                                    DialogControl::CadColorPicker {
-                                        id: "vlakvulling_kleur_kiezer".to_string(),
-                                        label: "Eigen kleur".to_string(),
-                                        default: CadColor::Index(253),
-                                    },
-                                    Self::start_knop(
-                                        "vlakvulling_start",
-                                        "Start vlakvulling",
-                                        CMD_VLAKVULLING_START,
-                                    ),
-                                    Self::start_knop_uit("vlakvulling_start", "Start vlakvulling"),
-                                ],
-                                align_h: None,
-                                align_v: None,
-                            },
-                            DialogControl::Sketch {
-                                id: "vlakvulling_preview".to_string(),
-                                width: SYMBOL_PREVIEW_WIDTH,
-                                height: VLAKVULLING_PREVIEW_HEIGHT,
-                                items: Vec::new(),
-                            },
-                        ],
-                        align_h: None,
-                        align_v: Some(VerticalAlign::Top),
-                    }],
-                    collapsed: false,
-                },
-                // v0.23.0: NLCS dimension styles and explicit start.
-                // Visible only while the Maatvoering mode is active.
-                DialogControl::Label {
-                    id: "maatvoering_info".to_string(),
-                    text: "Kies een NLCS-maatvoeringsstijl.".to_string(),
-                    align_h: None,
-                },
-                DialogControl::Fields {
-                    id: "maatvoering_groep".to_string(),
-                    title: None,
+                        align_v: None,
+                    })
+                    .collect(),
+                align_h: None,
+                align_v: None,
+            },
+            DialogControl::Fields {
+                id: "symbool_groep".to_string(),
+                title: None,
+                controls: vec![DialogControl::Row {
                     controls: vec![
-                        DialogControl::Row {
-                            controls: vec![
-                                DialogControl::Choice {
-                                    id: "maatvoering_hoogte".to_string(),
-                                    label: "Teksthoogte".to_string(),
-                                    options: MAATVOERING_HOOGTE_OPTIONS
-                                        .iter()
-                                        .map(|option| option.to_string())
-                                        .collect(),
-                                    default_index: 0,
-                                },
-                                DialogControl::Choice {
-                                    id: "maatvoering_symbool".to_string(),
-                                    label: "Symbool".to_string(),
-                                    options: vec![
-                                        "Pijl".to_string(),
-                                        "Schrap".to_string(),
-                                        "Bol".to_string(),
-                                        "Open bol".to_string(),
-                                    ],
-                                    default_index: 0,
-                                },
-                                DialogControl::Choice {
-                                    id: "maatvoering_lengtedecimalen".to_string(),
-                                    label: "Decimalen lengte".to_string(),
-                                    options: vec![
-                                        "0".to_string(),
-                                        "1".to_string(),
-                                        "2".to_string(),
-                                        "3".to_string(),
-                                        "4".to_string(),
-                                    ],
-                                    default_index: 2,
-                                },
-                                DialogControl::Choice {
-                                    id: "maatvoering_hoekdecimalen".to_string(),
-                                    label: "Decimalen hoek".to_string(),
-                                    options: vec![
-                                        "0".to_string(),
-                                        "1".to_string(),
-                                        "2".to_string(),
-                                        "3".to_string(),
-                                        "4".to_string(),
-                                    ],
-                                    default_index: 2,
-                                },
-                            ],
-                            align_h: None,
-                            align_v: None,
-                        },
-                        DialogControl::Row {
-                            controls: vec![
-                                DialogControl::Checkbox {
-                                    id: "maatvoering_cursief".to_string(),
-                                    label: "Cursief".to_string(),
-                                    default: false,
-                                },
-                                DialogControl::Checkbox {
-                                    id: "maatvoering_maskeren".to_string(),
-                                    label: "Achtergrond maskeren".to_string(),
-                                    default: false,
-                                },
-                                Self::start_knop(
-                                    "maatvoering_start",
-                                    "Start DIMLINEAR",
-                                    CMD_MAATVOERING_START,
-                                ),
-                                Self::start_knop_uit("maatvoering_start", "Start DIMLINEAR"),
-                            ],
-                            align_h: None,
-                            align_v: None,
-                        },
-                    ],
-                    collapsed: false,
-                },
-                // v0.24.5: InfraDesign text heights and explicit
-                // start, visible only while the Tekst mode is active.
-                // v0.24.6: Cursief shares the info row and Start
-                // shares the height row, so the palette stays within
-                // the same height and no longer needs a tiny scroll.
-                DialogControl::Fields {
-                    id: "tekst_groep".to_string(),
-                    title: None,
-                    controls: vec![
-                        DialogControl::Row {
+                        DialogControl::Column {
                             controls: vec![
                                 DialogControl::Label {
-                                    id: "tekst_info".to_string(),
-                                    text: "Kies een NLCS-teksthoogte.".to_string(),
+                                    id: "symbool_keuze".to_string(),
+                                    text: "Kies een object in de boom.".to_string(),
                                     align_h: None,
                                 },
-                                DialogControl::Checkbox {
-                                    id: "tekst_cursief".to_string(),
-                                    label: "Cursief".to_string(),
-                                    default: false,
+                                DialogControl::Choice {
+                                    id: "symbool_kandidaten".to_string(),
+                                    label: "Symbool".to_string(),
+                                    options: vec!["(kies eerst een object)".to_string()],
+                                    default_index: 0,
                                 },
-                                DialogControl::Checkbox {
-                                    id: "tekst_maskeren".to_string(),
-                                    label: "Achtergrond maskeren".to_string(),
-                                    default: false,
+                                DialogControl::Row {
+                                    controls: vec![
+                                        Self::start_knop(
+                                            "symbool_object_invoegen",
+                                            "Invoegen",
+                                            CMD_SYMBOOL_OBJECT_INVOEGEN,
+                                        ),
+                                        Self::start_knop_uit("symbool_object_invoegen", "Invoegen"),
+                                        knop("symbool_erbij", "+ Eigen", CMD_SYMBOOL_ERBIJ),
+                                        // Alleen bij een eigen symbool.
+                                        knop("symbool_weg", "−", CMD_SYMBOOL_WEG),
+                                    ],
+                                    align_h: None,
+                                    align_v: None,
                                 },
                             ],
                             align_h: None,
                             align_v: None,
                         },
-                        DialogControl::Row {
-                            controls: vec![
-                                DialogControl::Choice {
-                                    id: "tekst_hoogte".to_string(),
-                                    label: "Teksthoogte".to_string(),
-                                    options: TEKST_HOOGTE_OPTIES
-                                        .iter()
-                                        .map(|optie| optie.label.to_string())
-                                        .collect(),
-                                    default_index: TEKST_HOOGTE_DEFAULT_INDEX,
-                                },
-                                Self::start_knop("tekst_start", "Start TEXT", CMD_TEKST_START),
-                                Self::start_knop_uit("tekst_start", "Start TEXT"),
-                            ],
-                            align_h: None,
-                            align_v: None,
+                        DialogControl::Sketch {
+                            id: "symbool_preview".to_string(),
+                            width: SYMBOL_PREVIEW_WIDTH,
+                            height: SYMBOL_PREVIEW_HEIGHT,
+                            items: Vec::new(),
                         },
                     ],
-                    collapsed: false,
-                },
-                Self::eigenschappen_groep(),
-            ],
-        }
+                    align_h: None,
+                    align_v: Some(VerticalAlign::Top),
+                }],
+                collapsed: false,
+            },
+            DialogControl::Fields {
+                id: "arcering_groep".to_string(),
+                title: None,
+                controls: vec![DialogControl::Row {
+                    controls: vec![
+                        DialogControl::Column {
+                            controls: vec![
+                                DialogControl::Label {
+                                    id: "arcering_info".to_string(),
+                                    text: "Kies een object in de boom.".to_string(),
+                                    align_h: None,
+                                },
+                                DialogControl::Choice {
+                                    id: "arcering_lijst".to_string(),
+                                    label: "Arcering".to_string(),
+                                    options: vec!["(kies eerst een object)".to_string()],
+                                    default_index: 0,
+                                },
+                                Self::start_knop(
+                                    "arcering_start",
+                                    "Start HATCH",
+                                    CMD_ARCERING_START,
+                                ),
+                                Self::start_knop_uit("arcering_start", "Start HATCH"),
+                            ],
+                            align_h: None,
+                            align_v: None,
+                        },
+                        DialogControl::Sketch {
+                            id: "arcering_preview".to_string(),
+                            width: SYMBOL_PREVIEW_WIDTH,
+                            height: ARCERING_PREVIEW_HEIGHT,
+                            items: Vec::new(),
+                        },
+                    ],
+                    align_h: None,
+                    align_v: Some(VerticalAlign::Top),
+                }],
+                collapsed: false,
+            },
+            DialogControl::Fields {
+                id: "vlakvulling_groep".to_string(),
+                title: None,
+                controls: vec![DialogControl::Row {
+                    controls: vec![
+                        DialogControl::Column {
+                            controls: vec![
+                                DialogControl::Label {
+                                    id: "vlakvulling_info".to_string(),
+                                    text: "Kies een object in de boom.".to_string(),
+                                    align_h: None,
+                                },
+                                DialogControl::Choice {
+                                    id: "vlakvulling_kleur".to_string(),
+                                    label: "Kleur".to_string(),
+                                    options: VLAKVULLING_KLEUR_OPTIES
+                                        .iter()
+                                        .map(|optie| optie.to_string())
+                                        .collect(),
+                                    default_index: 0,
+                                },
+                                DialogControl::CadColorPicker {
+                                    id: "vlakvulling_kleur_kiezer".to_string(),
+                                    label: "Eigen kleur".to_string(),
+                                    default: CadColor::Index(253),
+                                },
+                                Self::start_knop(
+                                    "vlakvulling_start",
+                                    "Start vlakvulling",
+                                    CMD_VLAKVULLING_START,
+                                ),
+                                Self::start_knop_uit("vlakvulling_start", "Start vlakvulling"),
+                            ],
+                            align_h: None,
+                            align_v: None,
+                        },
+                        DialogControl::Sketch {
+                            id: "vlakvulling_preview".to_string(),
+                            width: SYMBOL_PREVIEW_WIDTH,
+                            height: VLAKVULLING_PREVIEW_HEIGHT,
+                            items: Vec::new(),
+                        },
+                    ],
+                    align_h: None,
+                    align_v: Some(VerticalAlign::Top),
+                }],
+                collapsed: false,
+            },
+            // v0.23.0: NLCS dimension styles and explicit start.
+            // Visible only while the Maatvoering mode is active.
+            DialogControl::Label {
+                id: "maatvoering_info".to_string(),
+                text: "Kies een NLCS-maatvoeringsstijl.".to_string(),
+                align_h: None,
+            },
+            DialogControl::Fields {
+                id: "maatvoering_groep".to_string(),
+                title: None,
+                controls: vec![
+                    DialogControl::Row {
+                        controls: vec![
+                            DialogControl::Choice {
+                                id: "maatvoering_hoogte".to_string(),
+                                label: "Teksthoogte".to_string(),
+                                options: MAATVOERING_HOOGTE_OPTIONS
+                                    .iter()
+                                    .map(|option| option.to_string())
+                                    .collect(),
+                                default_index: 0,
+                            },
+                            DialogControl::Choice {
+                                id: "maatvoering_symbool".to_string(),
+                                label: "Symbool".to_string(),
+                                options: vec![
+                                    "Pijl".to_string(),
+                                    "Schrap".to_string(),
+                                    "Bol".to_string(),
+                                    "Open bol".to_string(),
+                                ],
+                                default_index: 0,
+                            },
+                            DialogControl::Choice {
+                                id: "maatvoering_lengtedecimalen".to_string(),
+                                label: "Decimalen lengte".to_string(),
+                                options: vec![
+                                    "0".to_string(),
+                                    "1".to_string(),
+                                    "2".to_string(),
+                                    "3".to_string(),
+                                    "4".to_string(),
+                                ],
+                                default_index: 2,
+                            },
+                            DialogControl::Choice {
+                                id: "maatvoering_hoekdecimalen".to_string(),
+                                label: "Decimalen hoek".to_string(),
+                                options: vec![
+                                    "0".to_string(),
+                                    "1".to_string(),
+                                    "2".to_string(),
+                                    "3".to_string(),
+                                    "4".to_string(),
+                                ],
+                                default_index: 2,
+                            },
+                        ],
+                        align_h: None,
+                        align_v: None,
+                    },
+                    DialogControl::Row {
+                        controls: vec![
+                            DialogControl::Checkbox {
+                                id: "maatvoering_cursief".to_string(),
+                                label: "Cursief".to_string(),
+                                default: false,
+                            },
+                            DialogControl::Checkbox {
+                                id: "maatvoering_maskeren".to_string(),
+                                label: "Achtergrond maskeren".to_string(),
+                                default: false,
+                            },
+                            Self::start_knop(
+                                "maatvoering_start",
+                                "Start DIMLINEAR",
+                                CMD_MAATVOERING_START,
+                            ),
+                            Self::start_knop_uit("maatvoering_start", "Start DIMLINEAR"),
+                        ],
+                        align_h: None,
+                        align_v: None,
+                    },
+                ],
+                collapsed: false,
+            },
+            // v0.24.5: InfraDesign text heights and explicit
+            // start, visible only while the Tekst mode is active.
+            // v0.24.6: Cursief shares the info row and Start
+            // shares the height row, so the palette stays within
+            // the same height and no longer needs a tiny scroll.
+            DialogControl::Fields {
+                id: "tekst_groep".to_string(),
+                title: None,
+                controls: vec![
+                    DialogControl::Row {
+                        controls: vec![
+                            DialogControl::Label {
+                                id: "tekst_info".to_string(),
+                                text: "Kies een NLCS-teksthoogte.".to_string(),
+                                align_h: None,
+                            },
+                            DialogControl::Checkbox {
+                                id: "tekst_cursief".to_string(),
+                                label: "Cursief".to_string(),
+                                default: false,
+                            },
+                            DialogControl::Checkbox {
+                                id: "tekst_maskeren".to_string(),
+                                label: "Achtergrond maskeren".to_string(),
+                                default: false,
+                            },
+                        ],
+                        align_h: None,
+                        align_v: None,
+                    },
+                    DialogControl::Row {
+                        controls: vec![
+                            DialogControl::Choice {
+                                id: "tekst_hoogte".to_string(),
+                                label: "Teksthoogte".to_string(),
+                                options: TEKST_HOOGTE_OPTIES
+                                    .iter()
+                                    .map(|optie| optie.label.to_string())
+                                    .collect(),
+                                default_index: TEKST_HOOGTE_DEFAULT_INDEX,
+                            },
+                            Self::start_knop("tekst_start", "Start TEXT", CMD_TEKST_START),
+                            Self::start_knop_uit("tekst_start", "Start TEXT"),
+                        ],
+                        align_h: None,
+                        align_v: None,
+                    },
+                ],
+                collapsed: false,
+            },
+            Self::laagbalk(),
+            Self::aangepast_groep(),
+        ]
     }
 
     // De "Zoeken"-pagina ("zoeken_page", met de losse "object"-Choice die
@@ -7212,8 +7255,8 @@ impl NlcsOpentoolPlugin {
     // door de gebruiker geaccepteerd functieverlies — zie
     // DEVELOPMENT_CONTEXT.md en de verwijderde tests' doc comments.
 
-    /// Onderaan de tab "Tekenen".
-    fn eigenschappen_groep() -> DialogControl {
+    /// De tab "Eigenschappen"; de laagnaam zelf staat in `laagbalk`.
+    fn eigenschappen_tab() -> DialogControl {
         // STAP 3 van de Infradesign-indeling (2026-12-21): de
         // Eigenschappen-onderbalk, als LAATSTE control van het paneel. Eén
         // `Fields`-groep met titel (het enige control met een titelveld —
@@ -7245,23 +7288,8 @@ impl NlcsOpentoolPlugin {
         // bekend is — `update_panel_preview` stuurt die meteen mee in een
         // losse update (CadColor kan niet in dezelfde waarde-map, zie
         // daar).
-        DialogControl::Fields {
-            id: "eigenschappen".to_string(),
-            title: Some("Eigenschappen".to_string()),
+        DialogControl::Column {
             controls: vec![
-                // De laagnaam in kleur; `resultaat` staat er alleen als er
-                // nog geen laag is en legt dan uit waarom.
-                DialogControl::Sketch {
-                    id: "laagnaam".to_string(),
-                    width: LAAGNAAM_BREEDTE,
-                    height: LAAGNAAM_HOOGTE,
-                    items: Vec::new(),
-                },
-                DialogControl::Text {
-                    id: "resultaat".to_string(),
-                    label: "la".to_string(),
-                    default: String::new(),
-                },
                 DialogControl::Row {
                     controls: vec![
                         DialogControl::Choice {
@@ -7275,16 +7303,6 @@ impl NlcsOpentoolPlugin {
                             label: "Kleur".to_string(),
                             default: String::new(),
                         },
-                        DialogControl::Sketch {
-                            id: "eigenschap_kleur_vakje".to_string(),
-                            width: KLEUR_VAKJE,
-                            height: KLEUR_VAKJE,
-                            items: Vec::new(),
-                        },
-                        // De host tekent een CadColorPicker altijd in de
-                        // accentkleur (`color_selector`). Daarom staat er bij
-                        // een standaardkleur een gewone knop; de kiezer komt
-                        // pas na een klik of als de kleur is aangepast.
                         DialogControl::Button {
                             id: "eigenschap_kleur_wijzigen".to_string(),
                             label: "Kleur wijzigen".to_string(),
@@ -7297,7 +7315,6 @@ impl NlcsOpentoolPlugin {
                             label: "Kleur wijzigen".to_string(),
                             default: CadColor::Index(7),
                         },
-                        Self::plot_knop(),
                     ],
                     align_h: None,
                     align_v: None,
@@ -7309,41 +7326,90 @@ impl NlcsOpentoolPlugin {
                     options: vec![String::new()],
                     default_index: 0,
                 },
-                DialogControl::Row {
+            ],
+            align_h: None,
+            align_v: None,
+        }
+    }
+
+    /// Op welke laag er getekend wordt: naam, kleur en plotten, en voor wie de
+    /// bedrijfsmap beheert de knop om de laag vast te leggen.
+    fn laagbalk() -> DialogControl {
+        let knop = |control| DialogControl::Sized {
+            width: ControlWidth::Fixed(LAAGBALK_KNOP),
+            controls: vec![control],
+        };
+        DialogControl::Row {
+            controls: vec![
+                // `resultaat` staat er alleen als er nog geen laag is en legt
+                // dan uit waarom.
+                DialogControl::Sized {
+                    width: ControlWidth::Fill(1),
                     controls: vec![
-                        DialogControl::Label {
-                            id: "eigenschap_aangepast".to_string(),
-                            text: "AANGEPAST".to_string(),
-                            align_h: None,
-                        },
-                        // Komt op de plek van AANGEPAST.
                         DialogControl::Sketch {
-                            id: "eigenschap_waarschuwing".to_string(),
-                            width: WAARSCHUWING_BREEDTE,
-                            height: WAARSCHUWING_HOOGTE,
+                            id: "laagnaam".to_string(),
+                            width: LAAGNAAM_BREEDTE,
+                            height: LAAGNAAM_HOOGTE,
                             items: Vec::new(),
                         },
-                        DialogControl::Button {
-                            id: "eigenschap_kleur_reset".to_string(),
-                            label: "Terug naar standaard".to_string(),
-                            action: None,
-                            align_h: None,
-                            width: None,
+                        DialogControl::Text {
+                            id: "resultaat".to_string(),
+                            label: "la".to_string(),
+                            default: String::new(),
                         },
                     ],
-                    align_h: None,
-                    align_v: None,
                 },
-                // Alleen zichtbaar voor wie de bedrijfsmap beheert.
-                DialogControl::Button {
+                DialogControl::Sketch {
+                    id: "eigenschap_kleur_vakje".to_string(),
+                    width: KLEUR_VAKJE,
+                    height: KLEUR_VAKJE,
+                    items: Vec::new(),
+                },
+                knop(Self::plot_knop()),
+                knop(DialogControl::ImageButton {
                     id: "bedrijf_laag".to_string(),
-                    label: "Vastleggen voor het bedrijf...".to_string(),
+                    label: None,
+                    svg: include_str!("../assets/icons/bedrijf.svg").to_string(),
+                    height: Some(PLOT_ICON_HOOGTE),
                     action: Some(CMD_BEDRIJF_LAAG.to_string()),
-                    align_h: None,
-                    width: None,
-                },
+                }),
             ],
+            align_h: None,
+            align_v: None,
+        }
+    }
+
+    /// Staat er alleen als de laag afwijkt van de standaard.
+    fn aangepast_groep() -> DialogControl {
+        DialogControl::Fields {
+            id: "aangepast_groep".to_string(),
+            title: None,
             collapsed: false,
+            controls: vec![DialogControl::Row {
+                controls: vec![
+                    DialogControl::Label {
+                        id: "eigenschap_aangepast".to_string(),
+                        text: "AANGEPAST".to_string(),
+                        align_h: None,
+                    },
+                    // Komt op de plek van AANGEPAST.
+                    DialogControl::Sketch {
+                        id: "eigenschap_waarschuwing".to_string(),
+                        width: WAARSCHUWING_BREEDTE,
+                        height: WAARSCHUWING_HOOGTE,
+                        items: Vec::new(),
+                    },
+                    DialogControl::Button {
+                        id: "eigenschap_kleur_reset".to_string(),
+                        label: "Terug naar standaard".to_string(),
+                        action: None,
+                        align_h: None,
+                        width: None,
+                    },
+                ],
+                align_h: None,
+                align_v: None,
+            }],
         }
     }
 
@@ -7357,9 +7423,12 @@ impl NlcsOpentoolPlugin {
         // het pluginversienummer — daarvoor stond hij als prefix in het
         // `modus_compact`-statuslabel, wat met de nieuwe lege
         // geen-modus-tekst dubbelop zou zijn.
-        PanelDef::new(
+        let mut panel = PanelDef::new(
             PANEL_ID,
-            format!("NLCS laag kiezen — v{} ({NLCS_DATA_VERSIE})", MANIFEST.version),
+            format!(
+                "NLCS laag kiezen — v{} ({NLCS_DATA_VERSIE})",
+                MANIFEST.version
+            ),
         )
         .with_style(PanelStyle::Form)
         .with_width(460.0)
@@ -7378,8 +7447,11 @@ impl NlcsOpentoolPlugin {
         // 2026-12-27: de tabbladen staan helemaal bovenaan, op verzoek van de
         // gebruiker; al het bestaande staat in de tab "Tekenen".
         .with_control(Self::tabbladen())
-        .with_control(Self::boom_lijst())
-        .with_control(Self::onder_boom())
+        .with_control(Self::boom_lijst());
+        for control in Self::onder_boom() {
+            panel = panel.with_control(control);
+        }
+        panel
         .with_fill_height(BOOM_ID, BOOM_MIN_HOOGTE)
         .with_icon(IconKind::Svg(include_bytes!("../assets/icons/paneel.svg")))
         .with_disabled("resultaat")
@@ -7434,7 +7506,7 @@ impl NlcsOpentoolPlugin {
         )
         .with_tooltip(
             "bedrijf_laag",
-            "Bepaalt kleur, lijndikte en lijntype van deze laag voor het hele bedrijf.",
+            "Vastleggen voor het bedrijf: kleur, lijndikte en lijntype van deze laag gelden dan voor iedereen.",
         )
         .with_placeholder("bedrijfsmap", "kies een map, of laat leeg")
         .with_tooltip(
@@ -10911,13 +10983,12 @@ impl NlcsOpentoolPlugin {
         state.wizard.tree_expanded.contains(id) && !Self::tree_children_ids(id).is_empty()
     }
 
-    /// De boom en wat eronder staat horen bij de tab "Tekenen".
+    /// De boom en wat eronder staat, staan los van de tabs in het paneel;
+    /// `update_panel_preview` toont wat bij de gekozen tab hoort.
     fn toon_tab(state: &mut PluginState, host: &mut dyn HostApi, index: usize) {
-        let tekenen = index == 0;
-        let values = [BOOM_ID, ONDER_BOOM_ID]
-            .map(|id| (format!("{id}:visible"), DialogValue::Visible(tekenen)));
-        host.update_panel(PANEL_ID, HashMap::from(values));
-        if tekenen {
+        state.wizard.paneel_tab = index;
+        Self::update_panel_preview(state, host);
+        if index == TAB_TEKENEN {
             // Een lijst die weg is geweest, staat weer bovenaan.
             let rij = DialogValue::ScrollToRow(state.wizard.tree_index);
             host.update_panel(
@@ -15115,6 +15186,9 @@ mod tests {
                 }
                 | DialogControl::Popup {
                     controls: inner, ..
+                }
+                | DialogControl::Sized {
+                    controls: inner, ..
                 } => {
                     if let Some(found) = find_control(inner, id) {
                         return Some(found);
@@ -15162,11 +15236,19 @@ mod tests {
         controls
     }
 
-    /// Wat bij de tab "Tekenen" onder de boom staat.
+    /// Wat onder de boom staat: de modusblokken, de laagbalk en de afwijking.
     fn onder_boom(panel: &PanelDef) -> &[DialogControl] {
-        match panel.controls.last() {
-            Some(DialogControl::Fields { id, controls, .. }) if id == ONDER_BOOM_ID => controls,
-            _ => panic!("onder de boom hoort de groep van de tab Tekenen"),
+        &panel.controls[2..]
+    }
+
+    fn eigenschappen_pagina(panel: &PanelDef) -> &[DialogControl] {
+        match panel.controls.first() {
+            Some(DialogControl::Tabs { labels, pages, .. })
+                if labels[TAB_EIGENSCHAPPEN] == "Eigenschappen" =>
+            {
+                &pages[TAB_EIGENSCHAPPEN..=TAB_EIGENSCHAPPEN]
+            }
+            _ => panic!("de tab Eigenschappen hoort na Tekenen"),
         }
     }
 
@@ -15388,7 +15470,7 @@ mod tests {
             panel.controls.get(1).map(|c| c.id())
         );
         assert_eq!(panel.fill_height(BOOM_ID), Some(BOOM_MIN_HOOGTE));
-        assert_eq!((inhoud.len(), panel.controls.len()), (2, 3));
+        assert_eq!(inhoud.len(), 2);
         let inhoud = onder_boom(&panel);
         assert!(
             matches!(inhoud.first(), Some(DialogControl::Row { controls, .. })
@@ -15396,14 +15478,14 @@ mod tests {
             "directly under the tree come the Geometrie draw buttons"
         );
         // Elfde ronde: een `Row` heeft geen id, dus een rij met alleen
-        // verborgen controls houdt haar tussenruimte. Alleen de zoekrij en
-        // de Geometrie-knoppen mogen daarom los in de hoofdkolom staan.
+        // verborgen controls houdt haar tussenruimte. Alleen de
+        // Geometrie-knoppen en de laagbalk mogen daarom los onder de boom staan.
         let losse_rijen = inhoud
             .iter()
             .filter(|c| matches!(c, DialogControl::Row { .. }))
             .count();
         assert_eq!(
-            losse_rijen, 1,
+            losse_rijen, 2,
             "mode rows must sit in a hideable Fields group"
         );
         for preview_id in ["symbool_preview", "arcering_preview", "vlakvulling_preview"] {
@@ -15490,57 +15572,23 @@ mod tests {
         // STAP 3: de Eigenschappen-balk is de laatste control van de tab,
         // mét de oude `resultaat`-rij erin (als disabled Text, geen Label
         // meer) en de lw/co/lt-rij daarnaast.
-        let Some(DialogControl::Fields {
-            title, controls, ..
-        }) = onder_boom(&panel).last()
+        let [.., DialogControl::Row { controls: balk, .. }, DialogControl::Fields { id, .. }] =
+            inhoud
         else {
-            panic!("expected the Eigenschappen Fields group as the last control");
+            panic!("onderaan horen de laagbalk en de afwijking");
         };
-        assert_eq!(
-            title.as_deref(),
-            Some("Eigenschappen"),
-            "the properties bar carries its title"
-        );
-        assert!(
-            matches!(
-                controls.first(),
-                Some(DialogControl::Sketch { id, .. }) if id == "laagnaam"
-            ),
-            "row 1 is de gekleurde laagnaam"
-        );
-        assert!(
-            matches!(
-                controls.get(1),
-                Some(DialogControl::Text { id, label, .. })
-                    if id == "resultaat" && label == "la"
-            ),
-            "row 2 must be the layer name under its existing id, as a Text field"
-        );
-        let Some(DialogControl::Row {
-            controls: small, ..
-        }) = controls.get(2)
-        else {
-            panic!("row 3 must be the compact lw/co fields in one Row");
-        };
-        let small_ids: Vec<&str> = small
-            .iter()
-            .filter_map(|c| match c {
-                DialogControl::Text { id, .. } | DialogControl::Choice { id, .. } => {
-                    Some(id.as_str())
-                }
-                _ => None,
-            })
-            .collect();
-        assert_eq!(small_ids, vec!["eigenschap_lw", "eigenschap_co"]);
-        assert!(matches!(
-            controls.get(3),
-            Some(DialogControl::Choice { id, .. }) if id == "eigenschap_lt"
-        ));
-        assert!(
-            find_control(small, "eigenschap_plot_aan").is_some()
-                && find_control(small, "eigenschap_plot_uit").is_some(),
-            "de printerknop deelt een rij, zodat de groep niet hoger wordt"
-        );
+        assert_eq!(id, "aangepast_groep");
+        for id in LAAGBALK.iter().filter(|id| **id != "aangepast_groep") {
+            let id = id.trim_end_matches(":visible");
+            assert!(find_control(balk, id).is_some(), "{id}");
+        }
+        let pagina = eigenschappen_pagina(&panel);
+        for id in ["eigenschap_lw", "eigenschap_co", "eigenschap_lt"] {
+            assert!(find_control(pagina, id).is_some(), "{id}");
+        }
+        for id in BIJ_TEKENEN {
+            assert!(find_control(inhoud, id).is_some(), "{id}");
+        }
         assert!(panel.searchable.contains(&"eigenschap_lt".to_string()));
         for id in [
             "resultaat",
@@ -15553,14 +15601,6 @@ mod tests {
                 "{id} must be registered read-only via PanelDef.disabled (STAP 0's framed look)"
             );
         }
-
-        assert_eq!(
-            controls.len(),
-            6,
-            "Eigenschappen: laagnaam, la, lw/co/kleur, lt, AANGEPAST en de bedrijfsknop"
-        );
-
-        assert_eq!(panel.controls.len(), 3, "tabbladen, boom en wat eronder hoort");
     }
 
     /// v0.9.4: the discipline filter (same effect as InfraCAD's
@@ -19651,47 +19691,22 @@ mod tests {
     #[test]
     fn panel_def_heeft_de_kleur_override_rij() {
         let panel = NlcsOpentoolPlugin::panel_def();
-        let Some(DialogControl::Fields { controls, .. }) = onder_boom(&panel).last() else {
-            panic!("de Eigenschappen-groep moet nog steeds de laatste control zijn");
-        };
-        let Some(DialogControl::Row { controls: rij, .. }) = controls.get(2) else {
-            panic!("de kleurknoppen horen in de rij met lw en co");
-        };
-        let Some(DialogControl::Row {
-            controls: aangepast,
-            ..
-        }) = controls.get(4)
-        else {
-            panic!("de laatste rij van de Eigenschappen-groep moet de kleur-override-rij zijn");
-        };
+        let pagina = eigenschappen_pagina(&panel);
+        assert!(find_control(pagina, "eigenschap_kleur_wijzigen").is_some());
         assert!(matches!(
-            rij.get(3),
-            Some(DialogControl::Button { id, .. }) if id == "eigenschap_kleur_wijzigen"
+            find_control(pagina, "eigenschap_kleur_kiezer"),
+            Some(DialogControl::CadColorPicker { .. })
         ));
-        assert!(
-            matches!(
-                rij.get(4),
-                Some(DialogControl::CadColorPicker { id, .. }) if id == "eigenschap_kleur_kiezer"
-            ),
-            "dan de kleurkiezer"
-        );
-        assert!(
-            matches!(
-                aangepast.first(),
-                Some(DialogControl::Label { id, text, .. })
-                    if id == "eigenschap_aangepast" && text == "AANGEPAST"
-            ),
-            "daarna de AANGEPAST-indicator als Label"
-        );
-        assert!(
-            matches!(
-                aangepast.get(2),
-                Some(DialogControl::Button { id, action, .. })
-                    if id == "eigenschap_kleur_reset"
-                        && action.is_none()
-            ),
-            "en de reset-knop, zonder commando dat Enter zou herhalen"
-        );
+        let onder = onder_boom(&panel);
+        assert!(matches!(
+            find_control(onder, "eigenschap_aangepast"),
+            Some(DialogControl::Label { text, .. }) if text == "AANGEPAST"
+        ));
+        // Zonder commando, want dat zou Enter herhalen.
+        assert!(matches!(
+            find_control(onder, "eigenschap_kleur_reset"),
+            Some(DialogControl::Button { action: None, .. })
+        ));
         assert!(
             panel
                 .disabled
@@ -20141,7 +20156,7 @@ mod tests {
         assert_eq!(scroll(&host), gekozen);
 
         // Bij een andere tab gaat de boom weg, en daarna staat het object er weer.
-        for (tab, zichtbaar) in [(1, false), (0, true)] {
+        for (tab, boom, balk) in [(1, false, true), (2, false, false), (0, true, true)] {
             host.panel_updates.clear();
             plugin.on_notification_with_host(
                 &mut host,
@@ -20156,8 +20171,17 @@ mod tests {
                     }),
                 },
             );
-            for id in ["boom:visible", "onder_boom:visible"] {
-                assert_eq!(host.last_value(id), Some(&DialogValue::Visible(zichtbaar)));
+            for (id, zichtbaar) in [
+                ("boom:visible", boom),
+                ("geometrie_line", boom),
+                ("laagnaam:visible", balk),
+                ("eigenschap_kleur_vakje:visible", balk),
+            ] {
+                assert_eq!(
+                    host.last_value(id),
+                    Some(&DialogValue::Visible(zichtbaar)),
+                    "{id} bij tab {tab}"
+                );
             }
         }
         assert_eq!(scroll(&host), gekozen);
