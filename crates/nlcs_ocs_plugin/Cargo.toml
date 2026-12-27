@@ -34,6 +34,7 @@ ocs_plugin_api = { git = "https://github.com/HakanSeven12/OpenCADStudio", rev = 
 acadrust = { git = "https://github.com/hakanaktt/acadrust.git", rev = "c5af96adb99b52a05f39b1aed813fc1a46a2b38a", features = [
     "render",
 ] }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 [build-dependencies]

@@ -22,6 +22,9 @@ In gewone taal, nieuwste bovenaan.
   map mag schrijven kan ze toevoegen of verwijderen. Het mag een netwerkmap zijn,
   of een map die SharePoint, OneDrive of Nextcloud synchroniseert. Is de map niet
   bereikbaar, dan geldt de laatste kopie.
+- **Kleur, lijndikte en lijntype voor het hele bedrijf**: een beheerder legt een
+  laag vast met "Vastleggen voor het bedrijf..." onder Eigenschappen. Vast betekent
+  dat niemand kan afwijken; bij standaard mag dat wel.
 - **Het paneel heeft tabbladen**: het tekenen staat in "Tekenen". De instellingen
   hebben een eigen tab rechts; het tandwiel is daarmee vervallen.
 

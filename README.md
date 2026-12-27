@@ -188,8 +188,8 @@ bruikbaar voor NLCS-werk. Dit project is open source en blijft dat.
   `%APPDATA%\Open-NLCS-Studio\vakdisciplines.txt`).
 - **NLCS diagnose**: kopieerbare technische info (versie, databron, laatste
   meldingen) voor als er iets misgaat.
-- **Bedrijfsmap** (tab Instellingen): objecten en symbolen die voor het hele
-  bedrijf gelden, uit een netwerkmap of een gesynchroniseerde map van SharePoint,
+- **Bedrijfsmap** (tab Instellingen): objecten, symbolen, kleuren, lijndikten en
+  lijntypen die voor het hele bedrijf gelden, uit een netwerkmap of een gesynchroniseerde map van SharePoint,
   OneDrive of Nextcloud. **Kies een map die gebruikers alleen kunnen lezen en
   beheerders kunnen bewerken**; die rechten bepalen wie de afspraken kan wijzigen.
   Lees de [uitleg over de bedrijfsmap](docs/BEDRIJFSMAP.md).

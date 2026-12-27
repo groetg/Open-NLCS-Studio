@@ -4005,8 +4005,15 @@ netwerkmap kan traag zijn; de uitkomst wordt verwerkt bij de volgende melding va
 de host. In een dock-paneel heet de actie van een FolderPicker `file_picked`, niet
 `pick` zoals in een dialoog (OCS v2026.52, `plugin_panel.rs`).
 
-Nog niet gebouwd: laageigenschappen (kleur, lijndikte, lijntype) voor het bedrijf,
-met de keuze vast of standaard (de gebruiker mag afwijken).
+**Laagafspraken.** Eén bestand per laagnaam in `lagen/`, met kleur, lijndikte,
+lijntype en `vast`. `laag_standaard` geeft de afspraak, of anders de NLCS; alles wat
+een standaard nodig heeft, gaat daarlangs. Volgorde: eigen keuze > bedrijf > NLCS, en
+bij `vast` telt de eigen keuze niet (`eigen_keuzes`; hij blijft in `overrides.json`
+staan). De lijndikten in de lijst en de waarschuwing blijven van de NLCS-waarde
+uitgaan (§3.5.2c), anders kan een afwijking op de afspraak twee stappen worden.
+Bestaande lagen in een tekening veranderen niet vanzelf: een tekening van een ander
+mag er niet anders uit gaan zien door erin te tekenen. `nlcs_zoek` kent de
+bedrijfsmap niet.
 
 **Tab Instellingen.** Altijd rechts, op verzoek van de gebruiker. Het tandwiel is weg.
 De statusrij heeft daardoor drie paren: Status zo breed als twee modusknoppen, dan

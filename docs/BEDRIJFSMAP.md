@@ -1,8 +1,12 @@
 # De bedrijfsmap
 
-Met een bedrijfsmap maak je tekenafspraken voor het hele bedrijf. Eigen objecten
-en symbolen in die map staan bij alle tekenaars in de lijst, met `[bedrijf]`
-erachter. Alleen de beheerders kunnen er iets aan veranderen.
+Met een bedrijfsmap maak je tekenafspraken voor het hele bedrijf:
+
+- **Objecten en symbolen** staan bij alle tekenaars in de lijst, met `[bedrijf]`
+  erachter.
+- **Kleur, lijndikte en lijntype** van een laag gelden voor iedereen.
+
+Alleen de beheerders kunnen er iets aan veranderen.
 
 > De bedrijfsmap zit in de eerstvolgende versie na v0.32.0.
 
@@ -49,12 +53,12 @@ rechten van de share en van de map samen: de strengste van de twee telt.
 1. Maak de map en stel de rechten in.
 2. Open in het NLCS-paneel de tab **Instellingen** en kies de map bij
    **Bedrijfsmap**.
-3. Klik op **Inrichten**. De plugin zet er een kenmerkbestand en twee submappen in.
+3. Klik op **Inrichten**. De plugin zet er een kenmerkbestand en drie submappen in.
 
 **Elke gebruiker daarna:**
 
 1. Kies in de tab **Instellingen** dezelfde map.
-2. Onder de knoppen staat hoeveel objecten en symbolen er in gebruik zijn.
+2. Onder de knoppen staat hoeveel objecten, symbolen en lagen er in gebruik zijn.
 
 ### Controleer de rechten
 
@@ -81,6 +85,30 @@ het object of symbool alleen voor jezelf.
 Verwijderen gaat met **− Eigen** bij een object en **−** bij een symbool. Een
 verwijderd symbool gaat naar de submap `verwijderd` van de bedrijfsmap. Wat al in
 een tekening staat, blijft staan.
+
+## Kleur, lijndikte en lijntype vastleggen
+
+Ook dit kan alleen als beheerder.
+
+1. Kies het object, de status en de modus, zodat onder **Eigenschappen** de juiste
+   laagnaam staat.
+2. Klik op **Vastleggen voor het bedrijf...**
+3. Kies kleur, lijndikte en lijntype, en wat voor afspraak het is:
+
+| Keuze | Wat de gebruiker kan |
+|---|---|
+| **Vast** | Niets wijzigen. De keuzes in het paneel staan uit en een eigen afwijking telt niet. |
+| **Standaard** | Begint met de waarden van het bedrijf en mag daarvan afwijken. |
+| **Geen afspraak** | De laag volgt weer de NLCS. Deze keuze staat er alleen als er al een afspraak is. |
+
+Een afspraak geldt voor precies één laagnaam. Voor Bestaand, Vervallen en andere
+statussen maak je dus een eigen afspraak, net als voor een onderliggend object. Bij
+de modus Vlakvulling leg je de vulkleur vast.
+
+Bij een laag met een afspraak staat onder Eigenschappen **Bedrijfsafspraak**.
+
+**Lagen die al in een tekening staan, veranderen niet vanzelf.** Wijkt zo'n laag af,
+dan staat er **AANGEPAST**. Met **Terug naar standaard** krijgt hij de afspraak.
 
 ## Wanneer zien anderen een wijziging?
 
@@ -118,6 +146,7 @@ daarna werkt **Inrichten** op die computer niet meer.
 open-nlcs-bedrijf.json     kenmerk; laat dit bestand staan
 objecten/                  één bestand per object
 symbolen/                  één DWG per symbool, in een map per object
+lagen/                     één bestand per laag met een afspraak
 verwijderd/                verwijderde symbolen
 ```
 
@@ -126,9 +155,10 @@ kwijt als een netwerkmap even niet gekoppeld is en daardoor leeg lijkt.
 
 ## Wat het niet doet
 
-- **Kleuren, lijndiktes en lijntypen** voor het hele bedrijf kunnen nog niet.
 - De plugin houdt niemand tegen die in Open CAD Studio zelf een laag aanpast of de
-  plugin uitzet.
+  plugin uitzet. Wel laat het paneel zien dat de laag dan afwijkt.
+- Een RGB-kleur kan alleen bij een vlakvulling. Voor andere lagen kies je een
+  kleurnummer, zoals in de NLCS.
 
 ## Problemen oplossen
 

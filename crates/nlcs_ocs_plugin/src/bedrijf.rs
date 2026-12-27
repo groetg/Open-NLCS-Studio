@@ -1,4 +1,4 @@
-//! De bedrijfsmap: objecten en symbolen die voor het hele bedrijf gelden.
+//! De bedrijfsmap: objecten, symbolen en laageigenschappen die voor het hele bedrijf gelden.
 //!
 //! Het is een gewone map, op het netwerk of gesynchroniseerd door SharePoint,
 //! OneDrive of Nextcloud. Wie er iets in mag zetten, regelt dat systeem. Elk
@@ -9,12 +9,14 @@
 //! open-nlcs-bedrijf.json
 //! objecten/VH/KANTOPSLUITING_TROTTOIRBAND_130X150_250.json
 //! symbolen/AL/AANKLEDING/SAL-AANKLEDING_AUTO3_VOORAANZICHT-D.dwg
+//! lagen/N-WE-VH-KANTOPSLUITING_TROTTOIRBAND-G.json
 //! ```
 //!
 //! De plugin leest altijd uit een kopie op de computer zelf. Is de map even niet
 //! bereikbaar, dan blijft die kopie gelden.
 
 use nlcs_core::eigen_object::EigenObject;
+use nlcs_core::properties::Vulkleur;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::ErrorKind;
@@ -25,7 +27,18 @@ use std::sync::Mutex;
 /// gekoppeld is, is vaak een lege map; zonder deze controle zou de kopie dan
 /// leeggemaakt worden.
 const KENMERK: &str = "open-nlcs-bedrijf.json";
-const SOORTEN: [(&str, &str); 2] = [("objecten", "json"), ("symbolen", "dwg")];
+const SOORTEN: [(&str, &str); 3] = [("objecten", "json"), ("symbolen", "dwg"), ("lagen", "json")];
+
+/// Hoe een laag er bij het bedrijf uitziet.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Laagafspraak {
+    /// Bij een `-V`-laag is dit de vulkleur.
+    pub kleur: Vulkleur,
+    pub lijndikte: f64,
+    pub lijntype: String,
+    /// De gebruiker mag niet afwijken.
+    pub vast: bool,
+}
 
 pub fn symbolen(map: &Path) -> PathBuf {
     map.join("symbolen")
@@ -238,6 +251,39 @@ pub fn verwijder_objecten(map: &Path, weg: impl Fn(&EigenObject) -> bool) -> Res
             .map_err(|e| format!("de bedrijfsmap kon niet worden bijgewerkt: {e}."))?;
     }
     Ok(())
+}
+
+fn laagbestand(map: &Path, laag: &str) -> PathBuf {
+    map.join("lagen").join(format!("{laag}.json"))
+}
+
+/// De afspraak over een laag; een onleesbaar bestand telt niet.
+pub fn laagafspraak(map: &Path, laag: &str) -> Option<Laagafspraak> {
+    serde_json::from_str(&fs::read_to_string(laagbestand(map, laag)).ok()?).ok()
+}
+
+pub fn aantal_lagen(map: &Path) -> usize {
+    bestanden(&map.join("lagen"), "json").map_or(0, |lijst| lijst.len())
+}
+
+/// Zet de afspraak over een laag in de bedrijfsmap; `None` haalt hem weg.
+pub fn bewaar_laagafspraak(
+    map: &Path,
+    laag: &str,
+    afspraak: Option<&Laagafspraak>,
+) -> Result<(), String> {
+    let pad = laagbestand(map, laag);
+    let uitkomst = match afspraak {
+        Some(afspraak) => {
+            let json = serde_json::to_string_pretty(afspraak).map_err(|e| e.to_string())?;
+            fs::create_dir_all(map.join("lagen")).and_then(|()| fs::write(pad, json))
+        }
+        None => match fs::remove_file(pad) {
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+            uitkomst => uitkomst,
+        },
+    };
+    uitkomst.map_err(|e| format!("de bedrijfsmap kon niet worden bijgewerkt: {e}."))
 }
 
 #[cfg(test)]

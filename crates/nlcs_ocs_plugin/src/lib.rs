@@ -291,6 +291,8 @@ const CMD_SYMBOOL_WEG: &str = "NLCS_SYMBOOL_VERWIJDEREN";
 const CMD_BEDRIJF_GEBRUIKEN: &str = "NLCS_BEDRIJF_GEBRUIKEN";
 const CMD_BEDRIJF_BIJWERKEN: &str = "NLCS_BEDRIJF_BIJWERKEN";
 const CMD_BEDRIJF_INRICHTEN: &str = "NLCS_BEDRIJF_INRICHTEN";
+/// Opent `LaagDialoog`: de afspraak van het bedrijf over de gekozen laag.
+const CMD_BEDRIJF_LAAG: &str = "NLCS_BEDRIJF_LAAG";
 /// Knoppen die alleen iets instellen, met hun commando. Ze hebben zelf geen
 /// `action`: de host onthoudt een knopcommando als "laatste commando" en
 /// herhaalt dat bij een lege Enter. Na "u" met spatie en Enter kwam een net
@@ -876,6 +878,48 @@ fn bedrijfsmap() -> Option<(PathBuf, bool)> {
     lees(bedrijfsmap_ict_path())
         .map(|map| (map, true))
         .or_else(|| lees(bedrijfsmap_path()).map(|map| (map, false)))
+}
+
+/// Wat er standaard geldt voor een laag: de afspraak van het bedrijf als die er
+/// is, anders de NLCS.
+struct LaagStandaard {
+    nlcs: &'static nlcs_core::properties::Eigenschappen,
+    geldt: nlcs_core::properties::Eigenschappen,
+    bedrijf: bool,
+    /// Het bedrijf staat geen afwijking toe.
+    vast: bool,
+}
+
+fn laag_standaard(spec: &LayerSpec) -> Option<LaagStandaard> {
+    let status = status_by_code(spec.status_code)?;
+    let nlcs = spec.obj.eigenschappen.for_status(&status.weergave_als)?;
+    let mut geldt = nlcs.clone();
+    let afspraak = bedrijf::laagafspraak(&bedrijfskopie_dir(), &spec.layer_name);
+    if let Some(afspraak) = &afspraak {
+        geldt.lijndikte = afspraak.lijndikte;
+        geldt.lijntype.clone_from(&afspraak.lijntype);
+        match afspraak.kleur {
+            kleur if spec.vlakvulling => geldt.vulkleur = Some(kleur),
+            Vulkleur::Aci(aci) => geldt.kleur = u16::from(aci),
+            Vulkleur::Rgb(..) => {}
+        }
+    }
+    Some(LaagStandaard {
+        nlcs,
+        geldt,
+        bedrijf: afspraak.is_some(),
+        vast: afspraak.is_some_and(|afspraak| afspraak.vast),
+    })
+}
+
+/// De opgeslagen eigen keuzes die voor deze laag tellen. Heeft het bedrijf de
+/// laag vastgelegd, dan telt de eigen afwijking niet; hij blijft wel bewaard.
+fn eigen_keuzes(spec: &LayerSpec, path: &Path) -> GlobalOverrideStore {
+    let mut store = GlobalOverrideStore::load(path).unwrap_or_default();
+    if laag_standaard(spec).is_some_and(|standaard| standaard.vast) {
+        store.reset_to_default(&spec.layer_name);
+    }
+    store
 }
 
 /// Wat het bijwerken van de kopie opleverde.
@@ -3975,6 +4019,12 @@ enum Aangewezen {
         bedrijf: bool,
     },
     SymboolWeg(PathBuf),
+    /// Uit `LaagDialoog`: de laag en de nieuwe afspraak (`None`: geen afspraak),
+    /// of waarom de keuze niet kan.
+    Laagafspraak {
+        laag: String,
+        afspraak: Result<Option<bedrijf::Laagafspraak>, String>,
+    },
 }
 
 /// De keuze "voor mij" of "voor het bedrijf" in een dialoog. Alleen wie de
@@ -4207,6 +4257,119 @@ impl InteractiveCommand for EigenObjectDialoog {
             onder,
             deel,
             bedrijf: voor_bedrijf(&velden),
+        });
+        CommandStep::Done
+    }
+
+    fn on_point(&mut self, _pt: [f64; 3]) -> CommandStep {
+        CommandStep::NeedPoint
+    }
+}
+
+const LAAG_VAST: &str = "Vast: niemand kan afwijken";
+const LAAG_STANDAARD: &str = "Standaard: gebruikers mogen afwijken";
+const LAAG_GEEN: &str = "Geen afspraak: volg de NLCS";
+
+/// Vraagt de beheerder hoe een laag er voor het hele bedrijf uitziet.
+struct LaagDialoog {
+    laag: String,
+    kleur: Vulkleur,
+    dikten: Keuzes<f64>,
+    typen: Keuzes<String>,
+    /// De afspraak die er al is.
+    huidig: Option<bedrijf::Laagafspraak>,
+    keuze: Arc<Mutex<Option<Aangewezen>>>,
+}
+
+impl InteractiveCommand for LaagDialoog {
+    fn prompt(&self) -> String {
+        "NLCS: leg de laag vast voor het bedrijf".to_string()
+    }
+
+    fn modal_dialog(&self) -> Option<DialogDef> {
+        let keuze = |id: &str, label: &str, options: Vec<String>, index| DialogControl::Choice {
+            id: id.to_string(),
+            label: label.to_string(),
+            options,
+            default_index: index,
+        };
+        let mut soorten = vec![LAAG_VAST.to_string(), LAAG_STANDAARD.to_string()];
+        if self.huidig.is_some() {
+            soorten.push(LAAG_GEEN.to_string());
+        }
+        let soort = usize::from(self.huidig.as_ref().is_some_and(|a| !a.vast));
+        let mut dialoog = DialogDef::new("Bedrijfsafspraak voor deze laag")
+            .submit_label("Opslaan")
+            .cancel_label("Annuleren")
+            .with_control(DialogControl::Label {
+                id: "laag_naam".to_string(),
+                text: self.laag.clone(),
+                align_h: None,
+            })
+            .with_control(DialogControl::CadColorPicker {
+                id: "laag_kleur".to_string(),
+                label: "Kleur".to_string(),
+                default: NlcsOpentoolPlugin::vulkleur_naar_cadkleur(self.kleur),
+            })
+            .with_control(keuze(
+                "laag_dikte",
+                "Lijndikte",
+                self.dikten.teksten(dikte_tekst),
+                self.dikten.gekozen,
+            ))
+            .with_control(keuze(
+                "laag_lijntype",
+                "Lijntype",
+                self.typen.teksten(|naam| lijntype_tekst(naam)),
+                self.typen.gekozen,
+            ))
+            .with_control(keuze("laag_soort", "Afspraak", soorten, soort));
+        dialoog.searchable.push("laag_lijntype".to_string());
+        Some(dialoog)
+    }
+
+    fn on_dialog_response(&mut self, antwoord: DialogResponse) -> CommandStep {
+        let DialogResponse::Submitted(velden) = antwoord else {
+            return CommandStep::Cancel;
+        };
+        let index = |id: &str, anders: usize| match velden.get(id) {
+            Some(DialogValue::Choice { index, .. }) => *index,
+            _ => anders,
+        };
+        let soort = index(
+            "laag_soort",
+            usize::from(self.huidig.as_ref().is_some_and(|a| !a.vast)),
+        );
+        // Bij een -V-laag mag de kleur RGB zijn, anders alleen een
+        // kleurnummer, net als bij een eigen afwijking.
+        let kleur = match velden.get("laag_kleur") {
+            Some(DialogValue::CadColor(kleur)) => {
+                NlcsOpentoolPlugin::cadkleur_naar_vulkleur(*kleur)
+            }
+            _ => Some(self.kleur),
+        }
+        .filter(|kleur| self.laag.ends_with("-V") || matches!(kleur, Vulkleur::Aci(_)));
+        let lijndikte = self
+            .dikten
+            .waarden
+            .get(index("laag_dikte", self.dikten.gekozen));
+        let lijntype = self
+            .typen
+            .waarden
+            .get(index("laag_lijntype", self.typen.gekozen));
+        let afspraak = match (kleur, lijndikte, lijntype) {
+            _ if soort >= 2 => Ok(None),
+            (Some(kleur), Some(lijndikte), Some(lijntype)) => Ok(Some(bedrijf::Laagafspraak {
+                kleur,
+                lijndikte: *lijndikte,
+                lijntype: lijntype.clone(),
+                vast: soort == 0,
+            })),
+            _ => Err("kies een kleur met een nummer (1 t/m 255).".to_string()),
+        };
+        *self.keuze.lock().unwrap() = Some(Aangewezen::Laagafspraak {
+            laag: self.laag.clone(),
+            afspraak,
         });
         CommandStep::Done
     }
@@ -4563,6 +4726,9 @@ struct EigenschapKleurStand {
     aangepast: bool,
     reset_beschikbaar: bool,
     aci: u16,
+    /// Voor deze laag geldt een afspraak van het bedrijf, en of die vast is.
+    bedrijf: bool,
+    vast: bool,
 }
 
 impl EigenschapKleurStand {
@@ -4576,6 +4742,8 @@ impl EigenschapKleurStand {
             kleur_aangepast: false,
             reset_beschikbaar: false,
             aci: 7,
+            bedrijf: false,
+            vast: false,
         }
     }
 }
@@ -4600,26 +4768,48 @@ enum Eigenschap {
     Alles,
 }
 
-/// Een keuzelijst met waarden; de NLCS-standaard staat altijd bovenaan.
+/// Een keuzelijst met waarden; de standaard staat altijd bovenaan.
+#[derive(Clone)]
 struct Keuzes<T> {
     waarden: Vec<T>,
     gekozen: usize,
+    /// De standaard komt van het bedrijf, niet van de NLCS.
+    bedrijf: bool,
 }
 
 impl<T> Keuzes<T> {
+    fn teksten(&self, tekst: impl Fn(&T) -> String) -> Vec<String> {
+        let bron = if self.bedrijf { "bedrijf" } else { "NLCS" };
+        self.waarden
+            .iter()
+            .enumerate()
+            .map(|(i, waarde)| match i {
+                0 => format!("{} ({bron})", tekst(waarde)),
+                _ => tekst(waarde),
+            })
+            .collect()
+    }
+
     fn labels(&self, tekst: impl Fn(&T) -> String) -> DialogValue {
         DialogValue::ChoiceOptions {
-            options: self
-                .waarden
-                .iter()
-                .enumerate()
-                .map(|(i, waarde)| match i {
-                    0 => format!("{} (NLCS)", tekst(waarde)),
-                    _ => tekst(waarde),
-                })
-                .collect(),
+            options: self.teksten(tekst),
             selected_index: self.gekozen,
         }
+    }
+
+    /// Zet de waarde van het bedrijf bovenaan, op de plek van de NLCS-standaard.
+    fn met_bedrijf(mut self, is_bedrijf: impl Fn(&T) -> bool) -> Self {
+        if let Some(i) = self.waarden.iter().position(is_bedrijf) {
+            let waarde = self.waarden.remove(i);
+            self.waarden.insert(0, waarde);
+            self.gekozen = match self.gekozen {
+                gekozen if gekozen == i => 0,
+                gekozen if gekozen < i => gekozen + 1,
+                gekozen => gekozen,
+            };
+            self.bedrijf = true;
+        }
+        self
     }
 }
 
@@ -4637,7 +4827,24 @@ fn lijndikte_keuzes(standaard: f64, huidig: f64) -> Keuzes<f64> {
         waarden.push(huidig);
     }
     let gekozen = waarden.iter().position(|d| gelijk(*d, huidig)).unwrap_or(0);
-    Keuzes { waarden, gekozen }
+    Keuzes {
+        waarden,
+        gekozen,
+        bedrijf: false,
+    }
+}
+
+fn dikte_tekst(dikte: &f64) -> String {
+    format!("{dikte:.2} mm")
+}
+
+/// Een lege kolom in de NLCS-tabel betekent "geen eigen lijntype,
+/// tekeningstandaard", net als in `create_layer`.
+fn lijntype_tekst(naam: &str) -> String {
+    match naam {
+        "" => "tekeningstandaard".to_string(),
+        naam => naam.to_string(),
+    }
 }
 
 /// Waarschuwing als `huidig` niet mag volgens §3.5.2c (zie `lijndikte_keuzes`).
@@ -4712,7 +4919,11 @@ fn lijntype_keuzes(standaard: &str, huidig: &str, hoofdgroep: &str) -> Keuzes<St
         .iter()
         .position(|naam| naam.eq_ignore_ascii_case(huidig))
         .unwrap_or(0);
-    Keuzes { waarden, gekozen }
+    Keuzes {
+        waarden,
+        gekozen,
+        bedrijf: false,
+    }
 }
 
 /// The parts of `flatten_tree_filtered`'s input that stay the same across a
@@ -5053,6 +5264,7 @@ impl NlcsOpentoolPlugin {
             // bekend"); de balk blijft leeg in plaats van iets te verzinnen.
             return Self::lege_eigenschappen();
         };
+        let vrij = !laag_standaard(spec).is_some_and(|standaard| standaard.vast);
         let kleur = if let Some(Vulkleur::Rgb(r, g, b)) = beeld.kleur {
             format!("RGB {r},{g},{b}")
         } else if spec.vlakvulling {
@@ -5065,27 +5277,19 @@ impl NlcsOpentoolPlugin {
             format!("ACI {}", effective.kleur.value)
         };
         vec![
-            (
-                "eigenschap_lw".to_string(),
-                lijndikte.labels(|dikte| format!("{dikte:.2} mm")),
-            ),
+            ("eigenschap_lw".to_string(), lijndikte.labels(dikte_tekst)),
             ("eigenschap_co".to_string(), DialogValue::Text(kleur)),
             (
                 "eigenschap_lt".to_string(),
-                // Een lege kolom in de NLCS-tabel betekent "geen eigen
-                // lijntype, tekeningstandaard", net als in `create_layer`.
-                lijntype.labels(|naam| match naam.as_str() {
-                    "" => "tekeningstandaard".to_string(),
-                    naam => naam.to_string(),
-                }),
+                lijntype.labels(|naam| lijntype_tekst(naam)),
             ),
             (
                 "eigenschap_lw:enabled".to_string(),
-                DialogValue::Enabled(true),
+                DialogValue::Enabled(vrij),
             ),
             (
                 "eigenschap_lt:enabled".to_string(),
-                DialogValue::Enabled(true),
+                DialogValue::Enabled(vrij),
             ),
         ]
     }
@@ -5112,9 +5316,8 @@ impl NlcsOpentoolPlugin {
     /// van OCS ook in het paneel staat. `overrides.json` verandert hier niet
     /// van: die wijziging hoort alleen bij deze tekening.
     fn laag_beeld(host: &dyn HostApi, spec: &LayerSpec, path: &Path) -> LaagBeeld {
-        let mut store = GlobalOverrideStore::load(path).unwrap_or_default();
-        let standaard = status_by_code(spec.status_code)
-            .and_then(|entry| spec.obj.eigenschappen.for_status(&entry.weergave_als));
+        let mut store = eigen_keuzes(spec, path);
+        let standaard = laag_standaard(spec).map(|standaard| standaard.geldt);
         let laag = host.document().layers.get(&spec.layer_name);
         let (Some(standaard), Some(laag)) = (standaard, laag) else {
             return LaagBeeld { store, kleur: None };
@@ -5165,15 +5368,47 @@ impl NlcsOpentoolPlugin {
         Keuzes<String>,
         nlcs_core::overrides::EffectiveProperties,
     )> {
-        let standaard = status_by_code(spec.status_code)
-            .and_then(|entry| spec.obj.eigenschappen.for_status(&entry.weergave_als))?;
-        let effective = effective_properties(standaard, store.get(&spec.layer_name), None);
+        let LaagStandaard {
+            nlcs,
+            geldt,
+            bedrijf,
+            ..
+        } = laag_standaard(spec)?;
+        let effective = effective_properties(&geldt, store.get(&spec.layer_name), None);
         let hoofdgroep = spec.layer_name.split('-').nth(2).unwrap_or_default();
-        Some((
-            lijndikte_keuzes(standaard.lijndikte, effective.lijndikte.value),
-            lijntype_keuzes(&standaard.lijntype, &effective.lijntype.value, hoofdgroep),
-            effective,
-        ))
+        let mut dikten = lijndikte_keuzes(nlcs.lijndikte, effective.lijndikte.value);
+        let mut typen = lijntype_keuzes(&nlcs.lijntype, &effective.lijntype.value, hoofdgroep);
+        if bedrijf {
+            // Ook een dikte buiten de NLCS-stappen moet in de lijst staan.
+            let is_bedrijf = |dikte: &f64| (dikte - geldt.lijndikte).abs() < 0.001;
+            if !dikten.waarden.iter().any(is_bedrijf) {
+                dikten.waarden.push(geldt.lijndikte);
+            }
+            dikten = dikten.met_bedrijf(is_bedrijf);
+            typen = typen.met_bedrijf(|naam| naam.eq_ignore_ascii_case(geldt.lijntype.trim()));
+        }
+        Some((dikten, typen, effective))
+    }
+
+    /// Meldt dat het bedrijf deze laag heeft vastgelegd, en zet het paneel terug.
+    fn weiger_vaste_laag(
+        state: &mut PluginState,
+        host: &mut dyn HostApi,
+        spec: &LayerSpec,
+    ) -> bool {
+        let vast = laag_standaard(spec).is_some_and(|standaard| standaard.vast);
+        if vast {
+            Self::error(
+                state,
+                host,
+                &format!(
+                    "Laag '{}' is door het bedrijf vastgelegd; afwijken kan niet.",
+                    spec.layer_name
+                ),
+            );
+            Self::update_panel_preview(state, host);
+        }
+        vast
     }
 
     /// De gebruiker koos regel `index` in de lijst met lijndikten of lijntypen.
@@ -5192,6 +5427,9 @@ impl NlcsOpentoolPlugin {
                 return;
             }
         };
+        if Self::weiger_vaste_laag(state, host, &spec) {
+            return;
+        }
         // Dezelfde lijst als het paneel toont, anders klopt `index` niet.
         let beeld = Self::laag_beeld(host, &spec, path);
         let Some((lijndikten, lijntypen, _)) = Self::lijn_keuzes(&spec, &beeld.store) else {
@@ -5220,6 +5458,8 @@ impl NlcsOpentoolPlugin {
         if gelukt {
             let soort = if afwijkend {
                 "afwijking"
+            } else if lijndikten.bedrijf {
+                "bedrijfsstandaard"
             } else {
                 "NLCS-standaard"
             };
@@ -5318,7 +5558,7 @@ impl NlcsOpentoolPlugin {
         if !host.document().layers.contains(&spec.layer_name) {
             return;
         }
-        let store = GlobalOverrideStore::load(path).unwrap_or_default();
+        let store = eigen_keuzes(spec, path);
         let Some((_, _, nu)) = Self::lijn_keuzes(spec, &store) else {
             return;
         };
@@ -5328,8 +5568,13 @@ impl NlcsOpentoolPlugin {
             ..Default::default()
         };
         // Een -V-laag heeft de vulkleur, niet de contourkleur.
-        if doe(Eigenschap::Kleur) && !spec.vlakvulling {
-            config.color = Some(Color::from_index(nu.kleur.value as i16));
+        if doe(Eigenschap::Kleur) {
+            config.color = if spec.vlakvulling {
+                Self::resolved_vulkleur(state, spec.obj, spec.status_code)
+                    .map(Self::vulkleur_naar_lagkleur)
+            } else {
+                Some(Color::from_index(nu.kleur.value as i16))
+            };
         }
         if doe(Eigenschap::Lijndikte) {
             config.lineweight = Some(LineWeight::from_value(
@@ -5370,19 +5615,19 @@ impl NlcsOpentoolPlugin {
         spec: &LayerSpec,
         store: &GlobalOverrideStore,
     ) -> EigenschapKleurStand {
-        let nlcs_default = status_by_code(spec.status_code)
-            .and_then(|entry| spec.obj.eigenschappen.for_status(&entry.weergave_als));
-        let Some(nlcs_default) = nlcs_default else {
+        let Some(standaard) = laag_standaard(spec) else {
             return EigenschapKleurStand::leeg();
         };
         let global = store.get(&spec.layer_name);
-        let effective = effective_properties(nlcs_default, global, None);
+        let effective = effective_properties(&standaard.geldt, global, None);
         EigenschapKleurStand {
             kiezer_zichtbaar: !spec.vlakvulling,
             aangepast: effective.is_overridden(),
             kleur_aangepast: global.is_some_and(|afwijking| afwijking.kleur.is_some()),
             reset_beschikbaar: global.is_some(),
             aci: effective.kleur.value,
+            bedrijf: standaard.bedrijf,
+            vast: standaard.vast,
         }
     }
 
@@ -5425,6 +5670,9 @@ impl NlcsOpentoolPlugin {
             );
             return;
         }
+        if Self::weiger_vaste_laag(state, host, &spec) {
+            return;
+        }
         let Some(aci) = Self::cadkleur_naar_aci(kleur) else {
             Self::error(
                 state,
@@ -5464,7 +5712,7 @@ impl NlcsOpentoolPlugin {
             Self::info(
                 state,
                 host,
-                &format!("Laag '{}' terug naar NLCS-standaard.", spec.layer_name),
+                &format!("Laag '{}' terug naar de standaard.", spec.layer_name),
             );
         }
         if alleen_in_tekening || Self::reset_kleur_override(state, host, path, &spec.layer_name) {
@@ -5594,7 +5842,7 @@ impl NlcsOpentoolPlugin {
         Self::info(
             state,
             host,
-            &format!("Afwijking voor '{layer_name}' verwijderd — terug naar de NLCS-standaard."),
+            &format!("Afwijking voor '{layer_name}' verwijderd — terug naar de standaard."),
         );
         true
     }
@@ -5653,10 +5901,10 @@ impl NlcsOpentoolPlugin {
                 let beeld = Self::laag_beeld(host, &spec, &override_store_path());
                 values.extend(Self::eigenschappen_values(state, &spec, &beeld));
                 kleur_stand = Self::eigenschap_kleur_stand(&spec, &beeld.store);
-                waarschuwing =
-                    Self::lijn_keuzes(&spec, &beeld.store).and_then(|(dikten, _, nu)| {
-                        lijndikte_waarschuwing(dikten.waarden[0], nu.lijndikte.value)
-                    });
+                waarschuwing = Self::lijn_keuzes(&spec, &beeld.store).and_then(|(_, _, nu)| {
+                    let nlcs = laag_standaard(&spec)?.nlcs.lijndikte;
+                    lijndikte_waarschuwing(nlcs, nu.lijndikte.value)
+                });
                 plot = Some(!Self::laag_niet_plotten(
                     host,
                     &spec.layer_name,
@@ -5671,8 +5919,9 @@ impl NlcsOpentoolPlugin {
                         .kiezer_zichtbaar
                         .then(|| Vulkleur::Aci(u8::try_from(kleur_stand.aci).unwrap_or(255)))
                 };
-                kiezer_open = kleur_stand.kleur_aangepast
-                    || state.wizard.kleur_kiezer_laag.as_ref() == Some(&spec.layer_name);
+                kiezer_open = !kleur_stand.vast
+                    && (kleur_stand.kleur_aangepast
+                        || state.wizard.kleur_kiezer_laag.as_ref() == Some(&spec.layer_name));
             }
             Err(msg) => {
                 values.insert("resultaat".to_string(), DialogValue::Text(msg));
@@ -5715,8 +5964,18 @@ impl NlcsOpentoolPlugin {
             DialogValue::Visible(kleur_stand.kiezer_zichtbaar && !kiezer_open),
         );
         values.insert(
+            "eigenschap_kleur_wijzigen:enabled".to_string(),
+            DialogValue::Enabled(!kleur_stand.vast),
+        );
+        values.insert(
+            "bedrijf_laag".to_string(),
+            DialogValue::Visible(state.wizard.bedrijf_beheer && plot.is_some()),
+        );
+        values.insert(
             "eigenschap_aangepast".to_string(),
-            DialogValue::Visible(kleur_stand.aangepast && waarschuwing.is_none()),
+            DialogValue::Visible(
+                (kleur_stand.aangepast || kleur_stand.bedrijf) && waarschuwing.is_none(),
+            ),
         );
         values.insert(
             "eigenschap_waarschuwing:visible".to_string(),
@@ -5824,7 +6083,11 @@ impl NlcsOpentoolPlugin {
         // picker's actual value.
         values.insert(
             "vlakvulling_kleur_kiezer".to_string(),
-            DialogValue::Visible(vlakvulling_mode && state.wizard.vlakvulling_kleur_index == 1),
+            DialogValue::Visible(
+                vlakvulling_mode
+                    && state.wizard.vlakvulling_kleur_index == 1
+                    && !Self::vulkleur_afspraak(state).is_some_and(|a| a.vast),
+            ),
         );
         let maatvoering_mode = state.wizard.active_mode == Some(DrawMode::Maatvoering);
         for id in [
@@ -5878,6 +6141,17 @@ impl NlcsOpentoolPlugin {
             }),
         );
         kleur_values.insert(
+            "eigenschap_aangepast".to_string(),
+            DialogValue::Text(
+                match (kleur_stand.aangepast, kleur_stand.vast) {
+                    (true, _) => "AANGEPAST",
+                    (false, true) => "Bedrijfsafspraak (vast)",
+                    (false, false) => "Bedrijfsafspraak",
+                }
+                .to_string(),
+            ),
+        );
+        kleur_values.insert(
             "eigenschap_kleur_reset".to_string(),
             DialogValue::Enabled(kleur_stand.reset_beschikbaar),
         );
@@ -5896,16 +6170,29 @@ impl NlcsOpentoolPlugin {
     /// colour picker itself is sent separately by `update_panel_preview`
     /// because the host applies one `DialogValue` per control per call.
     fn vlakvulling_control_values(state: &PluginState) -> HashMap<String, DialogValue> {
-        let index = state.wizard.vlakvulling_kleur_index.min(1);
+        let afspraak = Self::vulkleur_afspraak(state);
+        let vast = afspraak.as_ref().is_some_and(|a| a.vast);
+        let index = match vast {
+            true => 0,
+            false => state.wizard.vlakvulling_kleur_index.min(1),
+        };
+        let standaard_bedrijf = afspraak.is_some();
+        let bron = if standaard_bedrijf {
+            "Bedrijfskleur"
+        } else {
+            "NLCS-kleur"
+        };
         let status_code = selected_status_code(state);
-        let nlcs =
-            Self::selected_object(state).and_then(|obj| Self::nlcs_vulkleur(obj, status_code));
+        let standaard = afspraak.map(|a| a.kleur).or_else(|| {
+            Self::selected_object(state).and_then(|obj| Self::nlcs_vulkleur(obj, status_code))
+        });
         let chosen = Self::selected_object(state)
             .and_then(|obj| Self::resolved_vulkleur(state, obj, status_code));
         let options = vec![
             format!(
-                "NLCS-kleur ({})",
-                nlcs.map(|c| c.to_string())
+                "{bron} ({})",
+                standaard
+                    .map(|c| c.to_string())
                     .unwrap_or_else(|| "geen".to_string())
             ),
             VLAKVULLING_KLEUR_OPTIES[1].to_string(),
@@ -5916,6 +6203,8 @@ impl NlcsOpentoolPlugin {
                 let fill = chosen.unwrap_or(Vulkleur::Aci(253));
                 let bron = if index == 1 {
                     "eigen vulkleur"
+                } else if standaard_bedrijf {
+                    "bedrijfsvulkleur"
                 } else {
                     "NLCS-vulkleur"
                 };
@@ -5937,6 +6226,10 @@ impl NlcsOpentoolPlugin {
                 options,
                 selected_index: index,
             },
+        );
+        values.insert(
+            "vlakvulling_kleur:enabled".to_string(),
+            DialogValue::Enabled(!vast),
         );
         Self::zet_start_knop(&mut values, "vlakvulling_start", valid);
         // Zesde ronde (2026-12-22): de vulling-voorbereiding — een vlak in
@@ -6306,7 +6599,7 @@ impl NlcsOpentoolPlugin {
                     title: Some("Bedrijfsmap".to_string()),
                     controls: vec![
                         DialogControl::InfoText {
-                            text: "Objecten en symbolen die voor het hele bedrijf gelden. \
+                            text: "Objecten, symbolen en lagen die voor het hele bedrijf gelden. \
                                    Een netwerkmap, of een map van SharePoint, OneDrive of \
                                    Nextcloud op deze computer."
                                 .to_string(),
@@ -7028,7 +7321,7 @@ impl NlcsOpentoolPlugin {
                         },
                         DialogControl::Button {
                             id: "eigenschap_kleur_reset".to_string(),
-                            label: "Terug naar NLCS-standaard".to_string(),
+                            label: "Terug naar standaard".to_string(),
                             action: None,
                             align_h: None,
                             width: None,
@@ -7036,6 +7329,14 @@ impl NlcsOpentoolPlugin {
                     ],
                     align_h: None,
                     align_v: None,
+                },
+                // Alleen zichtbaar voor wie de bedrijfsmap beheert.
+                DialogControl::Button {
+                    id: "bedrijf_laag".to_string(),
+                    label: "Vastleggen voor het bedrijf...".to_string(),
+                    action: Some(CMD_BEDRIJF_LAAG.to_string()),
+                    align_h: None,
+                    width: None,
                 },
             ],
             collapsed: false,
@@ -7114,6 +7415,10 @@ impl NlcsOpentoolPlugin {
         .with_tooltip(
             "instellingen_open",
             "Per vakdiscipline aanvinken welke hoofdgroepen zichtbaar zijn, en meters of millimeters kiezen.",
+        )
+        .with_tooltip(
+            "bedrijf_laag",
+            "Bepaalt kleur, lijndikte en lijntype van deze laag voor het hele bedrijf.",
         )
         .with_placeholder("bedrijfsmap", "kies een map, of laat leeg")
         .with_tooltip(
@@ -7202,7 +7507,7 @@ impl NlcsOpentoolPlugin {
         )
         .with_tooltip(
             "eigenschap_aangepast",
-            "AANGEPAST: deze laag wijkt af van de NLCS-standaard (kleur, lijndikte of lijntype).",
+            "AANGEPAST: deze laag wijkt af van de standaard (kleur, lijndikte of lijntype). Bedrijfsafspraak: het bedrijf heeft de standaard bepaald.",
         )
         .with_tooltip(
             "eigenschap_waarschuwing",
@@ -7210,7 +7515,7 @@ impl NlcsOpentoolPlugin {
         )
         .with_tooltip(
             "eigenschap_kleur_reset",
-            "Verwijdert de opgeslagen afwijking (kleur, lijndikte én lijntype) voor deze laag: terug naar de NLCS-standaard.",
+            "Verwijdert de opgeslagen afwijking (kleur, lijndikte én lijntype) voor deze laag: terug naar de standaard van het bedrijf of de NLCS.",
         )
         .with_tooltip(
             "eigenschap_pipet",
@@ -8820,6 +9125,47 @@ impl NlcsOpentoolPlugin {
         }
     }
 
+    /// Bewaart de afspraak over een laag in de bedrijfsmap en past de laag in de
+    /// open tekening aan. De eigen afwijking van de beheerder vervalt, anders
+    /// ziet die zelf de nieuwe afspraak niet.
+    fn leg_laag_vast(
+        state: &mut PluginState,
+        host: &mut dyn HostApi,
+        laag: &str,
+        afspraak: Result<Option<bedrijf::Laagafspraak>, String>,
+    ) {
+        let bewaard = afspraak.and_then(|afspraak| {
+            let map = Self::beheerde_map(state)
+                .ok_or_else(|| "u kunt de bedrijfsmap niet wijzigen.".to_string())?;
+            bedrijf::bewaar_laagafspraak(&map, laag, afspraak.as_ref())?;
+            Ok(afspraak)
+        });
+        let afspraak = match bewaard {
+            Ok(afspraak) => afspraak,
+            Err(e) => {
+                Self::error(state, host, &format!("NLCS bedrijfsafspraak: {e}"));
+                return;
+            }
+        };
+        Self::werk_bedrijf_nu_bij(state, host);
+        let path = override_store_path();
+        Self::wijzig_afwijking(state, host, &path, laag, |eigen| {
+            *eigen = Default::default()
+        });
+        if let Ok(spec) = Self::compose_layer(state) {
+            if spec.layer_name == laag {
+                Self::werk_bestaande_laag_bij(state, host, &spec, Eigenschap::Alles, &path);
+            }
+        }
+        let melding = match afspraak {
+            Some(a) if a.vast => "ligt vast voor het hele bedrijf",
+            Some(_) => "heeft nu een bedrijfsstandaard; gebruikers mogen afwijken",
+            None => "volgt weer de NLCS",
+        };
+        Self::info(state, host, &format!("Laag '{laag}' {melding}."));
+        Self::update_panel_preview(state, host);
+    }
+
     /// De bedrijfsmap, als de gebruiker die mag wijzigen.
     fn beheerde_map(state: &PluginState) -> Option<PathBuf> {
         bedrijfsmap()
@@ -8852,9 +9198,10 @@ impl NlcsOpentoolPlugin {
         state.wizard.bedrijf_beheer = uitkomst.beheer;
         let kopie = bedrijfskopie_dir();
         let inhoud = format!(
-            "{} objecten en {} symbolen",
+            "{} objecten, {} symbolen en {} lagen",
             bedrijf::objecten(&kopie).len(),
-            bedrijf::aantal_symbolen(&kopie)
+            bedrijf::aantal_symbolen(&kopie),
+            bedrijf::aantal_lagen(&kopie)
         );
         state.wizard.bedrijf_melding = match &uitkomst.veranderd {
             Ok(_) if uitkomst.beheer => format!("In gebruik: {inhoud}. U kunt deze map beheren."),
@@ -10966,7 +11313,7 @@ impl NlcsOpentoolPlugin {
         // The LayerName building still checks the combination and optional
         // schaal semantics; the V fill colour is validated here because a
         // V layer without any fill colour cannot be created meaningfully.
-        if vlakvulling && Self::resolved_vulkleur(state, obj, status_code).is_none() {
+        if vlakvulling && Self::gekozen_vulkleur(state, obj, status_code).is_none() {
             return Err(format!(
                 "NLCS laag kiezen: geen vulkleur bekend voor status '{status_label}' op dit object."
             ));
@@ -10998,9 +11345,30 @@ impl NlcsOpentoolPlugin {
             .and_then(|props| props.vulkleur)
     }
 
-    /// The colour the V layer receives: the user's own picked colour when
-    /// Eigen kleur is active, otherwise the NLCS table fill colour.
+    /// De afspraak van het bedrijf over de huidige `-V`-laag.
+    fn vulkleur_afspraak(state: &PluginState) -> Option<bedrijf::Laagafspraak> {
+        let spec = Self::compose_layer(state).ok()?;
+        bedrijf::laagafspraak(&bedrijfskopie_dir(), &spec.layer_name).filter(|_| spec.vlakvulling)
+    }
+
+    /// The colour the V layer receives: `gekozen_vulkleur`, unless the company
+    /// has an agreement for this layer.
     fn resolved_vulkleur(
+        state: &PluginState,
+        obj: &nlcs_core::object::NlcsObject,
+        status_code: &str,
+    ) -> Option<Vulkleur> {
+        match Self::vulkleur_afspraak(state) {
+            Some(afspraak) if afspraak.vast || state.wizard.vlakvulling_kleur_index != 1 => {
+                Some(afspraak.kleur)
+            }
+            _ => Self::gekozen_vulkleur(state, obj, status_code),
+        }
+    }
+
+    /// The user's own picked colour when Eigen kleur is active, otherwise the
+    /// NLCS table fill colour.
+    fn gekozen_vulkleur(
         state: &PluginState,
         obj: &nlcs_core::object::NlcsObject,
         status_code: &str,
@@ -11063,6 +11431,9 @@ impl NlcsOpentoolPlugin {
                 return false;
             }
         };
+        let override_path = override_store_path();
+        let global_store = eigen_keuzes(&spec, &override_path);
+        let standaard = laag_standaard(&spec);
         let LayerSpec {
             status_label,
             status_code,
@@ -11071,15 +11442,7 @@ impl NlcsOpentoolPlugin {
             vlakvulling,
         } = spec;
 
-        let Some(status_entry) = status_by_code(status_code) else {
-            Self::error(
-                state,
-                host,
-                &format!("NLCS laag kiezen: onbekende status '{status_code}'."),
-            );
-            return false;
-        };
-        let Some(nlcs_default) = obj.eigenschappen.for_status(&status_entry.weergave_als) else {
+        let Some(standaard) = standaard else {
             Self::error(
                 state,
                 host,
@@ -11088,10 +11451,8 @@ impl NlcsOpentoolPlugin {
             return false;
         };
 
-        let override_path = override_store_path();
-        let global_store = GlobalOverrideStore::load(&override_path).unwrap_or_default();
         let global_override = global_store.get(&layer_name);
-        let effective = effective_properties(nlcs_default, global_override, None);
+        let effective = effective_properties(&standaard.geldt, global_override, None);
 
         let (color, eigen_vulkleur) = if vlakvulling {
             let Some(fill) = Self::resolved_vulkleur(state, obj, status_code) else {
@@ -11106,7 +11467,8 @@ impl NlcsOpentoolPlugin {
             };
             (
                 Self::vulkleur_naar_lagkleur(fill),
-                state.wizard.vlakvulling_kleur_index == 1
+                !standaard.vast
+                    && state.wizard.vlakvulling_kleur_index == 1
                     && state.wizard.vlakvulling_eigen_kleur.is_some(),
             )
         } else {
@@ -11242,6 +11604,8 @@ impl NlcsOpentoolPlugin {
                 "aangemaakt met eigen vulkleur"
             } else if aangepast {
                 "aangemaakt met eigen afwijking (AANGEPAST)"
+            } else if standaard.bedrijf {
+                "aangemaakt volgens de bedrijfsafspraak"
             } else {
                 "aangemaakt volgens NLCS-standaard"
             };
@@ -12055,6 +12419,45 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 Self::toon_bedrijf(&state, host);
                 true
             }
+            CMD_BEDRIJF_LAAG => {
+                let mut state = self.state.lock().unwrap();
+                if !state.wizard.bedrijf_beheer {
+                    Self::error(
+                        &mut state,
+                        host,
+                        "NLCS: alleen een beheerder van de bedrijfsmap kan een laag vastleggen.",
+                    );
+                    return true;
+                }
+                let spec = match Self::compose_layer(&state) {
+                    Ok(spec) => spec,
+                    Err(msg) => {
+                        Self::error(&mut state, host, &msg);
+                        return true;
+                    }
+                };
+                // De dialoog begint met wat het paneel nu toont.
+                let beeld = Self::laag_beeld(host, &spec, &override_store_path());
+                let Some((dikten, typen, nu)) = Self::lijn_keuzes(&spec, &beeld.store) else {
+                    return true;
+                };
+                let kleur = beeld
+                    .kleur
+                    .or_else(|| {
+                        Self::resolved_vulkleur(&state, spec.obj, spec.status_code)
+                            .filter(|_| spec.vlakvulling)
+                    })
+                    .unwrap_or(Vulkleur::Aci(u8::try_from(nu.kleur.value).unwrap_or(255)));
+                host.start_interactive(Box::new(LaagDialoog {
+                    huidig: bedrijf::laagafspraak(&bedrijfskopie_dir(), &spec.layer_name),
+                    laag: spec.layer_name,
+                    kleur,
+                    dikten,
+                    typen,
+                    keuze: Arc::clone(&state.wizard.aangewezen),
+                }));
+                true
+            }
             CMD_EIGEN_WEG => {
                 let mut state = self.state.lock().unwrap();
                 *state.wizard.aangewezen.lock().unwrap() = None;
@@ -12717,6 +13120,9 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                     bedrijf,
                 }) => {
                     Self::voeg_eigen_object_toe(state, host, &onder, &deel, bedrijf);
+                }
+                Some(Aangewezen::Laagafspraak { laag, afspraak }) => {
+                    Self::leg_laag_vast(state, host, &laag, afspraak);
                 }
                 Some(Aangewezen::VerwijderEigen(id)) => {
                     Self::verwijder_eigen_object(state, host, &id);
@@ -15023,8 +15429,8 @@ mod tests {
 
         assert_eq!(
             controls.len(),
-            5,
-            "Eigenschappen: laagnaam, la, lw/co/kleur, lt en AANGEPAST"
+            6,
+            "Eigenschappen: laagnaam, la, lw/co/kleur, lt, AANGEPAST en de bedrijfsknop"
         );
 
         assert_eq!(panel.controls.len(), 1, "bovenaan alleen de tabbladen");
@@ -19870,6 +20276,104 @@ mod tests {
             "KANTOOR [bedrijf]"
         );
         assert_eq!(host.last_visible("eigen_weg"), Some(true));
+
+        // Een laag vastleggen: kleur 30, een stap dikker, niemand wijkt af.
+        klik_modusknop(&mut plugin, &mut host, DrawMode::Geometrie);
+        let laag = laag_nu(&plugin);
+        let eigen = |kleur| Some(DialogValue::CadColor(CadColor::Index(kleur)));
+        klik(
+            &mut plugin,
+            &mut host,
+            "eigenschap_kleur_kiezer",
+            "change",
+            eigen(5),
+        );
+        assert_eq!(host.last_visible("bedrijf_laag"), Some(true));
+        let leg_vast = |plugin: &mut NlcsOpentoolPlugin, host: &mut RecordingHost, soort| {
+            let keuze = |index| DialogValue::Choice {
+                index,
+                text: String::new(),
+            };
+            antwoord(
+                plugin,
+                host,
+                CMD_BEDRIJF_LAAG,
+                vec![
+                    ("laag_kleur", DialogValue::CadColor(CadColor::Index(30))),
+                    ("laag_dikte", keuze(1)),
+                    ("laag_soort", keuze(soort)),
+                ],
+            );
+        };
+        leg_vast(&mut plugin, &mut host, 0);
+        assert!(host.error_messages.is_empty(), "{:?}", host.error_messages);
+        assert!(map.join(format!("lagen/{laag}.json")).exists());
+        let afspraak = bedrijf::laagafspraak(&bedrijfskopie_dir(), &laag).unwrap();
+        assert!(afspraak.vast && afspraak.kleur == Vulkleur::Aci(30));
+        let spec = NlcsOpentoolPlugin::compose_layer(&plugin.state.lock().unwrap()).unwrap();
+        let standaard = laag_standaard(&spec).unwrap();
+        assert!((standaard.nlcs.lijndikte - afspraak.lijndikte).abs() > 0.01);
+        let (dikten, gekozen) = host.last_options("eigenschap_lw").unwrap();
+        assert_eq!(
+            (dikten[gekozen].clone(), gekozen),
+            (format!("{:.2} mm (bedrijf)", afspraak.lijndikte), 0)
+        );
+        // Afwijken wordt geweigerd; de nieuwe laag krijgt de afspraak.
+        klik(
+            &mut plugin,
+            &mut host,
+            "eigenschap_kleur_kiezer",
+            "change",
+            eigen(5),
+        );
+        assert_eq!(host.error_messages.len(), 1);
+        host.error_messages.clear();
+        assert!(NlcsOpentoolPlugin::create_layer(
+            &mut plugin.state.lock().unwrap(),
+            &mut host
+        ));
+        assert_eq!(
+            host.added_layer_colors.last(),
+            Some(&(laag.clone(), Some(Color::from_index(30))))
+        );
+        // Als standaard mag een gebruiker wel afwijken.
+        leg_vast(&mut plugin, &mut host, 1);
+        klik(
+            &mut plugin,
+            &mut host,
+            "eigenschap_kleur_kiezer",
+            "change",
+            eigen(5),
+        );
+        assert!(host.error_messages.is_empty(), "{:?}", host.error_messages);
+        assert!(eigen_keuzes(&spec, &override_store_path())
+            .get(&laag)
+            .is_some());
+        leg_vast(&mut plugin, &mut host, 2);
+        assert!(bedrijf::laagafspraak(&bedrijfskopie_dir(), &laag).is_none());
+        assert!(!laag_standaard(&spec).unwrap().bedrijf);
+        // Een vaste vulkleur gaat voor "Eigen kleur".
+        let met_vulling = object_tree()
+            .iter()
+            .find(|o| o.hoofdgroep == "VH" && NlcsOpentoolPlugin::nlcs_vulkleur(o, "N").is_some())
+            .unwrap();
+        kies(&plugin, &met_vulling.id);
+        klik_modusknop(&mut plugin, &mut host, DrawMode::Vlakvulling);
+        leg_vast(&mut plugin, &mut host, 0);
+        assert!(host.error_messages.is_empty(), "{:?}", host.error_messages);
+        {
+            let mut state = plugin.state.lock().unwrap();
+            state.wizard.vlakvulling_kleur_index = 1;
+            state.wizard.vlakvulling_eigen_kleur = Some(Vulkleur::Rgb(1, 2, 3));
+            let spec = NlcsOpentoolPlugin::compose_layer(&state).unwrap();
+            assert!(spec.vlakvulling);
+            assert_eq!(
+                NlcsOpentoolPlugin::resolved_vulkleur(&state, spec.obj, spec.status_code),
+                Some(Vulkleur::Aci(30))
+            );
+        }
+        kies(&plugin, &object);
+        klik_modusknop(&mut plugin, &mut host, DrawMode::Symbolen);
 
         // Zonder schrijfrecht: zien wel, verwijderen niet.
         let kenmerk = map.join("open-nlcs-bedrijf.json");

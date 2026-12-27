@@ -725,6 +725,7 @@ dependencies = [
  "acadrust",
  "nlcs_core",
  "ocs_plugin_api",
+ "serde",
  "serde_json",
 ]
 
