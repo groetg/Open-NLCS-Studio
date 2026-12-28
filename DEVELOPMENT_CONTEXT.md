@@ -4101,3 +4101,15 @@ after that call returns". De host wacht dan op de plugin, die nog in de melding 
 wachten in de melding helpt dus niet. `open_paneel_later` vraagt het vanuit een andere
 thread opnieuw, en de melding "shown" (API v98) vult het paneel. Nagebootst in de echte
 host door de eerste poging over te slaan: met de aanpassing opent het paneel, zonder niet.
+
+## Lijntype kiezen uit getekende lijnen — 2026-12-28
+
+`lijntype.rs`. Een `Choice` van de host is even breed als haar veld en heeft een vaste
+lettergrootte. Daarom een `Popup` van 520 px met een `ImageButton` per lijntype. Die kan
+zijn plaatje niet wisselen: er zijn twee reeksen van 611 knoppen (veld en lijst), en
+`Visible` bepaalt wat er te zien is, 12 per pagina. Een `Popup` kan niet schuiven.
+
+De vormen zijn nagetekend van `NLCS.SHX` (alle 73 gebruikte vormen, gedecodeerd op de
+laptop). Daaruit bleek dat `VERWIJDEREN2` `//` is en `KRUISJE` een plus; v0.34.0 en
+v0.34.1 tonen beide als kruisje. Namen in een SVG hebben een vet, gangbaar lettertype
+nodig: "sans-serif" viel in de host bijna weg.

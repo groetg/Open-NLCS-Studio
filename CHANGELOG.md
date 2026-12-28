@@ -2,6 +2,14 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## Openstaand
+
+- **Lijntype kiezen uit getekende lijnen**: een klik op het lijntype opent een breder
+  venster. Elke lijn staat er getekend, met de naam klein ernaast. U kunt zoeken en
+  bladeren; de lijntypen van de eigen hoofdgroep staan vooraan.
+- **Voorbeelden van lijntypen verbeterd**: vervallen lijnen toonden een kruisje, dat is
+  nu `//`, zoals in de NLCS. De lijnen in de tekening waren al goed.
+
 ## v0.34.1 — Paneel opent weer vanzelf
 
 - **Het paneel opent weer vanzelf** bij het starten van Open CAD Studio. Dat lukte

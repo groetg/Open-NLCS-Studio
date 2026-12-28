@@ -123,6 +123,7 @@
 //! DEVELOPMENT_CONTEXT.md voor de volledige motivering.
 
 mod bedrijf;
+mod lijntype;
 mod status;
 mod talud;
 
@@ -3812,6 +3813,7 @@ struct WizardState {
     bedrijf_melding: String,
     /// De gekozen map is nog geen bedrijfsmap; toon de knop om hem in te richten.
     bedrijf_inrichten: bool,
+    lijntype_lijst: lijntype::Lijst,
     /// "Laag automatisch meesturen" (v0.9.0, review point 3): when on
     /// (the default), starting a native drawing command with an object
     /// chosen sets that object's NLCS layer active, overwriting a layer the
@@ -3982,6 +3984,7 @@ impl Default for WizardState {
             bedrijf_veld: String::new(),
             bedrijf_melding: String::new(),
             bedrijf_inrichten: false,
+            lijntype_lijst: lijntype::Lijst::default(),
             auto_layer: true,
             self_started_command: None,
             status_index: 0,
@@ -5022,7 +5025,9 @@ fn patroon_in_tekens(patroon: &str) -> Option<String> {
                 None => een.push(match naam.to_uppercase().as_str() {
                     "CIRKEL" | "CIRC" => '○',
                     "DRIEHOEK" | "DRIEH" => '△',
-                    "VERWIJDEREN2" | "KRUISJE" => '×',
+                    // Vervallen is `//`, een KRUISJE een plus: nagekeken in NLCS.SHX.
+                    "VERWIJDEREN2" => '⫽',
+                    "KRUISJE" | "MARK" => '+',
                     _ => '◇',
                 }),
             }
@@ -5093,11 +5098,10 @@ fn render_waarschuwing(tekst: String) -> Vec<SketchItem> {
     }]
 }
 
-/// Alle NLCS-lijntypen: eerst de standaard, dan die van de eigen hoofdgroep,
-/// dan de rest op alfabet.
-fn lijntype_keuzes(standaard: &str, huidig: &str, hoofdgroep: &str) -> Keuzes<String> {
+/// Alle NLCS-lijntypen op alfabet, met CONTINUOUS voorop.
+fn lijntype_namen() -> &'static [String] {
     static NAMEN: OnceLock<Vec<String>> = OnceLock::new();
-    let namen = NAMEN.get_or_init(|| {
+    NAMEN.get_or_init(|| {
         let bron = NlcsOpentoolPlugin::nlcs_linetype_source();
         let mut namen: Vec<String> = NlcsOpentoolPlugin::split_linetype_blocks(bron)
             .into_iter()
@@ -5108,7 +5112,13 @@ fn lijntype_keuzes(standaard: &str, huidig: &str, hoofdgroep: &str) -> Keuzes<St
         namen.dedup();
         namen.insert(0, "CONTINUOUS".to_string());
         namen
-    });
+    })
+}
+
+/// Alle NLCS-lijntypen: eerst de standaard, dan die van de eigen hoofdgroep,
+/// dan de rest op alfabet.
+fn lijntype_keuzes(standaard: &str, huidig: &str, hoofdgroep: &str) -> Keuzes<String> {
+    let namen = lijntype_namen();
     // "VH-..." of met een status ervoor: "V-VH-...".
     let eigen = |naam: &str| naam.split('-').take(2).any(|deel| deel == hoofdgroep);
     let mut waarden = vec![standaard.trim().to_string()];
@@ -5469,35 +5479,31 @@ impl NlcsOpentoolPlugin {
             return Self::lege_eigenschappen();
         };
         let vrij = !laag_standaard(spec).is_some_and(|standaard| standaard.vast);
-        vec![
+        let mut rows = vec![
             ("eigenschap_lw".to_string(), lijndikte.labels(dikte_tekst)),
-            (
-                "eigenschap_lt".to_string(),
-                lijntype.labels(|naam| lijntype_tekst(naam)),
-            ),
             (
                 "eigenschap_lw:enabled".to_string(),
                 DialogValue::Enabled(vrij),
             ),
-            (
-                "eigenschap_lt:enabled".to_string(),
-                DialogValue::Enabled(vrij),
-            ),
-        ]
+        ];
+        let naam = &lijntype.waarden[lijntype.gekozen];
+        rows.extend(lijntype::toon_huidig(Some(naam), vrij));
+        rows
     }
 
     fn lege_eigenschappen() -> Vec<(String, DialogValue)> {
-        let mut rows = Vec::new();
-        for id in ["eigenschap_lw", "eigenschap_lt"] {
-            rows.push((
-                id.to_string(),
-                DialogValue::ChoiceOptions {
-                    options: vec![String::new()],
-                    selected_index: 0,
-                },
-            ));
-            rows.push((format!("{id}:enabled"), DialogValue::Enabled(false)));
-        }
+        let mut rows = lijntype::toon_huidig(None, false);
+        rows.push((
+            "eigenschap_lw".to_string(),
+            DialogValue::ChoiceOptions {
+                options: vec![String::new()],
+                selected_index: 0,
+            },
+        ));
+        rows.push((
+            "eigenschap_lw:enabled".to_string(),
+            DialogValue::Enabled(false),
+        ));
         rows
     }
 
@@ -7417,14 +7423,15 @@ impl NlcsOpentoolPlugin {
     /// door de gebruiker afgekeurd (2026-12-28). Een klik op het kopje klapt het
     /// dicht; de laagnaam staat in `laagbalk` en blijft dan zichtbaar.
     fn eigenschappen_groep() -> DialogControl {
-        let keuze = |id: &str, label: &str, deel| DialogControl::Sized {
+        let deel = |deel, control| DialogControl::Sized {
             width: ControlWidth::Fill(deel),
-            controls: vec![DialogControl::Choice {
-                id: id.to_string(),
-                label: label.to_string(),
-                options: vec![String::new()],
-                default_index: 0,
-            }],
+            controls: vec![control],
+        };
+        let lijndikte = DialogControl::Choice {
+            id: "eigenschap_lw".to_string(),
+            label: "Lijndikte".to_string(),
+            options: vec![String::new()],
+            default_index: 0,
         };
         DialogControl::Fields {
             id: "eigenschappen".to_string(),
@@ -7433,10 +7440,7 @@ impl NlcsOpentoolPlugin {
             controls: vec![
                 // De kleur wijzigt met een klik op het vakje in `laagbalk`.
                 DialogControl::Row {
-                    controls: vec![
-                        keuze("eigenschap_lw", "Lijndikte", 2),
-                        keuze("eigenschap_lt", "Lijntype", 3),
-                    ],
+                    controls: vec![deel(2, lijndikte), deel(3, lijntype::veld())],
                     align_h: None,
                     align_v: None,
                 },
@@ -7620,10 +7624,9 @@ impl NlcsOpentoolPlugin {
         .with_icon(IconKind::Svg(include_bytes!("../assets/icons/paneel.svg")))
         .with_disabled("resultaat")
         .with_disabled("eigenschap_lw")
-        .with_disabled("eigenschap_lt")
+        .with_disabled(lijntype::POPUP)
         .with_disabled("eigenschap_plot_aan")
         .with_disabled("eigenschap_plot_uit")
-        .with_searchable("eigenschap_lt")
         .with_tooltip(
             "talud_tekenen",
             "Vraagt de afstand en laat u de kruin en de teen aanklikken.",
@@ -7643,10 +7646,6 @@ impl NlcsOpentoolPlugin {
         .with_tooltip(
             "eigenschap_lw",
             "Lijndikte van deze laag. De NLCS staat een stap dunner of dikker toe.",
-        )
-        .with_tooltip(
-            "eigenschap_lt",
-            "Lijntype van deze laag. Typ om te zoeken, bijvoorbeeld 'hidden'. De lijntypen van de eigen hoofdgroep staan bovenaan. Het voorbeeld is vereenvoudigd; een ruitje is een NLCS-teken.",
         )
         .with_disabled("eigenschap_kleur_reset")
         // De twee placeholder-knoppen uit de schets: zichtbaar maar NIET
@@ -13591,11 +13590,18 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                         ("eigenschap_lw", "change", Some(DialogValue::Choice { index, .. })) => {
                             Some((Eigenschap::Lijndikte, *index))
                         }
-                        ("eigenschap_lt", "change", Some(DialogValue::Choice { index, .. })) => {
-                            Some((Eigenschap::Lijntype, *index))
-                        }
                         _ => None,
                     };
+                    if lijntype::gebeurtenis(
+                        state,
+                        host,
+                        &control_id,
+                        &action,
+                        value.as_ref(),
+                        &override_store_path(),
+                    ) {
+                        return;
+                    }
                     if let ("bedrijfsmap", Some(DialogValue::FilePath(pad))) =
                         (control_id.as_str(), &value)
                     {
@@ -15792,14 +15798,13 @@ mod tests {
             assert!(find_control(balk, id).is_some(), "{id}");
         }
         let pagina = eigenschappen_pagina(&panel);
-        for id in ["eigenschap_lw", "eigenschap_lt"] {
+        for id in ["eigenschap_lw", lijntype::POPUP] {
             assert!(find_control(pagina, id).is_some(), "{id}");
         }
         for id in BIJ_TEKENEN {
             assert!(find_control(inhoud, id).is_some(), "{id}");
         }
-        assert!(panel.searchable.contains(&"eigenschap_lt".to_string()));
-        for id in ["resultaat", "eigenschap_lw", "eigenschap_lt"] {
+        for id in ["resultaat", "eigenschap_lw", lijntype::POPUP] {
             assert!(
                 panel.disabled.contains(&id.to_string()),
                 "{id} must be registered read-only via PanelDef.disabled (STAP 0's framed look)"
@@ -16879,13 +16884,15 @@ mod tests {
     /// check alongside the structural guarantee above.
     #[test]
     fn panel_def_is_fast() {
+        // Ruim, want dit is een debugbouw: de ruim 1200 plaatjes van de
+        // lijntypen kosten daarin zo'n 45 ms.
         let start = std::time::Instant::now();
         let _ = NlcsOpentoolPlugin::panel_def();
         let _ = NlcsOpentoolPlugin::instellingen_dialog_def();
         let elapsed = start.elapsed();
         assert!(
-            elapsed.as_millis() < 50,
-            "both defs took {elapsed:?}, expected well under 50ms"
+            elapsed.as_millis() < 200,
+            "both defs took {elapsed:?}, expected well under 200ms"
         );
     }
 
@@ -19425,12 +19432,12 @@ mod tests {
             host.last_value("eigenschap_lw")
         );
         assert_eq!(kleurknop(&host), [210]);
-        assert!(
-            host.last_options("eigenschap_lt")
-                .is_some_and(|(o, i)| o[i].contains("  VH-TROTTOIRBAND-SO")),
-            "got {:?}",
-            host.last_value("eigenschap_lt")
-        );
+        let plek = lijntype_namen()
+            .iter()
+            .position(|naam| naam == "VH-TROTTOIRBAND-SO")
+            .unwrap();
+        assert_eq!(host.last_visible(&format!("lt_nu_{plek}")), Some(true));
+        assert_eq!(host.last_visible("lt_nu_leeg"), Some(false));
         // Zevende ronde (2026-12-24): het normaal/`_actief`-knoppenpaar is
         // TERUG — de zichtbaarheids-wissel die `update_panel_preview`
         // meestuurt. De plugin begint in Geometrie: die knop staat
@@ -21345,7 +21352,7 @@ mod tests {
         let voorbeeld = |naam| lijntype_voorbeeld(naam).unwrap();
         assert_eq!(voorbeeld("CONTINUOUS"), "───────");
         assert_eq!(voorbeeld("AM-AS-SO"), "─── ─ ─── ─");
-        assert_eq!(voorbeeld("V-AM-AS-SO"), "───× ─");
+        assert_eq!(voorbeeld("V-AM-AS-SO"), "───⫽ ─");
         assert_eq!(lijntype_tekst(""), "tekeningstandaard");
         let bron = NlcsOpentoolPlugin::nlcs_linetype_source();
         let zonder: Vec<String> = NlcsOpentoolPlugin::split_linetype_blocks(bron)
