@@ -4132,6 +4132,15 @@ kaartbeelden met `PluginRequest::UpdatePanel` naar de titel van het venster.
   (`schaalfactor_bij`): `-SO` volgt de plotschaal, de rest heeft ware grootte. Opmaken past
   symbolen, straatnamen en huisnummers aan een andere schaal aan. Een eigen boomsymbool
   (`SGR-BOOM_14`) en een factor voor bomen zijn op verzoek van Guido weer vervallen.
+- **Stijl** (`stijl.rs`, gekozen door Guido uit vijf voorstellen, 2026-12-28): een boom met
+  groepen (`bgt::GROEPEN`), onderdelen en symbolen. Per veld wint het onderdeel van de groep en
+  de groep van "alle onderdelen"; `Waarde::Nlcs` zet een veld onder een groep terug. Symbolen
+  staan apart, want op één laag (`IE-MEUBILAIR`) staan er tientallen. Bestanden: eigen
+  `bgt-stijl.json` gaat voor `ondergrond/stijl.json` in de bedrijfsmap. `zet_stijl` past alleen
+  aan wat in de stijl staat; wat de vorige stijl had veranderd gaat terug. Een door het bedrijf
+  vastgelegde laag blijft zoals hij is, en "Alles in één kleur" bij Opmaken gaat voor de
+  kleuren. Een `Popup` in een venster meldt openen als `toggle`, in een paneel als `change`.
+  Nog te doen: de knop "Wijs aan" (voorstel 3).
 
 Bekeken in de echte host (Brink, Deventer; 1498 objecten): zoeken, slepen, met en zonder
 vlakken, grijs, bewaren, de keuze na een herstart, en ongedaan maken in één stap. Niet

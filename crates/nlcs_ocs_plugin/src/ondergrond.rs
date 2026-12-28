@@ -12,6 +12,15 @@ pub(super) const CMD_ONDERGROND: &str = "NLCS_ONDERGROND_OPMAKEN";
 pub(super) const ICOON_ONDERGROND: &str = r##"<path d="M3 19.5H21M4.5 19.5V11.5L8.5 8L12.5 11.5V19.5"/><path stroke="#5fbf5f" d="M17.3 19.5V14.5M17.3 14.5a3.2 3.2 0 1 0-.01 0"/>"##;
 /// De eerste schaal zonder Annotatief; de ondergrond heeft een vaste schaal.
 const EERSTE_SCHAAL: usize = 1;
+const RAND: Color = {
+    let [r, g, b] = bgt::RANDKLEUR;
+    Color::Rgb { r, g, b }
+};
+const WIT: Color = Color::Rgb {
+    r: 255,
+    g: 255,
+    b: 255,
+};
 
 /// De eigen standaard van een gebruiker of bedrijf. Wat in een ouder bestand
 /// ontbreekt, krijgt de standaardwaarde.
@@ -352,10 +361,23 @@ impl InteractiveCommand for OndergrondDialoog {
 }
 
 /// Een laag van de bestaande ondergrond.
-fn ondergrondlaag(naam: &str) -> Option<LayerName> {
+pub(super) fn ondergrondlaag(naam: &str) -> Option<LayerName> {
     LayerName::parse(naam)
         .ok()
         .filter(|laag| laag.status == "B" && bgt::is_ondergrond(&laag.hoofdgroep, &laag.object))
+}
+
+/// De kleur van een laag met kleur `eigenlijk`, als er wel of geen gevulde
+/// vlakken onder liggen.
+pub(super) fn kleur_in_beeld(laag: &LayerName, eigenlijk: Color, gevuld: bool) -> Color {
+    match eigenlijk {
+        // Rode huisnummers vallen weg op de rode panden van PDOK.
+        _ if gevuld && laag.object == bgt::HUISNUMMER => WIT,
+        // Kleur 7 is wit op een donkere achtergrond en valt dan weg op de witte
+        // wegen en erven. PDOK geeft randen donkergrijs.
+        Color::Index(7) if gevuld => RAND,
+        kleur => kleur,
+    }
 }
 
 /// Een tekst met het midden op `plek`.
@@ -474,14 +496,6 @@ impl NlcsOpentoolPlugin {
             .filter_map(|laag| Some((laag.name.clone(), ondergrondlaag(&laag.name)?, laag.color)))
             .collect();
         let een_kleur = Color::from_index(i16::from(opmaak.kleur));
-        let [r, g, b] = bgt::RANDKLEUR;
-        let rand = Color::Rgb { r, g, b };
-        // Rode huisnummers vallen weg op de rode panden van PDOK.
-        let wit = Color::Rgb {
-            r: 255,
-            g: 255,
-            b: 255,
-        };
         let gevuld = opmaak.in_kleur && opmaak.vlakken;
         for (naam, laag, nu) in lagen {
             let vulling = laag.variant.as_deref() == Some("V");
@@ -495,7 +509,7 @@ impl NlcsOpentoolPlugin {
             } else {
                 // Eerder door Opmaken gekleurd: terug naar de kleur van de NLCS of
                 // de afspraak. Een laag met een andere kleur blijft zoals hij is.
-                let eigenlijk = if nu == een_kleur || nu == rand || nu == wit {
+                let eigenlijk = if nu == een_kleur || nu == RAND || nu == WIT {
                     status::spec_voor(&laag, "B").and_then(|spec| {
                         let store = eigen_keuzes(&spec, &override_store_path());
                         Self::lijn_keuzes(&spec, &store)
@@ -504,14 +518,9 @@ impl NlcsOpentoolPlugin {
                 } else {
                     Some(nu)
                 };
-                // Kleur 7 is wit op een donkere achtergrond en valt dan weg op de
-                // witte wegen en erven. PDOK geeft randen donkergrijs.
-                match eigenlijk {
-                    Some(_) if gevuld && laag.object == bgt::HUISNUMMER => Some(wit),
-                    Some(Color::Index(7)) if gevuld => Some(rand),
-                    kleur => kleur,
-                }
-                .filter(|kleur| *kleur != nu)
+                eigenlijk
+                    .map(|kleur| kleur_in_beeld(&laag, kleur, gevuld))
+                    .filter(|kleur| *kleur != nu)
             };
             let uit = if vulling {
                 Some(!gevuld)
@@ -539,6 +548,8 @@ impl NlcsOpentoolPlugin {
                 );
             }
         }
+        let stijl = stijl::Stijl::laad();
+        Self::zet_stijl(state, host, &stijl, &stijl, opmaak.in_kleur, schaal_index);
         Self::update_panel_preview(state, host);
     }
 

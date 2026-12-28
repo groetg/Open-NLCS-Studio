@@ -127,6 +127,7 @@ mod bgt;
 mod lijntype;
 mod ondergrond;
 mod status;
+mod stijl;
 mod talud;
 
 use acadrust::entities::{AttributeEntity, EntityCommon, Insert};
@@ -4126,6 +4127,8 @@ enum Aangewezen {
     Status(status::StatusOpdracht),
     /// Uit `OndergrondDialoog`.
     Ondergrond(ondergrond::Opdracht),
+    /// Uit `StijlDialoog`.
+    Stijl(Box<stijl::StijlOpdracht>),
     /// Uit `BgtDialoog`.
     Bgt(Box<bgt::BgtOpdracht>),
     /// Uit `TaludCommando`.
@@ -12788,6 +12791,10 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 Self::start_ondergrond(&mut self.state.lock().unwrap(), host);
                 true
             }
+            stijl::CMD_STIJL => {
+                Self::start_stijl(&mut self.state.lock().unwrap(), host);
+                true
+            }
             CMD_TALUD => {
                 Self::start_talud(&self.state.lock().unwrap(), host);
                 true
@@ -13525,6 +13532,7 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 Some(Aangewezen::Ondergrond(opdracht)) => {
                     Self::maak_ondergrond_op(state, host, &opdracht)
                 }
+                Some(Aangewezen::Stijl(opdracht)) => Self::neem_stijl_over(state, host, &opdracht),
                 Some(Aangewezen::Bgt(opdracht)) => Self::teken_bgt(state, host, *opdracht),
                 Some(Aangewezen::Talud(opdracht)) => Self::maak_talud(state, host, opdracht),
                 Some(Aangewezen::EigenObject {
@@ -14402,6 +14410,14 @@ mod tests {
                     Ok(Handle::NULL)
                 }
                 TableOperation::LayerModify { config } => {
+                    let laag = self.doc.layers.get_mut(&config.name);
+                    if let Some(laag) = laag.filter(|_| self.echt) {
+                        laag.color = config.color.unwrap_or(laag.color);
+                        laag.line_weight = config.lineweight.unwrap_or(laag.line_weight);
+                        if let Some(lijntype) = &config.linetype {
+                            laag.line_type.clone_from(lijntype);
+                        }
+                    }
                     self.gewijzigde_lagen.push(config);
                     Ok(ocs_plugin_api::host::Handle::NULL)
                 }
@@ -24011,6 +24027,68 @@ mod tests {
             let goed = [0.5, 1.0];
             assert_eq!(maten, goed);
         }
+    }
+
+    /// De stijl verandert lagen en symbolen, en gaat ook weer helemaal terug.
+    #[test]
+    fn stijl_van_de_ondergrond_heen_en_terug() {
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost {
+            echt: true,
+            ..RecordingHost::default()
+        };
+        let state = plugin.state.get_mut().unwrap();
+        NlcsOpentoolPlugin::teken_bgt(state, &mut host, bgt::proefopdracht(false));
+        let beeld = |host: &RecordingHost| {
+            let weg = host
+                .doc
+                .layers
+                .iter()
+                .find(|l| ["-OG-WEG", "-VH-"].iter().any(|deel| l.name.contains(deel)))
+                .unwrap();
+            let boom = host
+                .doc
+                .entities()
+                .find_map(|e| match e {
+                    EntityType::Insert(i) => Some(i.clone()),
+                    _ => None,
+                })
+                .unwrap();
+            (
+                weg.color,
+                weg.line_weight,
+                weg.line_type.clone(),
+                symboolnaam_van_blok(&boom.block_name).to_string(),
+                boom.x_scale(),
+            )
+        };
+        let eerst = beeld(&host);
+        assert_eq!((eerst.3.as_str(), eerst.4), ("SGR-BOOM-SO", 0.2));
+
+        let leeg = stijl::Stijl::default();
+        let stijl = stijl::proefstijl(
+            r#"{"regels":{"alles":{"dikte":{"eigen":-1}},
+                "groep Wegen en verharding":{"kleur":{"eigen":{"Aci":252}},
+                    "lijntype":{"eigen":"VH-GAZONBAND-SO"}}},
+                "symbolen":{"SGR-BOOM-SO":"SGR-BOOM_14"}}"#,
+        );
+        let zet = |state: &mut PluginState, host: &mut RecordingHost, stijl, oud| {
+            NlcsOpentoolPlugin::zet_stijl(state, host, stijl, oud, true, 7);
+        };
+        zet(state, &mut host, &stijl, &leeg);
+        let nu = beeld(&host);
+        assert_eq!(nu.0, Color::from_index(252));
+        assert!(nu.1 != eerst.1, "{:?}", nu.1);
+        assert_eq!(nu.2, "VH-GAZONBAND-SO");
+        // Dit symbool heeft een ware grootte.
+        assert_eq!((nu.3.as_str(), nu.4), ("SGR-BOOM_14", 1.0));
+
+        zet(state, &mut host, &leeg, &stijl);
+        let terug = beeld(&host);
+        assert_eq!((terug.0, terug.1), (eerst.0, LineWeight::Value(18)));
+        assert!(terug.2.eq_ignore_ascii_case(&eerst.2), "{}", terug.2);
+        assert_eq!(terug.3, eerst.3);
+        assert!(host.error_messages.is_empty(), "{:?}", host.error_messages);
     }
 
     #[test]

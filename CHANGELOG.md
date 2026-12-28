@@ -17,6 +17,10 @@ In gewone taal, nieuwste bovenaan.
   eigen keuzes voor straatnamen en huisnummers. Kiest u een andere schaal, dan passen
   teksten en symbolen zich daarop aan. Bewaar de opmaak als uw eigen standaard; een
   beheerder kan het voor het hele bedrijf doen.
+- **Stijl van de ondergrond** (tab Tools): kies per groep of onderdeel van de BGT een andere
+  kleur, een stapje dunnere of dikkere lijn of een ander lijntype, en vervang symbolen door
+  andere, ook eigen symbolen. Een beheerder bewaart de stijl voor het hele bedrijf. Daarna
+  krijgt elke download die stijl.
 - **Lijntype kiezen uit getekende lijnen**: een klik op het lijntype opent een breder
   venster. Elke lijn staat er getekend, met de naam klein ernaast. U kunt zoeken en
   bladeren; de lijntypen van de eigen hoofdgroep staan vooraan. Lijntypen voor

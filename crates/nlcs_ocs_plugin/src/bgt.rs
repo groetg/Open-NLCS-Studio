@@ -8,7 +8,7 @@
 use super::*;
 use acadrust::entities::{BoundaryEdge, BoundaryPath, Hatch, PolylineEdge};
 use acadrust::types::Vector2;
-use nlcs_core::bgt::{self as kern, Punt};
+use nlcs_core::bgt as kern;
 use ocs_plugin_api::dialog::{
     DialogActionResponse, DialogEvent, LonLat, MapTile, MapTileId, MapUpdate, MapView,
 };
@@ -1127,7 +1127,7 @@ impl NlcsOpentoolPlugin {
             gemaakt: HashMap::new(),
         };
         let symbolen = alle_symbolen();
-        let mut blokken: HashMap<&'static str, Option<(String, f64)>> = HashMap::new();
+        let mut blokken: HashMap<&'static str, _> = HashMap::new();
         let (mut vullingen, mut lijnen, mut inserts, mut teksten) =
             (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let mut zonder_symbool = 0;
@@ -1216,10 +1216,16 @@ impl NlcsOpentoolPlugin {
                         continue;
                     }
                     let blok = kern::punt(collectie, soort, plus).and_then(|punt| {
-                        let (blok, factor) = blokken
+                        let (blok, factor, _) = blokken
                             .entry(punt.symbool)
                             .or_insert_with(|| {
-                                Self::bgt_blok(host, &punt, &symbolen, units, opmaak.schaal_index)
+                                Self::ondergrondblok(
+                                    host,
+                                    punt.symbool,
+                                    &symbolen,
+                                    units,
+                                    opmaak.schaal_index,
+                                )
                             })
                             .clone()?;
                         let plek = (punt.hoofdgroep, punt.object);
@@ -1298,14 +1304,14 @@ impl NlcsOpentoolPlugin {
 
     /// Het blok voor een symbool, in de versie voor Bestaand als die er is, met de
     /// schaal die elk ander symbool ook krijgt.
-    fn bgt_blok(
+    pub(super) fn ondergrondblok(
         host: &mut dyn HostApi,
-        punt: &Punt,
+        symbool: &str,
         symbolen: &[SymbolEntry],
         units: i16,
         schaal_index: usize,
-    ) -> Option<(String, f64)> {
-        let entry = symbool_voor_status(punt.symbool, "B", symbolen)?;
+    ) -> Option<(String, f64, Vec<AttributeEntity>)> {
+        let entry = symbool_voor_status(symbool, "B", symbolen)?;
         let plan = Self::prepare_direct_symbol(&entry.path, 1.0)?;
         let bestand = acadrust::DwgReader::from_file(&entry.path)
             .ok()
@@ -1313,7 +1319,7 @@ impl NlcsOpentoolPlugin {
             .map_or(0, |doc| doc.header.insertion_units);
         let (factor, _) = Self::schaalfactor_bij(schaal_index, &entry.name, units, bestand);
         let blok = Self::zorg_voor_blok_in_groep(host, entry, plan.base, plan.entities)?;
-        Some((blok, factor))
+        Some((blok, factor, plan.attributes))
     }
 }
 

@@ -211,6 +211,76 @@ pub fn is_ondergrond(hoofdgroep: &str, object: &str) -> bool {
             .any(|[_, _, _, h, o, _]| *h == hoofdgroep && *o == object)
 }
 
+/// De groepen waarin de onderdelen van de ondergrond staan.
+pub const GROEPEN: [&str; 10] = [
+    "Wegen en verharding",
+    "Bebouwing",
+    "Water",
+    "Terrein",
+    "Groen",
+    "Hekken en muren",
+    "Kunstwerken",
+    "Spoor",
+    "Straatmeubilair",
+    "Overig",
+];
+
+/// De groep van een object, als index in `GROEPEN`.
+pub fn groep(hoofdgroep: &str, object: &str) -> usize {
+    let begint = |deel: &str| object == deel || object.starts_with(&format!("{deel}_"));
+    let naam = match hoofdgroep {
+        "VH" => "Wegen en verharding",
+        "OG" if begint("WEG") => "Wegen en verharding",
+        "OG" if begint("BEBOUWING") => "Bebouwing",
+        "OG" if begint("WATER") => "Water",
+        "OG" if begint("TERREIN") => "Terrein",
+        "GR" => "Groen",
+        "GK" => "Hekken en muren",
+        "IE" if begint("CONSTRUCTIEVE AFSCHEIDING") => "Hekken en muren",
+        "KW" => "Kunstwerken",
+        "AM" if begint("AS_SPOOR") => "Spoor",
+        "IE" => "Straatmeubilair",
+        _ => "Overig",
+    };
+    GROEPEN.iter().position(|g| *g == naam).unwrap_or(9)
+}
+
+/// Alle objecten waar iets uit de BGT op kan komen, op naam. De straatnamen
+/// horen daar niet bij; die hebben hun eigen opmaak.
+pub fn onderdelen() -> Vec<Plek> {
+    let huisnummer = Plek {
+        hoofdgroep: "OG",
+        object: HUISNUMMER,
+    };
+    let mut uit: Vec<Plek> = MAPPING
+        .iter()
+        .map(|&[_, _, _, hoofdgroep, object, _]| Plek { hoofdgroep, object })
+        .chain([KRUIN, OVERIG, huisnummer])
+        .collect();
+    uit.sort_by_key(|plek| (plek.object, plek.hoofdgroep));
+    uit.dedup();
+    uit
+}
+
+/// Alle symbolen die de BGT gebruikt, op naam, met het object voor de laag.
+pub fn symbolen() -> Vec<(Plek, &'static str)> {
+    let mut uit: Vec<(Plek, &'static str)> = MAPPING
+        .iter()
+        .filter_map(|[collectie, soort, plus, ..]| punt(collectie, soort, plus))
+        .chain([BOOM])
+        .map(|p| {
+            let plek = Plek {
+                hoofdgroep: p.hoofdgroep,
+                object: p.object,
+            };
+            (plek, p.symbool)
+        })
+        .collect();
+    uit.sort_by_key(|(_, symbool)| *symbool);
+    uit.dedup_by_key(|(_, symbool)| *symbool);
+    uit
+}
+
 /// Van lengte- en breedtegraad (WGS 84) naar RD in meters. Een benadering tot op
 /// ongeveer een halve meter: genoeg om een gebied aan te wijzen.
 pub fn naar_rd([lengte, breedte]: [f64; 2]) -> [f64; 2] {
@@ -289,6 +359,29 @@ mod tests {
                 assert!((terug[i] - ll[i]).abs() < 1e-5, "{terug:?} {ll:?}");
             }
         }
+    }
+
+    #[test]
+    fn elk_onderdeel_heeft_een_groep_en_staat_er_een_keer() {
+        let onderdelen = onderdelen();
+        for (i, naam) in GROEPEN.iter().enumerate() {
+            let gebruikt = onderdelen
+                .iter()
+                .any(|p| groep(p.hoofdgroep, p.object) == i);
+            assert!(gebruikt, "{naam}");
+        }
+        let uniek: std::collections::HashSet<_> = onderdelen
+            .iter()
+            .map(|p| (p.hoofdgroep, p.object))
+            .collect();
+        assert_eq!(uniek.len(), onderdelen.len());
+        assert!(symbolen().contains(&(
+            Plek {
+                hoofdgroep: "GR",
+                object: "BOOM"
+            },
+            "SGR-BOOM-SO"
+        )));
     }
 
     #[test]

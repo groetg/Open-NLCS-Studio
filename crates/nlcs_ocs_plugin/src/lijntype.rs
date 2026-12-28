@@ -8,10 +8,13 @@
 use super::*;
 
 pub(super) const POPUP: &str = "eigenschap_lt_popup";
+pub(super) const LABEL: &str = "eigenschap_lt_label";
+pub(super) const NU: &str = "lijntype_nu";
 const ZOEK: &str = "lijntype_zoek";
 const VORIGE: &str = "lijntype_vorige";
 const VOLGENDE: &str = "lijntype_volgende";
-const PER_PAGINA: usize = 12;
+/// Meer past er niet boven of onder het veld in het venster van de stijl.
+pub(super) const PER_PAGINA_KORT: usize = 5;
 const VELD_HOOGTE: f32 = 28.0;
 const POPUP_BREEDTE: f32 = 520.0;
 /// Goed te zien op een lichte en op een donkere achtergrond.
@@ -19,10 +22,27 @@ const LIJN: &str = "#35a7f2";
 const NAAM: &str = "#9ca6ae";
 
 /// Waar de lijst staat: het zoekwoord en de pagina.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub(super) struct Lijst {
     zoek: String,
     pagina: usize,
+    per_pagina: usize,
+}
+
+impl Lijst {
+    pub(super) fn nieuw(per_pagina: usize) -> Self {
+        Self {
+            zoek: String::new(),
+            pagina: 0,
+            per_pagina,
+        }
+    }
+}
+
+impl Default for Lijst {
+    fn default() -> Self {
+        Self::nieuw(12)
+    }
 }
 
 /// Vet en met gangbare lettertypen: dunne kleine letters vallen als plaatje weg.
@@ -322,7 +342,7 @@ pub(super) fn veld() -> DialogControl {
         keuze.push(knop(format!("lt_kies_{i}"), regel_svg(naam, patroon), 20.0));
     }
     kolom(vec![
-        label("eigenschap_lt_label", "Lijntype"),
+        label(LABEL, "Lijntype"),
         DialogControl::Popup {
             id: POPUP.to_string(),
             width: Some(POPUP_BREEDTE),
@@ -343,7 +363,7 @@ pub(super) fn veld() -> DialogControl {
                     align_h: None,
                     align_v: None,
                 },
-                label("lijntype_nu", ""),
+                label(NU, ""),
             ],
         },
     ])
@@ -368,20 +388,28 @@ pub(super) fn toon_huidig(naam: Option<&str>, vrij: bool) -> Vec<(String, Dialog
     uit
 }
 
-/// Een gebeurtenis in het venster. `true` als die hier hoort.
-pub(super) fn gebeurtenis(
-    state: &mut PluginState,
-    host: &mut dyn HostApi,
+/// Wat een gebeurtenis in het venster oplevert.
+pub(super) enum Uitkomst {
+    /// Nieuwe waarden voor de lijst.
+    Lijst(HashMap<String, DialogValue>),
+    /// Het gekozen lijntype; leeg is de tekeningstandaard.
+    Gekozen(String),
+}
+
+/// Een gebeurtenis in het venster; `None` als die hier niet hoort.
+pub(super) fn in_venster(
+    lijst: &mut Lijst,
+    typen: &Keuzes<String>,
+    vervallen: bool,
     control_id: &str,
     action: &str,
     value: Option<&DialogValue>,
-    path: &Path,
-) -> bool {
-    let lijst = &mut state.wizard.lijntype_lijst;
+) -> Option<Uitkomst> {
     let mut leegmaken = false;
     match (control_id, action, value) {
-        (POPUP, "change", Some(DialogValue::Bool(true))) => {
-            *lijst = Lijst::default();
+        // Een paneel meldt het openen als "change", een venster als "toggle".
+        (POPUP, "change" | "toggle", Some(DialogValue::Bool(true))) => {
+            *lijst = Lijst::nieuw(lijst.per_pagina);
             leegmaken = true;
         }
         (ZOEK, "change", Some(DialogValue::Text(tekst))) => {
@@ -391,21 +419,46 @@ pub(super) fn gebeurtenis(
         (VORIGE, "click", _) => lijst.pagina = lijst.pagina.saturating_sub(1),
         (VOLGENDE, "click", _) => lijst.pagina += 1,
         (id, "click", _) => {
-            let Some(keuze) = id.strip_prefix("lt_kies_") else {
-                return false;
-            };
-            let naam = match keuze.parse::<usize>() {
+            let naam = match id.strip_prefix("lt_kies_")?.parse::<usize>() {
                 Ok(i) => patronen().get(i).map_or("", |(naam, _)| naam),
                 Err(_) => "",
             };
+            return Some(Uitkomst::Gekozen(naam.to_string()));
+        }
+        _ => return None,
+    }
+    Some(Uitkomst::Lijst(lijst_waarden(
+        lijst, typen, vervallen, leegmaken,
+    )))
+}
+
+/// Een gebeurtenis in het venster van het paneel. `true` als die hier hoort.
+pub(super) fn gebeurtenis(
+    state: &mut PluginState,
+    host: &mut dyn HostApi,
+    control_id: &str,
+    action: &str,
+    value: Option<&DialogValue>,
+    path: &Path,
+) -> bool {
+    let is_van_ons =
+        [POPUP, ZOEK, VORIGE, VOLGENDE].contains(&control_id) || control_id.starts_with("lt_kies_");
+    let Some((typen, laag)) = is_van_ons.then(|| keuzes(state, host, path)).flatten() else {
+        return is_van_ons;
+    };
+    let lijst = &mut state.wizard.lijntype_lijst;
+    let vervallen = laag.starts_with('V');
+    match in_venster(lijst, &typen, vervallen, control_id, action, value) {
+        Some(Uitkomst::Lijst(waarden)) => {
+            host.update_panel(PANEL_ID, waarden);
+        }
+        Some(Uitkomst::Gekozen(naam)) => {
             let dicht = DialogValue::Bool(false);
             host.update_panel(PANEL_ID, HashMap::from([(POPUP.to_string(), dicht)]));
-            kies(state, host, naam, path);
-            return true;
+            kies(state, host, &naam, path);
         }
-        _ => return false,
+        None => return false,
     }
-    toon_lijst(state, host, leegmaken, path);
     true
 }
 
@@ -460,16 +513,17 @@ fn treffers(typen: &Keuzes<String>, zoek: &str, vervallen: bool) -> Vec<String> 
     uit.into_iter().map(|(_, naam)| naam.clone()).collect()
 }
 
-fn toon_lijst(state: &mut PluginState, host: &mut dyn HostApi, leegmaken: bool, path: &Path) {
-    let Some((typen, laag)) = keuzes(state, host, path) else {
-        return;
-    };
-    let lijst = &mut state.wizard.lijntype_lijst;
-    let namen = treffers(&typen, &lijst.zoek, laag.starts_with('V'));
-    let paginas = namen.len().div_ceil(PER_PAGINA).max(1);
+fn lijst_waarden(
+    lijst: &mut Lijst,
+    typen: &Keuzes<String>,
+    vervallen: bool,
+    leegmaken: bool,
+) -> HashMap<String, DialogValue> {
+    let namen = treffers(typen, &lijst.zoek, vervallen);
+    let paginas = namen.len().div_ceil(lijst.per_pagina).max(1);
     lijst.pagina = lijst.pagina.min(paginas - 1);
-    let begin = lijst.pagina * PER_PAGINA;
-    let eind = (begin + PER_PAGINA).min(namen.len());
+    let begin = lijst.pagina * lijst.per_pagina;
+    let eind = (begin + lijst.per_pagina).min(namen.len());
     let hier = &namen[begin..eind];
     let toont = |naam: &str| hier.iter().any(|n| n.trim().eq_ignore_ascii_case(naam));
 
@@ -493,11 +547,11 @@ fn toon_lijst(state: &mut PluginState, host: &mut dyn HostApi, leegmaken: bool, 
     };
     let bron = if typen.bedrijf { "Bedrijf" } else { "NLCS" };
     let nu = format!("Nu: {}   ({bron}: {})", naam(typen.gekozen), naam(0));
-    zet("lijntype_nu", DialogValue::Text(nu));
+    zet(NU, DialogValue::Text(nu));
     if leegmaken {
         zet(ZOEK, DialogValue::Text(String::new()));
     }
-    host.update_panel(PANEL_ID, values);
+    values
 }
 
 #[cfg(test)]
