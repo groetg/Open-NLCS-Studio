@@ -7,6 +7,7 @@
 //! 2026-12-28).
 
 use crate::bgt_mapping::{Regel, MAPPING};
+use std::sync::OnceLock;
 
 /// Wat er uit de BGT wordt opgehaald. Wijken, buurten en dergelijke niet: dat
 /// zijn bestuurlijke gebieden, geen topografie.
@@ -179,6 +180,104 @@ pub fn vulkleur(collectie: &str, soort: &str, plus: &str) -> Option<[u8; 3]> {
     kleur.map(|k| [(k >> 16) as u8, (k >> 8) as u8, k as u8])
 }
 
+/// De laag voor inritten. De NLCS kent een inrit alleen als kantopsluiting en niet
+/// als vlak; daarom komt er op `WEG` niets anders dan inritten.
+pub const INRIT: &str = "WEG";
+
+/// De functies van een wegdeel, met het object voor de laag van het vlak. Wat er
+/// niet in staat, is door de bronhouder nog niet ingedeeld.
+const WEGFUNCTIES: [(&str, &str); 16] = [
+    ("inrit", INRIT),
+    ("woonerf", "TERREIN_ERF"),
+    ("ruiterpad", "WEG_ONVERHARD"),
+    ("baan voor vliegverkeer", "WEG_VERHARD"),
+    ("rijbaan autosnelweg", "WEG_HOOFDSTRUCTUUR"),
+    ("rijbaan autoweg", "WEG_HOOFDSTRUCTUUR"),
+    ("rijbaan regionale weg", "WEG_HOOFDSTRUCTUUR"),
+    ("rijbaan lokale weg", "WEG_RIJWEG"),
+    ("fietspad", "WEG_RIJWIELPAD"),
+    ("parkeervlak", "WEG_PARKEERPLAATS"),
+    ("voetpad", "WEG_VOETPAD"),
+    ("voetgangersgebied", "WEG_VOETPAD"),
+    ("voetpad op trap", "WEG_VOETPAD_TRAP"),
+    ("OV-baan", "WEG_BUSBAAN"),
+    ("spoorbaan", "WEG_SPOORBAAN"),
+    ("overweg", "WEG_SPOORBAAN"),
+];
+
+/// Het object voor de laag van een gevuld vlak. Anders dan de lijn eromheen volgt
+/// een vlak bij wegen en verharding de functie en niet het materiaal, zoals de
+/// kleuren van PDOK. Zo heeft elke vlaklaag maar één kleur.
+pub fn vlakplek(collectie: &str, soort: &str, plus: &str) -> Plek {
+    let og = |object| Plek {
+        hoofdgroep: "OG",
+        object,
+    };
+    match collectie {
+        "wegdeel" => og(WEGFUNCTIES
+            .iter()
+            .find(|(functie, _)| *functie == soort)
+            .map_or("WEG_WEGVAK", |(_, object)| object)),
+        "ondersteunendwegdeel" => og("WEG_WEGVAK_WEGVAKONDERDEEL"),
+        _ => {
+            let plek = plek(collectie, soort, plus);
+            match (plek.hoofdgroep, plek.object, collectie) {
+                ("VH", object, _) if !object.starts_with("ONVERHARD") => og("TERREIN_ONBEGROEID"),
+                ("OG", "WATER", "ondersteunendwaterdeel") => og("TERREIN_OEVER"),
+                ("OG", "WATER", "waterdeel") if soort == "watervlakte" => og("WATER_MEER"),
+                _ => plek,
+            }
+        }
+    }
+}
+
+/// De vulkleur van elke vlaklaag.
+fn vlakkleuren() -> &'static [(Plek, [u8; 3])] {
+    static KLEUREN: OnceLock<Vec<(Plek, [u8; 3])>> = OnceLock::new();
+    KLEUREN.get_or_init(|| {
+        let mut uit: Vec<(Plek, [u8; 3])> = Vec::new();
+        for (plek, kleur) in alle_vlakken() {
+            if !uit.iter().any(|(p, _)| *p == plek) {
+                uit.push((plek, kleur));
+            }
+        }
+        uit
+    })
+}
+
+/// Elke soort vlak met zijn laag en de kleur bij PDOK; de meest gewone kleur van
+/// een laag eerst.
+fn alle_vlakken() -> Vec<(Plek, [u8; 3])> {
+    let mut soorten: Vec<(String, &str, &str)> = ["rijbaan regionale weg", "transitie"]
+        .into_iter()
+        .chain(WEGFUNCTIES.iter().map(|(functie, _)| *functie))
+        .map(|functie| ("wegdeel".to_string(), functie, ""))
+        .collect();
+    for [collectie, soort, plus, ..] in MAPPING {
+        if *collectie != "wegdeel" {
+            soorten.push((collectie.to_string(), soort, plus));
+            soorten.push((format!("{collectie}_vlak"), soort, plus));
+        }
+    }
+    soorten
+        .iter()
+        .filter_map(|(collectie, soort, plus)| {
+            Some((
+                vlakplek(collectie, soort, plus),
+                vulkleur(collectie, soort, plus)?,
+            ))
+        })
+        .collect()
+}
+
+/// De vulkleur van een vlaklaag; `None` als er geen vlakken op komen.
+pub fn vlakkleur(hoofdgroep: &str, object: &str) -> Option<[u8; 3]> {
+    vlakkleuren()
+        .iter()
+        .find(|(plek, _)| plek.hoofdgroep == hoofdgroep && plek.object == object)
+        .map(|(_, kleur)| *kleur)
+}
+
 /// Het symbool voor een punt; `None` als de NLCS er geen heeft.
 pub fn punt(collectie: &str, soort: &str, plus: &str) -> Option<Punt> {
     // Ook zonder nadere aanduiding: de BGT kent als vegetatiepunt alleen de boom.
@@ -256,6 +355,7 @@ pub fn onderdelen() -> Vec<Plek> {
         .iter()
         .map(|&[_, _, _, hoofdgroep, object, _]| Plek { hoofdgroep, object })
         .chain([KRUIN, OVERIG, huisnummer])
+        .chain(vlakkleuren().iter().map(|(plek, _)| *plek))
         .collect();
     uit.sort_by_key(|plek| (plek.object, plek.hoofdgroep));
     uit.dedup();
@@ -382,6 +482,22 @@ mod tests {
             },
             "SGR-BOOM-SO"
         )));
+    }
+
+    /// Elke vlaklaag heeft één kleur, want een vlak staat op ByLayer. Alleen hier
+    /// wijkt dat af van PDOK: de drie soorten hoofdwegen delen een laag, en een
+    /// vegetatievlak zonder soort krijgt het groen van de groenvoorziening.
+    #[test]
+    fn elke_vlaklaag_heeft_een_kleur() {
+        let mut dubbel = Vec::new();
+        for (plek, kleur) in alle_vlakken() {
+            let laag = vlakkleur(plek.hoofdgroep, plek.object).unwrap();
+            if laag != kleur {
+                dubbel.push((plek.object, kleur, laag));
+            }
+        }
+        dubbel.retain(|(object, ..)| !["WEG_HOOFDSTRUCTUUR", "GROENVOORZIENING"].contains(object));
+        assert!(dubbel.is_empty(), "{dubbel:x?}");
     }
 
     #[test]

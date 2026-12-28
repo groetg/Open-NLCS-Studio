@@ -17,6 +17,8 @@ const LIJST: &str = "stijl_lijst";
 const ZOEK: &str = "stijl_zoek";
 const KLEUR: &str = "stijl_kleur";
 const KLEURVELD: &str = "stijl_kleurveld";
+const VULKLEUR: &str = "stijl_vulkleur";
+const VULKLEURVELD: &str = "stijl_vulkleurveld";
 const DIKTE: &str = "stijl_dikte";
 const LIJNTYPE: &str = "stijl_lijntype";
 const SYMBOOL: &str = "stijl_symbool";
@@ -42,6 +44,9 @@ enum Waarde<T> {
 struct Regel {
     #[serde(skip_serializing_if = "Option::is_none")]
     kleur: Option<Waarde<Vulkleur>>,
+    /// Van de gevulde vlakken; `Nlcs` is hier de kleur van PDOK.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    vulkleur: Option<Waarde<Vulkleur>>,
     /// Stappen dikker (1) of dunner (-1) dan de NLCS.
     #[serde(skip_serializing_if = "Option::is_none")]
     dikte: Option<Waarde<i8>>,
@@ -55,6 +60,7 @@ impl Regel {
         let Some(groep) = groep else { return self };
         Regel {
             kleur: self.kleur.or_else(|| groep.kleur.clone()),
+            vulkleur: self.vulkleur.or_else(|| groep.vulkleur.clone()),
             dikte: self.dikte.or_else(|| groep.dikte.clone()),
             lijntype: self.lijntype.or_else(|| groep.lijntype.clone()),
         }
@@ -65,6 +71,11 @@ impl Regel {
         match self.kleur {
             Some(Waarde::Eigen(_)) => uit.push("andere kleur"),
             Some(Waarde::Nlcs) => uit.push("kleur NLCS"),
+            None => {}
+        }
+        match self.vulkleur {
+            Some(Waarde::Eigen(_)) => uit.push("andere vulkleur"),
+            Some(Waarde::Nlcs) => uit.push("vulkleur PDOK"),
             None => {}
         }
         match self.dikte {
@@ -374,6 +385,7 @@ impl StijlDialoog {
         match rij {
             Rij::Alles => "Alle onderdelen".to_string(),
             Rij::Groep(groep) => bgt::GROEPEN[groep].to_string(),
+            Rij::Object(i) if self.objecten[i].object == bgt::INRIT => "Weg (inrit)".to_string(),
             Rij::Object(i) => leesbaar(self.objecten[i].object),
             Rij::Symbolen => "Symbolen".to_string(),
             Rij::Symbool(i) => symboolnaam(self.nlcs_symbolen[i].1),
@@ -560,14 +572,15 @@ impl StijlDialoog {
         let regel = self.eigen_regel(rij);
         let mut uit = HashMap::new();
         let mut zet = |id: &str, waarde| uit.insert(id.to_string(), waarde);
-        let opties = |ouder: &Option<String>, eigen: &[&str]| -> Vec<String> {
+        let opties_van = |ouder: &Option<String>, bron: &str, eigen: &[&str]| -> Vec<String> {
             ouder
                 .iter()
                 .map(|naam| format!("Zoals {naam}"))
-                .chain(std::iter::once("Volgens NLCS".to_string()))
+                .chain(std::iter::once(format!("Volgens {bron}")))
                 .chain(eigen.iter().map(|tekst| tekst.to_string()))
                 .collect()
         };
+        let opties = |ouder: &Option<String>, eigen: &[&str]| opties_van(ouder, "NLCS", eigen);
         let lijn = self.sleutel(rij).is_some();
         zet("stijl_naam", DialogValue::Text(self.naam(rij)));
         zet("stijl_uitleg", DialogValue::Text(self.uitleg()));
@@ -587,6 +600,22 @@ impl StijlDialoog {
         if let Some(kleur) = eigen_kleur {
             let kleur = NlcsOpentoolPlugin::vulkleur_naar_cadkleur(kleur);
             zet(KLEURVELD, DialogValue::CadColor(kleur));
+        }
+        let ouder = self.ouder_met(rij, |r| r.vulkleur.is_some());
+        zet(
+            VULKLEUR,
+            DialogValue::ChoiceOptions {
+                selected_index: index_van(regel.vulkleur.as_ref(), ouder.is_some(), |_| 0),
+                options: opties_van(&ouder, "PDOK", &["Andere vulkleur"]),
+            },
+        );
+        let eigen_vulkleur = match &regel.vulkleur {
+            Some(Waarde::Eigen(kleur)) => Some(*kleur),
+            _ => None,
+        };
+        if let Some(kleur) = eigen_vulkleur {
+            let kleur = NlcsOpentoolPlugin::vulkleur_naar_cadkleur(kleur);
+            zet(VULKLEURVELD, DialogValue::CadColor(kleur));
         }
         let ouder = self.ouder_met(rij, |r| r.dikte.is_some());
         zet(
@@ -639,6 +668,8 @@ impl StijlDialoog {
         for (id, zien) in [
             (KLEUR, lijn),
             (KLEURVELD, eigen_kleur.is_some()),
+            (VULKLEUR, lijn && self.pdok_vulkleur(rij) != Some(None)),
+            (VULKLEURVELD, eigen_vulkleur.is_some()),
             (DIKTE, lijn),
             (LIJNTYPE, lijn),
             (lijntype::LABEL, false),
@@ -704,6 +735,15 @@ impl StijlDialoog {
             _ => None,
         }
         .unwrap_or(Vulkleur::Aci(252))
+    }
+
+    /// De vulkleur van PDOK voor een onderdeel, `Some(None)` als er geen vlakken
+    /// op komen; `None` voor een groep.
+    fn pdok_vulkleur(&self, rij: Rij) -> Option<Option<Vulkleur>> {
+        let Rij::Object(i) = rij else { return None };
+        let plek = self.objecten[i];
+        let kleur = bgt::vlakkleur(plek.hoofdgroep, plek.object);
+        Some(kleur.map(|[r, g, b]| Vulkleur::Rgb(r, g, b)))
     }
 
     fn lijntypekeuzes(&self) -> Keuzes<String> {
@@ -786,6 +826,12 @@ impl StijlDialoog {
             keuzelijst(KLEUR, "Kleur"),
             DialogControl::CadColorPicker {
                 id: KLEURVELD.to_string(),
+                label: String::new(),
+                default: CadColor::Index(252),
+            },
+            keuzelijst(VULKLEUR, "Gevulde vlakken"),
+            DialogControl::CadColorPicker {
+                id: VULKLEURVELD.to_string(),
                 label: String::new(),
                 default: CadColor::Index(252),
             },
@@ -926,6 +972,16 @@ impl InteractiveCommand for StijlDialoog {
             (KLEURVELD, _, Some(DialogValue::CadColor(kleur))) => {
                 let kleur = NlcsOpentoolPlugin::cadkleur_naar_vulkleur(kleur);
                 self.zet(|regel| regel.kleur = kleur.map(Waarde::Eigen));
+            }
+            (VULKLEUR, _, Some(DialogValue::Choice { index, .. })) => {
+                let ouder = self.ouder_met(gekozen, |r| r.vulkleur.is_some()).is_some();
+                let begin = self.pdok_vulkleur(gekozen).flatten();
+                let begin = begin.unwrap_or(Vulkleur::Aci(253));
+                self.zet(|regel| regel.vulkleur = waarde_bij(index, ouder, |_| begin));
+            }
+            (VULKLEURVELD, _, Some(DialogValue::CadColor(kleur))) => {
+                let kleur = NlcsOpentoolPlugin::cadkleur_naar_vulkleur(kleur);
+                self.zet(|regel| regel.vulkleur = kleur.map(Waarde::Eigen));
             }
             (DIKTE, _, Some(DialogValue::Choice { index, .. })) => {
                 let ouder = self.ouder_met(gekozen, |r| r.dikte.is_some()).is_some();
@@ -1090,9 +1146,7 @@ impl NlcsOpentoolPlugin {
             .layers
             .iter()
             .filter_map(|laag| Some((laag.clone(), ondergrond::ondergrondlaag(&laag.name)?)))
-            .filter(|(_, laag)| {
-                laag.variant.as_deref() != Some("V") && laag.object != bgt::STRAATNAAM
-            })
+            .filter(|(_, laag)| laag.object != bgt::STRAATNAAM)
             .collect();
         for (nu, laag) in lagen {
             let regel = stijl.regel(&laag.hoofdgroep, &laag.object);
@@ -1103,6 +1157,24 @@ impl NlcsOpentoolPlugin {
             let Some(basis) = basis(&laag).filter(|basis| !basis.vast) else {
                 continue;
             };
+            if laag.variant.as_deref() == Some("V") {
+                let kleur = match (&regel.vulkleur, &vorige.vulkleur) {
+                    (Some(Waarde::Eigen(kleur)), _) => Some(*kleur),
+                    (_, Some(Waarde::Eigen(_))) => bgt::vlakkleur(&laag.hoofdgroep, &laag.object)
+                        .map(|[r, g, b]| Vulkleur::Rgb(r, g, b)),
+                    _ => None,
+                };
+                Self::wijzig_laag(
+                    state,
+                    host,
+                    &nu,
+                    LayerConfig {
+                        color: kleur.map(Self::vulkleur_naar_lagkleur),
+                        ..Default::default()
+                    },
+                );
+                continue;
+            }
             let kleur = match (&regel.kleur, &vorige.kleur) {
                 _ if !kleuren => None,
                 (Some(Waarde::Eigen(kleur)), _) => Some(Self::vulkleur_naar_lagkleur(*kleur)),
@@ -1138,24 +1210,38 @@ impl NlcsOpentoolPlugin {
                 }
             }
             let config = LayerConfig {
-                name: nu.name.clone(),
-                color: kleur.filter(|kleur| *kleur != nu.color),
+                color: kleur,
                 lineweight: dikte
-                    .map(|dikte| LineWeight::from_value((dikte * 100.0).round() as i16))
-                    .filter(|dikte| *dikte != nu.line_weight),
+                    .map(|dikte| LineWeight::from_value((dikte * 100.0).round() as i16)),
                 linetype: lijntype,
                 ..Default::default()
             };
-            if config.color.is_none() && config.lineweight.is_none() && config.linetype.is_none() {
-                continue;
-            }
-            if let Err(e) = host.table_operation(TableOperation::LayerModify { config }) {
-                let naam = &nu.name;
-                let melding = format!("NLCS stijl: laag '{naam}' kon niet worden aangepast: {e}.");
-                Self::error(state, host, &melding);
-            }
+            Self::wijzig_laag(state, host, &nu, config);
         }
         Self::vervang_symbolen(state, host, stijl, oud, schaal_index);
+    }
+
+    /// Past een laag aan, als er iets aan verandert.
+    fn wijzig_laag(
+        state: &mut PluginState,
+        host: &mut dyn HostApi,
+        nu: &acadrust::tables::Layer,
+        nieuw: LayerConfig,
+    ) {
+        let config = LayerConfig {
+            name: nu.name.clone(),
+            color: nieuw.color.filter(|kleur| *kleur != nu.color),
+            lineweight: nieuw.lineweight.filter(|dikte| *dikte != nu.line_weight),
+            ..nieuw
+        };
+        if config.color.is_none() && config.lineweight.is_none() && config.linetype.is_none() {
+            return;
+        }
+        if let Err(e) = host.table_operation(TableOperation::LayerModify { config }) {
+            let naam = &nu.name;
+            let melding = format!("NLCS stijl: laag '{naam}' kon niet worden aangepast: {e}.");
+            Self::error(state, host, &melding);
+        }
     }
 
     fn vervang_symbolen(

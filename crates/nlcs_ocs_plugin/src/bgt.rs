@@ -968,11 +968,11 @@ impl InteractiveCommand for BgtDialoog {
 /// De lagen voor één download: elke laag wordt één keer gemaakt.
 struct Lagen {
     discipline: String,
-    gemaakt: HashMap<String, Option<(String, Color)>>,
+    gemaakt: HashMap<String, Option<String>>,
 }
 
 impl Lagen {
-    /// De naam en de kleur van de laag; `None` als hij niet te maken is.
+    /// De naam van de laag; `None` als hij niet te maken is.
     fn laag(
         &mut self,
         state: &mut PluginState,
@@ -980,7 +980,7 @@ impl Lagen {
         (hoofdgroep, object): (&str, &str),
         element: &str,
         vulkleur: Option<[u8; 3]>,
-    ) -> Option<(String, Color)> {
+    ) -> Option<String> {
         let laag = LayerName::build(
             "B",
             None,
@@ -999,8 +999,7 @@ impl Lagen {
             if !NlcsOpentoolPlugin::maak_laag_van(state, host, spec, vulling, false) {
                 return None;
             }
-            let kleur = host.document().layers.get(&naam)?.color;
-            Some((naam.clone(), kleur))
+            Some(naam.clone())
         });
         self.gemaakt.insert(naam, gemaakt.clone());
         gemaakt
@@ -1019,10 +1018,10 @@ fn rand(ring: &[[f64; 2]], factor: f64) -> Vec<Vector2> {
     punten
 }
 
-fn vulling(ringen: &[Vec<[f64; 2]>], factor: f64, laag: &str, kleur: Color) -> Hatch {
+fn vulling(ringen: &[Vec<[f64; 2]>], factor: f64, laag: &str) -> Hatch {
     let mut hatch = Hatch::solid();
     hatch.common.layer = laag.to_string();
-    hatch.common.color = kleur;
+    hatch.common.color = Color::ByLayer;
     for (index, ring) in ringen.iter().enumerate() {
         let mut pad = if index == 0 {
             BoundaryPath::external()
@@ -1149,24 +1148,22 @@ impl NlcsOpentoolPlugin {
             let plek = (plek.hoofdgroep, plek.object);
             match &object.vorm {
                 Vorm::Vlakken(delen) => {
-                    if let Some(rgb) = vulkleur.filter(|_| opmaak.opmaak.vlakken) {
-                        if let Some((laag, van_laag)) =
-                            lagen.laag(state, host, plek, "V", Some(rgb))
-                        {
-                            let eigen =
-                                Self::vulkleur_naar_lagkleur(Vulkleur::Rgb(rgb[0], rgb[1], rgb[2]));
-                            let kleur = if eigen == van_laag {
-                                Color::ByLayer
-                            } else {
-                                eigen
-                            };
+                    // De lijn volgt het materiaal, het vlak de functie. Zo heeft elke
+                    // laag één kleur en staat alles op ByLayer.
+                    let vlak = kern::vlakplek(collectie, soort, plus);
+                    let vulkleur = vulkleur
+                        .and_then(|_| kern::vlakkleur(vlak.hoofdgroep, vlak.object))
+                        .filter(|_| opmaak.opmaak.vlakken);
+                    if let Some(rgb) = vulkleur {
+                        let vlak = (vlak.hoofdgroep, vlak.object);
+                        if let Some(laag) = lagen.laag(state, host, vlak, "V", Some(rgb)) {
                             for ringen in delen {
-                                let hatch = vulling(ringen, per_meter, &laag, kleur);
+                                let hatch = vulling(ringen, per_meter, &laag);
                                 vullingen.push(EntityType::Hatch(Box::new(hatch)));
                             }
                         }
                     }
-                    let Some((laag, _)) = lagen.laag(state, host, plek, "G", None) else {
+                    let Some(laag) = lagen.laag(state, host, plek, "G", None) else {
                         zonder_laag += 1;
                         continue;
                     };
@@ -1178,7 +1175,7 @@ impl NlcsOpentoolPlugin {
                     }
                 }
                 Vorm::Lijnen(delen) => {
-                    let Some((laag, _)) = lagen.laag(state, host, plek, "G", None) else {
+                    let Some(laag) = lagen.laag(state, host, plek, "G", None) else {
                         zonder_laag += 1;
                         continue;
                     };
@@ -1201,7 +1198,7 @@ impl NlcsOpentoolPlugin {
                     let op_plek =
                         |[x, y]: [f64; 2]| Vector3::new(x * per_meter, y * per_meter, 0.0);
                     if let Some((nlcs, element)) = naam {
-                        let Some((laag, _)) = lagen.laag(state, host, ("OG", nlcs), element, None)
+                        let Some(laag) = lagen.laag(state, host, ("OG", nlcs), element, None)
                         else {
                             zonder_laag += 1;
                             continue;
@@ -1229,7 +1226,7 @@ impl NlcsOpentoolPlugin {
                             })
                             .clone()?;
                         let plek = (punt.hoofdgroep, punt.object);
-                        Some((blok, factor, lagen.laag(state, host, plek, "S", None)?.0))
+                        Some((blok, factor, lagen.laag(state, host, plek, "S", None)?))
                     });
                     let Some((blok, factor, laag)) = blok else {
                         zonder_symbool += 1;
@@ -1408,7 +1405,7 @@ mod tests {
         let Some(Vorm::Vlakken(delen)) = lees_vorm(&vlak) else {
             panic!()
         };
-        let hatch = vulling(&delen[0], 1000.0, "L", Color::ByLayer);
+        let hatch = vulling(&delen[0], 1000.0, "L");
         assert_eq!(hatch.paths.len(), 2);
         assert!(hatch.is_solid && hatch.paths.iter().all(|pad| pad.is_polyline()));
     }

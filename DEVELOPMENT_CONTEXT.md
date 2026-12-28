@@ -4141,6 +4141,11 @@ kaartbeelden met `PluginRequest::UpdatePanel` naar de titel van het venster.
   vastgelegde laag blijft zoals hij is, en "Alles in één kleur" bij Opmaken gaat voor de
   kleuren. Een `Popup` in een venster meldt openen als `toggle`, in een paneel als `change`.
   Nog te doen: de knop "Wijs aan" (voorstel 3).
+- **Vlak op functie, lijn op materiaal** (voorstel van Guido, 2026-12-28): PDOK kleurt naar
+  functie en de NLCS-mapping legt een laag op materiaal, dus één laag kreeg meerdere kleuren.
+  `bgt::vlakplek` geeft het vlak een eigen `OG`-object; `vlakkleur` één kleur per laag. De NLCS
+  heeft geen vlakobject voor een inrit: `OG-WEG` is daarom alleen voor inritten. Autosnelweg,
+  autoweg en regionale weg delen `WEG_HOOFDSTRUCTUUR` en dus één kleur.
 
 Bekeken in de echte host (Brink, Deventer; 1498 objecten): zoeken, slepen, met en zonder
 vlakken, grijs, bewaren, de keuze na een herstart, en ongedaan maken in één stap. Niet

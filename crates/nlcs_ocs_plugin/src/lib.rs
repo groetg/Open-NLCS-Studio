@@ -23998,8 +23998,29 @@ mod tests {
             let soort = |f: fn(&EntityType) -> bool| host.doc.entities().filter(|e| f(e)).count();
             let vullingen = soort(|e| matches!(e, EntityType::Hatch(_)));
             assert_eq!(vullingen, usize::from(vlakken));
-            let vullaag = host.added_layers.iter().any(|laag| laag.ends_with("-V"));
-            assert_eq!(vullaag, vlakken);
+            // Het vlak volgt de functie, de lijn het materiaal; alles op ByLayer.
+            let vullaag = "B-BH-OG-WEG_VOETPAD-V";
+            assert_eq!(host.added_layers.iter().any(|l| l == vullaag), vlakken);
+            for e in host.doc.entities() {
+                if let EntityType::Hatch(hatch) = e {
+                    assert_eq!(hatch.common.layer, vullaag);
+                    assert_eq!(hatch.common.color, Color::ByLayer);
+                }
+            }
+            if vlakken {
+                let leeg = stijl::Stijl::default();
+                let geel = stijl::proefstijl(
+                    r#"{"regels":{"OG-WEG_VOETPAD":{"vulkleur":{"eigen":{"Aci":2}}}}}"#,
+                );
+                let roze = Color::from_rgb(0xff, 0x99, 0x99);
+                for (nieuw, oud, goed) in
+                    [(&geel, &leeg, Color::from_index(2)), (&leeg, &geel, roze)]
+                {
+                    let state = plugin.state.get_mut().unwrap();
+                    NlcsOpentoolPlugin::zet_stijl(state, &mut host, nieuw, oud, true, 7);
+                    assert_eq!(host.doc.layers.get(vullaag).unwrap().color, goed);
+                }
+            }
 
             let bomen = |host: &RecordingHost| -> Vec<Insert> {
                 host.doc
