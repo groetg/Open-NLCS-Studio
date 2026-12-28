@@ -2,7 +2,7 @@
 
 In gewone taal, nieuwste bovenaan.
 
-## Openstaand
+## v0.34.1 — Paneel opent weer vanzelf
 
 - **Het paneel opent weer vanzelf** bij het starten van Open CAD Studio. Dat lukte
   sinds Open CAD Studio 2026.53 niet altijd.
