@@ -1,0 +1,503 @@
+//! Hoogtes uit het Actueel Hoogtebestand Nederland: op een vast raster, of op de
+//! plekken waar de gebruiker klikt. AHN4 komt van PDOK. PDOK heeft de andere
+//! versies niet; die staan als open data (CC BY 4.0) bij Ellipsis Drive. Beide
+//! geven hetzelfde raster van een halve meter: op vijf plekken vergeleken.
+
+use super::*;
+use bgt::{Gebied, Lagen};
+use bron::Vraag;
+use tiff::decoder::{Decoder, DecodingResult, Limits};
+
+const PDOK: &str = "https://service.pdok.nl/rws/ahn/wcs/v1_0?service=WCS&version=2.0.1\
+     &request=GetCoverage&coverageId=dtm_05m&format=image/tiff";
+const ELLIPSIS: &str = "https://api.ellipsis-drive.com/v3/ogc/wcs";
+/// Een pixel is een halve meter.
+const PER_METER: f64 = 2.0;
+const MAX_PUNTEN: usize = 10_000;
+const HOOGTEPUNT: (&str, &str) = ("OG", "HOOGTEPUNT");
+const SYMBOOL: &str = "SOG-HOOGTEPUNT-SO";
+
+pub(super) struct Versie {
+    pub label: &'static str,
+    naam: &'static str,
+    /// Kaart en laag bij Ellipsis Drive; leeg voor PDOK.
+    adres: Option<[&'static str; 2]>,
+    /// AHN1 staat in centimeters.
+    per_meter: f32,
+}
+
+const fn versie(
+    label: &'static str,
+    naam: &'static str,
+    adres: Option<[&'static str; 2]>,
+    per_meter: f32,
+) -> Versie {
+    Versie {
+        label,
+        naam,
+        adres,
+        per_meter,
+    }
+}
+
+/// De eerste is de nieuwste die er voor het gebied is.
+pub(super) const VERSIES: [Versie; 7] = [
+    versie("Meest recente", "", None, 1.0),
+    versie(
+        "AHN6 (deel van Nederland)",
+        "AHN6",
+        Some([
+            "231a4c66-9de9-4f41-91af-e4e991df9160",
+            "05df775a-ae39-4bb0-a52e-d3044c993d1e",
+        ]),
+        1.0,
+    ),
+    versie(
+        "AHN5 (deel van Nederland)",
+        "AHN5",
+        Some([
+            "51e11c02-1065-463d-a0b0-263d80293b16",
+            "41eaf86f-fa84-48f7-a949-355044ed0e4e",
+        ]),
+        1.0,
+    ),
+    versie("AHN4 (2020-2022)", "AHN4", None, 1.0),
+    versie(
+        "AHN3 (2014-2019)",
+        "AHN3",
+        Some([
+            "69f81443-c000-4479-b08f-2078e3570394",
+            "393408cf-842d-4181-af87-94f6123bdff0",
+        ]),
+        1.0,
+    ),
+    versie(
+        "AHN2 (2007-2012)",
+        "AHN2",
+        Some([
+            "e96b10b9-e964-414c-958c-57a9dbe24e62",
+            "f380e0a0-4446-4d79-b2d1-3d4df40cbc93",
+        ]),
+        1.0,
+    ),
+    versie(
+        "AHN1 (1997-2004)",
+        "AHN1",
+        Some([
+            "552c92e8-8422-46eb-bb55-1eb39e18eee9",
+            "a19ef596-c48b-479e-87f5-b808cf6fb4d3",
+        ]),
+        100.0,
+    ),
+];
+const AHN6: usize = 1;
+const AHN5: usize = 2;
+const AHN4: usize = 3;
+
+pub(super) const AFSTANDEN: [usize; 6] = [1, 2, 5, 10, 25, 50];
+pub(super) const EERSTE_AFSTAND: usize = 2;
+
+/// De maaiveldhoogtes in een gebied, van linksboven naar rechtsonder. `NAN` waar
+/// geen maaiveld gemeten is, zoals onder gebouwen en op water.
+pub(super) struct Hoogtes {
+    gebied: Gebied,
+    breed: usize,
+    waarden: Vec<f32>,
+    naam: &'static str,
+}
+
+impl Hoogtes {
+    fn lees(gebied: Gebied, tif: &[u8], versie: &Versie) -> Result<Self, String> {
+        let fout = |e: tiff::TiffError| format!("onleesbaar hoogtebestand: {e}");
+        let mut lezer = Decoder::new(std::io::Cursor::new(tif))
+            .map_err(fout)?
+            .with_limits(Limits::unlimited());
+        let (breed, hoog) = lezer.dimensions().map_err(fout)?;
+        let DecodingResult::F32(alles) = lezer.read_image().map_err(fout)? else {
+            return Err("onverwacht hoogtebestand".to_string());
+        };
+        let punten = breed as usize * hoog as usize;
+        let [b, h] = gebied.maat().map(|m| (m * PER_METER).round() as usize);
+        if (breed as usize, hoog as usize) != (b, h) || alles.len() < punten {
+            return Err("het hoogtebestand heeft een andere maat dan gevraagd".to_string());
+        }
+        // Ellipsis Drive zet achter elke hoogte of hij geldig is.
+        let per_punt = alles.len() / punten;
+        let waarden = alles
+            .chunks_exact(per_punt)
+            .map(|punt| {
+                let hoogte = punt[0] / versie.per_meter;
+                let geldig = punt.get(1).is_none_or(|g| *g > 0.0);
+                // Nederland ligt tussen -7 en 323 meter; daarbuiten is het leeg.
+                if geldig && (-50.0..=400.0).contains(&hoogte) {
+                    hoogte
+                } else {
+                    f32::NAN
+                }
+            })
+            .collect();
+        Ok(Self {
+            gebied,
+            breed: b,
+            waarden,
+            naam: versie.naam,
+        })
+    }
+
+    fn haal(gebied: Gebied, versie: &Versie) -> Result<Self, String> {
+        let ([x0, y0], [x1, y1]) = (gebied.min, gebied.max);
+        let adres = match versie.adres {
+            None => format!("{PDOK}&subset=x({x0},{x1})&subset=y({y0},{y1})"),
+            Some([kaart, laag]) => {
+                let [b, h] = gebied.maat().map(|m| m * PER_METER);
+                format!(
+                    "{ELLIPSIS}/{kaart}?service=WCS&version=1.0.0&request=GetCoverage\
+                     &coverage={laag}&crs=EPSG:28992&bbox={x0},{y0},{x1},{y1}\
+                     &width={b}&height={h}&format=GeoTIFF"
+                )
+            }
+        };
+        Self::lees(gebied, &bgt::haal(&adres)?, versie)
+    }
+
+    fn aantal(&self) -> usize {
+        self.waarden.iter().filter(|h| !h.is_nan()).count()
+    }
+
+    /// De hoogte op een punt: het gemiddelde van de vier pixels eromheen, voor
+    /// zover daar gemeten is.
+    fn op(&self, [x, y]: [f64; 2]) -> Option<f64> {
+        let kolom = ((x - self.gebied.min[0]) * PER_METER).round() as i64;
+        let rij = ((self.gebied.max[1] - y) * PER_METER).round() as i64;
+        let hoog = (self.waarden.len() / self.breed) as i64;
+        let (mut som, mut n) = (0.0, 0);
+        for (r, k) in [(-1, -1), (-1, 0), (0, -1), (0, 0)] {
+            let (r, k) = (rij + r, kolom + k);
+            if (0..hoog).contains(&r) && (0..self.breed as i64).contains(&k) {
+                let hoogte = self.waarden[r as usize * self.breed + k as usize];
+                if !hoogte.is_nan() {
+                    som += f64::from(hoogte);
+                    n += 1;
+                }
+            }
+        }
+        (n > 0).then(|| som / f64::from(n))
+    }
+}
+
+/// Op hele veelvouden van de afstand, zodat twee downloads op elkaar aansluiten.
+fn rasterpunten(gebied: &Gebied, afstand: f64) -> Vec<[f64; 2]> {
+    let reeks = |i: usize| {
+        let eerste = (gebied.min[i] / afstand).ceil() as i64;
+        let laatste = (gebied.max[i] / afstand).floor() as i64;
+        (eerste..=laatste).map(move |n| n as f64 * afstand)
+    };
+    reeks(1)
+        .flat_map(|y| reeks(0).map(move |x| [x, y]))
+        .collect()
+}
+
+/// Waarom deze keuze niet kan. De meeste CAD-programma's worden traag van
+/// tienduizenden teksten.
+pub(super) fn bezwaar(gebied: &Gebied, keuzes: bron::Keuzes) -> Option<String> {
+    let afstand = AFSTANDEN[keuzes[1].min(AFSTANDEN.len() - 1)] as f64;
+    let [b, h] = gebied.maat().map(|m| (m / afstand).floor() + 1.0);
+    (keuzes[2] == 0 && b * h > MAX_PUNTEN as f64).then(|| {
+        format!(
+            "Dat zijn {:.0} hoogtepunten; meer dan {MAX_PUNTEN} kan niet. Kies een grotere \
+             afstand of een kleiner gebied.",
+            b * h
+        )
+    })
+}
+
+pub(super) struct AhnOpdracht {
+    hoogtes: Hoogtes,
+    /// `None`: de gebruiker klikt de punten zelf aan.
+    afstand: Option<f64>,
+    schaal_index: usize,
+}
+
+pub(super) fn haal(vraag: &Vraag) -> Result<Aangewezen, String> {
+    let [versie, afstand, wijze] = vraag.keuzes;
+    let gebied = vraag.gebied;
+    let hoogtes = if versie == 0 {
+        nieuwste(gebied).map_err(|e| vraag.mislukt(&e))?
+    } else {
+        let versie = &VERSIES[versie.min(VERSIES.len() - 1)];
+        Hoogtes::haal(gebied, versie).map_err(|e| vraag.mislukt(&e))?
+    };
+    if hoogtes.aantal() == 0 {
+        return Err(format!(
+            "Voor dit gebied zijn er geen hoogtes in {}. Kies een andere versie of een ander \
+             gebied.",
+            hoogtes.naam
+        ));
+    }
+    Ok(Aangewezen::Ahn(Box::new(AhnOpdracht {
+        hoogtes,
+        afstand: (wijze == 0).then(|| AFSTANDEN[afstand.min(AFSTANDEN.len() - 1)] as f64),
+        schaal_index: vraag.schaal_index,
+    })))
+}
+
+/// AHN6 en AHN5 zijn er nog niet overal. Een versie die maar een deel van het
+/// gebied dekt, geldt niet: dan zouden er zonder reden hoogtes ontbreken.
+fn nieuwste(gebied: Gebied) -> Result<Hoogtes, String> {
+    let mut binnen = bron::tegelijk(&[AHN4, AHN5, AHN6], |i| {
+        Ok(Hoogtes::haal(gebied, &VERSIES[i]))
+    })?;
+    kies_nieuwste(&mut binnen)
+}
+
+/// `binnen` van oud naar nieuw.
+fn kies_nieuwste(binnen: &mut Vec<Result<Hoogtes, String>>) -> Result<Hoogtes, String> {
+    let meeste = binnen.iter().flatten().map(Hoogtes::aantal).max();
+    let genoeg = |h: &Hoogtes| h.aantal() * 10 >= meeste.unwrap_or(0) * 9;
+    let index = binnen
+        .iter()
+        .rposition(|h| h.as_ref().is_ok_and(genoeg))
+        .unwrap_or(0);
+    binnen.swap_remove(index)
+}
+
+/// Hoe een hoogtepunt in de tekening komt.
+#[derive(Clone)]
+struct Stempel {
+    /// Naam en schaal van het blok, en de laag.
+    blok: Option<(String, f64, String)>,
+    tekstlaag: String,
+    stijl: Option<(String, f64)>,
+    /// De letterhoogte in tekeneenheden.
+    letter: f64,
+    per_meter: f64,
+}
+
+impl Stempel {
+    /// Het symbool staat op de echte hoogte, de tekst plat ernaast.
+    fn zet(&self, [x, y]: [f64; 2], hoogte: f64) -> Vec<EntityType> {
+        let [x, y] = [x, y].map(|w| w * self.per_meter);
+        let mut uit = Vec::new();
+        if let Some((blok, factor, laag)) = &self.blok {
+            let plek = Vector3::new(x, y, hoogte * self.per_meter);
+            let mut insert = Insert::new(blok.clone(), plek).with_uniform_scale(*factor);
+            insert.common.layer = laag.clone();
+            uit.push(EntityType::Insert(insert));
+        }
+        let plek = Vector3::new(x, y + 1.5 * self.letter, 0.0);
+        let mut tekst = ondergrond::tekst(&bron::met_komma(hoogte), plek, 0.0, &self.tekstlaag);
+        if let Some((stijl, hoogte)) = &self.stijl {
+            tekst.style = stijl.clone();
+            tekst.height = *hoogte;
+        }
+        uit.push(EntityType::Text(tekst));
+        uit
+    }
+}
+
+/// Zet een hoogte op elke plek waar de gebruiker klikt, tot Enter of Esc.
+struct Prikker {
+    hoogtes: Hoogtes,
+    stempel: Stempel,
+    laatste: String,
+}
+
+impl InteractiveCommand for Prikker {
+    fn prompt(&self) -> String {
+        format!(
+            "NLCS {}: klik waar u de hoogte wilt weten. Enter stopt{}",
+            self.hoogtes.naam, self.laatste
+        )
+    }
+
+    fn on_point(&mut self, [x, y, _]: [f64; 3]) -> CommandStep {
+        let punt = [x, y].map(|w| w / self.stempel.per_meter);
+        match self.hoogtes.op(punt) {
+            Some(hoogte) => {
+                self.laatste = format!(". Laatste: {} m NAP", bron::met_komma(hoogte));
+                CommandStep::CommitMany(self.stempel.zet(punt, hoogte))
+            }
+            None => {
+                self.laatste =
+                    ". Hier is geen maaiveld gemeten, bijvoorbeeld door een gebouw of water"
+                        .to_string();
+                CommandStep::NeedPoint
+            }
+        }
+    }
+
+    fn on_enter(&mut self) -> CommandStep {
+        CommandStep::Done
+    }
+}
+
+impl NlcsOpentoolPlugin {
+    pub(super) fn teken_ahn(
+        state: &mut PluginState,
+        host: &mut dyn HostApi,
+        opdracht: AhnOpdracht,
+    ) {
+        let AhnOpdracht {
+            hoogtes,
+            afstand,
+            schaal_index,
+        } = opdracht;
+        host.begin_undo_group("NLCS AHN downloaden");
+        let units = Self::insert_units(state, host);
+        let per_meter = if units == 4 { 1000.0 } else { 1.0 };
+        let mut lagen = Lagen::nieuw(state);
+        let blok = Self::ondergrondblok(host, SYMBOOL, &alle_symbolen(), units, schaal_index);
+        let blok = blok.and_then(|(blok, factor, _)| {
+            let laag = lagen.laag(state, host, HOOGTEPUNT, "S", None)?;
+            Some((blok, factor, laag))
+        });
+        let stijl = tekst_stijl_voor(units, schaal_index, 0, false)
+            .filter(|stijl| Self::ensure_nlcs_tekststijl(stijl, host).is_ok())
+            .map(|stijl| (stijl.name.clone(), stijl.height_units()));
+        let Some(tekstlaag) = lagen.laag(state, host, HOOGTEPUNT, "T18", None) else {
+            host.end_undo_group();
+            return Self::error(state, host, "NLCS AHN: de laag kon niet worden gemaakt.");
+        };
+        let stempel = Stempel {
+            blok,
+            tekstlaag,
+            letter: stijl
+                .as_ref()
+                .map_or(0.36 * per_meter, |(_, hoogte)| *hoogte),
+            stijl,
+            per_meter,
+        };
+        let zoom = hoogtes.gebied.zoomopdracht(per_meter);
+        let Some(afstand) = afstand else {
+            host.end_undo_group();
+            host.execute_command(&zoom);
+            host.start_interactive(Box::new(Prikker {
+                hoogtes,
+                stempel,
+                laatste: String::new(),
+            }));
+            return;
+        };
+        let punten = rasterpunten(&hoogtes.gebied, afstand);
+        let entiteiten: Vec<EntityType> = punten
+            .iter()
+            .filter_map(|punt| Some(stempel.zet(*punt, hoogtes.op(*punt)?)))
+            .flatten()
+            .collect();
+        let gevraagd = entiteiten.len();
+        let per_punt = if stempel.blok.is_some() { 2 } else { 1 };
+        let aantal = gevraagd / per_punt;
+        let gelukt = host
+            .add_entities(entiteiten)
+            .iter()
+            .filter(|handle| !handle.is_null())
+            .count();
+        host.end_undo_group();
+        host.execute_command(&zoom);
+        let mut melding = format!(
+            "NLCS AHN: {aantal} hoogtes uit {} in de tekening gezet, in meters ten opzichte van \
+             NAP.",
+            hoogtes.naam
+        );
+        if aantal < punten.len() {
+            melding = format!(
+                "{melding} Op {} punten is geen maaiveld gemeten, zoals onder gebouwen en op \
+                 water.",
+                punten.len() - aantal
+            );
+        }
+        Self::info(state, host, &melding);
+        if gelukt < gevraagd {
+            Self::error(
+                state,
+                host,
+                &format!(
+                    "NLCS AHN: {} onderdelen konden niet worden getekend.",
+                    gevraagd - gelukt
+                ),
+            );
+        }
+    }
+}
+
+/// Een vlak dat naar het oosten 1 cm per meter stijgt, met rechtsboven water.
+#[cfg(test)]
+pub(super) fn proefhoogtes(afstand: Option<f64>) -> AhnOpdracht {
+    let gebied = Gebied::rond([121_010.0, 487_010.0], 20.0, 20.0);
+    let waarden = (0..1600)
+        .map(|i| {
+            let (rij, kolom) = (i / 40, i % 40);
+            if rij < 19 && kolom > 21 {
+                f32::NAN
+            } else {
+                1.0 + (kolom as f32 + 0.5) / 200.0
+            }
+        })
+        .collect();
+    AhnOpdracht {
+        hoogtes: Hoogtes {
+            gebied,
+            breed: 40,
+            waarden,
+            naam: "AHN4",
+        },
+        afstand,
+        schaal_index: SCHAAL_UI
+            .iter()
+            .position(|(_, n)| *n == Some("200"))
+            .unwrap(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hoogte_op_een_punt() {
+        let h = proefhoogtes(None).hoogtes;
+        let op = |x, y| h.op([121_000.0 + x, 487_000.0 + y]);
+        assert!((op(5.0, 5.0).unwrap() - 1.05).abs() < 1e-6);
+        assert!((op(0.0, 0.0).unwrap() - 1.0025).abs() < 1e-6);
+        assert_eq!(op(15.0, 15.0), None);
+        assert_eq!(op(-5.0, 5.0), None);
+        assert_eq!(bron::met_komma(-0.001), "0,00");
+    }
+
+    #[test]
+    fn raster_ligt_op_hele_veelvouden() {
+        let punten = rasterpunten(&Gebied::rond([121_003.0, 487_003.0], 10.0, 10.0), 5.0);
+        assert_eq!(punten[0], [121_000.0, 487_000.0]);
+        assert_eq!(punten.len(), 4);
+        let groot = Gebied::rond([121_000.0, 487_000.0], 1000.0, 1000.0);
+        assert!(bezwaar(&groot, [0, 2, 0]).unwrap().contains("40401"));
+        assert!(bezwaar(&groot, [0, 3, 0]).unwrap().contains("10201"));
+        assert_eq!(bezwaar(&groot, [0, 4, 0]), None);
+        assert_eq!(bezwaar(&groot, [0, 0, 1]), None);
+    }
+
+    /// Een nieuwe versie die het gebied maar half dekt, telt niet.
+    #[test]
+    fn nieuwste_versie_die_er_overal_is() {
+        let versie = |naam, geldig: usize| {
+            let mut h = proefhoogtes(None).hoogtes;
+            h.naam = naam;
+            h.waarden = (0..1600)
+                .map(|i| if i < geldig { 1.0 } else { f32::NAN })
+                .collect();
+            Ok(h)
+        };
+        let kies = |mut lijst: Vec<_>| kies_nieuwste(&mut lijst).map(|h: Hoogtes| h.naam);
+        let geen = || Err("weg".to_string());
+        assert_eq!(
+            kies(vec![versie("4", 1000), versie("5", 0), versie("6", 950)]),
+            Ok("6")
+        );
+        assert_eq!(
+            kies(vec![versie("4", 1000), versie("5", 990), versie("6", 500)]),
+            Ok("5")
+        );
+        assert_eq!(kies(vec![versie("4", 1000), geen(), geen()]), Ok("4"));
+        assert!(kies(vec![geen(), geen(), geen()]).is_err());
+    }
+}

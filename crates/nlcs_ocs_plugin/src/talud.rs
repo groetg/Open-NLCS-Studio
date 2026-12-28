@@ -548,10 +548,24 @@ impl NlcsOpentoolPlugin {
                             align_h: None,
                             align_v: None,
                         },
+                        DialogControl::Row {
+                            controls: vec![
+                                knop(
+                                    "kadaster_downloaden",
+                                    "Kadaster",
+                                    bron::ICOON_KADASTER,
+                                    bron::CMD_KADASTER,
+                                ),
+                                knop("gwsw_downloaden", "GWSW", bron::ICOON_RIOOL, bron::CMD_RIOOL),
+                                knop("ahn_downloaden", "AHN", bron::ICOON_AHN, bron::CMD_AHN),
+                            ],
+                            align_h: None,
+                            align_v: None,
+                        },
                         DialogControl::InfoText {
-                            text: "Kies een gebied op de kaart; de bestaande topografie komt meteen \
-                               in de tekening. Bij Stijl van de BGT kiest u eigen kleuren, lijnen, \
-                               symbolen en teksten."
+                            text: "Kies een gebied op de kaart; het resultaat komt meteen in de \
+                               tekening. Kadaster: grenzen en perceelnummers. GWSW: riolering. \
+                               AHN: hoogtes."
                                 .to_string(),
                             align_h: None,
                         },

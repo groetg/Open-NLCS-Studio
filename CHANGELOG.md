@@ -4,6 +4,18 @@ In gewone taal, nieuwste bovenaan.
 
 ## Openstaand
 
+- **Kadaster downloaden** (tab Tools): perceelgrenzen, sectiegrenzen en perceelnummers,
+  met een vinkje ook bebouwing, straatnamen en huisnummers. Bron: Kadaster via PDOK.
+- **GWSW downloaden** (tab Tools): riolering in 2D of 3D. Bij elke put staat een
+  verplaatsbare leader met putnummer en dekselhoogte, bij elke streng de BOB,
+  stroomrichting, materiaal, diameter, strenglengte en verhang. De plugin zoekt zelf een
+  plek waar de teksten leesbaar blijven. In 3D komen de buizen en putten erbij, op hoogte en
+  met hun echte maat. Levert een gemeente geen rioolgegevens aan, dan zegt een venster dat.
+  Bron: Stichting RIONED via PDOK.
+- **AHN downloaden** (tab Tools): hoogtes op een vast raster, of alleen waar u klikt.
+  Standaard uit de nieuwste versie die het gebied dekt; AHN1 tot en met AHN6 zijn te kiezen.
+- **Kolken liggen langs de weg**: het symbool draait mee met de rand van de rijbaan of
+  stoep. Ook in de BGT is een kolk nu het gewone kolksymbool van de riolering.
 - **BGT downloaden** (tab Tools): zoek een plaats of adres, met aanvulling tijdens het
   typen, of klik op de kaart of luchtfoto, sleep
   het gebied op maat (tot 1 km²) en zet de bestaande topografie in RD-coördinaten in de

@@ -4182,3 +4182,42 @@ de tabel: een symbool voor een bank. De vulkleuren blijven van PDOK.
 Ook Enter gebruikt de beste aanvulling: `free` kent geen halve woorden en gaf voor
 "Brink Dev" de Brink in Almelo. De lijst is een `Popup` onder de regel met uitleg; een
 tekstveld kan zelf geen popup openen.
+
+## Kadaster, GWSW en AHN downloaden — 2026-12-28
+
+Eén kaartvenster (`bgt.rs`) voor vier bronnen: `bron::Bron` bepaalt titel, keuzes en download.
+`BgtMislukt` is `DownloadMislukt` geworden en opent een venster (`bron::Melding`): een lege
+tekening leek een fout van de plugin, en lang niet elke gemeente levert GWSW aan.
+
+- **Hoeken**: het Kadaster draait rechtsom, de BGT linksom (nagegaan met 204 percelen en met
+  straatnamen die in beide staan).
+- **GWSW** (`nlcs_core/src/riool.rs`, `bron.rs`): WFS, hooguit 1000 per keer. De lijn loopt van
+  begin- naar eindpunt. Een BOB of maaiveld van precies 0 geldt als onbekend. Het stelsel van
+  een put komt van de aangesloten leidingen, want `stelseltype` is vaak "Rioolstelsel". De
+  stroomrichting volgt uit het verschil in BOB; zonder verschil en bij persleidingen geen pijl.
+  "Putdekselhoogte" is het veld `maaiveldhoogte`; een ander veld is er niet.
+- **Teksten** op verzoek van Guido: putnummer 3,5 mm (T35), de rest 2,5 mm (T25), getallen
+  zonder voorvoegsel. Nummer en hoogte zijn één MULTILEADER op `{stelsel}_PUTNUMMER-T35`, om ze
+  samen te kunnen verslepen; `PUTDEKSELNIVEAU` wordt alleen gebruikt zonder nummer. Waarde 6
+  van `TextAttachmentType` is in OCS "underline top line", anders dan de naam in acadrust zegt.
+- **Plaatsing** (`bron::Bezet`): elke tekst probeert een reeks plekken; over een tekst telt 4,
+  over een leiding 2, een leader over een leiding 1.
+- **3D**: `Mesh` op dezelfde laag als de lijn, naast de volledige 2D-weergave, die op hoogte
+  ligt. Geen SOLID3D: dat kan de host maar één voor één maken. De stroompijl is in 3D wit,
+  want op een buis in dezelfde kleur is hij onzichtbaar. Ontbreekt een maat of hoogte, dan
+  verzint de plugin niets en telt de melding hoeveel er plat blijven.
+- **AHN** (`ahn.rs`): AHN4 van PDOK, de rest van Ellipsis Drive (CC BY 4.0, zelfde raster).
+  AHN1 staat in centimeters. "Meest recente" is de nieuwste versie met minstens 90% van de
+  punten van de volledigste.
+- **Kolken** (`nlcs_core/src/kolk.rs`): richting van de dichtstbijzijnde rand van de rijbaan
+  (binnen 3 m), anders van een ander wegdeel. Naden tussen stukken rijbaan tellen niet.
+  In de BGT is een kolk `RI-HWA_KOLK` met `SRI-KOLK-SO` (`bgt::KOLK`), op verzoek van Guido;
+  de mapping van digiGO geeft een letter K in een rondje op `IE-MEUBILAIR`.
+
+Bekeken in de echte host: GWSW in Heerhugowaard (2D en 3D, opslaan als DXF, leader verslepen),
+Breda (kolken), Deventer (venster zonder gegevens), Kadaster en AHN6 in Deventer (raster en
+klikken), BGT in Deventer. Niet bekeken: tekening in millimeters, oudere AHN-versies in de host,
+een gebied van 1 km², en de leaders in een ander CAD-programma.
+
+**Volgende stap (voorstel)**: dynamische strengen. Gegevens als XDATA op buis en put, en
+opnieuw tekenen als een put is verplaatst, zoals bij het talud.

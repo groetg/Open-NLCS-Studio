@@ -727,6 +727,7 @@ dependencies = [
  "ocs_plugin_api",
  "serde",
  "serde_json",
+ "tiff",
 ]
 
 [[package]]

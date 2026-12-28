@@ -122,8 +122,10 @@
 //! zes smalle Column-wrappers, net als het tandwiel). Zie
 //! DEVELOPMENT_CONTEXT.md voor de volledige motivering.
 
+mod ahn;
 mod bedrijf;
 mod bgt;
+mod bron;
 mod kantopsluiting;
 mod lijntype;
 mod ondergrond;
@@ -3834,6 +3836,8 @@ struct WizardState {
     bgt_gebied: Option<bgt::Gebied>,
     /// De gebruiker wijst een gebied aan; daarna gaat het venster weer open.
     bgt_wacht: bool,
+    /// Welke gegevens het kaartvenster downloadt.
+    bron: bron::Bron,
     /// De gebruiker mag de bedrijfsmap wijzigen.
     bedrijf_beheer: bool,
     /// Wat er in het veld Bedrijfsmap staat, en de regel eronder.
@@ -4012,6 +4016,7 @@ impl Default for WizardState {
             stijl_wacht: None,
             bgt_gebied: None,
             bgt_wacht: false,
+            bron: bron::Bron::Bgt,
             bedrijf_beheer: false,
             bedrijf_veld: String::new(),
             bedrijf_melding: String::new(),
@@ -4144,14 +4149,17 @@ enum Aangewezen {
     StijlObject(Handle),
     /// "Kantopsluitingen tekenen" in `StijlDialoog`.
     StijlKanten(Box<stijl::Concept>),
-    /// Uit `BgtDialoog`: het gebied, en of er vlakken mee moeten.
-    BgtGebied(bgt::Gebied, bool),
+    /// Uit `BgtDialoog`: het gebied, en wat er onder de kaart gekozen is.
+    BgtGebied(bgt::Gebied, bron::Keuzes),
     /// Uit `BgtDialoog`: wijs het gebied aan in de tekening, met wat er al gekozen was.
-    BgtInTekening(bgt::InTekening, Option<bgt::Gebied>, bool),
+    BgtInTekening(bgt::InTekening, Option<bgt::Gebied>, bron::Keuzes),
     BgtPlek(bgt::Aanwijzing),
     /// Als het downloaden klaar is.
     Bgt(Box<bgt::BgtOpdracht>),
-    BgtMislukt(String),
+    Bron(Box<bron::BronOpdracht>),
+    Ahn(Box<ahn::AhnOpdracht>),
+    /// Waarom er niets te tekenen is.
+    DownloadMislukt(String),
     /// Uit `TaludCommando`.
     Talud(talud::TaludOpdracht),
     /// Uit `LaagDialoog`: de laag en de nieuwe afspraak (`None`: geen afspraak),
@@ -12831,8 +12839,9 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 Self::start_status(&mut self.state.lock().unwrap(), host);
                 true
             }
-            bgt::CMD_BGT => {
-                Self::start_bgt(&mut self.state.lock().unwrap(), host);
+            bgt::CMD_BGT | bron::CMD_KADASTER | bron::CMD_RIOOL | bron::CMD_AHN => {
+                let bron = bron::Bron::van_commando(cmd).unwrap_or_default();
+                Self::start_download(&mut self.state.lock().unwrap(), host, bron);
                 true
             }
             stijl::CMD_STIJL => {
@@ -13588,21 +13597,26 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                     Self::open_stijl_weer(state, host, Some(handle), None)
                 }
                 Some(Aangewezen::StijlKanten(concept)) => Self::stijl_kanten(state, host, *concept),
-                Some(Aangewezen::BgtInTekening(hoe, gebied, vlakken)) => {
-                    Self::wijs_bgt_aan(state, host, hoe, gebied, vlakken)
+                Some(Aangewezen::BgtInTekening(hoe, gebied, keuzes)) => {
+                    Self::wijs_bgt_aan(state, host, hoe, gebied, keuzes)
                 }
                 Some(Aangewezen::BgtPlek(aanwijzing)) => {
                     Self::neem_gebied_over(state, host, &aanwijzing)
                 }
                 // Esc tijdens het aanwijzen.
-                None if command.is_none() && state.wizard.bgt_wacht => Self::start_bgt(state, host),
+                None if command.is_none() && state.wizard.bgt_wacht => {
+                    let bron = state.wizard.bron;
+                    Self::start_download(state, host, bron)
+                }
                 None if command.is_none() => Self::open_stijl_weer(state, host, None, None),
-                Some(Aangewezen::BgtGebied(gebied, vlakken)) => {
-                    Self::download_bgt(state, host, gebied, vlakken)
+                Some(Aangewezen::BgtGebied(gebied, keuzes)) => {
+                    Self::download_bgt(state, host, gebied, keuzes)
                 }
                 Some(Aangewezen::Bgt(opdracht)) => Self::teken_bgt(state, host, *opdracht),
-                Some(Aangewezen::BgtMislukt(e)) => {
-                    Self::error(state, host, &format!("NLCS BGT: {e}."))
+                Some(Aangewezen::Bron(opdracht)) => Self::teken_bron(state, host, *opdracht),
+                Some(Aangewezen::Ahn(opdracht)) => Self::teken_ahn(state, host, *opdracht),
+                Some(Aangewezen::DownloadMislukt(reden)) => {
+                    Self::download_mislukt(state, host, reden)
                 }
                 Some(Aangewezen::Talud(opdracht)) => Self::maak_talud(state, host, opdracht),
                 Some(Aangewezen::EigenObject {
@@ -24207,6 +24221,120 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// De put krijgt het stelsel van de leiding en de maten uit de lijst met
+    /// putten. In 3D blijft een leiding zonder hoogte een lijn.
+    #[test]
+    fn riool_in_2d_en_3d() {
+        for drie_d in [false, true] {
+            let mut plugin = NlcsOpentoolPlugin::default();
+            let mut host = RecordingHost {
+                echt: true,
+                ..RecordingHost::default()
+            };
+            let state = plugin.state.get_mut().unwrap();
+            NlcsOpentoolPlugin::teken_bron(state, &mut host, bron::proefriool(drie_d));
+            assert!(host.error_messages.is_empty(), "{:?}", host.error_messages);
+            let op = |laag: &str| -> Vec<&EntityType> {
+                let op_laag = |e: &&EntityType| e.common().layer == laag;
+                host.doc.entities().filter(op_laag).collect()
+            };
+            let leidingen = op("B-BH-RI-GWA_RIOOLLEIDING_BETON-G");
+            // In 3D komen de buis en de put erbij; de rest is gelijk.
+            let mesh = |e: &&EntityType| matches!(e, EntityType::Mesh(_));
+            let buizen = leidingen.iter().copied().filter(|e| mesh(e)).count();
+            assert_eq!(buizen, usize::from(drie_d));
+            assert_eq!(leidingen.len() - buizen, 2);
+            assert_eq!(op("B-BH-RI-GWA_RIOOLPUT_OVERSTORTPUT-S").len(), 1);
+            let put = op("B-BH-RI-GWA_RIOOLPUT_OVERSTORTPUT-G");
+            assert_eq!(put.len(), usize::from(drie_d));
+            assert_eq!(op("B-BH-RI-GWA_STROMINGSRICHTING-S").len(), 1);
+            let leaders = op("B-BH-RI-GWA_PUTNUMMER-T35");
+            let EntityType::MultiLeader(leader) = leaders[0] else {
+                panic!("{leaders:?}")
+            };
+            assert_eq!(leader.text(), Some("{\\H1.4x;P12}\\P0,80"));
+            assert_eq!(leader.context.text_height, 0.5);
+            let teksten = |laag: &str| -> Vec<String> {
+                op(laag)
+                    .into_iter()
+                    .filter_map(|e| match e {
+                        EntityType::Text(t) => Some(t.value.clone()),
+                        _ => None,
+                    })
+                    .collect()
+            };
+            let bob = teksten("B-BH-RI-GWA_BOB-T25");
+            assert_eq!(bob, ["-1,50", "-1,60", "-1,60"]);
+            assert_eq!(
+                teksten("B-BH-RI-MATERIAAL-T25"),
+                ["Beton Ø400", "40,00 m  1:400", "Beton Ø400", "40,00 m"]
+            );
+            let letterhoogtes = host.doc.entities().filter_map(|e| match e {
+                EntityType::Text(t) => Some((t.style.clone(), t.height)),
+                _ => None,
+            });
+            let hoogtes: std::collections::HashSet<_> = letterhoogtes
+                .map(|(stijl, hoogte)| (stijl, (hoogte * 1000.0).round() as i64))
+                .collect();
+            assert_eq!(hoogtes.len(), 1);
+            assert!(hoogtes.contains(&("NLCS-ISO-M200-T25".to_string(), 500)));
+            let plat = host.info_messages.iter().any(|m| m.contains("1 van de 2"));
+            assert_eq!(plat, drie_d, "{:?}", host.info_messages);
+        }
+    }
+
+    #[test]
+    fn ahn_op_een_raster_of_waar_de_gebruiker_klikt() {
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost {
+            echt: true,
+            ..RecordingHost::default()
+        };
+        let state = plugin.state.get_mut().unwrap();
+        NlcsOpentoolPlugin::teken_ahn(state, &mut host, ahn::proefhoogtes(Some(5.0)));
+        assert!(host.error_messages.is_empty(), "{:?}", host.error_messages);
+        let punten = host.doc.entities().filter_map(|e| match e {
+            EntityType::Insert(i) => Some(i.insert_point.z),
+            _ => None,
+        });
+        let hoogtes: Vec<f64> = punten.collect();
+        // 25 punten, waarvan 4 in het water.
+        assert_eq!(hoogtes.len(), 21);
+        assert!(hoogtes.iter().all(|z| (1.0..1.2).contains(z)));
+
+        NlcsOpentoolPlugin::teken_ahn(state, &mut host, ahn::proefhoogtes(None));
+        let mut prikker = host.interactive.take().unwrap();
+        let CommandStep::CommitMany(stuks) = prikker.on_point([121_005.0, 487_005.0, 0.0]) else {
+            panic!()
+        };
+        assert!(matches!(&stuks[1], EntityType::Text(t) if t.value == "1,05"));
+        assert!(prikker.prompt().contains("1,05 m NAP"));
+        let water = prikker.on_point([121_018.0, 487_018.0, 0.0]);
+        assert!(matches!(water, CommandStep::NeedPoint));
+        assert!(prikker.prompt().contains("geen maaiveld"));
+    }
+
+    /// Een leeg resultaat is een venster, geen regel die niemand ziet.
+    #[test]
+    fn mislukte_download_geeft_een_venster() {
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        let state = plugin.state.get_mut().unwrap();
+        state.wizard.bron = bron::Bron::Riool;
+        *state.wizard.aangewezen.lock().unwrap() =
+            Some(Aangewezen::DownloadMislukt("Geen gegevens.".to_string()));
+        plugin.on_notification_with_host(
+            &mut host,
+            None,
+            HostNotification::CommandStateChanged {
+                tab_id: 1,
+                command: None,
+            },
+        );
+        let venster = host.interactive.take().unwrap().modal_dialog().unwrap();
+        assert_eq!(venster.title, "GWSW downloaden");
     }
 
     /// Zonder buur geen lijn; opnieuw tekenen vervangt de vorige.

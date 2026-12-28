@@ -8,7 +8,9 @@
 use super::*;
 use acadrust::entities::{BoundaryEdge, BoundaryPath, Hatch, PolylineEdge};
 use acadrust::types::Vector2;
+use bron::{Bron, Keuzes};
 use nlcs_core::bgt as kern;
+use nlcs_core::kolk::Wegranden;
 use ocs_plugin_api::dialog::{
     DialogActionResponse, DialogEvent, LonLat, MapTile, MapTileId, MapUpdate, MapView,
 };
@@ -23,11 +25,10 @@ pub(super) const CMD_BGT: &str = "NLCS_BGT_DOWNLOADEN";
 /// Een kaart met een pijl naar beneden.
 pub(super) const ICOON_BGT: &str = r##"<path d="M20 11V5.5L14.7 3.5L9.3 5.5L4 3.5V17.5L9.3 19.5L12 18.5M9.3 5.5V19.5M14.7 3.5V11"/><path stroke="#5fbf5f" d="M17.5 13.5V20.5M14.6 17.8L17.5 20.7L20.4 17.8"/>"##;
 
-const TITEL: &str = "BGT downloaden";
 const KAART: &str = "bgt_kaart";
 const RECHTHOEK: &str = "bgt_rechthoek";
 const VENSTER: &str = "bgt_venster";
-const LOCATIES: &str = "https://api.pdok.nl/bzk/locatieserver/search/v3_1";
+pub(super) const LOCATIES: &str = "https://api.pdok.nl/bzk/locatieserver/search/v3_1";
 const AANVULLINGEN: &str = "bgt_aanvullingen";
 const AANVUL_LIJST: &str = "bgt_aanvul_lijst";
 const MAX_AANVULLINGEN: usize = 8;
@@ -46,12 +47,12 @@ const BGT_TAKEN: usize = 6;
 /// Een rechthoek in RD, in meters.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Gebied {
-    min: [f64; 2],
-    max: [f64; 2],
+    pub min: [f64; 2],
+    pub max: [f64; 2],
 }
 
 impl Gebied {
-    fn rond([x, y]: [f64; 2], breedte: f64, hoogte: f64) -> Self {
+    pub(super) fn rond([x, y]: [f64; 2], breedte: f64, hoogte: f64) -> Self {
         let min = [(x - breedte / 2.0).round(), (y - hoogte / 2.0).round()];
         Self {
             min,
@@ -76,20 +77,20 @@ impl Gebied {
         gebied.maat().iter().all(|m| *m >= 1.0).then_some(gebied)
     }
 
-    fn maat(&self) -> [f64; 2] {
+    pub(super) fn maat(&self) -> [f64; 2] {
         [self.max[0] - self.min[0], self.max[1] - self.min[1]]
     }
 
     /// Brengt het gebied in beeld. Niet de hele tekening: een gracht of weg kan
     /// kilometers buiten het gebied doorlopen.
-    fn zoomopdracht(&self, per_meter: f64) -> String {
+    pub(super) fn zoomopdracht(&self, per_meter: f64) -> String {
         let marge = self.maat().map(|m| m * 0.15);
         let [x0, y0] = [0, 1].map(|i| (self.min[i] - marge[i]) * per_meter);
         let [x1, y1] = [0, 1].map(|i| (self.max[i] + marge[i]) * per_meter);
         format!("ZOOM W {x0},{y0} {x1},{y1}")
     }
 
-    fn midden(&self) -> [f64; 2] {
+    pub(super) fn midden(&self) -> [f64; 2] {
         [0, 1].map(|i| (self.min[i] + self.max[i]) / 2.0)
     }
 
@@ -150,7 +151,7 @@ impl Gebied {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-enum Vorm {
+pub(super) enum Vorm {
     /// Per vlak de buitenrand en daarna de gaten.
     Vlakken(Vec<Vec<Vec<[f64; 2]>>>),
     Lijnen(Vec<Vec<[f64; 2]>>),
@@ -172,7 +173,7 @@ pub(super) struct Topografie {
     vorm: Vorm,
 }
 
-fn lees_vorm(geometrie: &Value) -> Option<Vorm> {
+pub(super) fn lees_vorm(geometrie: &Value) -> Option<Vorm> {
     fn punt(waarde: &Value) -> Option<[f64; 2]> {
         Some([waarde.get(0)?.as_f64()?, waarde.get(1)?.as_f64()?])
     }
@@ -233,7 +234,7 @@ fn lees_topografie(collectie: &'static str, feature: &Value) -> Option<Topografi
 }
 
 /// Haalt een adres op. Ook Windows heeft curl, sinds 2018.
-fn haal(url: &str) -> Result<Vec<u8>, String> {
+pub(super) fn haal(url: &str) -> Result<Vec<u8>, String> {
     let mut curl = std::process::Command::new("curl");
     curl.args([
         "-fsSL",
@@ -263,7 +264,7 @@ fn haal(url: &str) -> Result<Vec<u8>, String> {
     }
 }
 
-fn haal_json(url: &str) -> Result<Value, String> {
+pub(super) fn haal_json(url: &str) -> Result<Value, String> {
     serde_json::from_slice(&haal(url)?).map_err(|e| format!("onleesbaar antwoord: {e}"))
 }
 
@@ -301,12 +302,41 @@ fn tijdstip(sinds_1970: u64) -> String {
     )
 }
 
-fn eerste_adres(collectie: &str, gebied: &Gebied, nu: &str) -> String {
+pub(super) fn eerste_adres(api: &str, collectie: &str, gebied: &Gebied) -> String {
     let ([x0, y0], [x1, y1]) = (gebied.min, gebied.max);
     format!(
-        "{API}/{collectie}/items?f=json&limit=1000&crs={RD}&bbox-crs={RD}\
-         &bbox={x0},{y0},{x1},{y1}&datetime={nu}"
+        "{api}/{collectie}/items?f=json&limit=1000&crs={RD}&bbox-crs={RD}\
+         &bbox={x0},{y0},{x1},{y1}"
     )
+}
+
+/// Het tijdstip van nu, voor de objecten die nu gelden.
+fn nu() -> String {
+    tijdstip(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |duur| duur.as_secs()),
+    )
+}
+
+/// De wegranden in een gebied, om kolken langs te leggen.
+pub(super) fn haal_wegranden(gebied: &Gebied, stop: &AtomicBool) -> Result<Wegranden, String> {
+    Ok(wegranden(&haal_collectie("wegdeel", gebied, &nu(), stop)?))
+}
+
+fn wegranden(objecten: &[Topografie]) -> Wegranden {
+    let wegen = objecten
+        .iter()
+        .filter(|o| o.collectie == "wegdeel" && o.hoogteligging == 0);
+    Wegranden::nieuw(wegen.flat_map(|weg| {
+        let vlakken = match &weg.vorm {
+            Vorm::Vlakken(vlakken) => vlakken.as_slice(),
+            _ => &[],
+        };
+        vlakken
+            .iter()
+            .map(|ringen| (weg.soort.as_str(), ringen.as_slice()))
+    }))
 }
 
 fn haal_collectie(
@@ -315,22 +345,26 @@ fn haal_collectie(
     nu: &str,
     stop: &AtomicBool,
 ) -> Result<Vec<Topografie>, String> {
+    let adres = format!("{}&datetime={nu}", eerste_adres(API, collectie, gebied));
+    Ok(haal_bladzijden(adres, stop)?
+        .iter()
+        .filter_map(|f| lees_topografie(collectie, f))
+        .collect())
+}
+
+/// Alle objecten van een collectie; PDOK geeft er hooguit 1000 per keer.
+pub(super) fn haal_bladzijden(adres: String, stop: &AtomicBool) -> Result<Vec<Value>, String> {
     let mut uit = Vec::new();
-    let mut volgende = Some(eerste_adres(collectie, gebied, nu));
+    let mut volgende = Some(adres);
     while let Some(adres) = volgende.take() {
         if stop.load(Ordering::Relaxed) {
             break;
         }
-        let bladzijde = haal_json(&adres)?;
-        let features = bladzijde
-            .get("features")
-            .and_then(Value::as_array)
-            .ok_or("onverwacht antwoord")?;
-        uit.extend(
-            features
-                .iter()
-                .filter_map(|f| lees_topografie(collectie, f)),
-        );
+        let mut bladzijde = haal_json(&adres)?;
+        let Some(Value::Array(features)) = bladzijde.get_mut("features").map(Value::take) else {
+            return Err("onverwacht antwoord".to_string());
+        };
+        uit.extend(features);
         volgende = bladzijde
             .get("links")
             .and_then(Value::as_array)
@@ -405,6 +439,7 @@ fn lees_plek(antwoord: &Value) -> Option<(String, [f64; 2])> {
 }
 
 struct Gedeeld {
+    bron: Bron,
     sender: Option<Box<dyn PluginRequestSender>>,
     stop: AtomicBool,
     gebied: Mutex<Option<Gebied>>,
@@ -429,7 +464,7 @@ impl Gedeeld {
         }
         if let Some(sender) = &self.sender {
             let _ = sender.request(PluginRequest::UpdatePanel {
-                panel_id: TITEL.to_string(),
+                panel_id: self.bron.titel().to_string(),
                 values,
             });
         }
@@ -595,8 +630,10 @@ struct Taak {
     sender: Box<dyn PluginRequestSender>,
     stop: Arc<AtomicBool>,
     gebied: Gebied,
-    vlakken: bool,
+    bron: Bron,
+    keuzes: Keuzes,
     schaal_index: usize,
+    letter: f64,
     keuze: Arc<Mutex<Option<Aangewezen>>>,
 }
 
@@ -604,20 +641,24 @@ impl Taak {
     fn draai(self) {
         // Eerst moet `BgtWacht` het actieve commando zijn.
         std::thread::sleep(Duration::from_millis(300));
-        let uitkomst = self.haal();
+        let uitkomst = if self.bron == Bron::Bgt {
+            self.haal()
+        } else {
+            let vraag = bron::Vraag {
+                bron: self.bron,
+                gebied: self.gebied,
+                keuzes: self.keuzes,
+                schaal_index: self.schaal_index,
+                letter: self.letter,
+                stop: &self.stop,
+            };
+            vraag.haal()
+        };
         let mut keuze = self.keuze.lock().unwrap();
         if self.stop.load(Ordering::Relaxed) {
             return;
         }
-        *keuze = Some(match uitkomst {
-            Ok(objecten) => Aangewezen::Bgt(Box::new(BgtOpdracht {
-                gebied: self.gebied,
-                objecten,
-                vlakken: self.vlakken,
-                schaal_index: self.schaal_index,
-            })),
-            Err(e) => Aangewezen::BgtMislukt(e),
-        });
+        *keuze = Some(uitkomst.unwrap_or_else(Aangewezen::DownloadMislukt));
         drop(keuze);
         // Een achtergrondtaak mag niet tekenen. Het wachtende commando beëindigen
         // geeft een `CommandStateChanged`, en daar pakt de plugin de uitkomst op.
@@ -626,12 +667,8 @@ impl Taak {
             .request(PluginRequest::ExecuteCommand("ESC".to_string()));
     }
 
-    fn haal(&self) -> Result<Vec<Topografie>, String> {
-        let nu = tijdstip(
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_or(0, |duur| duur.as_secs()),
-        );
+    fn haal(&self) -> Result<Aangewezen, String> {
+        let nu = nu();
         let te_doen = Mutex::new(kern::COLLECTIES.to_vec());
         let binnen: Mutex<(usize, Vec<Topografie>)> = Mutex::default();
         let fout: Mutex<Option<String>> = Mutex::default();
@@ -666,9 +703,17 @@ impl Taak {
         });
         let objecten = binnen.into_inner().unwrap().1;
         match fout.into_inner().unwrap() {
-            Some(e) => Err(format!("downloaden bij PDOK is niet gelukt: {e}")),
-            None if objecten.is_empty() => Err("in dit gebied staat niets in de BGT".to_string()),
-            None => Ok(objecten),
+            Some(e) => Err(format!(
+                "Het downloaden bij PDOK is niet gelukt: {e}. Controleer de internetverbinding \
+                 en probeer het nog eens."
+            )),
+            None if objecten.is_empty() => Err("In dit gebied staat niets in de BGT.".to_string()),
+            None => Ok(Aangewezen::Bgt(Box::new(BgtOpdracht {
+                gebied: self.gebied,
+                objecten,
+                vlakken: self.keuzes[0] == 1,
+                schaal_index: self.schaal_index,
+            }))),
         }
     }
 }
@@ -676,6 +721,7 @@ impl Taak {
 /// Houdt de tekening vast tot de download klaar is. Esc of een ander commando
 /// stopt de download.
 struct BgtWacht {
+    bron: Bron,
     stop: Arc<AtomicBool>,
 }
 
@@ -687,7 +733,10 @@ impl Drop for BgtWacht {
 
 impl InteractiveCommand for BgtWacht {
     fn prompt(&self) -> String {
-        "NLCS BGT: bezig met downloaden, een ogenblik. Esc stopt".to_string()
+        format!(
+            "NLCS {}: bezig met downloaden, een ogenblik. Esc stopt",
+            self.bron.naam()
+        )
     }
 
     fn on_point(&mut self, _pt: [f64; 3]) -> CommandStep {
@@ -731,8 +780,8 @@ struct VensterKiezer {
 impl InteractiveCommand for VensterKiezer {
     fn prompt(&self) -> String {
         match self.eerste {
-            None => "NLCS BGT: klik de eerste hoek van het gebied. Esc gaat terug naar de kaart",
-            Some(_) => "NLCS BGT: klik de andere hoek",
+            None => "NLCS: klik de eerste hoek van het gebied. Esc gaat terug naar de kaart",
+            Some(_) => "NLCS: klik de andere hoek",
         }
         .to_string()
     }
@@ -802,7 +851,7 @@ impl BgtDialoog {
             align_h: None,
             width: None,
         };
-        DialogDef::new(TITEL)
+        let venster = DialogDef::new(self.gedeeld.bron.titel())
             .submit_label("Downloaden")
             .cancel_label("Annuleren")
             .width(820.0)
@@ -882,12 +931,9 @@ impl BgtDialoog {
                        kleiner te maken."
                     .to_string(),
                 align_h: None,
-            })
-            .with_control(DialogControl::Checkbox {
-                id: "bgt_vlakken".to_string(),
-                label: "Ook gevulde vlakken in de kleuren van PDOK".to_string(),
-                default: ondergrond::vlakken_bij_download(),
-            })
+            });
+        let velden = self.gedeeld.bron.velden();
+        velden.into_iter().fold(venster, DialogDef::with_control)
     }
 
     fn uitleg(tekst: String) -> DialogActionResponse {
@@ -937,7 +983,7 @@ impl BgtDialoog {
 
 impl InteractiveCommand for BgtDialoog {
     fn prompt(&self) -> String {
-        "NLCS: kies een gebied om de BGT te downloaden".to_string()
+        format!("NLCS: kies een gebied. {}", self.gedeeld.bron.titel())
     }
 
     fn modal_dialog(&self) -> Option<DialogDef> {
@@ -950,7 +996,14 @@ impl InteractiveCommand for BgtDialoog {
             event.action.as_str(),
             event.value,
         ) {
-            ("accept", "submit", _) => return self.bevestig(),
+            ("accept", "submit", _) => {
+                let bron = self.gedeeld.bron;
+                let gebied = *self.gedeeld.gebied.lock().unwrap();
+                let te_veel = gebied
+                    .filter(|gebied| bron == Bron::Ahn && gebied.bezwaar().is_none())
+                    .and_then(|g| ahn::bezwaar(&g, bron.lees(&event.current_values)));
+                return te_veel.map_or_else(|| self.bevestig(), Self::uitleg);
+            }
             (RECHTHOEK, ..) => {
                 self.in_tekening = Some(InTekening::Rechthoek);
                 return DialogActionResponse::Submit;
@@ -1033,15 +1086,15 @@ impl InteractiveCommand for BgtDialoog {
             return CommandStep::Cancel;
         };
         let gebied = *self.gedeeld.gebied.lock().unwrap();
-        let vlakken = matches!(velden.get("bgt_vlakken"), Some(DialogValue::Bool(true)));
+        let keuzes = self.gedeeld.bron.lees(&velden);
         if let Some(hoe) = self.in_tekening {
-            *self.keuze.lock().unwrap() = Some(Aangewezen::BgtInTekening(hoe, gebied, vlakken));
+            *self.keuze.lock().unwrap() = Some(Aangewezen::BgtInTekening(hoe, gebied, keuzes));
             return CommandStep::Done;
         }
         let Some(gebied) = gebied else {
             return CommandStep::Cancel;
         };
-        *self.keuze.lock().unwrap() = Some(Aangewezen::BgtGebied(gebied, vlakken));
+        *self.keuze.lock().unwrap() = Some(Aangewezen::BgtGebied(gebied, keuzes));
         CommandStep::Done
     }
 
@@ -1051,14 +1104,24 @@ impl InteractiveCommand for BgtDialoog {
 }
 
 /// De lagen voor één download: elke laag wordt één keer gemaakt.
-struct Lagen {
+pub(super) struct Lagen {
     discipline: String,
     gemaakt: HashMap<String, Option<String>>,
 }
 
 impl Lagen {
+    pub(super) fn nieuw(state: &PluginState) -> Self {
+        Self {
+            discipline: discipline_codes()
+                .get(state.wizard.discipline_index)
+                .cloned()
+                .unwrap_or_else(|| "WE".to_string()),
+            gemaakt: HashMap::new(),
+        }
+    }
+
     /// De naam van de laag; `None` als hij niet te maken is.
-    fn laag(
+    pub(super) fn laag(
         &mut self,
         state: &mut PluginState,
         host: &mut dyn HostApi,
@@ -1092,7 +1155,7 @@ impl Lagen {
 }
 
 /// De gesloten rand van een vlak, zonder het herhaalde eindpunt.
-fn rand(ring: &[[f64; 2]], factor: f64) -> Vec<Vector2> {
+pub(super) fn rand(ring: &[[f64; 2]], factor: f64) -> Vec<Vector2> {
     let mut punten: Vec<Vector2> = ring
         .iter()
         .map(|[x, y]| Vector2::new(x * factor, y * factor))
@@ -1129,7 +1192,8 @@ fn op_rd(punt: [f64; 2]) -> bool {
 }
 
 impl NlcsOpentoolPlugin {
-    pub(super) fn start_bgt(state: &mut PluginState, host: &mut dyn HostApi) {
+    pub(super) fn start_download(state: &mut PluginState, host: &mut dyn HostApi, bron: Bron) {
+        state.wizard.bron = bron;
         Self::open_bgt(state, host, None);
     }
 
@@ -1140,17 +1204,16 @@ impl NlcsOpentoolPlugin {
         host: &mut dyn HostApi,
         hoe: InTekening,
         gebied: Option<Gebied>,
-        vlakken: bool,
+        keuzes: Keuzes,
     ) {
-        // Lukt het bewaren niet, dan staat het vinkje straks weer zoals het was.
-        let _ = ondergrond::onthoud_vlakken(vlakken);
+        state.wizard.bron.onthoud(keuzes);
         state.wizard.bgt_gebied = gebied.or(state.wizard.bgt_gebied);
         state.wizard.bgt_wacht = true;
         let _ = host.set_selection(&[]);
         let keuze = Arc::clone(&state.wizard.aangewezen);
         host.start_interactive(match hoe {
             InTekening::Rechthoek => Box::new(SelectieKiezer {
-                vraag: "NLCS BGT: klik een getekende rechthoek. Esc gaat terug naar de kaart"
+                vraag: "NLCS: klik een getekende rechthoek. Esc gaat terug naar de kaart"
                     .to_string(),
                 klaar: Box::new(|h| Aangewezen::BgtPlek(Aanwijzing::Object(h[0]))),
                 direct: true,
@@ -1216,11 +1279,12 @@ impl NlcsOpentoolPlugin {
             return Self::error(
                 state,
                 host,
-                "NLCS BGT: deze versie van Open CAD Studio kan geen kaart tonen.",
+                "NLCS: deze versie van Open CAD Studio kan geen kaart tonen.",
             );
         };
         let gebied = state.wizard.bgt_gebied.or_else(|| Self::gebied_van(host));
         let gedeeld = Arc::new(Gedeeld {
+            bron: state.wizard.bron,
             sender: Some(sender),
             stop: AtomicBool::new(false),
             gebied: Mutex::new(gebied),
@@ -1264,25 +1328,29 @@ impl NlcsOpentoolPlugin {
         state: &mut PluginState,
         host: &mut dyn HostApi,
         gebied: Gebied,
-        vlakken: bool,
+        keuzes: Keuzes,
     ) {
-        // Lukt het bewaren niet, dan geldt de keuze alleen nu.
-        let _ = ondergrond::onthoud_vlakken(vlakken);
+        let bron = state.wizard.bron;
+        bron.onthoud(keuzes);
         // Mislukt het, dan begint het venster weer bij dit gebied.
         state.wizard.bgt_gebied = Some(gebied);
         let Some(sender) = host.plugin_request_sender() else {
-            return Self::error(state, host, "NLCS BGT: downloaden kan hier niet.");
+            return Self::error(state, host, "NLCS: downloaden kan hier niet.");
         };
         let stop = Arc::new(AtomicBool::new(false));
+        let schaal_index = Self::ondergrond_schaal(state);
         let taak = Taak {
             sender,
             stop: Arc::clone(&stop),
             gebied,
-            vlakken,
-            schaal_index: Self::ondergrond_schaal(state),
+            bron,
+            keuzes,
+            letter: tekst_stijl_voor(6, schaal_index, 0, false)
+                .map_or(0.36, |stijl| stijl.height_units()),
+            schaal_index,
             keuze: Arc::clone(&state.wizard.aangewezen),
         };
-        host.start_interactive(Box::new(BgtWacht { stop }));
+        host.start_interactive(Box::new(BgtWacht { bron, stop }));
         std::thread::spawn(move || taak.draai());
     }
 
@@ -1304,13 +1372,7 @@ impl NlcsOpentoolPlugin {
         host.begin_undo_group("NLCS BGT downloaden");
         let units = Self::insert_units(state, host);
         let per_meter = if units == 4 { 1000.0 } else { 1.0 };
-        let mut lagen = Lagen {
-            discipline: discipline_codes()
-                .get(state.wizard.discipline_index)
-                .cloned()
-                .unwrap_or_else(|| "WE".to_string()),
-            gemaakt: HashMap::new(),
-        };
+        let mut lagen = Lagen::nieuw(state);
         let symbolen = alle_symbolen();
         let mut blokken: HashMap<&'static str, _> = HashMap::new();
         let (mut vullingen, mut lijnen, mut inserts, mut teksten) =
@@ -1319,6 +1381,7 @@ impl NlcsOpentoolPlugin {
         let mut app_van = None;
         let mut zonder_laag = 0;
         let straatlaag = stijl.namen.straat_hoogte.clone();
+        let randen = wegranden(&objecten);
         for object in &objecten {
             let Topografie {
                 collectie,
@@ -1430,6 +1493,9 @@ impl NlcsOpentoolPlugin {
                         let mut insert =
                             Insert::new(blok.clone(), op_plek(*punt)).with_uniform_scale(factor);
                         insert.common.layer = laag.clone();
+                        if kern::is_kolk(collectie, plus) {
+                            insert.rotation = randen.richting(*punt).unwrap_or(0.0);
+                        }
                         inserts.push(EntityType::Insert(insert));
                     }
                 }

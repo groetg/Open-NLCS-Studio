@@ -306,11 +306,19 @@ pub fn vlakkleur(hoofdgroep: &str, object: &str) -> Option<[u8; 3]> {
         .map(|(_, kleur)| *kleur)
 }
 
+/// Een kolk draait mee met de rand van de weg.
+pub fn is_kolk(collectie: &str, plus: &str) -> bool {
+    collectie == "put" && plus == "kolk"
+}
+
 /// Het symbool voor een punt; `None` als de NLCS er geen heeft.
 pub fn punt(collectie: &str, soort: &str, plus: &str) -> Option<Punt> {
     // Ook zonder nadere aanduiding: de BGT kent als vegetatiepunt alleen de boom.
     if collectie == "vegetatieobject_punt" {
         return Some(BOOM);
+    }
+    if is_kolk(collectie, plus) {
+        return Some(KOLK);
     }
     let &[_, _, _, hoofdgroep, object, symbool] = regel(collectie, soort, plus)?;
     let gevonden = match object {
@@ -332,6 +340,7 @@ pub fn punt(collectie: &str, soort: &str, plus: &str) -> Option<Punt> {
 /// Komt dit object uit de BGT, en hoort het dus bij de ondergrond?
 pub fn is_ondergrond(hoofdgroep: &str, object: &str) -> bool {
     hoofdgroep == "OG"
+        || (hoofdgroep, object) == (KOLK.hoofdgroep, KOLK.object)
         || [KRUIN, VOORKANTBAND]
             .iter()
             .any(|plek| (hoofdgroep, object) == (plek.hoofdgroep, plek.object))
@@ -339,6 +348,14 @@ pub fn is_ondergrond(hoofdgroep: &str, object: &str) -> bool {
             .iter()
             .any(|[_, _, _, h, o, _]| *h == hoofdgroep && *o == object)
 }
+
+/// De mapping geeft een kolk als straatmeubilair, met een letter K in een rondje.
+/// Op verzoek van Guido is het de gewone kolk van de riolering, net als bij het GWSW.
+const KOLK: Punt = Punt {
+    hoofdgroep: "RI",
+    object: "HWA_KOLK",
+    symbool: "SRI-KOLK-SO",
+};
 
 /// De groepen waarin de onderdelen van de ondergrond staan.
 pub const GROEPEN: [&str; 10] = [
@@ -368,7 +385,7 @@ pub fn groep(hoofdgroep: &str, object: &str) -> usize {
         "IE" if begint("CONSTRUCTIEVE AFSCHEIDING") => "Hekken en muren",
         "KW" => "Kunstwerken",
         "AM" if begint("AS_SPOOR") => "Spoor",
-        "IE" => "Straatmeubilair",
+        "IE" | "RI" => "Straatmeubilair",
         _ => "Overig",
     };
     GROEPEN.iter().position(|g| *g == naam).unwrap_or(9)
@@ -381,10 +398,14 @@ pub fn onderdelen() -> Vec<Plek> {
         hoofdgroep: "OG",
         object: HUISNUMMER,
     };
+    let kolk = Plek {
+        hoofdgroep: KOLK.hoofdgroep,
+        object: KOLK.object,
+    };
     let mut uit: Vec<Plek> = MAPPING
         .iter()
         .map(|&[_, _, _, hoofdgroep, object, _]| Plek { hoofdgroep, object })
-        .chain([KRUIN, OVERIG, huisnummer, VOORKANTBAND])
+        .chain([KRUIN, OVERIG, huisnummer, VOORKANTBAND, kolk])
         .chain(vlakkleuren().iter().map(|(plek, _)| *plek))
         .collect();
     uit.sort_by_key(|plek| (plek.object, plek.hoofdgroep));
@@ -585,6 +606,8 @@ mod tests {
         for plus in ["boom", ""] {
             assert_eq!(punt("vegetatieobject_punt", "niet-bgt", plus), Some(BOOM));
         }
+        assert_eq!(punt("put", "niet-bgt", "kolk"), Some(KOLK));
+        assert!(is_ondergrond("RI", "HWA_KOLK"));
         let put = punt("put", "niet-bgt", "brandkraan / -put").unwrap();
         assert_eq!(put.symbool, "SIE-MEUBILAIR_PUT_BRANDKRAAN-SO");
         // Een onbekende paal krijgt het gewone paalsymbool.
@@ -605,6 +628,7 @@ mod tests {
             assert!(bestaat(hoofdgroep, object), "{hoofdgroep} {object}");
         }
         assert!(bestaat(KRUIN.hoofdgroep, KRUIN.object));
+        assert!(bestaat(KOLK.hoofdgroep, KOLK.object));
         assert!(bestaat(OVERIG.hoofdgroep, OVERIG.object));
         assert!(bestaat("OG", STRAATNAAM) && bestaat("OG", HUISNUMMER));
         for (plek, _) in vlakkleuren() {
@@ -626,7 +650,7 @@ mod tests {
         }
         let mut namen = Vec::new();
         dwgs(std::path::Path::new(wortel), &mut namen);
-        let eigen = [BOOM.symbool, "SIE-MEUBILAIR_ZITBANK-SO"];
+        let eigen = [BOOM.symbool, KOLK.symbool, "SIE-MEUBILAIR_ZITBANK-SO"];
         let uit_mapping = MAPPING.iter().map(|regel| regel[5]);
         for symbool in uit_mapping.chain(eigen).filter(|s| !s.is_empty()) {
             assert!(namen.iter().any(|n| n == symbool), "{symbool}");
