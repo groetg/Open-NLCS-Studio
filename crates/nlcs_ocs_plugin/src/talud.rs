@@ -354,7 +354,7 @@ fn splinepunten(spline: &Spline, afstand: f64) -> Vec<Vector3> {
 }
 
 /// De lijn als punten in wereldcoördinaten; bogen in korte stukjes.
-fn als_lijn(entiteit: &EntityType, afstand: f64) -> Result<Lijn, String> {
+pub(super) fn als_lijn(entiteit: &EntityType, afstand: f64) -> Result<Lijn, String> {
     let marge = afstand * 0.002;
     // Een gespiegeld object heeft zijn eigen assenstelsel.
     let wereld = |normaal: Vector3, x: f64, y: f64, z: f64| {
@@ -540,7 +540,7 @@ impl NlcsOpentoolPlugin {
                                 ),
                                 knop(
                                     "ondergrond_stijl",
-                                    "Stijl",
+                                    "Stijl van de BGT",
                                     stijl::ICOON_STIJL,
                                     stijl::CMD_STIJL,
                                 ),
@@ -550,8 +550,8 @@ impl NlcsOpentoolPlugin {
                         },
                         DialogControl::InfoText {
                             text: "Kies een gebied op de kaart; de bestaande topografie komt meteen \
-                               in de tekening. Met Stijl kiest u eigen kleuren, lijnen, symbolen \
-                               en teksten."
+                               in de tekening. Bij Stijl van de BGT kiest u eigen kleuren, lijnen, \
+                               symbolen en teksten."
                                 .to_string(),
                             align_h: None,
                         },

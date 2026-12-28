@@ -4143,6 +4143,11 @@ kaartbeelden met `PluginRequest::UpdatePanel` naar de titel van het venster.
   `bgt-stijl.json` gaat voor `ondergrond/stijl.json` in de bedrijfsmap. `zet_stijl` past alleen
   aan wat in de stijl staat; wat de vorige stijl had veranderd gaat terug. Een door het bedrijf
   vastgelegde laag blijft zoals hij is. Een `Popup` in een venster meldt openen als `toggle`, in een paneel als `change`.
+- **Vlakken tonen** bij Stijl bevriest de `-V`-lagen van deze tekening en hoort niet bij de
+  bewaarde stijl. De host weigert de actieve laag te bevriezen; die gaat dan uit.
+- **Gebied uit de tekening**: `BgtDialoog` sluit, `SelectieKiezer` of `VensterKiezer` pakt het
+  gebied en `open_bgt` toont het op de kaart voor het downloaden. Van een gesloten polylijn
+  die geen rechthoek is, telt de omhullende.
 - **Wijs aan** (voorstel 3): een venster kan niet openblijven terwijl er een object gekozen
   wordt. Het venster sluit daarom, `Concept` bewaart wat er is ingesteld, en na de klik of Esc
   gaat het weer open op de juiste rij. Het aanwijzen is een selectie van één klik: met

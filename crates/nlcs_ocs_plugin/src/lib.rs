@@ -3831,6 +3831,8 @@ struct WizardState {
     stijl_wacht: Option<stijl::Concept>,
     /// Het gebied van de laatste BGT-download.
     bgt_gebied: Option<bgt::Gebied>,
+    /// De gebruiker wijst een gebied aan; daarna gaat het venster weer open.
+    bgt_wacht: bool,
     /// De gebruiker mag de bedrijfsmap wijzigen.
     bedrijf_beheer: bool,
     /// Wat er in het veld Bedrijfsmap staat, en de regel eronder.
@@ -4008,6 +4010,7 @@ impl Default for WizardState {
             status_keuze: None,
             stijl_wacht: None,
             bgt_gebied: None,
+            bgt_wacht: false,
             bedrijf_beheer: false,
             bedrijf_veld: String::new(),
             bedrijf_melding: String::new(),
@@ -4140,6 +4143,9 @@ enum Aangewezen {
     StijlObject(Handle),
     /// Uit `BgtDialoog`: het gebied, en of er vlakken mee moeten.
     BgtGebied(bgt::Gebied, bool),
+    /// Uit `BgtDialoog`: wijs het gebied aan in de tekening, met wat er al gekozen was.
+    BgtInTekening(bgt::InTekening, Option<bgt::Gebied>, bool),
+    BgtPlek(bgt::Aanwijzing),
     /// Als het downloaden klaar is.
     Bgt(Box<bgt::BgtOpdracht>),
     BgtMislukt(String),
@@ -13544,6 +13550,7 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
             // "Wijs aan" iets anders, dan komt het stijlvenster niet terug.
             if command.as_deref().is_some_and(|naam| naam != "PLUGIN") {
                 state.wizard.stijl_wacht = None;
+                state.wizard.bgt_wacht = false;
             }
             let keuze = state.wizard.aangewezen.lock().unwrap().take();
             match keuze {
@@ -13563,7 +13570,14 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 Some(Aangewezen::StijlObject(handle)) => {
                     Self::open_stijl_weer(state, host, Some(handle))
                 }
-                // Esc tijdens "Wijs aan".
+                Some(Aangewezen::BgtInTekening(hoe, gebied, vlakken)) => {
+                    Self::wijs_bgt_aan(state, host, hoe, gebied, vlakken)
+                }
+                Some(Aangewezen::BgtPlek(aanwijzing)) => {
+                    Self::neem_gebied_over(state, host, &aanwijzing)
+                }
+                // Esc tijdens het aanwijzen.
+                None if command.is_none() && state.wizard.bgt_wacht => Self::start_bgt(state, host),
                 None if command.is_none() => Self::open_stijl_weer(state, host, None),
                 Some(Aangewezen::BgtGebied(gebied, vlakken)) => {
                     Self::download_bgt(state, host, gebied, vlakken)
@@ -14451,6 +14465,8 @@ mod tests {
                     let laag = self.doc.layers.get_mut(&config.name);
                     if let Some(laag) = laag.filter(|_| self.echt) {
                         laag.color = config.color.unwrap_or(laag.color);
+                        laag.flags.off = config.off.unwrap_or(laag.flags.off);
+                        laag.flags.frozen = config.frozen.unwrap_or(laag.flags.frozen);
                         laag.line_weight = config.lineweight.unwrap_or(laag.line_weight);
                         if let Some(lijntype) = &config.linetype {
                             laag.line_type.clone_from(lijntype);
@@ -24097,13 +24113,35 @@ mod tests {
                 &mut host,
                 &stijl,
                 &stijl,
-                false,
+                None,
                 op_500.unwrap(),
             );
             let mut maten: Vec<f64> = bomen(&host).iter().map(Insert::x_scale).collect();
             maten.sort_by(f64::total_cmp);
             let goed = [0.5, 1.0];
             assert_eq!(maten, goed);
+
+            // Vlakken bevriezen en weer tonen; de kleur van de lijnen gaat mee.
+            assert_eq!(
+                NlcsOpentoolPlugin::vlakken_in_beeld(&host),
+                vlakken.then_some(true)
+            );
+            if vlakken {
+                for tonen in [false, true] {
+                    let state = plugin.state.get_mut().unwrap();
+                    NlcsOpentoolPlugin::pas_opmaak_toe(
+                        state,
+                        &mut host,
+                        &stijl,
+                        &stijl,
+                        Some(tonen),
+                        1,
+                    );
+                    assert_eq!(host.doc.layers.get(vullaag).unwrap().is_frozen(), !tonen);
+                    let in_beeld = NlcsOpentoolPlugin::vlakken_in_beeld(&host);
+                    assert_eq!(in_beeld, Some(tonen));
+                }
+            }
         }
     }
 

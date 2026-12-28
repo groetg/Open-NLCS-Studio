@@ -25,6 +25,8 @@ pub(super) const ICOON_BGT: &str = r##"<path d="M20 11V5.5L14.7 3.5L9.3 5.5L4 3.
 
 const TITEL: &str = "BGT downloaden";
 const KAART: &str = "bgt_kaart";
+const RECHTHOEK: &str = "bgt_rechthoek";
+const VENSTER: &str = "bgt_venster";
 const LOCATIES: &str = "https://api.pdok.nl/bzk/locatieserver/search/v3_1";
 const AANVULLINGEN: &str = "bgt_aanvullingen";
 const AANVUL_LIJST: &str = "bgt_aanvul_lijst";
@@ -57,6 +59,23 @@ impl Gebied {
         }
     }
 
+    /// De rechthoek om punten uit de tekening, naar buiten afgerond op hele
+    /// meters; `None` als ze op één punt of lijn liggen.
+    fn om(punten: impl IntoIterator<Item = [f64; 2]>, per_meter: f64) -> Option<Self> {
+        let mut min = [f64::INFINITY; 2];
+        let mut max = [f64::NEG_INFINITY; 2];
+        for punt in punten {
+            for i in 0..2 {
+                // Op centimeters: een hoek op een hele meter blijft daar.
+                let waarde = (punt[i] / per_meter * 100.0).round() / 100.0;
+                min[i] = min[i].min(waarde.floor());
+                max[i] = max[i].max(waarde.ceil());
+            }
+        }
+        let gebied = Self { min, max };
+        gebied.maat().iter().all(|m| *m >= 1.0).then_some(gebied)
+    }
+
     fn maat(&self) -> [f64; 2] {
         [self.max[0] - self.min[0], self.max[1] - self.min[1]]
     }
@@ -64,7 +83,7 @@ impl Gebied {
     /// Brengt het gebied in beeld. Niet de hele tekening: een gracht of weg kan
     /// kilometers buiten het gebied doorlopen.
     fn zoomopdracht(&self, per_meter: f64) -> String {
-        let marge = self.maat().map(|m| m * 0.03);
+        let marge = self.maat().map(|m| m * 0.15);
         let [x0, y0] = [0, 1].map(|i| (self.min[i] - marge[i]) * per_meter);
         let [x1, y1] = [0, 1].map(|i| (self.max[i] + marge[i]) * per_meter);
         format!("ZOOM W {x0},{y0} {x1},{y1}")
@@ -688,8 +707,60 @@ pub(super) struct BgtOpdracht {
     schaal_index: usize,
 }
 
+/// Hoe de gebruiker het gebied in de tekening aanwijst.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum InTekening {
+    /// Een rechthoek die er al staat.
+    Rechthoek,
+    /// Twee hoeken.
+    Venster,
+}
+
+/// Uit de tekening: een gekozen rechthoek of twee hoeken.
+pub(super) enum Aanwijzing {
+    Object(Handle),
+    Hoeken([[f64; 3]; 2]),
+}
+
+/// Trekt een venster tussen twee hoeken.
+struct VensterKiezer {
+    eerste: Option<[f64; 3]>,
+    keuze: Arc<Mutex<Option<Aangewezen>>>,
+}
+
+impl InteractiveCommand for VensterKiezer {
+    fn prompt(&self) -> String {
+        match self.eerste {
+            None => "NLCS BGT: klik de eerste hoek van het gebied. Esc gaat terug naar de kaart",
+            Some(_) => "NLCS BGT: klik de andere hoek",
+        }
+        .to_string()
+    }
+
+    fn on_cursor_move(&mut self, [x, y, z]: [f64; 3]) -> Vec<PreviewWire> {
+        let Some([x0, y0, _]) = self.eerste else {
+            return Vec::new();
+        };
+        let rand = [[x0, y0, z], [x, y0, z], [x, y, z], [x0, y, z], [x0, y0, z]];
+        vec![PreviewWire::new(rand.to_vec())]
+    }
+
+    fn on_point(&mut self, punt: [f64; 3]) -> CommandStep {
+        let Some(eerste) = self.eerste else {
+            self.eerste = Some(punt);
+            return CommandStep::NeedPoint;
+        };
+        *self.keuze.lock().unwrap() = Some(Aangewezen::BgtPlek(Aanwijzing::Hoeken([eerste, punt])));
+        CommandStep::Done
+    }
+}
+
 struct BgtDialoog {
     gedeeld: Arc<Gedeeld>,
+    /// Het venster sluit om een gebied in de tekening aan te wijzen.
+    in_tekening: Option<InTekening>,
+    /// Waarom het aangewezen gebied niet kan.
+    melding: Option<String>,
     keuze: Arc<Mutex<Option<Aangewezen>>>,
 }
 
@@ -717,10 +788,20 @@ impl BgtDialoog {
                 Vec::new(),
             ),
         };
-        let uitleg = gebied.map_or_else(
-            || "Zoek een plaats of klik op de kaart om een gebied te kiezen.".to_string(),
-            |g| g.uitleg(),
-        );
+        let uitleg = match (&self.melding, gebied) {
+            (Some(melding), _) => melding.clone(),
+            (None, Some(gebied)) => gebied.uitleg(),
+            (None, None) => {
+                "Zoek een plaats of klik op de kaart om een gebied te kiezen.".to_string()
+            }
+        };
+        let knop = |id: &str, tekst: &str| DialogControl::Button {
+            id: id.to_string(),
+            label: tekst.to_string(),
+            action: None,
+            align_h: None,
+            width: None,
+        };
         DialogDef::new(TITEL)
             .submit_label("Downloaden")
             .cancel_label("Annuleren")
@@ -789,6 +870,19 @@ impl BgtDialoog {
                     .to_string(),
                 align_h: None,
             })
+            .with_control(DialogControl::Row {
+                controls: vec![
+                    DialogControl::Label {
+                        id: "bgt_in_tekening".to_string(),
+                        text: "Of kies het gebied in de tekening:".to_string(),
+                        align_h: None,
+                    },
+                    knop(RECHTHOEK, "Rechthoek selecteren"),
+                    knop(VENSTER, "Venster aanwijzen"),
+                ],
+                align_h: None,
+                align_v: Some(VerticalAlign::Middle),
+            })
             .with_control(DialogControl::Checkbox {
                 id: "bgt_vlakken".to_string(),
                 label: "Ook gevulde vlakken in de kleuren van PDOK".to_string(),
@@ -830,6 +924,9 @@ impl BgtDialoog {
     }
 
     fn bevestig(&self) -> DialogActionResponse {
+        if self.in_tekening.is_some() {
+            return DialogActionResponse::Submit;
+        }
         match *self.gedeeld.gebied.lock().unwrap() {
             None => Self::uitleg("Kies eerst een gebied: klik op de kaart.".to_string()),
             Some(gebied) if gebied.bezwaar().is_some() => Self::uitleg(gebied.uitleg()),
@@ -854,6 +951,14 @@ impl InteractiveCommand for BgtDialoog {
             event.value,
         ) {
             ("accept", "submit", _) => return self.bevestig(),
+            (RECHTHOEK, ..) => {
+                self.in_tekening = Some(InTekening::Rechthoek);
+                return DialogActionResponse::Submit;
+            }
+            (VENSTER, ..) => {
+                self.in_tekening = Some(InTekening::Venster);
+                return DialogActionResponse::Submit;
+            }
             ("bgt_zoeken", ..) | ("bgt_zoek", "submit", _) => {
                 return self.zoek(&event.current_values)
             }
@@ -928,10 +1033,14 @@ impl InteractiveCommand for BgtDialoog {
             return CommandStep::Cancel;
         };
         let gebied = *self.gedeeld.gebied.lock().unwrap();
+        let vlakken = matches!(velden.get("bgt_vlakken"), Some(DialogValue::Bool(true)));
+        if let Some(hoe) = self.in_tekening {
+            *self.keuze.lock().unwrap() = Some(Aangewezen::BgtInTekening(hoe, gebied, vlakken));
+            return CommandStep::Done;
+        }
         let Some(gebied) = gebied else {
             return CommandStep::Cancel;
         };
-        let vlakken = matches!(velden.get("bgt_vlakken"), Some(DialogValue::Bool(true)));
         *self.keuze.lock().unwrap() = Some(Aangewezen::BgtGebied(gebied, vlakken));
         CommandStep::Done
     }
@@ -1014,8 +1123,94 @@ fn vulling(ringen: &[Vec<[f64; 2]>], factor: f64, laag: &str) -> Hatch {
     hatch
 }
 
+/// Een tekening rond nul ligt ook binnen de ruime grenzen van RD.
+fn op_rd(punt: [f64; 2]) -> bool {
+    kern::in_nederland(punt) && punt[0] > 10_000.0
+}
+
 impl NlcsOpentoolPlugin {
     pub(super) fn start_bgt(state: &mut PluginState, host: &mut dyn HostApi) {
+        Self::open_bgt(state, host, None);
+    }
+
+    /// Het venster is dicht; laat het gebied in de tekening aanwijzen. Daarna, of
+    /// na Esc, gaat het weer open.
+    pub(super) fn wijs_bgt_aan(
+        state: &mut PluginState,
+        host: &mut dyn HostApi,
+        hoe: InTekening,
+        gebied: Option<Gebied>,
+        vlakken: bool,
+    ) {
+        // Lukt het bewaren niet, dan staat het vinkje straks weer zoals het was.
+        let _ = ondergrond::onthoud_vlakken(vlakken);
+        state.wizard.bgt_gebied = gebied.or(state.wizard.bgt_gebied);
+        state.wizard.bgt_wacht = true;
+        let _ = host.set_selection(&[]);
+        let keuze = Arc::clone(&state.wizard.aangewezen);
+        host.start_interactive(match hoe {
+            InTekening::Rechthoek => Box::new(SelectieKiezer {
+                vraag: "NLCS BGT: klik een getekende rechthoek. Esc gaat terug naar de kaart"
+                    .to_string(),
+                klaar: Box::new(|h| Aangewezen::BgtPlek(Aanwijzing::Object(h[0]))),
+                direct: true,
+                gekozen: Vec::new(),
+                keuze,
+            }),
+            InTekening::Venster => Box::new(VensterKiezer {
+                eerste: None,
+                keuze,
+            }),
+        });
+    }
+
+    pub(super) fn neem_gebied_over(
+        state: &mut PluginState,
+        host: &mut dyn HostApi,
+        aanwijzing: &Aanwijzing,
+    ) {
+        let per_meter = if Self::insert_units(state, host) == 4 {
+            1000.0
+        } else {
+            1.0
+        };
+        let melding = match Self::gebied_uit(host, aanwijzing, per_meter) {
+            Ok(gebied) => {
+                state.wizard.bgt_gebied = Some(gebied);
+                None
+            }
+            Err(melding) => Some(melding.to_string()),
+        };
+        let _ = host.set_selection(&[]);
+        Self::open_bgt(state, host, melding);
+    }
+
+    fn gebied_uit(
+        host: &dyn HostApi,
+        aanwijzing: &Aanwijzing,
+        per_meter: f64,
+    ) -> Result<Gebied, &'static str> {
+        let punten: Vec<[f64; 2]> = match aanwijzing {
+            Aanwijzing::Hoeken(hoeken) => hoeken.iter().map(|[x, y, _]| [*x, *y]).collect(),
+            Aanwijzing::Object(handle) => host
+                .document()
+                .get_entity(*handle)
+                .and_then(|entity| talud::als_lijn(entity, 5.0 * per_meter).ok())
+                .filter(|lijn| lijn.gesloten)
+                .map(|lijn| lijn.punten.iter().map(|[x, y, _]| [*x, *y]).collect())
+                .ok_or("Dit is geen rechthoek. Kies een gesloten polylijn.")?,
+        };
+        let gebied = Gebied::om(punten, per_meter).ok_or("Dit gebied is te klein.")?;
+        if op_rd(gebied.midden()) {
+            Ok(gebied)
+        } else {
+            Err("Deze plek ligt niet in Nederland. Staat de tekening op RD-coördinaten?")
+        }
+    }
+
+    fn open_bgt(state: &mut PluginState, host: &mut dyn HostApi, melding: Option<String>) {
+        state.wizard.stijl_wacht = None;
+        state.wizard.bgt_wacht = false;
         *state.wizard.aangewezen.lock().unwrap() = None;
         let Some(sender) = host.plugin_request_sender() else {
             return Self::error(
@@ -1039,6 +1234,8 @@ impl NlcsOpentoolPlugin {
         }
         host.start_interactive(Box::new(BgtDialoog {
             gedeeld,
+            in_tekening: None,
+            melding,
             keuze: Arc::clone(&state.wizard.aangewezen),
         }));
     }
@@ -1059,9 +1256,7 @@ impl NlcsOpentoolPlugin {
             (min.x + max.x) / 2.0 * factor,
             (min.y + max.y) / 2.0 * factor,
         ];
-        // Een tekening rond nul ligt ook binnen de ruime grenzen van RD.
-        (kern::in_nederland(midden) && midden[0] > 10_000.0)
-            .then(|| Gebied::rond(midden, EERSTE_MAAT, EERSTE_MAAT))
+        op_rd(midden).then(|| Gebied::rond(midden, EERSTE_MAAT, EERSTE_MAAT))
     }
 
     /// Het gebied is gekozen: meteen ophalen, en daarna tekenen (`teken_bgt`).
@@ -1255,7 +1450,14 @@ impl NlcsOpentoolPlugin {
                 &format!("NLCS BGT: de vlakken konden niet naar achteren: {e}."),
             );
         }
-        Self::pas_opmaak_toe(state, host, &stijl, &stijl, vlakken, schaal_index);
+        Self::pas_opmaak_toe(
+            state,
+            host,
+            &stijl,
+            &stijl,
+            vlakken.then_some(true),
+            schaal_index,
+        );
         host.end_undo_group();
         host.execute_command(&gebied.zoomopdracht(per_meter));
 
@@ -1353,6 +1555,21 @@ mod tests {
         assert_eq!(tijdstip(1_798_459_200), "2026-12-28T12:00:00Z");
     }
 
+    /// In een tekening in millimeters, en naar buiten afgerond.
+    #[test]
+    fn gebied_om_punten_uit_de_tekening() {
+        let punten = [
+            [121_000_000.0, 487_000_400.0],
+            [120_900_000.0, 487_050_000.0],
+        ];
+        let gebied = Gebied::om(punten, 1000.0).unwrap();
+        assert_eq!(gebied.min, [120_900.0, 487_000.0]);
+        assert_eq!(gebied.max, [121_000.0, 487_050.0]);
+        assert_eq!(Gebied::om([punten[0]], 1000.0), None);
+        assert_eq!(Gebied::om([], 1.0), None);
+        assert!(op_rd(gebied.midden()) && !op_rd([200.0, 300_000.0]));
+    }
+
     /// De hoeken gaan via de kaart en komen op dezelfde meters terug.
     #[test]
     fn gebied_blijft_gelijk_op_de_kaart() {
@@ -1360,7 +1577,7 @@ mod tests {
             let gebied = Gebied::rond(midden, 250.0, 400.0);
             assert_eq!(gebied.maat(), [250.0, 400.0]);
             let zoom = Gebied::rond([200.0, 200.0], 100.0, 100.0).zoomopdracht(1000.0);
-            assert_eq!(zoom, "ZOOM W 147000,147000 253000,253000");
+            assert_eq!(zoom, "ZOOM W 135000,135000 265000,265000");
             let terug = Gebied::uit_hoeken(&gebied.hoeken()).unwrap();
             for i in 0..2 {
                 assert!((terug.min[i] - gebied.min[i]).abs() <= 1.0, "{terug:?}");

@@ -79,20 +79,34 @@ impl NlcsOpentoolPlugin {
         }
     }
 
+    /// Heeft de tekening gevulde vlakken, en zijn ze dan te zien?
+    pub(super) fn vlakken_in_beeld(host: &dyn HostApi) -> Option<bool> {
+        let vlaklaag =
+            |naam: &str| ondergrondlaag(naam).is_some_and(|l| l.variant.as_deref() == Some("V"));
+        let er_zijn_er = host
+            .document()
+            .layers
+            .iter()
+            .any(|laag| vlaklaag(&laag.name));
+        er_zijn_er.then(|| Self::toont_vlakken(host))
+    }
+
     /// Staan er al gevulde vlakken in beeld?
     pub(super) fn toont_vlakken(host: &dyn HostApi) -> bool {
         host.document().layers.iter().any(|laag| {
             !laag.is_off()
+                && !laag.is_frozen()
                 && ondergrondlaag(&laag.name).is_some_and(|l| l.variant.as_deref() == Some("V"))
         })
     }
 
+    /// `vlakken`: gevulde vlakken tonen of bevriezen; `None` laat ze zoals ze zijn.
     pub(super) fn pas_opmaak_toe(
         state: &mut PluginState,
         host: &mut dyn HostApi,
         stijl: &Stijl,
         oud: &Stijl,
-        vlakken: bool,
+        vlakken: Option<bool>,
         schaal_index: usize,
     ) {
         let namen = &stijl.namen;
@@ -107,7 +121,8 @@ impl NlcsOpentoolPlugin {
             .iter()
             .filter_map(|laag| Some((laag.name.clone(), ondergrondlaag(&laag.name)?, laag.color)))
             .collect();
-        let gevuld = vlakken || Self::toont_vlakken(host);
+        let gevuld = vlakken.unwrap_or_else(|| Self::toont_vlakken(host));
+        let actief = host.document().header.current_layer_name.clone();
         for (naam, laag, nu) in lagen {
             let vulling = laag.variant.as_deref() == Some("V");
             let straatnaam = laag.object == bgt::STRAATNAAM;
@@ -132,8 +147,12 @@ impl NlcsOpentoolPlugin {
                     .filter(|kleur| *kleur != nu)
             };
             let uit = if vulling {
-                // Een vlaklaag die de gebruiker zelf uit zette, blijft uit.
-                vlakken.then_some(false)
+                // De host kan de actieve laag niet bevriezen; die gaat dan uit.
+                match vlakken {
+                    Some(true) => Some(false),
+                    Some(false) if naam.eq_ignore_ascii_case(&actief) => Some(true),
+                    _ => None,
+                }
             } else if straatnaam {
                 Some(!namen.straatnamen)
             } else if laag.object == bgt::HUISNUMMER {
@@ -141,13 +160,18 @@ impl NlcsOpentoolPlugin {
             } else {
                 None
             };
-            if kleur.is_none() && uit.is_none() {
+            let bevroren = vlakken
+                .filter(|_| vulling)
+                .map(|aan| !aan)
+                .filter(|bevries| !bevries || uit.is_none());
+            if kleur.is_none() && uit.is_none() && bevroren.is_none() {
                 continue;
             }
             let config = LayerConfig {
                 name: naam.clone(),
                 color: kleur,
                 off: uit,
+                frozen: bevroren,
                 ..Default::default()
             };
             if let Err(e) = host.table_operation(TableOperation::LayerModify { config }) {

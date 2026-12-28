@@ -1,4 +1,4 @@
-//! Stijl van de ondergrond: per onderdeel een andere kleur, lijndikte of ander
+//! Stijl van de BGT: per onderdeel een andere kleur, lijndikte of ander
 //! lijntype dan de NLCS, en per symbool een ander symbool. Een groep geldt voor
 //! alles eronder. De gebruiker of het bedrijf bewaart de stijl; elke download en
 //! elke wijziging van de stijl past hem toe.
@@ -30,8 +30,9 @@ const SYMBOOL: &str = "stijl_symbool";
 const BEELD: &str = "stijl_symboolbeeld";
 const AFWIJKING: &str = "stijl_afwijking";
 const TERUG: &str = "stijl_terug";
+const VLAKKEN: &str = "stijl_vlakken";
 const WIJS_AAN: &str = "stijl_wijs_aan";
-const TITEL: &str = "Stijl van de ondergrond";
+const TITEL: &str = "Stijl van de BGT";
 const ALLES_TERUG: &str = "stijl_alles_terug";
 const BEWAREN: &str = "stijl_bewaren";
 /// De sleutel van de regel voor alle onderdelen.
@@ -297,7 +298,32 @@ pub(super) struct Concept {
     stijl: Stijl,
     oud: Stijl,
     bedrijf: bool,
+    vlakken: Vlakken,
     gekozen: Rij,
+}
+
+/// De gevulde vlakken in deze tekening. Hoort bij de tekening, niet bij de stijl.
+#[derive(Clone, Copy, Default)]
+struct Vlakken {
+    /// Of ze in beeld waren; `None` als de tekening er geen heeft.
+    waren: Option<bool>,
+    tonen: bool,
+}
+
+impl Vlakken {
+    fn van(host: &dyn HostApi) -> Self {
+        let waren = NlcsOpentoolPlugin::vlakken_in_beeld(host);
+        Self {
+            waren,
+            tonen: waren.unwrap_or_default(),
+        }
+    }
+
+    fn wijziging(self) -> Option<bool> {
+        self.waren
+            .filter(|waren| *waren != self.tonen)
+            .map(|_| self.tonen)
+    }
 }
 
 /// Het NLCS-symbool waar een blok voor staat: het blok zelf, of het symbool dat
@@ -330,6 +356,7 @@ pub(super) struct StijlOpdracht {
     /// De stijl die gold, om terug te zetten wat niet meer afwijkt.
     oud: Stijl,
     bedrijf: bool,
+    vlakken: Option<bool>,
 }
 
 struct StijlDialoog {
@@ -349,6 +376,7 @@ struct StijlDialoog {
     lijntypen: lijntype::Lijst,
     /// Wat er bij "Bewaren" gekozen is.
     bedrijf: bool,
+    vlakken: Vlakken,
     /// Het venster sluit om een object te laten aanwijzen.
     wijst_aan: bool,
     /// Waarom een aangewezen object niet gevonden is; staat er tot de volgende keuze.
@@ -450,6 +478,7 @@ impl StijlDialoog {
             gekozen: Rij::Alles,
             lijntypen: lijntype::Lijst::nieuw(lijntype::PER_PAGINA_KORT),
             bedrijf: beheer,
+            vlakken: Vlakken::default(),
             wijst_aan: false,
             melding: None,
             keuze,
@@ -1071,6 +1100,11 @@ impl StijlDialoog {
                 align_h: None,
                 align_v: Some(VerticalAlign::Top),
             })
+            .with_control(vink(
+                VLAKKEN,
+                "Gevulde vlakken tonen in deze tekening",
+                self.vlakken.tonen,
+            ))
             .with_control(keuze(
                 BEWAREN,
                 "Bewaren",
@@ -1096,6 +1130,15 @@ impl StijlDialoog {
                 _ => {}
             }
         }
+        if self.vlakken.waren.is_none() {
+            dialoog.disabled.push(VLAKKEN.to_string());
+        }
+        dialoog.tooltips.insert(
+            VLAKKEN.to_string(),
+            "Uit bevriest de lagen met gevulde vlakken. Ze zijn er alleen als u ze bij het \
+             downloaden hebt meegenomen."
+                .to_string(),
+        );
         dialoog.tooltips.insert(
             WIJS_AAN.to_string(),
             "Klik een object in de tekening; het onderdeel staat daarna klaar in dit venster."
@@ -1111,7 +1154,7 @@ impl StijlDialoog {
 
 impl InteractiveCommand for StijlDialoog {
     fn prompt(&self) -> String {
-        "NLCS: stel de stijl van de ondergrond in".to_string()
+        "NLCS: stel de stijl van de BGT in".to_string()
     }
 
     fn modal_dialog(&self) -> Option<DialogDef> {
@@ -1265,11 +1308,15 @@ impl InteractiveCommand for StijlDialoog {
             velden.get(BEWAREN),
             Some(DialogValue::Choice { index: 1, .. })
         );
+        if let Some(DialogValue::Bool(tonen)) = velden.get(VLAKKEN) {
+            self.vlakken.tonen = *tonen;
+        }
         if self.wijst_aan {
             *self.keuze.lock().unwrap() = Some(Aangewezen::StijlWijsAan(Box::new(Concept {
                 stijl: std::mem::take(&mut self.stijl),
                 oud: std::mem::take(&mut self.oud),
                 bedrijf,
+                vlakken: self.vlakken,
                 gekozen: self.gekozen,
             })));
             return CommandStep::Done;
@@ -1278,6 +1325,7 @@ impl InteractiveCommand for StijlDialoog {
             stijl: std::mem::take(&mut self.stijl),
             oud: std::mem::take(&mut self.oud),
             bedrijf,
+            vlakken: self.vlakken.wijziging(),
         };
         *self.keuze.lock().unwrap() = Some(Aangewezen::Stijl(Box::new(opdracht)));
         CommandStep::Done
@@ -1292,12 +1340,15 @@ impl NlcsOpentoolPlugin {
     pub(super) fn start_stijl(state: &mut PluginState, host: &mut dyn HostApi) {
         *state.wizard.aangewezen.lock().unwrap() = None;
         state.wizard.stijl_wacht = None;
-        host.start_interactive(Box::new(StijlDialoog::nieuw(
+        state.wizard.bgt_wacht = false;
+        let mut dialoog = StijlDialoog::nieuw(
             Stijl::laad(),
             alle_symbolen(),
             state.wizard.bedrijf_beheer,
             Arc::clone(&state.wizard.aangewezen),
-        )));
+        );
+        dialoog.vlakken = Vlakken::van(host);
+        host.start_interactive(Box::new(dialoog));
     }
 
     /// "Wijs aan": het venster is dicht; laat een object aanklikken. Daarna, of
@@ -1336,6 +1387,7 @@ impl NlcsOpentoolPlugin {
             Arc::clone(&state.wizard.aangewezen),
         );
         dialoog.oud = concept.oud;
+        dialoog.vlakken = concept.vlakken;
         dialoog.bedrijf = concept.bedrijf && dialoog.beheer;
         let mut rij = concept.gekozen;
         if let Some(entity) = aangewezen.and_then(|h| host.document().get_entity(h)) {
@@ -1373,6 +1425,7 @@ impl NlcsOpentoolPlugin {
             stijl,
             oud,
             bedrijf,
+            vlakken,
         } = opdracht;
         let bewaard = if *bedrijf {
             Self::beheerde_map(state)
@@ -1382,16 +1435,16 @@ impl NlcsOpentoolPlugin {
                     // Anders gaat de oude eigen stijl van de beheerder voor.
                     let _ = std::fs::remove_file(eigen_pad());
                     Self::werk_bedrijf_nu_bij(state, host);
-                    "De stijl van de ondergrond is bewaard voor het hele bedrijf."
+                    "De stijl van de BGT is bewaard voor het hele bedrijf."
                 })
         } else if *stijl == Stijl::standaard() {
             // Zonder eigen bestand volgt de gebruiker het bedrijf weer.
             let _ = std::fs::remove_file(eigen_pad());
-            Ok("Uw stijl van de ondergrond is bewaard.")
+            Ok("Uw stijl van de BGT is bewaard.")
         } else {
             stijl
                 .schrijf(&eigen_pad())
-                .map(|()| "Uw stijl van de ondergrond is bewaard.")
+                .map(|()| "Uw stijl van de BGT is bewaard.")
         };
         match bewaard {
             Ok(melding) => Self::info(state, host, melding),
@@ -1421,9 +1474,9 @@ impl NlcsOpentoolPlugin {
                 );
             }
         }
-        host.begin_undo_group("NLCS stijl van de ondergrond");
+        host.begin_undo_group("NLCS stijl van de BGT");
         let schaal_index = Self::ondergrond_schaal(state);
-        Self::pas_opmaak_toe(state, host, stijl, oud, false, schaal_index);
+        Self::pas_opmaak_toe(state, host, stijl, oud, *vlakken, schaal_index);
         host.end_undo_group();
         Self::update_panel_preview(state, host);
     }

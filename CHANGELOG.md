@@ -13,7 +13,7 @@ In gewone taal, nieuwste bovenaan.
   groen, water en kunstwerken krijgen zo elk hun eigen laag, kleur en lijndikte.
 - **Gevulde vlakken alleen als u dat wilt**: het vinkje staat uit. De plugin onthoudt uw
   keuze, ook na een herstart.
-- **Stijl van de ondergrond** (tab Tools): kies per groep of onderdeel van de BGT een andere
+- **Stijl van de BGT** (tab Tools): kies per groep of onderdeel van de BGT een andere
   kleur, een stapje dunnere of dikkere lijn of een ander lijntype, en vervang symbolen door
   andere, ook eigen symbolen. Een beheerder bewaart de stijl voor het hele bedrijf. Daarna
   krijgt elke download die stijl. Ook straatnamen en huisnummers stelt u hier in; teksten en
@@ -27,7 +27,12 @@ In gewone taal, nieuwste bovenaan.
   functie, zoals rijweg, drempel, parkeerplaats, voetpad, inrit of berm. De lijnen blijven op
   de laag van het materiaal. Alles staat op ByLayer, en de vulkleur kiest u bij Stijl.
 - **Na het kiezen van een gebied gaat alles vanzelf**: de BGT komt meteen in de tekening en
-  het gebied komt in beeld.
+  het gebied komt ruim in beeld.
+- **Gebied kiezen in de tekening**: selecteer bij BGT downloaden een rechthoek die u al
+  getekend hebt, of wijs met twee klikken een venster aan. De tekening moet dan op
+  RD-coördinaten staan.
+- **Gevulde vlakken aan of uit**: een vinkje bij Stijl van de BGT bevriest de vlakken in de
+  tekening of laat ze weer zien.
 - **Lijntype kiezen uit getekende lijnen**: een klik op het lijntype opent een breder
   venster. Elke lijn staat er getekend, met de naam klein ernaast. U kunt zoeken en
   bladeren; de lijntypen van de eigen hoofdgroep staan vooraan. Lijntypen voor
