@@ -187,10 +187,11 @@ const BIJ_TEKENEN: [&str; 11] = [
     "eigenschappen",
 ];
 /// De laagbalk: onderaan, ook alleen bij de tab "Tekenen".
-const LAAGBALK: [&str; 7] = [
+const LAAGBALK: [&str; 8] = [
     "laagnaam:visible",
     "resultaat:visible",
     "eigenschap_kleur_vakje:visible",
+    "eigenschap_kleur_popup:visible",
     "eigenschap_plot_aan:visible",
     "eigenschap_plot_uit:visible",
     "bedrijf_laag",
@@ -296,8 +297,9 @@ const CMD_VLAKVULLING_START: &str = "NLCS_VLAKVULLING_START";
 /// `GlobalOverrideStore` en is buiten scope van deze stap.
 const CMD_NIET_PLOTTEN: &str = "NLCS_NIET_PLOTTEN";
 const CMD_EIGENSCHAP_KLEUR_RESET: &str = "NLCS_EIGENSCHAP_KLEUR_RESET";
+/// Opent `KleurDialoog`, vanuit het palet.
+const CMD_EIGENSCHAP_KLEUR_ANDER: &str = "NLCS_EIGENSCHAP_KLEUR_ANDER";
 /// Toont de kleurkiezer voor een laag die nog volgens de standaard is.
-const CMD_EIGENSCHAP_KLEUR_WIJZIGEN: &str = "NLCS_EIGENSCHAP_KLEUR_WIJZIGEN";
 /// Zet de tool op de laag, modus en instellingen van een object in de tekening.
 const CMD_PIPET: &str = "NLCS_PIPET";
 /// Andersom: zet de keuzes van de tool op objecten in de tekening.
@@ -334,7 +336,7 @@ const INSTELKNOPPEN: [(&str, &str); 10] = [
     ("bedrijf_bijwerken", CMD_BEDRIJF_BIJWERKEN),
     ("bedrijf_inrichten", CMD_BEDRIJF_INRICHTEN),
     ("eigenschap_kleur_reset", CMD_EIGENSCHAP_KLEUR_RESET),
-    ("eigenschap_kleur_wijzigen", CMD_EIGENSCHAP_KLEUR_WIJZIGEN),
+    ("kleur_ander", CMD_EIGENSCHAP_KLEUR_ANDER),
     ("eigenschap_plot_aan", CMD_NIET_PLOTTEN),
     ("eigenschap_plot_uit", CMD_NIET_PLOTTEN),
     ("actief_aan", CMD_ACTIEF),
@@ -3005,9 +3007,9 @@ fn render_arcering_preview(pattern: &str) -> Result<Vec<SketchItem>, String> {
 /// Breedte van een knop in de laagbalk.
 const LAAGBALK_KNOP: f32 = 44.0;
 /// Breedte en hoogte van de gekleurde laagnaam; met het kleurvakje en twee
-/// knoppen ernaast past hij in het paneel van 460 px. Met 290 viel de laatste
-/// letter weg (gezien in OCS v2026.53): de host zet er zelf nog ruimte omheen.
-const LAAGNAAM_BREEDTE: f32 = 276.0;
+/// knoppen ernaast past hij in het paneel van 460 px. Breder valt de laatste letter
+/// weg (gezien in OCS v2026.53): de host zet er zelf nog ruimte omheen.
+const LAAGNAAM_BREEDTE: f32 = 254.0;
 const LAAGNAAM_HOOGTE: f32 = 26.0;
 /// Kleur per deel van de laagnaam, als op www.nlcstool.nl: status, discipline,
 /// hoofdgroep, object, element (met eventuele schaal).
@@ -3099,8 +3101,35 @@ fn render_laagnaam(delen: [&str; 5]) -> Vec<SketchItem> {
     items
 }
 
-/// Zijde van het kleurvakje in de Eigenschappen-balk, in pixels.
+/// Zijde van het kleurvakje in de laagbalk, in pixels.
 const KLEUR_VAKJE: f32 = 22.0;
+/// Het palet achter het kleurvakje: per regel zeven ACI-kleuren.
+const PALET: [[u8; 7]; 2] = [[1, 2, 3, 4, 5, 6, 7], [8, 9, 30, 250, 252, 253, 254]];
+const PALET_BREEDTE: f32 = 320.0;
+
+/// Het kleurvakje als plaatje voor een knop. ACI 7 is wit of zwart, afhankelijk
+/// van de achtergrond, en is daarom half om half.
+fn kleur_svg(aci: u8) -> String {
+    let [r, g, b] = NlcsOpentoolPlugin::vulkleur_rgb(Vulkleur::Aci(aci));
+    let vlak = match aci {
+        7 => r##"<path d="M1 1H21L1 21Z" fill="#fff"/><path d="M21 1V21H1Z" fill="#000"/>"##
+            .to_string(),
+        _ => format!(r##"<path d="M1 1H21V21H1Z" fill="rgb({r},{g},{b})"/>"##),
+    };
+    format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 22 22" width="22" height="22">{vlak}<path d="M1 1H21V21H1Z" fill="none" stroke="#828C96"/></svg>"##
+    )
+}
+
+fn kleur_knop(id: String, aci: u8) -> DialogControl {
+    DialogControl::ImageButton {
+        id,
+        label: None,
+        svg: kleur_svg(aci),
+        height: Some(KLEUR_VAKJE),
+        action: None,
+    }
+}
 
 /// Een gevuld vakje in `kleur` voor de Eigenschappen-balk. Een Sketch kent geen
 /// vulling, vandaar een lijn per pixelrij. ACI 7 is wit of zwart, afhankelijk
@@ -3832,8 +3861,6 @@ struct WizardState {
     /// `hatch_tab` is de tekening waarin die loopt.
     hatch_venster_uit: bool,
     hatch_tab: Option<u64>,
-    /// Laagnaam waarvoor de gebruiker de kleurkiezer heeft geopend.
-    kleur_kiezer_laag: Option<String>,
     /// Het paneel is deze sessie al een keer gevuld en getoond.
     paneel_getoond: bool,
     /// v0.25.0: Vlakvulling colour source (index into VLAKVULLING_KLEUR_OPTIES).
@@ -3953,7 +3980,6 @@ impl Default for WizardState {
             tekst_masker_wacht: None,
             hatch_venster_uit: false,
             hatch_tab: None,
-            kleur_kiezer_laag: None,
             paneel_getoond: false,
             vlakvulling_kleur_index: 0,
             vlakvulling_eigen_kleur: None,
@@ -4046,6 +4072,8 @@ enum Aangewezen {
         bedrijf: bool,
     },
     SymboolWeg(PathBuf),
+    /// Uit `KleurDialoog`.
+    Kleur(CadColor),
     /// De objecten waarvan de status wijzigt; daarna volgt `StatusDialoog`.
     StatusSelectie(Vec<Handle>),
     /// Uit `StatusDialoog`.
@@ -4498,6 +4526,60 @@ impl InteractiveCommand for ObjectKiezer {
     }
 }
 
+/// Een kleur die niet in het palet staat. De kleurlijst van de host klapt niet
+/// open binnen een `Popup` (gezien in OCS v2026.53), vandaar een venster.
+struct KleurDialoog {
+    nu: CadColor,
+    keuze: Arc<Mutex<Option<Aangewezen>>>,
+}
+
+impl InteractiveCommand for KleurDialoog {
+    fn prompt(&self) -> String {
+        "NLCS: kies de kleur van de laag".to_string()
+    }
+
+    fn modal_dialog(&self) -> Option<DialogDef> {
+        Some(
+            DialogDef::new("Kleur van deze laag")
+                .submit_label("Kiezen")
+                .cancel_label("Annuleren")
+                .with_control(DialogControl::CadColorPicker {
+                    id: "laag_kleur".to_string(),
+                    label: "Kleur".to_string(),
+                    default: self.nu,
+                })
+                // Ruimte voor de lijst: die valt binnen het venster, en het
+                // venster is zo hoog als zijn inhoud.
+                .with_control(DialogControl::Sketch {
+                    id: "ruimte".to_string(),
+                    width: 1.0,
+                    height: 170.0,
+                    items: Vec::new(),
+                })
+                .with_control(DialogControl::InfoText {
+                    text: "Alle 255 kleuren: kies onderaan de lijst voor Kleur kiezen..."
+                        .to_string(),
+                    align_h: None,
+                }),
+        )
+    }
+
+    fn on_dialog_response(&mut self, antwoord: DialogResponse) -> CommandStep {
+        let DialogResponse::Submitted(velden) = antwoord else {
+            return CommandStep::Cancel;
+        };
+        let Some(DialogValue::CadColor(kleur)) = velden.get("laag_kleur") else {
+            return CommandStep::Cancel;
+        };
+        *self.keuze.lock().unwrap() = Some(Aangewezen::Kleur(*kleur));
+        CommandStep::Done
+    }
+
+    fn on_point(&mut self, _pt: [f64; 3]) -> CommandStep {
+        CommandStep::NeedPoint
+    }
+}
+
 /// Laat de gebruiker objecten selecteren; Enter sluit af.
 struct SelectieKiezer {
     vraag: String,
@@ -4747,8 +4829,6 @@ struct LayerSpec {
 /// effectieve contourkleur als ACI (default van de kleurkiezer).
 #[derive(Debug, Clone, Copy)]
 struct EigenschapKleurStand {
-    /// De kleur zelf wijkt af; dan staat de kiezer open.
-    kleur_aangepast: bool,
     /// De kiezer zelf: verborgen voor een `...-V`-laag, want `create_layer`
     /// zet daar de VULKLEUR, niet de contourkleur — een contourkleur-
     /// afwijking zou niets zichtbaar doen. In de Vlakvulling-modus heeft
@@ -4771,7 +4851,6 @@ impl EigenschapKleurStand {
         Self {
             kiezer_zichtbaar: false,
             aangepast: false,
-            kleur_aangepast: false,
             reset_beschikbaar: false,
             aci: 7,
             bedrijf: false,
@@ -5286,31 +5365,15 @@ impl NlcsOpentoolPlugin {
     /// lijntype staat er als naam; een visueel lijntype-voorbeeld (een
     /// getekende streep) heeft dit dialoog-API niet als eenvoudige
     /// tekstweergave.
-    fn eigenschappen_values(
-        state: &PluginState,
-        spec: &LayerSpec,
-        beeld: &LaagBeeld,
-    ) -> Vec<(String, DialogValue)> {
-        let Some((lijndikte, lijntype, effective)) = Self::lijn_keuzes(spec, &beeld.store) else {
+    fn eigenschappen_values(spec: &LayerSpec, beeld: &LaagBeeld) -> Vec<(String, DialogValue)> {
+        let Some((lijndikte, lijntype, _)) = Self::lijn_keuzes(spec, &beeld.store) else {
             // create_layer weigert deze combinatie ook ("geen eigenschappen
             // bekend"); de balk blijft leeg in plaats van iets te verzinnen.
             return Self::lege_eigenschappen();
         };
         let vrij = !laag_standaard(spec).is_some_and(|standaard| standaard.vast);
-        let kleur = if let Some(Vulkleur::Rgb(r, g, b)) = beeld.kleur {
-            format!("RGB {r},{g},{b}")
-        } else if spec.vlakvulling {
-            beeld
-                .kleur
-                .or_else(|| Self::resolved_vulkleur(state, spec.obj, spec.status_code))
-                .map(|kleur| kleur.to_string())
-                .unwrap_or_default()
-        } else {
-            format!("ACI {}", effective.kleur.value)
-        };
         vec![
             ("eigenschap_lw".to_string(), lijndikte.labels(dikte_tekst)),
-            ("eigenschap_co".to_string(), DialogValue::Text(kleur)),
             (
                 "eigenschap_lt".to_string(),
                 lijntype.labels(|naam| lijntype_tekst(naam)),
@@ -5327,10 +5390,7 @@ impl NlcsOpentoolPlugin {
     }
 
     fn lege_eigenschappen() -> Vec<(String, DialogValue)> {
-        let mut rows = vec![(
-            "eigenschap_co".to_string(),
-            DialogValue::Text(String::new()),
-        )];
+        let mut rows = Vec::new();
         for id in ["eigenschap_lw", "eigenschap_lt"] {
             rows.push((
                 id.to_string(),
@@ -5655,7 +5715,6 @@ impl NlcsOpentoolPlugin {
         EigenschapKleurStand {
             kiezer_zichtbaar: !spec.vlakvulling,
             aangepast: effective.is_overridden(),
-            kleur_aangepast: global.is_some_and(|afwijking| afwijking.kleur.is_some()),
             reset_beschikbaar: global.is_some(),
             aci: effective.kleur.value,
             bedrijf: standaard.bedrijf,
@@ -5914,7 +5973,6 @@ impl NlcsOpentoolPlugin {
         // `override_store_path()`). In de Err-tak bestaat er geen laag om
         // een afwijking voor te tonen, dus alles verborgen.
         let mut kleur_stand = EigenschapKleurStand::leeg();
-        let mut kiezer_open = false;
         let mut kleur = None;
         let mut laagnaam = None;
         let mut plot = None;
@@ -5931,7 +5989,7 @@ impl NlcsOpentoolPlugin {
                     Self::selected_object(state).map_or("", |obj| obj.omschrijving.as_str());
                 laagnaam = laagnaam_delen(&spec.layer_name, object).map(render_laagnaam);
                 let beeld = Self::laag_beeld(host, &spec, &override_store_path());
-                values.extend(Self::eigenschappen_values(state, &spec, &beeld));
+                values.extend(Self::eigenschappen_values(&spec, &beeld));
                 kleur_stand = Self::eigenschap_kleur_stand(&spec, &beeld.store);
                 waarschuwing = Self::lijn_keuzes(&spec, &beeld.store).and_then(|(_, _, nu)| {
                     let nlcs = laag_standaard(&spec)?.nlcs.lijndikte;
@@ -5951,9 +6009,6 @@ impl NlcsOpentoolPlugin {
                         .kiezer_zichtbaar
                         .then(|| Vulkleur::Aci(u8::try_from(kleur_stand.aci).unwrap_or(255)))
                 };
-                kiezer_open = !kleur_stand.vast
-                    && (kleur_stand.kleur_aangepast
-                        || state.wizard.kleur_kiezer_laag.as_ref() == Some(&spec.layer_name));
             }
             Err(msg) => {
                 values.insert("resultaat".to_string(), DialogValue::Text(msg));
@@ -5987,17 +6042,26 @@ impl NlcsOpentoolPlugin {
             "eigenschap_kleur_vakje".to_string(),
             DialogValue::Sketch(kleur.map(render_kleur_vakje).unwrap_or_default()),
         );
+        // Te wijzigen: een knop in de kleur van de laag. Anders (vlakvulling, een
+        // vaste bedrijfsafspraak) het vakje zonder klik. Een RGB-kleur uit het
+        // lagenvenster krijgt de knop met de dichtstbijzijnde ACI-kleur.
+        let klikbaar = kleur_stand.kiezer_zichtbaar && !kleur_stand.vast;
+        let knop_kleur = kleur.filter(|_| klikbaar).map(|kleur| match kleur {
+            Vulkleur::Aci(aci) => aci,
+            Vulkleur::Rgb(r, g, b) => {
+                u8::try_from(Color::from_rgb(r, g, b).approximate_index()).unwrap_or(7)
+            }
+        });
+        values.extend((1..=255).map(|aci: u8| {
+            let zichtbaar = knop_kleur == Some(aci);
+            (
+                format!("kleur_vakje_{aci}"),
+                DialogValue::Visible(zichtbaar),
+            )
+        }));
         values.insert(
-            "eigenschap_kleur_kiezer".to_string(),
-            DialogValue::Visible(kleur_stand.kiezer_zichtbaar && kiezer_open),
-        );
-        values.insert(
-            "eigenschap_kleur_wijzigen".to_string(),
-            DialogValue::Visible(kleur_stand.kiezer_zichtbaar && !kiezer_open),
-        );
-        values.insert(
-            "eigenschap_kleur_wijzigen:enabled".to_string(),
-            DialogValue::Enabled(!kleur_stand.vast),
+            "eigenschap_kleur_popup:visible".to_string(),
+            DialogValue::Visible(knop_kleur.is_some()),
         );
         values.insert(
             "bedrijf_laag".to_string(),
@@ -6145,7 +6209,7 @@ impl NlcsOpentoolPlugin {
         );
         values.insert(
             "eigenschap_kleur_vakje:visible".to_string(),
-            DialogValue::Visible(true),
+            DialogValue::Visible(knop_kleur.is_none()),
         );
         values.insert("eigenschappen".to_string(), DialogValue::Visible(true));
         let tab = state.wizard.paneel_tab;
@@ -6191,13 +6255,6 @@ impl NlcsOpentoolPlugin {
         // waarde in de NLCS-data mag geen conversie laten misgaan — 255
         // i.p.v. een panic/overflow.
         let mut kleur_values = HashMap::new();
-        kleur_values.insert(
-            "eigenschap_kleur_kiezer".to_string(),
-            DialogValue::CadColor(match kleur {
-                Some(Vulkleur::Rgb(r, g, b)) => CadColor::Rgb([r, g, b]),
-                _ => CadColor::Index(u8::try_from(kleur_stand.aci).unwrap_or(255)),
-            }),
-        );
         kleur_values.insert(
             "eigenschap_aangepast".to_string(),
             DialogValue::Text(
@@ -7263,77 +7320,28 @@ impl NlcsOpentoolPlugin {
     /// door de gebruiker afgekeurd (2026-12-28). Een klik op het kopje klapt het
     /// dicht; de laagnaam staat in `laagbalk` en blijft dan zichtbaar.
     fn eigenschappen_groep() -> DialogControl {
-        // STAP 3 van de Infradesign-indeling (2026-12-21): de
-        // Eigenschappen-onderbalk, als LAATSTE control van het paneel. Eén
-        // `Fields`-groep met titel (het enige control met een titelveld —
-        // zie STAP 0; of de host er een zichtbare rand om tekent moet in
-        // een echte host worden nagekeken, met een gewone Column/Row als
-        // terugval). Rij 1 is de laagnaam (bestaand control-id
-        // `resultaat`, zelfde waarde-logica; alleen de UI-tekst is nu "la:
-        // ..." i.p.v. "Laag: ..."), rij 2 de kleine eigenschapvelden lw/co/
-        // lt — puur presentatie van wat `create_layer` al berekent via
-        // `effective_properties` (zie `eigenschappen_values`). De vier
-        // presentatievelden zijn disabled `Text`-controls (STAP 0: dat
-        // geeft het ingekaderde invoerveld-uiterlijk van InfraDesign; een
-        // plat `Label` doet dat niet).
-        //
-        // STAP 5 (2026-12-22): rij 3 — de kleur-override-ui, een UI op het
-        // bestaande `GlobalOverrideStore`-mechanisme (geen nieuwe data):
-        // een CadColorPicker om de contourkleur te wijzigen, de
-        // AANGEPAST-indicator (`EffectiveProperties::is_overridden`) en de
-        // reset-knop. De indicator is een `Label` en géén `StyledText`:
-        // `StyledText` heeft geen id-veld in dit API (gecheckt tegen de
-        // gepinde bron, dialog.rs — "Static text with an emphasis
-        // TextStyle", velden text/style/align_h), dus die is na het
-        // aanmaken niet meer te herschrijven of te togglen; een `Label` is
-        // dat wél (API v17) en wordt verborgen via `DialogValue::Visible`,
-        // hetzelfde mechanisme als de modus-afhankelijke controls. De
-        // reset-knop opent disabled (`with_disabled`) en wordt pas
-        // ingeschakeld zodra er een override-entry bestaat; de kleurkiezer
-        // staat default op 7 omdat de EFFECTIEVE kleur pas bij runtime
-        // bekend is — `update_panel_preview` stuurt die meteen mee in een
-        // losse update (CadColor kan niet in dezelfde waarde-map, zie
-        // daar).
+        let keuze = |id: &str, label: &str, deel| DialogControl::Sized {
+            width: ControlWidth::Fill(deel),
+            controls: vec![DialogControl::Choice {
+                id: id.to_string(),
+                label: label.to_string(),
+                options: vec![String::new()],
+                default_index: 0,
+            }],
+        };
         DialogControl::Fields {
             id: "eigenschappen".to_string(),
             title: Some("Eigenschappen".to_string()),
             collapsed: false,
             controls: vec![
+                // De kleur wijzigt met een klik op het vakje in `laagbalk`.
                 DialogControl::Row {
                     controls: vec![
-                        DialogControl::Choice {
-                            id: "eigenschap_lw".to_string(),
-                            label: "Lijndikte".to_string(),
-                            options: vec![String::new()],
-                            default_index: 0,
-                        },
-                        DialogControl::Text {
-                            id: "eigenschap_co".to_string(),
-                            label: "Kleur".to_string(),
-                            default: String::new(),
-                        },
-                        DialogControl::Button {
-                            id: "eigenschap_kleur_wijzigen".to_string(),
-                            label: "Kleur wijzigen".to_string(),
-                            action: None,
-                            align_h: None,
-                            width: None,
-                        },
-                        DialogControl::CadColorPicker {
-                            id: "eigenschap_kleur_kiezer".to_string(),
-                            label: "Kleur wijzigen".to_string(),
-                            default: CadColor::Index(7),
-                        },
+                        keuze("eigenschap_lw", "Lijndikte", 2),
+                        keuze("eigenschap_lt", "Lijntype", 3),
                     ],
                     align_h: None,
                     align_v: None,
-                },
-                // Eigen regel: namen als VH-TROTTOIRBAND_VARIANT01-SO zijn lang.
-                DialogControl::Choice {
-                    id: "eigenschap_lt".to_string(),
-                    label: "Lijntype".to_string(),
-                    options: vec![String::new()],
-                    default_index: 0,
                 },
             ],
         }
@@ -7372,6 +7380,7 @@ impl NlcsOpentoolPlugin {
                     height: KLEUR_VAKJE,
                     items: Vec::new(),
                 },
+                Self::kleur_popup(),
                 knop(Self::plot_knop()),
                 knop(DialogControl::ImageButton {
                     id: "bedrijf_laag".to_string(),
@@ -7384,6 +7393,45 @@ impl NlcsOpentoolPlugin {
             align_h: None,
             align_v: None,
         }
+    }
+
+    /// Het kleurvakje van de laag; een klik opent het palet. Een ImageButton kan
+    /// zijn plaatje niet wisselen, dus er is een knop per ACI-kleur, waarvan
+    /// `update_panel_preview` er een toont.
+    fn kleur_popup() -> DialogControl {
+        let palet = PALET.iter().map(|regel| DialogControl::Row {
+            controls: regel
+                .iter()
+                .map(|aci| kleur_knop(format!("kleur_kies_{aci}"), *aci))
+                .collect(),
+            align_h: None,
+            align_v: None,
+        });
+        let mut controls = vec![DialogControl::Sized {
+            width: ControlWidth::Fixed(LAAGBALK_KNOP),
+            controls: (1..=255)
+                .map(|aci: u8| kleur_knop(format!("kleur_vakje_{aci}"), aci))
+                .collect(),
+        }];
+        controls.extend(palet);
+        controls.push(DialogControl::Button {
+            id: "kleur_ander".to_string(),
+            label: "Andere kleur...".to_string(),
+            action: None,
+            align_h: None,
+            width: None,
+        });
+        DialogControl::Popup {
+            id: "eigenschap_kleur_popup".to_string(),
+            controls,
+            width: Some(PALET_BREEDTE),
+        }
+    }
+
+    fn sluit_palet(host: &mut dyn HostApi) {
+        let dicht = DialogValue::Bool(false);
+        let id = "eigenschap_kleur_popup".to_string();
+        host.update_panel(PANEL_ID, HashMap::from([(id, dicht)]));
     }
 
     /// Staat er alleen als de laag afwijkt van de standaard.
@@ -7458,12 +7506,20 @@ impl NlcsOpentoolPlugin {
         for control in Self::onder_boom() {
             panel = panel.with_control(control);
         }
+        for aci in 1..=255 {
+            panel = panel.with_tooltip(
+                format!("kleur_vakje_{aci}"),
+                format!("Kleur van deze laag: ACI {aci}. Klik om de kleur te wijzigen."),
+            );
+        }
+        for aci in PALET.iter().flatten() {
+            panel = panel.with_tooltip(format!("kleur_kies_{aci}"), format!("ACI {aci}"));
+        }
         panel
         .with_fill_height(BOOM_ID, BOOM_MIN_HOOGTE)
         .with_icon(IconKind::Svg(include_bytes!("../assets/icons/paneel.svg")))
         .with_disabled("resultaat")
         .with_disabled("eigenschap_lw")
-        .with_disabled("eigenschap_co")
         .with_disabled("eigenschap_lt")
         .with_disabled("eigenschap_plot_aan")
         .with_disabled("eigenschap_plot_uit")
@@ -7596,10 +7652,6 @@ impl NlcsOpentoolPlugin {
         )
         // STAP 5 (2026-12-22): de kleur-override-ui van de
         // Eigenschappen-onderbalk.
-        .with_tooltip(
-            "eigenschap_kleur_kiezer",
-            "Kies een vaste kleur (ACI) als persoonlijke afwijking voor deze laag; geldt voor elke nieuwe tekening en is met de knop ernaast terug te zetten.",
-        )
         .with_tooltip(
             "eigenschap_aangepast",
             "AANGEPAST: deze laag wijkt af van de standaard (kleur, lijndikte of lijntype). Bedrijfsafspraak: het bedrijf heeft de standaard bepaald.",
@@ -12955,16 +13007,27 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
             // reset-knop in de Eigenschappen-onderbalk — verwijdert de
             // opgeslagen (globale) afwijking voor de laag die de huidige
             // keuzes vormen, via hetzelfde pad als de rest van de plugin.
-            CMD_EIGENSCHAP_KLEUR_WIJZIGEN => {
+            CMD_EIGENSCHAP_KLEUR_ANDER => {
                 let mut state = self.state.lock().unwrap();
-                state.wizard.kleur_kiezer_laag =
-                    Self::compose_layer(&state).ok().map(|spec| spec.layer_name);
-                Self::update_panel_preview(&mut state, host);
+                Self::sluit_palet(host);
+                *state.wizard.aangewezen.lock().unwrap() = None;
+                let spec = match Self::compose_layer(&state) {
+                    Ok(spec) => spec,
+                    Err(msg) => {
+                        Self::error(&mut state, host, &msg);
+                        return true;
+                    }
+                };
+                let beeld = Self::laag_beeld(host, &spec, &override_store_path());
+                let aci = Self::eigenschap_kleur_stand(&spec, &beeld.store).aci;
+                host.start_interactive(Box::new(KleurDialoog {
+                    nu: CadColor::Index(u8::try_from(aci).unwrap_or(7)),
+                    keuze: Arc::clone(&state.wizard.aangewezen),
+                }));
                 true
             }
             CMD_EIGENSCHAP_KLEUR_RESET => {
                 let mut state = self.state.lock().unwrap();
-                state.wizard.kleur_kiezer_laag = None;
                 Self::eigenschap_kleur_reset_gekozen(&mut state, host, &override_store_path());
                 true
             }
@@ -13271,6 +13334,9 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
             match keuze {
                 Some(Aangewezen::Pipet(handle)) => Self::neem_object_over(state, host, handle),
                 Some(Aangewezen::Match(handles)) => Self::zet_over_op(state, host, &handles),
+                Some(Aangewezen::Kleur(kleur)) => {
+                    Self::eigenschap_kleur_gekozen(state, host, kleur, &override_store_path())
+                }
                 Some(Aangewezen::StatusSelectie(handles)) => {
                     Self::vraag_status(state, host, &handles)
                 }
@@ -13392,12 +13458,11 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                     // de eigenlijke afhandeling (compose_layer, conversie,
                     // schrijven, fouten) zit in `eigenschap_kleur_gekozen`,
                     // met het echte pad `override_store_path()`.
-                    let kleur_keuze = match (control_id.as_str(), action.as_str(), &value) {
-                        (
-                            "eigenschap_kleur_kiezer",
-                            "change",
-                            Some(DialogValue::CadColor(kleur)),
-                        ) => Some(*kleur),
+                    let kleur_keuze = match (control_id.as_str(), action.as_str()) {
+                        (id, "click") => id
+                            .strip_prefix("kleur_kies_")
+                            .and_then(|aci| aci.parse().ok())
+                            .map(CadColor::Index),
                         _ => None,
                     };
                     // Zevende ronde (2026-12-24): de popup-open-afhandeling
@@ -13436,6 +13501,7 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                         Self::eigenschap_lijn_gekozen(state, host, welke, index, &path);
                     }
                     if let Some(kleur) = kleur_keuze {
+                        Self::sluit_palet(host);
                         Self::eigenschap_kleur_gekozen(state, host, kleur, &override_store_path());
                     }
                     if control_id == "status"
@@ -15193,6 +15259,7 @@ mod tests {
                     let _ = inner;
                     return Some(c);
                 }
+                DialogControl::Popup { id: pid, .. } if pid == id => return Some(c),
                 DialogControl::Fields {
                     controls: inner, ..
                 }
@@ -15605,19 +15672,14 @@ mod tests {
             assert!(find_control(balk, id).is_some(), "{id}");
         }
         let pagina = eigenschappen_pagina(&panel);
-        for id in ["eigenschap_lw", "eigenschap_co", "eigenschap_lt"] {
+        for id in ["eigenschap_lw", "eigenschap_lt"] {
             assert!(find_control(pagina, id).is_some(), "{id}");
         }
         for id in BIJ_TEKENEN {
             assert!(find_control(inhoud, id).is_some(), "{id}");
         }
         assert!(panel.searchable.contains(&"eigenschap_lt".to_string()));
-        for id in [
-            "resultaat",
-            "eigenschap_lw",
-            "eigenschap_co",
-            "eigenschap_lt",
-        ] {
+        for id in ["resultaat", "eigenschap_lw", "eigenschap_lt"] {
             assert!(
                 panel.disabled.contains(&id.to_string()),
                 "{id} must be registered read-only via PanelDef.disabled (STAP 0's framed look)"
@@ -19242,11 +19304,7 @@ mod tests {
             "got {:?}",
             host.last_value("eigenschap_lw")
         );
-        assert!(
-            matches!(host.last_value("eigenschap_co"), Some(DialogValue::Text(t)) if t == "ACI 210"),
-            "got {:?}",
-            host.last_value("eigenschap_co")
-        );
+        assert_eq!(kleurknop(&host), [210]);
         assert!(
             host.last_options("eigenschap_lt")
                 .is_some_and(|(o, i)| o[i].starts_with("VH-TROTTOIRBAND-SO")),
@@ -19705,21 +19763,17 @@ mod tests {
         std::fs::remove_file(&pad).unwrap();
     }
 
-    /// STAP 5: de panel-definitie draagt de nieuwe rij — CadColorPicker,
+    /// STAP 5: de panel-definitie draagt het palet, het
     /// AANGEPAST-`Label` (geen `StyledText`: dat heeft geen id-veld in dit
     /// API en is dus niet te togglen) en een reset-`Button` met zijn eigen
-    /// commando — en de reset-knop opent disabled (`PanelDef.disabled`),
-    /// de kleurkiezer niet.
+    /// commando — en de reset-knop opent disabled (`PanelDef.disabled`).
     #[test]
     fn panel_def_heeft_de_kleur_override_rij() {
         let panel = NlcsOpentoolPlugin::panel_def();
         let pagina = eigenschappen_pagina(&panel);
-        assert!(find_control(pagina, "eigenschap_kleur_wijzigen").is_some());
-        assert!(matches!(
-            find_control(pagina, "eigenschap_kleur_kiezer"),
-            Some(DialogControl::CadColorPicker { .. })
-        ));
+        assert!(find_control(pagina, "eigenschap_lw").is_some());
         let onder = onder_boom(&panel);
+        assert!(find_control(onder, "kleur_ander").is_some());
         assert!(matches!(
             find_control(onder, "eigenschap_aangepast"),
             Some(DialogControl::Label { text, .. }) if text == "AANGEPAST"
@@ -19735,13 +19789,6 @@ mod tests {
                 .contains(&"eigenschap_kleur_reset".to_string()),
             "de reset-knop opent disabled en wordt pas door een Enabled-update aangezet"
         );
-        assert!(
-            !panel
-                .disabled
-                .contains(&"eigenschap_kleur_kiezer".to_string()),
-            "de kleurkiezer moet meteen bruikbaar zijn"
-        );
-        assert!(panel.tooltips.contains_key("eigenschap_kleur_kiezer"));
         assert!(panel.tooltips.contains_key("eigenschap_kleur_reset"));
     }
 
@@ -19762,7 +19809,7 @@ mod tests {
             let mut host = RecordingHost::default();
             NlcsOpentoolPlugin::update_panel_preview(&mut state, &mut host);
             for id in [
-                "eigenschap_kleur_kiezer",
+                "eigenschap_kleur_popup:visible",
                 "eigenschap_aangepast",
                 "eigenschap_kleur_reset",
             ] {
@@ -19780,18 +19827,10 @@ mod tests {
             let mut state = plugin.state.lock().unwrap();
             let mut host = RecordingHost::default();
             NlcsOpentoolPlugin::update_panel_preview(&mut state, &mut host);
-            // Volgens de standaard: alleen de rustige knop.
-            assert_eq!(host.last_visible("eigenschap_kleur_kiezer"), Some(false));
+            assert_eq!(kleurknop(&host).len(), 1);
+            let vakje = host.last_visible("eigenschap_kleur_vakje:visible");
+            assert_eq!(vakje, Some(false), "de knop staat op de plek van het vakje");
             assert_eq!(host.last_visible("eigenschap_kleur_reset"), Some(false));
-            assert_eq!(host.last_visible("eigenschap_kleur_wijzigen"), Some(true));
-            assert!(
-                matches!(
-                    host.last_value("eigenschap_kleur_kiezer"),
-                    Some(DialogValue::CadColor(_))
-                ),
-                "de losse update moet de CadColor-default dragen, got {:?}",
-                host.last_value("eigenschap_kleur_kiezer")
-            );
             assert!(
                 matches!(
                     host.last_value("eigenschap_kleur_reset"),
@@ -19813,12 +19852,9 @@ mod tests {
             state.wizard.active_mode = Some(DrawMode::Vlakvulling);
             let mut host = RecordingHost::default();
             NlcsOpentoolPlugin::update_panel_preview(&mut state, &mut host);
-            assert_eq!(
-                host.last_visible("eigenschap_kleur_kiezer"),
-                Some(false),
-                "de contourkleur-kiezer is verborgen voor een -V-laag"
-            );
-            assert_eq!(host.last_visible("eigenschap_kleur_wijzigen"), Some(false));
+            assert!(kleurknop(&host).is_empty(), "een -V-laag krijgt het vakje");
+            let vakje = host.last_visible("eigenschap_kleur_vakje:visible");
+            assert_eq!(vakje, Some(true));
         }
     }
 
@@ -20198,7 +20234,7 @@ mod tests {
                 ("geometrie_line", boom),
                 ("laagnaam:visible", balk),
                 ("eigenschappen", balk),
-                ("eigenschap_kleur_vakje:visible", balk),
+                ("eigenschap_kleur_popup:visible", balk),
             ] {
                 assert_eq!(
                     host.last_value(id),
@@ -20476,14 +20512,7 @@ mod tests {
         // Een laag vastleggen: kleur 30, een stap dikker, niemand wijkt af.
         klik_modusknop(&mut plugin, &mut host, DrawMode::Geometrie);
         let laag = laag_nu(&plugin);
-        let eigen = |kleur| Some(DialogValue::CadColor(CadColor::Index(kleur)));
-        klik(
-            &mut plugin,
-            &mut host,
-            "eigenschap_kleur_kiezer",
-            "change",
-            eigen(5),
-        );
+        klik(&mut plugin, &mut host, "kleur_kies_5", "click", None);
         assert_eq!(host.last_visible("bedrijf_laag"), Some(true));
         let leg_vast = |plugin: &mut NlcsOpentoolPlugin, host: &mut RecordingHost, soort| {
             let keuze = |index| DialogValue::Choice {
@@ -20515,13 +20544,7 @@ mod tests {
             (format!("{:.2} mm (bedrijf)", afspraak.lijndikte), 0)
         );
         // Afwijken wordt geweigerd; de nieuwe laag krijgt de afspraak.
-        klik(
-            &mut plugin,
-            &mut host,
-            "eigenschap_kleur_kiezer",
-            "change",
-            eigen(5),
-        );
+        klik(&mut plugin, &mut host, "kleur_kies_5", "click", None);
         assert_eq!(host.error_messages.len(), 1);
         host.error_messages.clear();
         assert!(NlcsOpentoolPlugin::create_layer(
@@ -20534,13 +20557,7 @@ mod tests {
         );
         // Als standaard mag een gebruiker wel afwijken.
         leg_vast(&mut plugin, &mut host, 1);
-        klik(
-            &mut plugin,
-            &mut host,
-            "eigenschap_kleur_kiezer",
-            "change",
-            eigen(5),
-        );
+        klik(&mut plugin, &mut host, "kleur_kies_5", "click", None);
         assert!(host.error_messages.is_empty(), "{:?}", host.error_messages);
         assert!(eigen_keuzes(&spec, &override_store_path())
             .get(&laag)
@@ -20947,10 +20964,7 @@ mod tests {
 
         host.doc.layers.get_mut(&naam).unwrap().color = Color::from_rgb(1, 2, 3);
         NlcsOpentoolPlugin::update_panel_preview(&mut state, &mut host);
-        assert!(matches!(
-            host.last_value("eigenschap_co"),
-            Some(DialogValue::Text(t)) if t == "RGB 1,2,3"
-        ));
+        assert_eq!(kleurknop(&host).len(), 1, "de dichtstbijzijnde ACI-kleur");
 
         // Twee stappen te dik: de waarschuwing staat op de plek van AANGEPAST.
         let te_zien = |host: &RecordingHost| {
@@ -21206,19 +21220,34 @@ mod tests {
         }
     }
 
-    /// "Kleur wijzigen" toont de kiezer voor deze laag, en alleen voor deze.
+    /// De kleurknoppen die nu op de plek van het vakje staan.
+    fn kleurknop(host: &RecordingHost) -> Vec<u8> {
+        (1..=255)
+            .filter(|aci| host.last_visible(&format!("kleur_vakje_{aci}")) == Some(true))
+            .collect()
+    }
+
+    /// Een klik in het palet kiest de kleur en sluit het palet. Zonder object
+    /// volgt de gewone melding, dus deze test schrijft niets.
     #[test]
-    fn kleur_wijzigen_toont_de_kiezer_tot_een_andere_laag() {
-        let plugin = NlcsOpentoolPlugin::default();
-        selecteer_trottoirband_op_de_kop(&plugin);
+    fn palet_kiest_een_kleur_en_sluit() {
+        let mut plugin = NlcsOpentoolPlugin::default();
         let mut host = RecordingHost::default();
-        assert!(plugin.dispatch(&mut host, CMD_EIGENSCHAP_KLEUR_WIJZIGEN));
-        assert_eq!(host.last_visible("eigenschap_kleur_kiezer"), Some(true));
-        assert_eq!(host.last_visible("eigenschap_kleur_wijzigen"), Some(false));
-        let mut state = plugin.state.lock().unwrap();
-        state.wizard.status_index = 1;
-        NlcsOpentoolPlugin::update_panel_preview(&mut state, &mut host);
-        assert_eq!(host.last_visible("eigenschap_kleur_kiezer"), Some(false));
+        plugin.on_notification_with_host(
+            &mut host,
+            None,
+            HostNotification::PanelAction {
+                panel_id: PANEL_ID.to_string(),
+                control_id: "kleur_kies_252".to_string(),
+                action: "click".to_string(),
+                value: None,
+            },
+        );
+        assert!(host.error_messages[0].contains("eerst een object"));
+        assert_eq!(
+            host.last_value("eigenschap_kleur_popup"),
+            Some(&DialogValue::Bool(false))
+        );
     }
 
     /// Het paneel opent vanzelf bij de eerste tabmelding, één keer, en zonder
@@ -21296,9 +21325,21 @@ mod tests {
             None,
             HostNotification::PanelAction {
                 panel_id: PANEL_ID.to_string(),
-                control_id: "eigenschap_kleur_kiezer".to_string(),
-                action: "change".to_string(),
-                value: Some(DialogValue::CadColor(CadColor::Rgb([10, 20, 30]))),
+                control_id: "kleur_ander".to_string(),
+                action: "click".to_string(),
+                value: None,
+            },
+        );
+        let mut dialoog = host.interactive.take().expect("kleurvenster");
+        let rgb = DialogValue::CadColor(CadColor::Rgb([10, 20, 30]));
+        let velden = HashMap::from([("laag_kleur".to_string(), rgb)]);
+        dialoog.on_dialog_response(DialogResponse::Submitted(velden));
+        plugin.on_notification_with_host(
+            &mut host,
+            None,
+            HostNotification::CommandStateChanged {
+                tab_id: 0,
+                command: None,
             },
         );
         assert!(
@@ -21315,9 +21356,9 @@ mod tests {
             None,
             HostNotification::PanelAction {
                 panel_id: PANEL_ID.to_string(),
-                control_id: "eigenschap_kleur_kiezer".to_string(),
-                action: "change".to_string(),
-                value: Some(DialogValue::CadColor(CadColor::Index(30))),
+                control_id: "kleur_kies_30".to_string(),
+                action: "click".to_string(),
+                value: None,
             },
         );
         assert!(
@@ -21336,9 +21377,9 @@ mod tests {
             None,
             HostNotification::PanelAction {
                 panel_id: PANEL_ID.to_string(),
-                control_id: "eigenschap_kleur_kiezer".to_string(),
-                action: "change".to_string(),
-                value: Some(DialogValue::CadColor(CadColor::Index(30))),
+                control_id: "kleur_kies_30".to_string(),
+                action: "click".to_string(),
+                value: None,
             },
         );
         assert!(

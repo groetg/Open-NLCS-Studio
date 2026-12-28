@@ -14,6 +14,8 @@ In gewone taal, nieuwste bovenaan.
   gekozen object in beeld. De tekenknoppen zijn kleiner; houd de muis erboven voor
   de naam. Een klik op het kopje Eigenschappen klapt het dicht, de laagnaam eronder
   blijft staan.
+- **Kleur wijzigen met een klik op het kleurvakje** onder Eigenschappen. Er opent een
+  klein palet; een andere kleur kan ook. Houd de muis op het vakje voor het nummer.
 - **Eigen icoon** voor het paneel in de zijbalk.
 - **Voor Open CAD Studio 2026.53.** Deze versie werkt niet in 2026.52 of ouder.
 

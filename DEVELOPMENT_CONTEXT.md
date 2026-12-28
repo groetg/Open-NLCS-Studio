@@ -4073,3 +4073,10 @@ nu weer een kopje onder de boom. Dichtgeklapt geeft het dezelfde ruimte.
 **Status wijzigen vraagt altijd om objecten.** Eerst gold het zonder selectie voor de
 hele tekening; de gebruiker wilde dat niet. Nu komt er een selectiestap
 (`SelectieKiezer`, gedeeld met match), daarna de dialoog. `ALL` typen selecteert alles.
+
+**Het kleurvakje is de kleurknop.** Een klik opent een palet (`kleur_popup`). Een
+`ImageButton` kan zijn plaatje niet wisselen en een `Sketch` meldt geen klik, dus staan
+er 255 knoppen klaar, een per ACI-kleur, waarvan er een zichtbaar is. De kleurlijst van
+de host klapt niet open binnen een `Popup` (gezien in v2026.53); "Andere kleur..." opent
+daarom een venster (`KleurDialoog`). Dat venster is zo hoog als zijn inhoud en knipt de
+lijst af, vandaar de lege ruimte erin.
