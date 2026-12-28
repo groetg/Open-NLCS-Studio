@@ -86,11 +86,10 @@ const OVERIG: Plek = Plek {
 };
 pub const STRAATNAAM: &str = "WEG_STRAATNAAM";
 pub const HUISNUMMER: &str = "BEBOUWING_HUISNUMMER";
-/// Het gewone symbool `SGR-BOOM-SO` is een cirkel; dit is een echte boom.
 pub const BOOM: Punt = Punt {
     hoofdgroep: "GR",
     object: "BOOM",
-    symbool: "SGR-BOOM_14",
+    symbool: "SGR-BOOM-SO",
 };
 
 /// De regel uit de mapping die het meest precies past. Bij wegen en terreinen is

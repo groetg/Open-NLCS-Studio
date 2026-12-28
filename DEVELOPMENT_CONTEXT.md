@@ -4128,8 +4128,10 @@ kaartbeelden met `PluginRequest::UpdatePanel` naar de titel van het venster.
   de bedrijfsstandaard vastzetten. Volgorde: laatste keuze, eigen standaard, bedrijf, uit.
 - **Kleuren met vlakken**: kleur 7 wordt donkergrijs en huisnummers worden wit, omdat wit
   op wit en rood op rood wegvallen. Zonder vlakken gelden de NLCS-kleuren.
-- **Boom**: `SGR-BOOM-SO` is een cirkel, daarom `SGR-BOOM_14`. Dat symbool heeft een ware
-  grootte; symbolen uit de BGT krijgen XDATA "BGT", zodat alleen die de schaal volgen.
+- **Schaal**: symbolen gaan door dezelfde regel als elk ander symbool
+  (`schaalfactor_bij`): `-SO` volgt de plotschaal, de rest heeft ware grootte. Opmaken past
+  symbolen, straatnamen en huisnummers aan een andere schaal aan. Een eigen boomsymbool
+  (`SGR-BOOM_14`) en een factor voor bomen zijn op verzoek van Guido weer vervallen.
 
 Bekeken in de echte host (Brink, Deventer; 1498 objecten): zoeken, slepen, met en zonder
 vlakken, grijs, bewaren, de keuze na een herstart, en ongedaan maken in één stap. Niet
@@ -4140,7 +4142,7 @@ versie zette alles op hoofdgroep OG. Daar zijn 228 van de 258 regels bestaand 0,
 kleur 7, dus de tekening was bijna helemaal wit. digiGO publiceert een (niet normatieve)
 tabel van BGT 2.2 naar NLCS 5.2; die staat in de tak `development`, nog niet in de release
 van de submodule. Bij wegen bepaalt de verharding de laag en niet de functie. Afwijkend van
-de tabel: het boomsymbool, en een symbool voor een bank. De vulkleuren blijven van PDOK.
+de tabel: een symbool voor een bank. De vulkleuren blijven van PDOK.
 
 **Aanvullen van adressen** met `suggest` van de locatieserver, 200 ms na de laatste toets.
 Ook Enter gebruikt de beste aanvulling: `free` kent geen halve woorden en gaf voor

@@ -8,7 +8,6 @@
 use super::*;
 use acadrust::entities::{BoundaryEdge, BoundaryPath, Hatch, PolylineEdge};
 use acadrust::types::Vector2;
-use acadrust::xdata::{ExtendedDataRecord, XDataValue};
 use nlcs_core::bgt::{self as kern, Punt};
 use ocs_plugin_api::dialog::{
     DialogActionResponse, DialogEvent, LonLat, MapTile, MapTileId, MapUpdate, MapView,
@@ -1120,7 +1119,6 @@ impl NlcsOpentoolPlugin {
         host.begin_undo_group("NLCS BGT downloaden");
         let units = Self::insert_units(state, host);
         let per_meter = if units == 4 { 1000.0 } else { 1.0 };
-        let schaal = Self::schaal_op_papier(units, opmaak.schaal_index);
         let mut lagen = Lagen {
             discipline: discipline_codes()
                 .get(state.wizard.discipline_index)
@@ -1129,7 +1127,7 @@ impl NlcsOpentoolPlugin {
             gemaakt: HashMap::new(),
         };
         let symbolen = alle_symbolen();
-        let mut blokken: HashMap<&'static str, Option<String>> = HashMap::new();
+        let mut blokken: HashMap<&'static str, Option<(String, f64)>> = HashMap::new();
         let (mut vullingen, mut lijnen, mut inserts, mut teksten) =
             (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let mut zonder_symbool = 0;
@@ -1211,43 +1209,33 @@ impl NlcsOpentoolPlugin {
                         // De BGT draait linksom, net als de tekening.
                         let hoek = object.hoek.to_radians();
                         for punt in punten {
-                            let mut tekst =
+                            let tekst =
                                 ondergrond::tekst(&object.tekst, op_plek(*punt), hoek, &laag);
-                            tekst.height = 1.8 * schaal;
                             teksten.push(tekst);
                         }
                         continue;
                     }
                     let blok = kern::punt(collectie, soort, plus).and_then(|punt| {
-                        let blok = blokken
+                        let (blok, factor) = blokken
                             .entry(punt.symbool)
-                            .or_insert_with(|| Self::bgt_blok(host, &punt, &symbolen))
+                            .or_insert_with(|| {
+                                Self::bgt_blok(host, &punt, &symbolen, units, opmaak.schaal_index)
+                            })
                             .clone()?;
                         let plek = (punt.hoofdgroep, punt.object);
-                        Some((blok, lagen.laag(state, host, plek, "S", None)?.0))
+                        Some((blok, factor, lagen.laag(state, host, plek, "S", None)?.0))
                     });
-                    let Some((blok, laag)) = blok else {
+                    let Some((blok, factor, laag)) = blok else {
                         zonder_symbool += 1;
                         continue;
                     };
                     for punt in punten {
                         let mut insert =
-                            Insert::new(blok.clone(), op_plek(*punt)).with_uniform_scale(schaal);
+                            Insert::new(blok.clone(), op_plek(*punt)).with_uniform_scale(factor);
                         insert.common.layer = laag.clone();
-                        insert.common.extended_data.add_record(kenmerk());
                         inserts.push(EntityType::Insert(insert));
                     }
                 }
-            }
-        }
-        // De huisnummers in de NLCS-letter; de straatnamen volgen bij de opmaak.
-        if let Some(stijl) = tekst_stijl_voor(units, opmaak.schaal_index, 0, false) {
-            match Self::ensure_nlcs_tekststijl(&stijl, host) {
-                Ok(()) => teksten.iter_mut().for_each(|tekst| {
-                    tekst.style = stijl.name.clone();
-                    tekst.height = stijl.height_units();
-                }),
-                Err(e) => Self::error(state, host, &format!("NLCS BGT: {e}.")),
             }
         }
 
@@ -1308,30 +1296,25 @@ impl NlcsOpentoolPlugin {
         }
     }
 
-    /// Het blok voor een symbool, in de versie voor Bestaand als die er is.
-    fn bgt_blok(host: &mut dyn HostApi, punt: &Punt, symbolen: &[SymbolEntry]) -> Option<String> {
+    /// Het blok voor een symbool, in de versie voor Bestaand als die er is, met de
+    /// schaal die elk ander symbool ook krijgt.
+    fn bgt_blok(
+        host: &mut dyn HostApi,
+        punt: &Punt,
+        symbolen: &[SymbolEntry],
+        units: i16,
+        schaal_index: usize,
+    ) -> Option<(String, f64)> {
         let entry = symbool_voor_status(punt.symbool, "B", symbolen)?;
         let plan = Self::prepare_direct_symbol(&entry.path, 1.0)?;
-        Self::zorg_voor_blok_in_groep(host, entry, plan.base, plan.entities)
+        let bestand = acadrust::DwgReader::from_file(&entry.path)
+            .ok()
+            .and_then(|mut lezer| lezer.read().ok())
+            .map_or(0, |doc| doc.header.insertion_units);
+        let (factor, _) = Self::schaalfactor_bij(schaal_index, &entry.name, units, bestand);
+        let blok = Self::zorg_voor_blok_in_groep(host, entry, plan.base, plan.entities)?;
+        Some((blok, factor))
     }
-}
-
-/// Zo is een symbool uit de BGT later te herkennen: de maat hoort bij de schaal
-/// van de tekening, ook als het symbool zelf een ware grootte heeft.
-fn kenmerk() -> ExtendedDataRecord {
-    ExtendedDataRecord {
-        application_name: talud::XDATA_APP.to_string(),
-        values: vec![XDataValue::String("BGT".to_string())],
-    }
-}
-
-pub(super) fn komt_uit_bgt(blok: &Insert) -> bool {
-    let kenmerk = kenmerk();
-    blok.common
-        .extended_data
-        .records()
-        .iter()
-        .any(|r| r.application_name == kenmerk.application_name && r.values == kenmerk.values)
 }
 
 /// Een weg en een boom, op schaal 1:200.

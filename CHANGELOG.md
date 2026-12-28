@@ -14,8 +14,9 @@ In gewone taal, nieuwste bovenaan.
 - **Gevulde vlakken alleen als u dat wilt**: het vinkje staat uit. De plugin onthoudt uw
   keuze, ook na een herstart.
 - **Ondergrond opmaken** (tab Tools): in kleur of alles in één kleur, zoals grijs 252, met
-  eigen keuzes voor straatnamen, huisnummers en de grootte van bomen. Bewaar dit als uw
-  eigen standaard; een beheerder kan het voor het hele bedrijf doen.
+  eigen keuzes voor straatnamen en huisnummers. Kiest u een andere schaal, dan passen
+  teksten en symbolen zich daarop aan. Bewaar de opmaak als uw eigen standaard; een
+  beheerder kan het voor het hele bedrijf doen.
 - **Lijntype kiezen uit getekende lijnen**: een klik op het lijntype opent een breder
   venster. Elke lijn staat er getekend, met de naam klein ernaast. U kunt zoeken en
   bladeren; de lijntypen van de eigen hoofdgroep staan vooraan. Lijntypen voor

@@ -9325,12 +9325,22 @@ impl NlcsOpentoolPlugin {
         units: i16,
         bestand: i16,
     ) -> (f64, String) {
+        Self::schaalfactor_bij(state.wizard.schaal_index, name, units, bestand)
+    }
+
+    /// Als `nlcs_schaalfactor`, bij een schaal die niet uit het paneel komt.
+    fn schaalfactor_bij(
+        schaal_index: usize,
+        name: &str,
+        units: i16,
+        bestand: i16,
+    ) -> (f64, String) {
         let per_meter = if units == 4 { 1000.0 } else { 1.0 };
         let optie = name.rsplit('-').next().unwrap_or("").to_ascii_uppercase();
         match optie.as_str() {
             "SO" | "SOD" | "SOMM" | "SODMM" => {
                 let (label, value) = SCHAAL_UI
-                    .get(state.wizard.schaal_index)
+                    .get(schaal_index)
                     .copied()
                     .unwrap_or(("Annotatief", None));
                 match value.and_then(|v| v.parse::<f64>().ok()) {
@@ -23956,8 +23966,8 @@ mod tests {
         assert_eq!(laag, "N-WE-VH-KANTVERHARDING-G");
     }
 
-    /// Zonder vinkje komen er geen vlakken in de tekening. De boom uit de BGT
-    /// volgt de schaal; een eigen boom op ware grootte blijft gelijk.
+    /// Zonder vinkje komen er geen vlakken in de tekening. Een symbool
+    /// volgt de schaal, ook bij het opmaken; een symbool op ware grootte niet.
     #[test]
     fn bgt_met_en_zonder_vlakken() {
         for vlakken in [false, true] {
@@ -23990,19 +24000,15 @@ mod tests {
             assert!((boom.x_scale() - 0.2).abs() < 1e-9);
             let mut eigen = boom.clone().with_uniform_scale(1.0);
             eigen.common.handle = Handle::NULL;
-            eigen.common.extended_data = Default::default();
+            eigen.block_name = "SGR-BOOM_14".to_string();
             host.add_entities(vec![EntityType::Insert(eigen)]);
-            let opmaak = ondergrond::Opmaak {
-                boom_factor: 2.0,
-                ..Default::default()
-            };
+            let opmaak = ondergrond::Opmaak::default();
             let state = plugin.state.get_mut().unwrap();
-            NlcsOpentoolPlugin::pas_opmaak_toe(state, &mut host, &opmaak, 1);
+            let op_500 = SCHAAL_UI.iter().position(|(_, n)| *n == Some("500"));
+            NlcsOpentoolPlugin::pas_opmaak_toe(state, &mut host, &opmaak, op_500.unwrap());
             let mut maten: Vec<f64> = bomen(&host).iter().map(Insert::x_scale).collect();
             maten.sort_by(f64::total_cmp);
-            let bgt = NlcsOpentoolPlugin::schaal_op_papier(6, 1) * 2.0;
-            let mut goed = vec![bgt, 1.0];
-            goed.sort_by(f64::total_cmp);
+            let goed = [0.5, 1.0];
             assert_eq!(maten, goed);
         }
     }

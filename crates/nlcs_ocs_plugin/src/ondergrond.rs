@@ -27,7 +27,6 @@ pub(super) struct Opmaak {
     pub straat_hoogte: String,
     pub straat_kleur: u8,
     pub huisnummers: bool,
-    pub boom_factor: f64,
 }
 
 impl Default for Opmaak {
@@ -40,7 +39,6 @@ impl Default for Opmaak {
             straat_hoogte: "T35".to_string(),
             straat_kleur: 3,
             huisnummers: true,
-            boom_factor: 1.0,
         }
     }
 }
@@ -200,25 +198,15 @@ pub(super) fn velden(
         groep(
             "opm_maten",
             "Maten",
-            vec![
-                keuze(
-                    "opm_schaal",
-                    "Schaal van de tekening",
-                    SCHAAL_UI[EERSTE_SCHAAL..]
-                        .iter()
-                        .map(|(label, _)| label.to_string())
-                        .collect(),
-                    schaal_index.saturating_sub(EERSTE_SCHAAL),
-                ),
-                DialogControl::Number {
-                    id: "opm_boom".to_string(),
-                    label: "Bomen groter of kleiner (1 = normaal)".to_string(),
-                    default: opmaak.boom_factor,
-                    min: Some(0.1),
-                    max: Some(20.0),
-                    step: Some(0.1),
-                },
-            ],
+            vec![keuze(
+                "opm_schaal",
+                "Schaal van de tekening",
+                SCHAAL_UI[EERSTE_SCHAAL..]
+                    .iter()
+                    .map(|(label, _)| label.to_string())
+                    .collect(),
+                schaal_index.saturating_sub(EERSTE_SCHAAL),
+            )],
         ),
         keuze("opm_bewaren", "Deze keuzes", bewaren, 0),
         DialogControl::Button {
@@ -252,7 +240,6 @@ pub(super) fn standaardwaarden() -> HashMap<String, DialogValue> {
             DialogValue::CadColor(CadColor::Index(opmaak.straat_kleur)),
         ),
         ("opm_huisnummers", DialogValue::Bool(opmaak.huisnummers)),
-        ("opm_boom", DialogValue::Number(opmaak.boom_factor)),
     ]
     .into_iter()
     .map(|(id, waarde)| (id.to_string(), waarde))
@@ -301,10 +288,6 @@ pub(super) fn uit_velden(velden: &HashMap<String, DialogValue>) -> Opdracht {
                 .map_or(basis.straat_hoogte, |optie| optie.code.to_string()),
             straat_kleur: kleur("opm_straat_kleur", basis.straat_kleur),
             huisnummers: vink("opm_huisnummers", basis.huisnummers),
-            boom_factor: match velden.get("opm_boom") {
-                Some(DialogValue::Number(factor)) if factor.is_finite() => factor.clamp(0.1, 20.0),
-                _ => basis.boom_factor,
-            },
         },
         schaal_index: (index("opm_schaal").unwrap_or(0) + EERSTE_SCHAAL).min(SCHAAL_UI.len() - 1),
         bewaren: match index("opm_bewaren") {
@@ -481,7 +464,8 @@ impl NlcsOpentoolPlugin {
     ) {
         let units = Self::insert_units(state, host);
         Self::zet_straatnamen(state, host, opmaak, units, schaal_index);
-        Self::zet_bomen(host, opmaak, units, schaal_index);
+        Self::zet_huisnummers(state, host, units, schaal_index);
+        Self::zet_symbolen(host, units, schaal_index);
 
         let lagen: Vec<(String, LayerName, Color)> = host
             .document()
@@ -608,38 +592,68 @@ impl NlcsOpentoolPlugin {
         host.update_entities(teksten.into_iter().map(EntityType::Text).collect());
     }
 
-    fn zet_bomen(host: &mut dyn HostApi, opmaak: &Opmaak, units: i16, schaal_index: usize) {
-        let factor = Self::schaal_op_papier(units, schaal_index) * opmaak.boom_factor;
-        let bomen: Vec<EntityType> = host
+    /// De huisnummers in de NLCS-letter, op de kleinste hoogte.
+    fn zet_huisnummers(
+        state: &mut PluginState,
+        host: &mut dyn HostApi,
+        units: i16,
+        schaal_index: usize,
+    ) {
+        let Some(stijl) = tekst_stijl_voor(units, schaal_index, 0, false) else {
+            return;
+        };
+        let hoogte = stijl.height_units();
+        let teksten: Vec<EntityType> = host
+            .document()
+            .entities()
+            .filter_map(|e| match e {
+                EntityType::Text(tekst) => Some(tekst),
+                _ => None,
+            })
+            .filter(|t| {
+                ondergrondlaag(&t.common.layer).is_some_and(|l| l.object == bgt::HUISNUMMER)
+                    && (t.style != stijl.name || (t.height - hoogte).abs() > 1e-9)
+            })
+            .cloned()
+            .map(|mut tekst| {
+                tekst.style = stijl.name.clone();
+                tekst.height = hoogte;
+                EntityType::Text(tekst)
+            })
+            .collect();
+        if teksten.is_empty() {
+            return;
+        }
+        if let Err(e) = Self::ensure_nlcs_tekststijl(&stijl, host) {
+            return Self::error(state, host, &format!("NLCS ondergrond: {e}."));
+        }
+        host.update_entities(teksten);
+    }
+
+    /// Symbolen met een vaste maat op papier volgen de schaal. Een symbool op ware
+    /// grootte blijft zoals het is.
+    fn zet_symbolen(host: &mut dyn HostApi, units: i16, schaal_index: usize) {
+        let symbolen: Vec<EntityType> = host
             .document()
             .entities()
             .filter_map(|e| match e {
                 EntityType::Insert(blok) => Some(blok),
                 _ => None,
             })
-            .filter(|blok| {
-                // Een boom met een ware grootte houdt die.
-                (symboolnaam_van_blok(&blok.block_name).ends_with("-SO")
-                    || super::bgt::komt_uit_bgt(blok))
-                    && ondergrondlaag(&blok.common.layer).is_some_and(|laag| {
-                        laag.hoofdgroep == bgt::BOOM.hoofdgroep && laag.object == bgt::BOOM.object
-                    })
+            .filter(|blok| ondergrondlaag(&blok.common.layer).is_some())
+            .filter_map(|blok| {
+                let naam = symboolnaam_van_blok(&blok.block_name);
+                if !naam.ends_with("-SO") {
+                    return None;
+                }
+                let (factor, _) = Self::schaalfactor_bij(schaal_index, naam, units, 0);
+                ((blok.x_scale() - factor).abs() > 1e-9)
+                    .then(|| EntityType::Insert(blok.clone().with_uniform_scale(factor)))
             })
-            .filter(|blok| (blok.x_scale() - factor).abs() > 1e-9)
-            .map(|blok| EntityType::Insert(blok.clone().with_uniform_scale(factor)))
             .collect();
-        if !bomen.is_empty() {
-            host.update_entities(bomen);
+        if !symbolen.is_empty() {
+            host.update_entities(symbolen);
         }
-    }
-
-    /// De schaalfactor van een symbool met een vaste maat op papier.
-    pub(super) fn schaal_op_papier(units: i16, schaal_index: usize) -> f64 {
-        let noemer = SCHAAL_UI
-            .get(schaal_index)
-            .and_then(|(_, noemer)| noemer.and_then(|n| n.parse::<f64>().ok()))
-            .unwrap_or(500.0);
-        noemer / if units == 4 { 1.0 } else { 1000.0 }
     }
 }
 
@@ -651,12 +665,12 @@ mod tests {
     #[test]
     fn keuzes_uit_een_groep() {
         let binnen = HashMap::from([
-            ("opm_boom".to_string(), DialogValue::Number(1.5)),
+            ("opm_huisnummers".to_string(), DialogValue::Bool(false)),
             ("opm_vlakken".to_string(), DialogValue::Bool(true)),
         ]);
         let velden = HashMap::from([("groep".to_string(), DialogValue::Fields(binnen))]);
         let opmaak = uit_velden(&velden).opmaak;
-        assert_eq!((opmaak.boom_factor, opmaak.vlakken), (1.5, true));
+        assert_eq!((opmaak.huisnummers, opmaak.vlakken), (false, true));
     }
 
     #[test]
