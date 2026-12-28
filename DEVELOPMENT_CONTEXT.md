@@ -4143,7 +4143,12 @@ kaartbeelden met `PluginRequest::UpdatePanel` naar de titel van het venster.
   `bgt-stijl.json` gaat voor `ondergrond/stijl.json` in de bedrijfsmap. `zet_stijl` past alleen
   aan wat in de stijl staat; wat de vorige stijl had veranderd gaat terug. Een door het bedrijf
   vastgelegde laag blijft zoals hij is. Een `Popup` in een venster meldt openen als `toggle`, in een paneel als `change`.
-  Nog te doen: de knop "Wijs aan" (voorstel 3).
+- **Wijs aan** (voorstel 3): een venster kan niet openblijven terwijl er een object gekozen
+  wordt. Het venster sluit daarom, `Concept` bewaart wat er is ingesteld, en na de klik of Esc
+  gaat het weer open op de juiste rij. Het aanwijzen is een selectie van één klik: met
+  `needs_object_pick` raakt een klik in een gevuld vlak niets (v2026.53, een plugin kan
+  `entity_pick_includes_fills` niet aanzetten). Schuiven naar die rij gaat met `ScrollToRow` via
+  `UpdatePanel`, want een nieuw venster begint bovenaan.
 - **Vlak op functie, lijn op materiaal** (voorstel van Guido, 2026-12-28): PDOK kleurt naar
   functie en de NLCS-mapping legt een laag op materiaal, dus één laag kreeg meerdere kleuren.
   `bgt::vlakplek` geeft het vlak een eigen `OG`-object; `vlakkleur` één kleur per laag. Wat de

@@ -3827,6 +3827,8 @@ struct WizardState {
     bedrijf_uitkomst: Arc<Mutex<Option<BedrijfUitkomst>>>,
     /// Van en naar bij de vorige keer Status wijzigen.
     status_keuze: Option<(&'static str, &'static str)>,
+    /// De stijl waar de gebruiker mee bezig was, zolang "Wijs aan" loopt.
+    stijl_wacht: Option<stijl::Concept>,
     /// Het gebied van de laatste BGT-download.
     bgt_gebied: Option<bgt::Gebied>,
     /// De gebruiker mag de bedrijfsmap wijzigen.
@@ -4004,6 +4006,7 @@ impl Default for WizardState {
             aangewezen: Arc::default(),
             bedrijf_uitkomst: Arc::default(),
             status_keuze: None,
+            stijl_wacht: None,
             bgt_gebied: None,
             bedrijf_beheer: false,
             bedrijf_veld: String::new(),
@@ -4132,6 +4135,9 @@ enum Aangewezen {
     Status(status::StatusOpdracht),
     /// Uit `StijlDialoog`.
     Stijl(Box<stijl::StijlOpdracht>),
+    /// "Wijs aan" in `StijlDialoog`, en daarna het object.
+    StijlWijsAan(Box<stijl::Concept>),
+    StijlObject(Handle),
     /// Uit `BgtDialoog`: het gebied, en of er vlakken mee moeten.
     BgtGebied(bgt::Gebied, bool),
     /// Als het downloaden klaar is.
@@ -4646,8 +4652,10 @@ impl InteractiveCommand for KleurDialoog {
 /// Laat de gebruiker objecten selecteren; Enter sluit af.
 struct SelectieKiezer {
     vraag: String,
-    /// Waar de selectie voor is: `Match` of `Status`.
+    /// Waar de selectie voor is: `Match`, `Status` of `StijlObject`.
     klaar: Box<dyn Fn(Vec<Handle>) -> Aangewezen + Send>,
+    /// Eén klik is genoeg, zonder Enter.
+    direct: bool,
     gekozen: Vec<Handle>,
     keuze: Arc<Mutex<Option<Aangewezen>>>,
 }
@@ -4671,6 +4679,9 @@ impl InteractiveCommand for SelectieKiezer {
 
     fn on_selection_complete(&mut self, handles: Vec<Handle>) -> CommandStep {
         self.gekozen = handles;
+        if self.direct && !self.gekozen.is_empty() {
+            return self.on_enter();
+        }
         CommandStep::NeedPoint
     }
 
@@ -12971,6 +12982,7 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                             doel
                         ),
                         klaar: Box::new(Aangewezen::Match),
+                        direct: false,
                         gekozen: Vec::new(),
                         keuze: Arc::clone(&state.wizard.aangewezen),
                     }));
@@ -13526,8 +13538,13 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 Self::toon_bedrijf(state, host);
             }
         }
-        if matches!(notification, HostNotification::CommandStateChanged { .. }) {
+        if let HostNotification::CommandStateChanged { command, .. } = &notification {
             let state = self.state.get_mut().unwrap();
+            // Elk commando van een plugin heet PLUGIN. Begint de gebruiker tijdens
+            // "Wijs aan" iets anders, dan komt het stijlvenster niet terug.
+            if command.as_deref().is_some_and(|naam| naam != "PLUGIN") {
+                state.wizard.stijl_wacht = None;
+            }
             let keuze = state.wizard.aangewezen.lock().unwrap().take();
             match keuze {
                 Some(Aangewezen::Pipet(handle)) => Self::neem_object_over(state, host, handle),
@@ -13540,6 +13557,14 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 }
                 Some(Aangewezen::Status(opdracht)) => Self::wijzig_status(state, host, &opdracht),
                 Some(Aangewezen::Stijl(opdracht)) => Self::neem_stijl_over(state, host, &opdracht),
+                Some(Aangewezen::StijlWijsAan(concept)) => {
+                    Self::wijs_stijl_aan(state, host, *concept)
+                }
+                Some(Aangewezen::StijlObject(handle)) => {
+                    Self::open_stijl_weer(state, host, Some(handle))
+                }
+                // Esc tijdens "Wijs aan".
+                None if command.is_none() => Self::open_stijl_weer(state, host, None),
                 Some(Aangewezen::BgtGebied(gebied, vlakken)) => {
                     Self::download_bgt(state, host, gebied, vlakken)
                 }

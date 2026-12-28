@@ -30,6 +30,8 @@ const SYMBOOL: &str = "stijl_symbool";
 const BEELD: &str = "stijl_symboolbeeld";
 const AFWIJKING: &str = "stijl_afwijking";
 const TERUG: &str = "stijl_terug";
+const WIJS_AAN: &str = "stijl_wijs_aan";
+const TITEL: &str = "Stijl van de ondergrond";
 const ALLES_TERUG: &str = "stijl_alles_terug";
 const BEWAREN: &str = "stijl_bewaren";
 /// De sleutel van de regel voor alle onderdelen.
@@ -289,6 +291,39 @@ enum Rij {
     Symbool(usize),
 }
 
+/// Het venster zoals het was toen de gebruiker op "Wijs aan" klikte.
+#[derive(Clone)]
+pub(super) struct Concept {
+    stijl: Stijl,
+    oud: Stijl,
+    bedrijf: bool,
+    gekozen: Rij,
+}
+
+/// Het NLCS-symbool waar een blok voor staat: het blok zelf, of het symbool dat
+/// er volgens de vorige stijl door vervangen was.
+fn nlcs_symbool(
+    nlcs: &[(bgt::Plek, &'static str)],
+    oud: &Stijl,
+    naam: &str,
+    laag: &LayerName,
+) -> Option<&'static str> {
+    let vervangen = |(_, symbool): &&(bgt::Plek, &'static str)| {
+        oud.symbolen
+            .get(*symbool)
+            .is_some_and(|nieuw| nieuw.eq_ignore_ascii_case(naam))
+    };
+    let op_laag = |(plek, _): &&(bgt::Plek, &'static str)| {
+        plek.hoofdgroep == laag.hoofdgroep && plek.object == laag.object
+    };
+    nlcs.iter()
+        .filter(vervangen)
+        .find(op_laag)
+        .or_else(|| nlcs.iter().find(|(_, s)| s.eq_ignore_ascii_case(naam)))
+        .or_else(|| nlcs.iter().find(vervangen))
+        .map(|(_, symbool)| *symbool)
+}
+
 /// Uit `StijlDialoog`.
 pub(super) struct StijlOpdracht {
     stijl: Stijl,
@@ -312,6 +347,12 @@ struct StijlDialoog {
     rijen: Vec<Rij>,
     gekozen: Rij,
     lijntypen: lijntype::Lijst,
+    /// Wat er bij "Bewaren" gekozen is.
+    bedrijf: bool,
+    /// Het venster sluit om een object te laten aanwijzen.
+    wijst_aan: bool,
+    /// Waarom een aangewezen object niet gevonden is; staat er tot de volgende keuze.
+    melding: Option<String>,
     keuze: Arc<Mutex<Option<Aangewezen>>>,
 }
 
@@ -408,10 +449,48 @@ impl StijlDialoog {
             rijen: Vec::new(),
             gekozen: Rij::Alles,
             lijntypen: lijntype::Lijst::nieuw(lijntype::PER_PAGINA_KORT),
+            bedrijf: beheer,
+            wijst_aan: false,
+            melding: None,
             keuze,
         };
         dialoog.rijen = dialoog.zichtbaar();
         dialoog
+    }
+
+    /// Kiest een rij en klapt alleen de groep ervan open.
+    fn ga_naar(&mut self, rij: Rij) {
+        self.gekozen = rij;
+        self.open.clear();
+        self.symbolen_open = matches!(rij, Rij::Symbool(_));
+        if let Rij::Object(i) = rij {
+            let plek = self.objecten[i];
+            self.open.insert(bgt::groep(plek.hoofdgroep, plek.object));
+        }
+        self.rijen = self.zichtbaar();
+    }
+
+    /// De rij van een object uit de tekening, of waarom die er niet is.
+    fn rij_van(&self, entity: &EntityType) -> Result<Rij, String> {
+        let naam = &entity.common().layer;
+        let laag = ondergrond::ondergrondlaag(naam)
+            .ok_or_else(|| format!("Laag {naam} hoort niet bij de bestaande ondergrond."))?;
+        if laag.object == bgt::STRAATNAAM {
+            return Ok(Rij::Namen);
+        }
+        if let EntityType::Insert(blok) = entity {
+            let naam = symboolstam(symboolnaam_van_blok(&blok.block_name));
+            let nlcs = nlcs_symbool(&self.nlcs_symbolen, &self.oud, naam, &laag);
+            let plek = |nlcs| self.nlcs_symbolen.iter().position(|(_, s)| *s == nlcs);
+            if let Some(i) = nlcs.and_then(plek) {
+                return Ok(Rij::Symbool(i));
+            }
+        }
+        self.objecten
+            .iter()
+            .position(|plek| plek.hoofdgroep == laag.hoofdgroep && plek.object == laag.object)
+            .map(Rij::Object)
+            .ok_or_else(|| format!("Laag {naam} komt niet uit de BGT."))
     }
 
     /// Waar "Alles terug" naartoe gaat: de stijl van het bedrijf. Een beheerder
@@ -611,6 +690,9 @@ impl StijlDialoog {
     }
 
     fn uitleg(&self) -> String {
+        if let Some(melding) = &self.melding {
+            return melding.clone();
+        }
         match self.gekozen {
             Rij::Alles => {
                 "Geldt voor alles, tenzij een groep of onderdeel iets anders zegt.".into()
@@ -864,10 +946,20 @@ impl StijlDialoog {
             width: ControlWidth::Fill(deel),
         };
         let mut links = vec![
-            DialogControl::Text {
-                id: ZOEK.to_string(),
-                label: "Zoek".to_string(),
-                default: String::new(),
+            DialogControl::Row {
+                controls: vec![
+                    kolom(
+                        vec![DialogControl::Text {
+                            id: ZOEK.to_string(),
+                            label: "Zoek".to_string(),
+                            default: String::new(),
+                        }],
+                        3,
+                    ),
+                    knop(WIJS_AAN, "Wijs aan"),
+                ],
+                align_h: None,
+                align_v: Some(VerticalAlign::Bottom),
             },
             DialogControl::ListBox {
                 id: LIJST.to_string(),
@@ -962,7 +1054,7 @@ impl StijlDialoog {
             ),
             knop(TERUG, "Dit onderdeel terugzetten"),
         ];
-        let mut dialoog = DialogDef::new("Stijl van de ondergrond")
+        let mut dialoog = DialogDef::new(TITEL)
             .submit_label("Bewaren en toepassen")
             .cancel_label("Annuleren")
             .width(860.0)
@@ -979,7 +1071,12 @@ impl StijlDialoog {
                 align_h: None,
                 align_v: Some(VerticalAlign::Top),
             })
-            .with_control(keuze(BEWAREN, "Bewaren", bewaren, usize::from(self.beheer)));
+            .with_control(keuze(
+                BEWAREN,
+                "Bewaren",
+                bewaren,
+                usize::from(self.bedrijf),
+            ));
         dialoog.list_trees.insert(LIJST.to_string(), self.boom());
         for (i, rij) in self.rijen.iter().enumerate() {
             if let Some(kleur) = self.rijkleur(*rij) {
@@ -999,6 +1096,11 @@ impl StijlDialoog {
                 _ => {}
             }
         }
+        dialoog.tooltips.insert(
+            WIJS_AAN.to_string(),
+            "Klik een object in de tekening; het onderdeel staat daarna klaar in dit venster."
+                .to_string(),
+        );
         dialoog.searchable.push(SYMBOOL.to_string());
         dialoog
             .placeholders
@@ -1023,6 +1125,10 @@ impl InteractiveCommand for StijlDialoog {
             value,
             ..
         } = event;
+        if control_id == WIJS_AAN {
+            self.wijst_aan = true;
+            return DialogActionResponse::Submit;
+        }
         let typen = self.lijntypekeuzes();
         if let Some(uitkomst) = lijntype::in_venster(
             &mut self.lijntypen,
@@ -1075,6 +1181,7 @@ impl InteractiveCommand for StijlDialoog {
                     return DialogActionResponse::UpdateValues(self.lijst());
                 }
                 self.gekozen = rij;
+                self.melding = None;
             }
             (STRAATNAMEN, _, Some(DialogValue::Bool(aan))) => self.stijl.namen.straatnamen = aan,
             (HUISNUMMERS, _, Some(DialogValue::Bool(aan))) => self.stijl.namen.huisnummers = aan,
@@ -1158,6 +1265,15 @@ impl InteractiveCommand for StijlDialoog {
             velden.get(BEWAREN),
             Some(DialogValue::Choice { index: 1, .. })
         );
+        if self.wijst_aan {
+            *self.keuze.lock().unwrap() = Some(Aangewezen::StijlWijsAan(Box::new(Concept {
+                stijl: std::mem::take(&mut self.stijl),
+                oud: std::mem::take(&mut self.oud),
+                bedrijf,
+                gekozen: self.gekozen,
+            })));
+            return CommandStep::Done;
+        }
         let opdracht = StijlOpdracht {
             stijl: std::mem::take(&mut self.stijl),
             oud: std::mem::take(&mut self.oud),
@@ -1175,12 +1291,77 @@ impl InteractiveCommand for StijlDialoog {
 impl NlcsOpentoolPlugin {
     pub(super) fn start_stijl(state: &mut PluginState, host: &mut dyn HostApi) {
         *state.wizard.aangewezen.lock().unwrap() = None;
+        state.wizard.stijl_wacht = None;
         host.start_interactive(Box::new(StijlDialoog::nieuw(
             Stijl::laad(),
             alle_symbolen(),
             state.wizard.bedrijf_beheer,
             Arc::clone(&state.wizard.aangewezen),
         )));
+    }
+
+    /// "Wijs aan": het venster is dicht; laat een object aanklikken. Daarna, of
+    /// na Esc, gaat het weer open met `open_stijl_weer`.
+    pub(super) fn wijs_stijl_aan(
+        state: &mut PluginState,
+        host: &mut dyn HostApi,
+        concept: Concept,
+    ) {
+        state.wizard.stijl_wacht = Some(concept);
+        let _ = host.set_selection(&[]);
+        // Met `needs_object_pick` raakt een klik in een gevuld vlak niets.
+        host.start_interactive(Box::new(SelectieKiezer {
+            vraag: "NLCS stijl: klik een lijn, vlak of symbool. Esc gaat terug naar het venster"
+                .to_string(),
+            klaar: Box::new(|handles| Aangewezen::StijlObject(handles[0])),
+            direct: true,
+            gekozen: Vec::new(),
+            keuze: Arc::clone(&state.wizard.aangewezen),
+        }));
+    }
+
+    pub(super) fn open_stijl_weer(
+        state: &mut PluginState,
+        host: &mut dyn HostApi,
+        aangewezen: Option<Handle>,
+    ) {
+        let Some(concept) = state.wizard.stijl_wacht.take() else {
+            return;
+        };
+        let _ = host.set_selection(&[]);
+        let mut dialoog = StijlDialoog::nieuw(
+            concept.stijl,
+            alle_symbolen(),
+            state.wizard.bedrijf_beheer,
+            Arc::clone(&state.wizard.aangewezen),
+        );
+        dialoog.oud = concept.oud;
+        dialoog.bedrijf = concept.bedrijf && dialoog.beheer;
+        let mut rij = concept.gekozen;
+        if let Some(entity) = aangewezen.and_then(|h| host.document().get_entity(h)) {
+            match dialoog.rij_van(entity) {
+                Ok(gevonden) => rij = gevonden,
+                Err(melding) => dialoog.melding = Some(melding),
+            }
+        }
+        dialoog.ga_naar(rij);
+        // Een nieuw venster begint boven in de lijst en zonder plaatje van het
+        // symbool; schuiven en bijwerken kan pas als het er staat.
+        let mut values = dialoog.lijst();
+        values.extend(dialoog.eigenschappen());
+        if let Some(plek) = dialoog.rijen.iter().position(|r| *r == rij) {
+            values.insert(format!("{LIJST}:scroll"), DialogValue::ScrollToRow(plek));
+        }
+        host.start_interactive(Box::new(dialoog));
+        if let Some(sender) = host.plugin_request_sender() {
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                let _ = sender.request(ocs_plugin_api::ipc::protocol::PluginRequest::UpdatePanel {
+                    panel_id: TITEL.to_string(),
+                    values,
+                });
+            });
+        }
     }
 
     pub(super) fn neem_stijl_over(
@@ -1371,24 +1552,6 @@ impl NlcsOpentoolPlugin {
             return;
         }
         let nlcs = bgt::symbolen();
-        // Het NLCS-symbool waar een blok voor staat: het blok zelf, of het
-        // symbool dat er volgens de vorige stijl door vervangen was.
-        let origineel = |naam: &str, laag: &LayerName| -> Option<&'static str> {
-            let vervangen = |(_, symbool): &&(bgt::Plek, &'static str)| {
-                oud.symbolen
-                    .get(*symbool)
-                    .is_some_and(|nieuw| nieuw.eq_ignore_ascii_case(naam))
-            };
-            let op_laag = |(plek, _): &&(bgt::Plek, &'static str)| {
-                plek.hoofdgroep == laag.hoofdgroep && plek.object == laag.object
-            };
-            nlcs.iter()
-                .filter(vervangen)
-                .find(op_laag)
-                .or_else(|| nlcs.iter().find(|(_, s)| s.eq_ignore_ascii_case(naam)))
-                .or_else(|| nlcs.iter().find(vervangen))
-                .map(|(_, symbool)| *symbool)
-        };
         let inserts: Vec<(Insert, String)> = host
             .document()
             .entities()
@@ -1399,7 +1562,7 @@ impl NlcsOpentoolPlugin {
             .filter_map(|blok| {
                 let laag = ondergrond::ondergrondlaag(&blok.common.layer)?;
                 let naam = symboolstam(symboolnaam_van_blok(&blok.block_name));
-                let nlcs = origineel(naam, &laag)?;
+                let nlcs = nlcs_symbool(&nlcs, oud, naam, &laag)?;
                 let doel = stijl.symbolen.get(nlcs).map_or(nlcs, String::as_str);
                 (!doel.eq_ignore_ascii_case(naam)).then(|| (blok.clone(), doel.to_string()))
             })
@@ -1568,5 +1731,40 @@ mod tests {
         assert_eq!(dialoog.stijl.symbolen["SGR-BOOM-SO"], "SGR-BOOM_14");
         stuur(&mut dialoog, SYMBOOL, "change", index(0));
         assert_eq!(dialoog.stijl, Stijl::default());
+    }
+
+    #[test]
+    fn aangewezen_object_geeft_zijn_rij() {
+        let stijl = proefstijl(r#"{"symbolen":{"SGR-BOOM-SO":"SGR-BOOM_14"}}"#);
+        let mut dialoog = StijlDialoog::nieuw(stijl, Vec::new(), false, Arc::default());
+        let op_laag = |mut entity: EntityType, laag: &str| {
+            entity.common_mut().layer = laag.to_string();
+            entity
+        };
+        let lijn = |laag: &str| {
+            let punt = |x| Vector3::new(x, 0.0, 0.0);
+            op_laag(
+                EntityType::Line(Line::from_points(punt(0.0), punt(1.0))),
+                laag,
+            )
+        };
+        let rij = dialoog.rij_van(&lijn("B-WE-OG-WEG_INRIT-V")).unwrap();
+        dialoog.ga_naar(rij);
+        assert_eq!(dialoog.sleutel(rij).as_deref(), Some("OG-WEG_INRIT"));
+        assert!(dialoog.rijen.contains(&rij), "de groep staat open");
+        assert_eq!(
+            dialoog.rij_van(&lijn("B-WE-OG-WEG_STRAATNAAM-T35")),
+            Ok(Rij::Namen)
+        );
+        for anders in ["0", "N-WE-OG-WEG_INRIT-V"] {
+            assert!(dialoog.rij_van(&lijn(anders)).is_err(), "{anders}");
+        }
+        // Een vervangen symbool hoort bij het symbool van de NLCS.
+        let blok = Insert::new("SGR-BOOM_14", Vector3::ZERO);
+        let boom = op_laag(EntityType::Insert(blok), "B-WE-GR-BOOM-S");
+        let rij = dialoog.rij_van(&boom).unwrap();
+        dialoog.ga_naar(rij);
+        assert_eq!(dialoog.naam(rij), "Boom");
+        assert!(matches!(rij, Rij::Symbool(_)) && dialoog.rijen.contains(&rij));
     }
 }

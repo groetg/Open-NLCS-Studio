@@ -17,7 +17,8 @@ In gewone taal, nieuwste bovenaan.
   kleur, een stapje dunnere of dikkere lijn of een ander lijntype, en vervang symbolen door
   andere, ook eigen symbolen. Een beheerder bewaart de stijl voor het hele bedrijf. Daarna
   krijgt elke download die stijl. Ook straatnamen en huisnummers stelt u hier in; teksten en
-  symbolen volgen de schaal.
+  symbolen volgen de schaal. Met **Wijs aan** klikt u een object in de tekening en staat het
+  juiste onderdeel meteen klaar.
 - **Uitleg bij lijndikte**: overal waar u een lijndikte kiest, staat nu dat de NLCS hooguit
   1 stapje dunner of dikker toestaat.
 - **Status wijzigen**: u kiest nu eerst van welke naar welke status, en selecteert daarna de

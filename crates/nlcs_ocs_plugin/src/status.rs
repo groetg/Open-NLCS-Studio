@@ -237,6 +237,7 @@ impl NlcsOpentoolPlugin {
             klaar: Box::new(move |handles| {
                 Aangewezen::Status(StatusOpdracht { handles, van, naar })
             }),
+            direct: false,
             gekozen: Vec::new(),
             keuze: Arc::clone(&state.wizard.aangewezen),
         }));
