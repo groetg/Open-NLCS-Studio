@@ -6,7 +6,8 @@ In gewone taal, nieuwste bovenaan.
 
 - **Lijntype kiezen uit getekende lijnen**: een klik op het lijntype opent een breder
   venster. Elke lijn staat er getekend, met de naam klein ernaast. U kunt zoeken en
-  bladeren; de lijntypen van de eigen hoofdgroep staan vooraan.
+  bladeren; de lijntypen van de eigen hoofdgroep staan vooraan. Lijntypen voor
+  vervallen objecten staan er alleen als de status Vervallen is.
 - **Voorbeelden van lijntypen verbeterd**: vervallen lijnen toonden een kruisje, dat is
   nu `//`, zoals in de NLCS. De lijnen in de tekening waren al goed.
 

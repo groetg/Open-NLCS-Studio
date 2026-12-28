@@ -433,10 +433,12 @@ fn kies(state: &mut PluginState, host: &mut dyn HostApi, naam: &str, path: &Path
     }
 }
 
-/// Alle treffers van `zoek`, in de volgorde van de lijst. Elk woord telt mee.
-fn treffers(typen: &Keuzes<String>, zoek: &str) -> Vec<String> {
+/// Alle treffers van `zoek`; elk woord telt mee. Lijntypen voor vervallen (`V-`)
+/// staan er alleen bij die status, en dan vooraan. De standaard en wat nu geldt
+/// staan er altijd.
+fn treffers(typen: &Keuzes<String>, zoek: &str, vervallen: bool) -> Vec<String> {
     let zoek = zoek.to_uppercase();
-    let past = |naam: &&String| {
+    let past = |naam: &str| {
         let tekst = if naam.trim().is_empty() {
             "TEKENINGSTANDAARD".to_string()
         } else {
@@ -444,15 +446,26 @@ fn treffers(typen: &Keuzes<String>, zoek: &str) -> Vec<String> {
         };
         zoek.split_whitespace().all(|woord| tekst.contains(woord))
     };
-    typen.waarden.iter().filter(past).cloned().collect()
+    let is_v = |naam: &str| naam.to_uppercase().starts_with("V-");
+    let mut uit: Vec<(usize, &String)> = typen
+        .waarden
+        .iter()
+        .enumerate()
+        .filter(|(i, naam)| *i == 0 || *i == typen.gekozen || vervallen || !is_v(naam))
+        .filter(|(_, naam)| past(naam))
+        .collect();
+    if vervallen {
+        uit.sort_by_key(|(i, naam)| *i != 0 && !is_v(naam));
+    }
+    uit.into_iter().map(|(_, naam)| naam.clone()).collect()
 }
 
 fn toon_lijst(state: &mut PluginState, host: &mut dyn HostApi, leegmaken: bool, path: &Path) {
-    let Some((typen, _)) = keuzes(state, host, path) else {
+    let Some((typen, laag)) = keuzes(state, host, path) else {
         return;
     };
     let lijst = &mut state.wizard.lijntype_lijst;
-    let namen = treffers(&typen, &lijst.zoek);
+    let namen = treffers(&typen, &lijst.zoek, laag.starts_with('V'));
     let paginas = namen.len().div_ceil(PER_PAGINA).max(1);
     lijst.pagina = lijst.pagina.min(paginas - 1);
     let begin = lijst.pagina * PER_PAGINA;
@@ -517,11 +530,25 @@ mod tests {
     #[test]
     fn zoeken_kijkt_naar_elk_woord() {
         let typen = lijntype_keuzes("VH-TROTTOIRBAND-SO", "VH-TROTTOIRBAND-SO", "VH");
-        assert_eq!(treffers(&typen, "")[0], "VH-TROTTOIRBAND-SO");
-        let gevonden = treffers(&typen, "band v-vh");
+        assert_eq!(treffers(&typen, "", false)[0], "VH-TROTTOIRBAND-SO");
+        let gevonden = treffers(&typen, "band v-vh", true);
         assert!(!gevonden.is_empty());
         assert!(gevonden
             .iter()
             .all(|n| n.contains("BAND") && n.contains("V-VH")));
+    }
+
+    #[test]
+    fn vervallen_lijntypen_alleen_bij_die_status() {
+        let is_v = |naam: &String| naam.starts_with("V-");
+        let typen = lijntype_keuzes("VH-TROTTOIRBAND-SO", "VH-TROTTOIRBAND-SO", "VH");
+        let nieuw = treffers(&typen, "trottoirband", false);
+        assert!(nieuw.len() > 1 && !nieuw.iter().any(is_v), "{nieuw:?}");
+        let vervallen = treffers(&typen, "", true);
+        assert!(vervallen[1].starts_with("V-VH"), "eigen hoofdgroep eerst");
+        assert_eq!(vervallen.len(), typen.waarden.len());
+        // Wat nu geldt blijft te zien, ook als het niet bij de status past.
+        let typen = lijntype_keuzes("CONTINUOUS", "V-VH-TROTTOIRBAND-SO", "VH");
+        assert!(treffers(&typen, "", false).iter().any(is_v));
     }
 }
