@@ -1,9 +1,12 @@
 //! Van de BGT (Basisregistratie Grootschalige Topografie) naar NLCS: op welk
 //! NLCS-object een BGT-object komt, met welke kleur of welk symbool.
 //!
-//! De soorten en de kleuren zijn die van de standaardvisualisatie van PDOK
+//! De lagen en symbolen volgen de mapping van de NLCS (`bgt_mapping.rs`). De
+//! vulkleuren zijn die van de standaardvisualisatie van PDOK
 //! (`api.pdok.nl/lv/bgt/ogc/v1/styles/bgt_standaardvisualisatie`, gelezen op
 //! 2026-12-28).
+
+use crate::bgt_mapping::{Regel, MAPPING};
 
 /// Wat er uit de BGT wordt opgehaald. Wijken, buurten en dergelijke niet: dat
 /// zijn bestuurlijke gebieden, geen topografie.
@@ -53,13 +56,11 @@ pub const COLLECTIES: [&str; 43] = [
     "weginrichtingselement_vlak",
 ];
 
-/// Een vlak of lijn: de hoofdgroep en het object voor de laag, en bij een vlak de
-/// kleur.
+/// De hoofdgroep en het object voor de laag van een vlak of lijn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Vlak {
+pub struct Plek {
     pub hoofdgroep: &'static str,
     pub object: &'static str,
-    pub kleur: Option<[u8; 3]>,
 }
 
 /// Een punt: de hoofdgroep en het object voor de laag, en het symbool (de
@@ -74,10 +75,14 @@ pub struct Punt {
 /// De kleur van alle randen in de standaardvisualisatie.
 pub const RANDKLEUR: [u8; 3] = [0x53, 0x53, 0x53];
 /// De bovenkant van een talud in de BGT.
-const KRUIN: Vlak = Vlak {
+const KRUIN: Plek = Plek {
     hoofdgroep: "GW",
     object: "TALUD_KRUIN",
-    kleur: None,
+};
+/// Wat niet in de mapping staat, zoals een ongeclassificeerd object.
+const OVERIG: Plek = Plek {
+    hoofdgroep: "OG",
+    object: "TOPOGRAFIE",
 };
 pub const STRAATNAAM: &str = "WEG_STRAATNAAM";
 pub const HUISNUMMER: &str = "BEBOUWING_HUISNUMMER";
@@ -88,89 +93,83 @@ pub const BOOM: Punt = Punt {
     symbool: "SGR-BOOM_14",
 };
 
-/// Voor een vlak of lijn van `collectie`. `soort` is het type, de functie of het
-/// fysiek voorkomen; `plus` is de nadere aanduiding (IMGeo).
-pub fn vlak(collectie: &str, soort: &str, plus: &str) -> Vlak {
+/// De regel uit de mapping die het meest precies past. Bij wegen en terreinen is
+/// `soort` het fysiek voorkomen.
+fn regel(collectie: &str, soort: &str, plus: &str) -> Option<&'static Regel> {
+    let basis = ["_punt", "_lijn", "_vlak"]
+        .iter()
+        .find_map(|eind| collectie.strip_suffix(eind))
+        .unwrap_or(collectie);
+    let gelijk = |a: &str, b: &str| a.to_lowercase() == b.to_lowercase();
+    [(soort, plus), ("", plus), (soort, ""), ("", "")]
+        .iter()
+        .find_map(|(soort, plus)| {
+            MAPPING
+                .iter()
+                .find(|[c, s, p, ..]| *c == basis && gelijk(s, soort) && gelijk(p, plus))
+        })
+}
+
+/// De laag voor een vlak of lijn, volgens de mapping van de NLCS.
+pub fn plek(collectie: &str, soort: &str, plus: &str) -> Plek {
     if collectie.ends_with("_kruinlijn") {
         return KRUIN;
     }
+    regel(collectie, soort, plus).map_or(OVERIG, |&[_, _, _, hoofdgroep, object, _]| Plek {
+        hoofdgroep,
+        object,
+    })
+}
+
+/// De vulkleur van PDOK. Die volgt bij wegen de functie, anders dan de NLCS-laag.
+/// `soort` is het type, de functie of het fysiek voorkomen; `plus` is de nadere
+/// aanduiding (IMGeo).
+pub fn vulkleur(collectie: &str, soort: &str, plus: &str) -> Option<[u8; 3]> {
     const WIT: u32 = 0xffffff;
     const ROOD: u32 = 0xcc0000;
     const GROEN: u32 = 0xc9eb70;
     const DONKERGROEN: u32 = 0x8ca800;
     const ROZE: u32 = 0xff9999;
-    let (object, kleur) = match (collectie, soort) {
-        ("wegdeel", "rijbaan autosnelweg") => ("WEG_RIJWEG", Some(0x996089)),
-        ("wegdeel", "rijbaan autoweg") => ("WEG_RIJWEG", Some(0xe60000)),
-        ("wegdeel", "rijbaan regionale weg") => ("WEG_RIJWEG", Some(0xffaa00)),
-        ("wegdeel", "voetpad" | "voetgangersgebied") => ("WEG_VOETPAD", Some(ROZE)),
-        ("wegdeel", "voetpad op trap") => ("WEG_VOETPAD_TRAP", Some(ROZE)),
-        ("wegdeel", "fietspad") => ("WEG_RIJWIELPAD", Some(WIT)),
-        ("wegdeel", "parkeervlak") => ("WEG_PARKEERPLAATS", Some(WIT)),
-        ("wegdeel", "OV-baan") => ("WEG_BUSBAAN", Some(0xcccccc)),
-        ("wegdeel", "spoorbaan" | "overweg") => ("WEG_SPOORBAAN", Some(0xc0c0c0)),
-        ("wegdeel", "inrit" | "baan voor vliegverkeer") => ("WEG_VERHARD", Some(WIT)),
-        ("wegdeel", "ruiterpad") => ("WEG_ONVERHARD", Some(WIT)),
-        ("wegdeel", _) => ("WEG_RIJWEG", Some(WIT)),
-        ("ondersteunendwegdeel", _) => ("WEG", Some(ROZE)),
+    let kleur = match (collectie, soort) {
+        ("wegdeel", "rijbaan autosnelweg") => Some(0x996089),
+        ("wegdeel", "rijbaan autoweg") => Some(0xe60000),
+        ("wegdeel", "rijbaan regionale weg") => Some(0xffaa00),
+        ("wegdeel", "voetpad" | "voetgangersgebied" | "voetpad op trap") => Some(ROZE),
+        ("wegdeel", "OV-baan") => Some(0xcccccc),
+        ("wegdeel", "spoorbaan" | "overweg") => Some(0xc0c0c0),
+        ("wegdeel", _) => Some(WIT),
+        ("ondersteunendwegdeel", _) => Some(ROZE),
 
-        ("begroeidterreindeel", "grasland agrarisch") => ("TERREIN_AGRARISCH", Some(GROEN)),
-        ("begroeidterreindeel", "bouwland") => ("TERREIN_AGRARISCH", Some(0xffffcc)),
-        ("begroeidterreindeel", "heide") => ("TERREIN_NATUUR", Some(0xfcb3fb)),
-        ("begroeidterreindeel", "gemengd bos" | "loofbos" | "naaldbos") => {
-            ("TERREIN_BEGROEID_BOS", Some(DONKERGROEN))
-        }
+        ("begroeidterreindeel", "bouwland") => Some(0xffffcc),
+        ("begroeidterreindeel", "heide") => Some(0xfcb3fb),
         (
             "begroeidterreindeel",
-            "groenvoorziening" | "houtwal" | "struiken" | "boomteelt" | "fruitteelt",
-        ) => ("TERREIN_BEGROEID", Some(DONKERGROEN)),
-        ("begroeidterreindeel" | "vegetatieobject_vlak" | "vegetatieobject_lijn", _) => {
-            ("TERREIN_BEGROEID", Some(GROEN))
-        }
-        ("onbegroeidterreindeel", "erf") => ("TERREIN_ERF", Some(WIT)),
-        ("onbegroeidterreindeel", "zand") => ("TERREIN_ONBEGROEID_ZAND", Some(0xffff99)),
-        ("onbegroeidterreindeel", "onverhard") => ("TERREIN_ONVERHARD", Some(0xf3f5f6)),
-        ("onbegroeidterreindeel", _) => ("TERREIN_VERHARD", Some(WIT)),
+            "gemengd bos" | "loofbos" | "naaldbos" | "groenvoorziening" | "houtwal" | "struiken"
+            | "boomteelt" | "fruitteelt",
+        ) => Some(DONKERGROEN),
+        ("begroeidterreindeel" | "vegetatieobject_vlak", _) => Some(GROEN),
+        ("onbegroeidterreindeel", "zand") => Some(0xffff99),
+        ("onbegroeidterreindeel", "onverhard") => Some(0xf3f5f6),
+        ("onbegroeidterreindeel", _) => Some(WIT),
 
-        ("waterdeel", "greppel, droge sloot") => ("WATER_GREPPEL", Some(GROEN)),
-        ("waterdeel", "watervlakte") => ("WATER_MEER", Some(0xbee8ff)),
-        ("waterdeel", "zee") => ("WATER_ZEE", Some(0x99ccff)),
-        ("waterdeel", _) => ("WATER", Some(0x73e9ff)),
-        ("ondersteunendwaterdeel", "slik") => ("WATER_SLIK", Some(0x73e9ff)),
-        ("ondersteunendwaterdeel", _) => ("TERREIN_OEVER", Some(GROEN)),
-        ("waterinrichtingselement_lijn", _) => ("TOPOGRAFIE", None),
+        ("waterdeel", "greppel, droge sloot") => Some(GROEN),
+        ("waterdeel", "watervlakte") => Some(0xbee8ff),
+        ("waterdeel", "zee") => Some(0x99ccff),
+        ("waterdeel", _) | ("ondersteunendwaterdeel", "slik") => Some(0x73e9ff),
+        ("ondersteunendwaterdeel", _) => Some(GROEN),
 
-        ("pand", _) => ("BEBOUWING", Some(ROOD)),
-        ("gebouwinstallatie", _) => {
-            let object = match plus {
-                "luifel" => "BEBOUWING_LUIFEL",
-                "toegangstrap" => "BEBOUWING_TRAP",
-                _ => "BEBOUWING_BORDES",
-            };
-            (object, Some(ROOD))
-        }
-        ("overigbouwwerk", "bassin") => ("BEBOUWING_BASSIN", Some(0xbee8ff)),
-        ("overigbouwwerk", "bezinkbak") => ("BEBOUWING_BEZINKTANK", Some(0xbee8ff)),
-        ("overigbouwwerk", "lage trafo") => ("BEBOUWING_LAGE TRAFO", Some(ROOD)),
-        ("overigbouwwerk", "open loods") => ("BEBOUWING_LOODS", Some(ROOD)),
-        ("overigbouwwerk", "opslagtank") => ("BEBOUWING_OPSLAGTANK", Some(ROOD)),
-        ("overigbouwwerk", "overkapping") => ("BEBOUWING_OVERBOUWING", Some(ROOD)),
-        ("overigbouwwerk", "windturbine") => ("BEBOUWING_WINDTURBINE", Some(0x990000)),
-        ("overigbouwwerk", _) if plus == "bunker" => ("BEBOUWING_BUNKER", Some(0)),
-        ("overigbouwwerk", _) => ("BEBOUWING_SCHUUR", Some(ROOD)),
+        ("overigbouwwerk", "bassin" | "bezinkbak") => Some(0xbee8ff),
+        ("overigbouwwerk", "windturbine") => Some(0x990000),
+        ("overigbouwwerk", _) if plus == "bunker" => Some(0),
+        ("pand" | "gebouwinstallatie" | "overigbouwwerk", _) => Some(ROOD),
 
-        ("spoor", "tram" | "sneltram") => ("WEG_TRAMBAAN", None),
-        ("spoor", _) => ("SPOORBAAN", None),
-        ("scheiding_lijn" | "scheiding_vlak", "hek" | "draadraster" | "faunaraster") => {
-            ("TOPOGRAFIE_HEK", None)
+        ("scheiding_vlak", "hek" | "draadraster" | "faunaraster") => None,
+        ("kunstwerkdeel_vlak", "perron") => Some(ROZE),
+        ("kunstwerkdeel_vlak", "steiger" | "strekdam") => Some(0),
+        ("scheiding_vlak" | "kunstwerkdeel_vlak" | "overbruggingsdeel" | "tunneldeel", _) => {
+            Some(ROOD)
         }
-        ("scheiding_vlak", _) => ("TOPOGRAFIE", Some(ROOD)),
-        ("kunstwerkdeel_vlak", "perron") => ("TOPOGRAFIE", Some(ROZE)),
-        ("kunstwerkdeel_vlak", "steiger" | "strekdam") => ("TOPOGRAFIE", Some(0)),
-        ("kunstwerkdeel_vlak" | "overbruggingsdeel" | "tunneldeel", _) => {
-            ("TOPOGRAFIE", Some(ROOD))
-        }
-        _ => ("TOPOGRAFIE", None),
+        _ => None,
     };
     // Nog niet ingedeeld door de bronhouder; PDOK toont dat lichtgrijs.
     let kleur = if soort == "transitie" {
@@ -178,123 +177,39 @@ pub fn vlak(collectie: &str, soort: &str, plus: &str) -> Vlak {
     } else {
         kleur
     };
-    Vlak {
-        hoofdgroep: "OG",
-        object,
-        kleur: kleur.map(|k| [(k >> 16) as u8, (k >> 8) as u8, k as u8]),
-    }
+    kleur.map(|k| [(k >> 16) as u8, (k >> 8) as u8, k as u8])
 }
-
-/// Collectie, nadere aanduiding (leeg: al het andere), hoofdgroep, object, symbool.
-type Regel = (
-    &'static str,
-    &'static str,
-    &'static str,
-    &'static str,
-    &'static str,
-);
-
-#[rustfmt::skip]
-const PUNTEN: &[Regel] = &[
-    ("vegetatieobject_punt", "", "GR", "BOOM", "SGR-BOOM_14"),
-    ("paal", "lichtmast", "OV", "LICHTMAST", "SOV-LICHTMAST-SO"),
-    ("paal", "telpaal", "IE", "MEUBILAIR_WEGMEUBILAIR_PAAL", "SIE-MEUBILAIR_PAAL_TEL-SO"),
-    ("paal", "portaal", "IE", "MEUBILAIR_WEGMEUBILAIR_PAAL", "SIE-MEUBILAIR_PAAL_PORTAAL-SO"),
-    ("paal", "verkeersregelinstallatiepaal", "IE", "MEUBILAIR_WEGMEUBILAIR_PAAL", "SIE-MEUBILAIR_PAAL_VRI-SO"),
-    ("paal", "verkeersbordpaal", "IE", "MEUBILAIR_WEGMEUBILAIR_PAAL", "SIE-MEUBILAIR_PAAL_VERKEERSBORD-SO"),
-    ("paal", "poller", "IE", "MEUBILAIR_WEGMEUBILAIR_PAAL", "SIE-MEUBILAIR_PAAL_POLLER-SO"),
-    ("paal", "haltepaal", "IE", "MEUBILAIR_WEGMEUBILAIR_HALTEPAAL", "SIE-MEUBILAIR_PAAL_HALTEPAAL-SO"),
-    ("paal", "vlaggenmast", "IE", "MEUBILAIR_WEGMEUBILAIR_VLAGGENMAST", "SIE-MEUBILAIR_PAAL_VLAGGENMAST-SO"),
-    ("paal", "afsluitpaal", "IE", "MEUBILAIR_WEGMEUBILAIR_PAAL", "SIE-MEUBILAIR_PAAL_AFSLUITPAAL-SO"),
-    ("paal", "praatpaal", "IE", "MEUBILAIR_WEGMEUBILAIR_PRAATPAAL", "SIE-MEUBILAIR_PAAL_PRAATPAAL-SO"),
-    ("paal", "hectometerpaal", "IE", "MEUBILAIR_WEGMEUBILAIR_PAAL", "SIE-MEUBILAIR_PAAL_HECTOMETER-SO"),
-    ("paal", "dijkpaal", "IE", "MEUBILAIR_DIJKPAAL", "SIE-MEUBILAIR_PAAL_DIJKPAAL-SO"),
-    ("paal", "drukknoppaal", "IE", "MEUBILAIR_WEGMEUBILAIR_PAAL", "SIE-MEUBILAIR_PAAL_DRUKKNOPPAAL-SO"),
-    ("paal", "grensmarkering", "IE", "MEUBILAIR_WEGMEUBILAIR_PAAL", "SIE-MEUBILAIR_PAAL_GRENSMARKERING-SO"),
-    ("paal", "sirene", "IE", "SIRENE", "SIE-MEUBILAIR_PAAL_SIRENE-SO"),
-    ("paal", "", "IE", "MEUBILAIR_WEGMEUBILAIR_PAAL", "SIE-MEUBILAIR_PAAL-SO"),
-    ("kast", "CAI-kast", "IE", "MEUBILAIR_KAST", "SIE-MEUBILAIR_KAST_CAI-SO"),
-    ("kast", "elektrakast", "IE", "MEUBILAIR_KAST", "SIE-MEUBILAIR_KAST_ELEKTRA-SO"),
-    ("kast", "gaskast", "IE", "MEUBILAIR_KAST", "SIE-MEUBILAIR_KAST_GAS-SO"),
-    ("kast", "telecom kast", "IE", "MEUBILAIR_KAST", "SIE-MEUBILAIR_KAST_TELECOM-SO"),
-    ("kast", "rioolkast", "IE", "MEUBILAIR_KAST", "SIE-MEUBILAIR_KAST_RIOOL-SO"),
-    ("kast", "openbare verlichtingkast", "IE", "MEUBILAIR_KAST", "SIE-MEUBILAIR_KAST_OV-SO"),
-    ("kast", "verkeersregelinstallatiekast", "IE", "MEUBILAIR_KAST", "SIE-MEUBILAIR_KAST_VRI-SO"),
-    ("kast", "telkast", "IE", "MEUBILAIR_KAST", "SIE-MEUBILAIR_KAST_TEL-SO"),
-    ("kast", "GMS kast", "IE", "MEUBILAIR_KAST", "SIE-MEUBILAIR_KAST_GMS-SO"),
-    ("kast", "", "IE", "MEUBILAIR_KAST", "SIE-MEUBILAIR_KAST-SO"),
-    ("mast", "bovenleidingmast", "IE", "MEUBILAIR_MAST", "SIE-MEUBILAIR_MAST_BOVENLEIDING-SO"),
-    ("mast", "laagspanningsmast", "IE", "MEUBILAIR_MAST", "SIE-MEUBILAIR_MAST_LAAGSPANNING-SO"),
-    ("mast", "straalzender", "IE", "MEUBILAIR_MAST", "SIE-MEUBILAIR_MAST_STRAALZENDER-SO"),
-    ("mast", "zendmast", "IE", "MEUBILAIR_MAST", "SIE-MEUBILAIR_MAST_ZEND-SO"),
-    ("mast", "radarmast", "IE", "MEUBILAIR_MAST", "SIE-MEUBILAIR_MAST_RADAR-SO"),
-    ("mast", "", "IE", "MEUBILAIR_MAST", "SIE-MEUBILAIR_MAST-SO"),
-    ("put", "benzine- / olieput", "IE", "MEUBILAIR_PUT", "SIE-MEUBILAIR_PUT_BRANDSTOFPUT-SO"),
-    ("put", "brandkraan / -put", "IE", "MEUBILAIR_PUT", "SIE-MEUBILAIR_PUT_BRANDKRAAN-SO"),
-    ("put", "drainageput", "IE", "MEUBILAIR_PUT", "SIE-MEUBILAIR_PUT_DRAINAGEPUT-SO"),
-    ("put", "gasput", "IE", "MEUBILAIR_PUT", "SIE-MEUBILAIR_PUT_GASPUT-SO"),
-    ("put", "inspectie- / rioolput", "IE", "MEUBILAIR_PUT", "SIE-MEUBILAIR_PUT_RIOOLPUT-SO"),
-    ("put", "kolk", "IE", "MEUBILAIR_PUT", "SIE-MEUBILAIR_PUT_KOLK-SO"),
-    ("put", "waterleidingput", "IE", "MEUBILAIR_PUT", "SIE-MEUBILAIR_PUT_WATERLEIDINGPUT-SO"),
-    ("put", "", "IE", "MEUBILAIR_PUT", "SIE-MEUBILAIR_PUT-SO"),
-    ("bak", "afval apart plaats", "IE", "AFVAL APART PLAATS", "SIE-AFVAL APART PLAATS-SO"),
-    ("bak", "afvalbak", "IE", "MEUBILAIR_WEGMEUBILAIR_AFVALBAK", "SIE-WEG_AFVALBAK-SO"),
-    ("bak", "bloembak", "IE", "MEUBILAIR_BAK_BLOEMBAK", "SIE-MEUBILAIR_BAK_BLOEMBAK-SO"),
-    ("bak", "drinkbak", "IE", "MEUBILAIR_BAK_DRINKBAK", "SIE-MEUBILAIR_BAK_DRINKBAK-SO"),
-    ("bak", "container", "IE", "MEUBILAIR_WEGMEUBILAIR_CONTAINER", "SIE-WEG_CONTAINER_ALGEMEEN-SO"),
-    ("bak", "", "IE", "MEUBILAIR_BAK", "SIE-MEUBILAIR_BAK-SO"),
-    ("bord", "informatiebord", "IE", "BORD", "SIE-MEUBILAIR_BORD_INFORMATIE-SO"),
-    ("bord", "plaatsnaambord", "IE", "BORD", "SIE-MEUBILAIR_BORD_PLAATSNAAM-SO"),
-    ("bord", "straatnaambord", "IE", "BORD", "SIE-MEUBILAIR_BORD_STRAATNAAM-SO"),
-    ("bord", "verkeersbord", "IE", "BORD", "SIE-MEUBILAIR_BORD_VERKEER-SO"),
-    ("bord", "wegwijzer", "IE", "BORD", "SIE-MEUBILAIR_BORD_WEGWIJZER-SO"),
-    ("bord", "dynamische snelheidsindicator", "IE", "BORD", "SIE-MEUBILAIR_BORD_DSI-SO"),
-    ("bord", "reclamebord", "IE", "BORD", "SIE-MEUBILAIR_BORD_RECLAME-SO"),
-    ("bord", "scheepvaartbord", "IE", "BORD", "SIE-MEUBILAIR_BORD_SCHEEPVAARTVERKEER-SO"),
-    ("bord", "waarschuwingshek", "IE", "BORD", "SIE-MEUBILAIR_BORD_WAARSCHUWINGSHEK-SO"),
-    ("bord", "", "IE", "BORD", "SIE-MEUBILAIR_BORD-SO"),
-    ("sensor_punt", "camera", "IE", "MEUBILAIR_SENSOR", "SIE-MEUBILAIR_SENSOR_CAMERA-SO"),
-    ("sensor_punt", "flitser", "IE", "MEUBILAIR_SENSOR", "SIE-MEUBILAIR_SENSOR_FLITSER-SO"),
-    ("sensor_punt", "", "IE", "MEUBILAIR_SENSOR", "SIE-MEUBILAIR_SENSOR-SO"),
-    ("straatmeubilair", "abri", "IE", "MEUBILAIR_WEGMEUBILAIR_ABRI", "SIE-WEG_ABRI-SO"),
-    ("straatmeubilair", "bank", "IE", "MEUBILAIR_WEGMEUBILAIR_ZITBANK", "SIE-MEUBILAIR_ZITBANK-SO"),
-    ("straatmeubilair", "betaalautomaat", "IE", "MEUBILAIR_WEGMEUBILAIR_PARKEERAUTOMAAT", "SIE-WEG_PARKEERAUTOMAAT-SO"),
-    ("straatmeubilair", "bolder", "IE", "MEUBILAIR_WATERWEGMEUBILAIR_BOLDER", "SIE-WATER_BOLDER-SO"),
-    ("straatmeubilair", "brievenbus", "IE", "MEUBILAIR_WEGMEUBILAIR_BRIEVENBUS", "SIE-WEG_BRIEVENBUS-SO"),
-    ("straatmeubilair", "fietsenrek", "IE", "MEUBILAIR_FIETSENREK", "SIE-MEUBILAIR_FIETSENREK-SO"),
-    ("straatmeubilair", "fietsenkluis", "IE", "MEUBILAIR_FIETSKLUIS", "SIE-MEUBILAIR_FIETSKLUIS-SO"),
-    ("straatmeubilair", "fontein", "IE", "MEUBILAIR_FONTEIN", "SIE-FONTEIN-SO"),
-    ("straatmeubilair", "herdenkingsmonument", "IE", "HERDENKINGSMONUMENT", "SIE-HERDENKINGSMONUMENT-SO"),
-    ("straatmeubilair", "kunstobject", "IE", "KUNSTOBJECT", "SIE-KUNSTOBJECT-SO"),
-    ("straatmeubilair", "lichtpunt", "IE", "MEUBILAIR_WEGMEUBILAIR_LICHTMAST", "SIE-MEUBILAIR_LICHTPUNT-SO"),
-    ("straatmeubilair", "openbaar toilet", "IE", "MEUBILAIR_OPENBAARTOILET", "SIE-OPENBAARTOILET-SO"),
-    ("straatmeubilair", "reclamezuil", "IE", "MEUBILAIR_WEGMEUBILAIR_RECLAMEZUIL", "SIE-WEG_RECLAMEZUIL-SO"),
-    ("straatmeubilair", "slagboom", "IE", "MEUBILAIR_WEGMEUBILAIR_SLAGBOOM", "SIE-WEG_SLAGBOOM-SO"),
-    ("straatmeubilair", "speelvoorziening", "IE", "MEUBILAIR_WEGMEUBILAIR_SPEELTOESTEL", "SIE-WEG_SPEELTOESTEL-SO"),
-    ("straatmeubilair", "telefooncel", "IE", "MEUBILAIR_TELEFOONCEL", "SIE-WEG_TELEFOONCEL-SO"),
-];
 
 /// Het symbool voor een punt; `None` als de NLCS er geen heeft.
 pub fn punt(collectie: &str, soort: &str, plus: &str) -> Option<Punt> {
-    PUNTEN
-        .iter()
-        .find(|(c, naam, ..)| {
-            *c == collectie && (naam.is_empty() || *naam == plus || *naam == soort)
-        })
-        .map(|&(_, _, hoofdgroep, object, symbool)| Punt {
+    // Ook zonder nadere aanduiding: de BGT kent als vegetatiepunt alleen de boom.
+    if collectie == "vegetatieobject_punt" {
+        return Some(BOOM);
+    }
+    let &[_, _, _, hoofdgroep, object, symbool] = regel(collectie, soort, plus)?;
+    let gevonden = match object {
+        // De mapping geeft een bank alleen een laag, maar het symbool bestaat.
+        "MEUBILAIR_WEGMEUBILAIR_ZITBANK" => Punt {
+            hoofdgroep,
+            object,
+            symbool: "SIE-MEUBILAIR_ZITBANK-SO",
+        },
+        _ => Punt {
             hoofdgroep,
             object,
             symbool,
-        })
+        },
+    };
+    (!gevonden.symbool.is_empty()).then_some(gevonden)
 }
 
 /// Komt dit object uit de BGT, en hoort het dus bij de ondergrond?
 pub fn is_ondergrond(hoofdgroep: &str, object: &str) -> bool {
     hoofdgroep == "OG"
         || (hoofdgroep, object) == (KRUIN.hoofdgroep, KRUIN.object)
-        || PUNTEN
+        || MAPPING
             .iter()
-            .any(|(_, _, h, o, _)| *h == hoofdgroep && *o == object)
+            .any(|[_, _, _, h, o, _]| *h == hoofdgroep && *o == object)
 }
 
 /// Van lengte- en breedtegraad (WGS 84) naar RD in meters. Een benadering tot op
@@ -379,13 +294,59 @@ mod tests {
 
     #[test]
     fn soorten_komen_op_hun_nlcs_object() {
-        let weg = vlak("wegdeel", "rijbaan lokale weg", "verkeersdrempel");
-        assert_eq!((weg.object, weg.kleur), ("WEG_RIJWEG", Some([255; 3])));
-        assert_eq!(vlak("pand", "", "").kleur, Some([0xcc, 0, 0]));
-        assert_eq!(vlak("wegdeel", "transitie", "").kleur, Some([0xf2; 3]));
-        assert_eq!(vlak("wegdeel_kruinlijn", "", ""), KRUIN);
-        assert_eq!(vlak("spoor", "tram", "").object, "WEG_TRAMBAAN");
-        assert_eq!(punt("vegetatieobject_punt", "niet-bgt", "boom"), Some(BOOM));
+        let naar = |c: &str, s: &str, p: &str| {
+            let plek = plek(c, s, p);
+            format!("{}-{}", plek.hoofdgroep, plek.object)
+        };
+        for (c, s, p, goed) in [
+            (
+                "wegdeel",
+                "open verharding",
+                "tegels",
+                "VH-OPENVERHARDING_TEGEL",
+            ),
+            (
+                "wegdeel",
+                "gesloten verharding",
+                "",
+                "VH-GESLOTENVERHARDING",
+            ),
+            ("wegdeel", "transitie", "", "OG-WEG"),
+            (
+                "begroeidterreindeel",
+                "groenvoorziening",
+                "heesters",
+                "GR-BEPLANTING_CULTUUR_HEESTERS",
+            ),
+            (
+                "begroeidterreindeel",
+                "groenvoorziening",
+                "gras- en kruidachtigen",
+                "GR-GRAS_KRUIDENRIJK",
+            ),
+            ("waterdeel", "waterloop", "sloot", "OG-WATER_SLOOT"),
+            ("overbruggingsdeel", "dek", "brug", "KW-KUNSTWERK_DEK"),
+            (
+                "scheiding_lijn",
+                "hek",
+                "",
+                "IE-CONSTRUCTIEVE AFSCHEIDING_HEKWERK",
+            ),
+            ("pand", "", "", "OG-BEBOUWING"),
+            ("wegdeel_kruinlijn", "", "", "GW-TALUD_KRUIN"),
+            ("ongeclassificeerdobject", "", "", "OG-TOPOGRAFIE"),
+        ] {
+            assert_eq!(naar(c, s, p), goed);
+        }
+        assert_eq!(
+            vulkleur("wegdeel", "rijbaan lokale weg", ""),
+            Some([255; 3])
+        );
+        assert_eq!(vulkleur("pand", "", ""), Some([0xcc, 0, 0]));
+        assert_eq!(vulkleur("wegdeel", "transitie", ""), Some([0xf2; 3]));
+        for plus in ["boom", ""] {
+            assert_eq!(punt("vegetatieobject_punt", "niet-bgt", plus), Some(BOOM));
+        }
         let put = punt("put", "niet-bgt", "brandkraan / -put").unwrap();
         assert_eq!(put.symbool, "SIE-MEUBILAIR_PUT_BRANDKRAAN-SO");
         // Een onbekende paal krijgt het gewone paalsymbool.
@@ -402,21 +363,11 @@ mod tests {
         let tabel = std::fs::read_to_string(format!("{wortel}/tabellen/all-objects-5-2.csv"))
             .expect("de NLCS-tabel");
         let bestaat = |h: &str, o: &str| tabel.contains(&format!("*_**_{h}_{o},"));
-        for (_, _, hoofdgroep, object, _) in PUNTEN {
+        for [_, _, _, hoofdgroep, object, _] in MAPPING {
             assert!(bestaat(hoofdgroep, object), "{hoofdgroep} {object}");
         }
-        let bron = include_str!("bgt.rs");
-        let vlakken = &bron[bron.find("pub fn vlak(").unwrap()..bron.find("type Regel").unwrap()];
-        for deel in vlakken.split("(\"").skip(1) {
-            let naam = deel.split('"').next().unwrap();
-            if naam
-                .chars()
-                .all(|c| c.is_ascii_uppercase() || c == '_' || c == ' ')
-            {
-                assert!(bestaat("OG", naam), "OG {naam}");
-            }
-        }
         assert!(bestaat(KRUIN.hoofdgroep, KRUIN.object));
+        assert!(bestaat(OVERIG.hoofdgroep, OVERIG.object));
         assert!(bestaat("OG", STRAATNAAM) && bestaat("OG", HUISNUMMER));
 
         fn dwgs(map: &std::path::Path, uit: &mut Vec<String>) {
@@ -431,7 +382,9 @@ mod tests {
         }
         let mut namen = Vec::new();
         dwgs(std::path::Path::new(wortel), &mut namen);
-        for (.., symbool) in PUNTEN {
+        let eigen = [BOOM.symbool, "SIE-MEUBILAIR_ZITBANK-SO"];
+        let uit_mapping = MAPPING.iter().map(|regel| regel[5]);
+        for symbool in uit_mapping.chain(eigen).filter(|s| !s.is_empty()) {
             assert!(namen.iter().any(|n| n == symbool), "{symbool}");
         }
     }

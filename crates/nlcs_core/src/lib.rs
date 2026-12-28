@@ -7,6 +7,7 @@
 //! `DEVELOPMENT_CONTEXT.md` for the license-split rationale.
 
 pub mod bgt;
+mod bgt_mapping;
 pub mod conformance;
 pub mod csv;
 pub mod database;

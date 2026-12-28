@@ -26,6 +26,12 @@ pub(super) const ICOON_BGT: &str = r##"<path d="M20 11V5.5L14.7 3.5L9.3 5.5L4 3.
 
 const TITEL: &str = "BGT downloaden";
 const KAART: &str = "bgt_kaart";
+const LOCATIES: &str = "https://api.pdok.nl/bzk/locatieserver/search/v3_1";
+const AANVULLINGEN: &str = "bgt_aanvullingen";
+const AANVUL_LIJST: &str = "bgt_aanvul_lijst";
+const MAX_AANVULLINGEN: usize = 8;
+/// Pas zoeken als de gebruiker even niet typt.
+const TYPPAUZE: Duration = Duration::from_millis(200);
 const API: &str = "https://api.pdok.nl/lv/bgt/ogc/v1/collections";
 const RD: &str = "http://www.opengis.net/def/crs/EPSG/0/28992";
 /// Een stad van deze grootte geeft al zo'n 10.000 objecten.
@@ -129,6 +135,9 @@ pub(super) struct Topografie {
     collectie: &'static str,
     soort: String,
     plus: String,
+    /// Bij wegen en terreinen: de verharding of begroeiing, en die nader
+    /// aangeduid. De NLCS-laag hangt daarvan af.
+    materiaal: Option<(String, String)>,
     hoogteligging: i64,
     /// In graden, linksom.
     hoek: f64,
@@ -168,8 +177,24 @@ fn lees_topografie(collectie: &'static str, feature: &Value) -> Option<Topografi
     };
     Some(Topografie {
         collectie,
-        soort: eerste(&["functie", "type", "fysiek_voorkomen"]),
-        plus: eerste(&["plus_type", "plus_functie", "plus_fysiek_voorkomen"]),
+        soort: eerste(&[
+            "functie",
+            "type",
+            "type_overbruggingsdeel",
+            "fysiek_voorkomen",
+        ]),
+        plus: eerste(&[
+            "plus_type",
+            "hoort_bij_typeoverbrugging",
+            "plus_functie",
+            "plus_fysiek_voorkomen",
+        ]),
+        materiaal: velden.get("fysiek_voorkomen").map(|_| {
+            (
+                eerste(&["fysiek_voorkomen"]),
+                eerste(&["plus_fysiek_voorkomen"]),
+            )
+        }),
         hoogteligging: velden
             .get("relatieve_hoogteligging")
             .and_then(Value::as_i64)
@@ -310,6 +335,57 @@ struct Wachtrij {
 }
 
 /// Wat het venster en zijn achtergrondtaken delen.
+/// De plaatsen, straten en adressen die bij een half getypte vraag passen.
+fn aanvullingen(vraag: &str) -> Result<Vec<(String, String)>, String> {
+    let antwoord = haal_json(&format!("{LOCATIES}/suggest?rows=12&q={}", in_adres(vraag)))?;
+    Ok(lees_aanvullingen(&antwoord))
+}
+
+fn lees_aanvullingen(antwoord: &Value) -> Vec<(String, String)> {
+    let mut lijst: Vec<(String, String)> = Vec::new();
+    let docs = antwoord.pointer("/response/docs").and_then(Value::as_array);
+    for doc in docs.into_iter().flatten() {
+        let tekst = |veld: &str| doc.get(veld)?.as_str().map(str::to_string);
+        let (Some(naam), Some(id)) = (tekst("weergavenaam"), tekst("id")) else {
+            continue;
+        };
+        // PDOK noemt een adres met meer ingangen soms dubbel.
+        if lijst.iter().all(|(al, _)| *al != naam) {
+            lijst.push((naam, id));
+        }
+    }
+    lijst.truncate(MAX_AANVULLINGEN);
+    lijst
+}
+
+/// De naam en de plek in RD. Zonder `id` geldt de beste aanvulling: de gewone
+/// zoekdienst kent geen halve woorden ("Brink Dev" geeft daar Almelo).
+fn vind_plek(vraag: &str, id: Option<String>) -> Result<Option<(String, [f64; 2])>, String> {
+    let id = match id {
+        Some(id) => Some(id),
+        None => aanvullingen(vraag)?.into_iter().next().map(|(_, id)| id),
+    };
+    let zoek = match id {
+        Some(id) => format!("lookup?id={}", in_adres(&id)),
+        None => format!("free?rows=1&q={}", in_adres(vraag)),
+    };
+    let antwoord = haal_json(&format!("{LOCATIES}/{zoek}&fl=weergavenaam,centroide_rd"))?;
+    Ok(lees_plek(&antwoord))
+}
+
+fn lees_plek(antwoord: &Value) -> Option<(String, [f64; 2])> {
+    let doc = antwoord.pointer("/response/docs/0")?;
+    let mut delen = doc
+        .get("centroide_rd")?
+        .as_str()?
+        .trim_start_matches("POINT(")
+        .trim_end_matches(')')
+        .split_whitespace()
+        .map(str::parse::<f64>);
+    let plek = [delen.next()?.ok()?, delen.next()?.ok()?];
+    Some((doc.get("weergavenaam")?.as_str()?.to_string(), plek))
+}
+
 struct Gedeeld {
     sender: Option<Box<dyn PluginRequestSender>>,
     stop: AtomicBool,
@@ -317,6 +393,16 @@ struct Gedeeld {
     download: Mutex<Download>,
     wachtrij: Mutex<Wachtrij>,
     werk: Condvar,
+    aanvulling: Mutex<Aanvulling>,
+}
+
+/// De plaatsen en adressen onder het zoekveld.
+#[derive(Default)]
+struct Aanvulling {
+    /// Telt mee met elke toets; een antwoord op een oudere vraag vervalt.
+    nummer: u64,
+    /// Naam en kenmerk bij PDOK, in de volgorde van de lijst.
+    lijst: Vec<(String, String)>,
 }
 
 impl Gedeeld {
@@ -409,14 +495,59 @@ impl Gedeeld {
         self.werk.notify_all();
     }
 
-    fn zoek_plaats(&self, vraag: &str) {
-        let adres = format!(
-            "https://api.pdok.nl/bzk/locatieserver/search/v3_1/free?rows=1\
-             &fl=weergavenaam,centroide_rd&q={}",
-            in_adres(vraag)
-        );
-        let gevonden = match haal_json(&adres) {
-            Ok(antwoord) => antwoord,
+    /// Zoekt bij elke toets, en toont de lijst als er intussen niets is getypt.
+    fn vul_aan(self: &Arc<Self>, vraag: &str) {
+        let vraag = vraag.trim().to_string();
+        let nummer = self.sluit_aanvulling();
+        if vraag.chars().count() < 2 {
+            return;
+        }
+        let gedeeld = Arc::clone(self);
+        std::thread::spawn(move || {
+            let actueel = || gedeeld.aanvulling.lock().unwrap().nummer == nummer;
+            std::thread::sleep(TYPPAUZE);
+            if !actueel() {
+                return;
+            }
+            // Zonder antwoord blijft de knop Zoeken over; die meldt wat er mis is.
+            let lijst = aanvullingen(&vraag).unwrap_or_default();
+            let namen: Vec<String> = lijst.iter().map(|(naam, _)| naam.clone()).collect();
+            {
+                let mut aanvulling = gedeeld.aanvulling.lock().unwrap();
+                if aanvulling.nummer != nummer {
+                    return;
+                }
+                aanvulling.lijst = lijst;
+            }
+            gedeeld.toon(HashMap::from([
+                (
+                    AANVULLINGEN.to_string(),
+                    DialogValue::Bool(!namen.is_empty()),
+                ),
+                (
+                    AANVUL_LIJST.to_string(),
+                    DialogValue::ChoiceOptions {
+                        options: namen,
+                        selected_index: 0,
+                    },
+                ),
+            ]));
+        });
+    }
+
+    /// Een antwoord dat nog onderweg is, opent de lijst niet meer.
+    fn sluit_aanvulling(&self) -> u64 {
+        let mut aanvulling = self.aanvulling.lock().unwrap();
+        aanvulling.nummer += 1;
+        aanvulling.lijst.clear();
+        aanvulling.nummer
+    }
+
+    /// `id` is het kenmerk van een gekozen aanvulling.
+    fn zoek_plaats(&self, vraag: &str, id: Option<String>) {
+        let (naam, plek) = match vind_plek(vraag, id) {
+            Ok(Some(gevonden)) => gevonden,
+            Ok(None) => return self.meld("bgt_uitleg", format!("'{vraag}' is niet gevonden.")),
             Err(e) => {
                 return self.meld(
                     "bgt_uitleg",
@@ -424,23 +555,6 @@ impl Gedeeld {
                 )
             }
         };
-        let doc = gevonden.pointer("/response/docs/0");
-        let plek = doc
-            .and_then(|doc| doc.get("centroide_rd")?.as_str())
-            .and_then(|punt| {
-                let mut delen = punt
-                    .trim_start_matches("POINT(")
-                    .trim_end_matches(')')
-                    .split_whitespace()
-                    .map(str::parse::<f64>);
-                Some([delen.next()?.ok()?, delen.next()?.ok()?])
-            });
-        let Some(plek) = plek else {
-            return self.meld("bgt_uitleg", format!("'{vraag}' is niet gevonden."));
-        };
-        let naam = doc
-            .and_then(|doc| doc.get("weergavenaam")?.as_str())
-            .unwrap_or(vraag);
         let gebied = self.zet_midden(plek);
         self.toon(HashMap::from([
             (KAART.to_string(), DialogValue::Map(gebied.kaartbeeld())),
@@ -602,6 +716,25 @@ impl BgtDialoog {
                 align_h: None,
                 align_v: None,
             })
+            .with_control(DialogControl::Popup {
+                id: AANVULLINGEN.to_string(),
+                width: Some(543.0),
+                controls: vec![
+                    DialogControl::Label {
+                        id: "bgt_zoekhulp".to_string(),
+                        text: "Typ een plaats, straat, postcode of adres.".to_string(),
+                        align_h: None,
+                    },
+                    DialogControl::ListBox {
+                        id: AANVUL_LIJST.to_string(),
+                        label: String::new(),
+                        options: Vec::new(),
+                        default_selected: Vec::new(),
+                        multi_select: false,
+                        height: Some(200.0),
+                    },
+                ],
+            })
             .with_control(DialogControl::Map {
                 id: KAART.to_string(),
                 height: 440.0,
@@ -665,9 +798,22 @@ impl BgtDialoog {
         if vraag.is_empty() {
             return Self::uitleg("Vul eerst een plaats of adres in.".to_string());
         }
+        self.zoek_op(vraag, None)
+    }
+
+    fn zoek_op(&self, vraag: String, id: Option<String>) -> DialogActionResponse {
+        self.gedeeld.sluit_aanvulling();
         let gedeeld = Arc::clone(&self.gedeeld);
-        std::thread::spawn(move || gedeeld.zoek_plaats(&vraag));
-        Self::uitleg("Bezig met zoeken.".to_string())
+        let veld = vraag.clone();
+        std::thread::spawn(move || gedeeld.zoek_plaats(&vraag, id));
+        DialogActionResponse::UpdateValues(HashMap::from([
+            (AANVULLINGEN.to_string(), DialogValue::Bool(false)),
+            ("bgt_zoek".to_string(), DialogValue::Text(veld)),
+            (
+                "bgt_uitleg".to_string(),
+                DialogValue::Text("Bezig met zoeken.".to_string()),
+            ),
+        ]))
     }
 
     fn bevestig(&mut self, velden: &HashMap<String, DialogValue>) -> DialogActionResponse {
@@ -729,6 +875,25 @@ impl InteractiveCommand for BgtDialoog {
             }
             ("bgt_zoeken", ..) | ("bgt_zoek", "submit", _) => {
                 return self.zoek(&event.current_values)
+            }
+            ("bgt_zoek", "change", Some(DialogValue::Text(vraag))) => {
+                self.gedeeld.vul_aan(&vraag);
+                if vraag.trim().chars().count() < 2 {
+                    return DialogActionResponse::UpdateValues(HashMap::from([(
+                        AANVULLINGEN.to_string(),
+                        DialogValue::Bool(false),
+                    )]));
+                }
+            }
+            (AANVUL_LIJST, "change", Some(DialogValue::Choice { index, .. })) => {
+                // `zoek_op` pakt hetzelfde slot, dus hier weer los.
+                let gekozen = {
+                    let aanvulling = self.gedeeld.aanvulling.lock().unwrap();
+                    aanvulling.lijst.get(index).cloned()
+                };
+                if let Some((naam, id)) = gekozen {
+                    return self.zoek_op(naam, Some(id));
+                }
             }
             ("bgt_achtergrond", _, Some(DialogValue::Choice { index, .. })) => {
                 self.gedeeld.wissel_achtergrond(index == 1);
@@ -893,6 +1058,7 @@ impl NlcsOpentoolPlugin {
             download: Mutex::default(),
             wachtrij: Mutex::default(),
             werk: Condvar::new(),
+            aanvulling: Mutex::default(),
         });
         for _ in 0..TEGELTAKEN {
             let gedeeld = Arc::clone(&gedeeld);
@@ -974,13 +1140,18 @@ impl NlcsOpentoolPlugin {
                 collectie,
                 soort,
                 plus,
+                materiaal,
                 ..
             } = object;
-            let vlak = kern::vlak(collectie, soort, plus);
+            let vulkleur = kern::vulkleur(collectie, soort, plus);
+            let plek = match materiaal {
+                Some((soort, plus)) => kern::plek(collectie, soort, plus),
+                None => kern::plek(collectie, soort, plus),
+            };
+            let plek = (plek.hoofdgroep, plek.object);
             match &object.vorm {
                 Vorm::Vlakken(delen) => {
-                    let plek = (vlak.hoofdgroep, vlak.object);
-                    if let Some(rgb) = vlak.kleur.filter(|_| opmaak.opmaak.vlakken) {
+                    if let Some(rgb) = vulkleur.filter(|_| opmaak.opmaak.vlakken) {
                         if let Some((laag, van_laag)) =
                             lagen.laag(state, host, plek, "V", Some(rgb))
                         {
@@ -1009,7 +1180,6 @@ impl NlcsOpentoolPlugin {
                     }
                 }
                 Vorm::Lijnen(delen) => {
-                    let plek = (vlak.hoofdgroep, vlak.object);
                     let Some((laag, _)) = lagen.laag(state, host, plek, "G", None) else {
                         zonder_laag += 1;
                         continue;
@@ -1171,6 +1341,7 @@ pub(super) fn proefopdracht(vlakken: bool) -> BgtOpdracht {
         collectie,
         soort: soort.to_string(),
         plus: String::new(),
+        materiaal: None,
         hoogteligging: 0,
         hoek: 0.0,
         tekst: String::new(),
@@ -1251,6 +1422,25 @@ mod tests {
         let hatch = vulling(&delen[0], 1000.0, "L", Color::ByLayer);
         assert_eq!(hatch.paths.len(), 2);
         assert!(hatch.is_solid && hatch.paths.iter().all(|pad| pad.is_polyline()));
+    }
+
+    #[test]
+    fn leest_aanvullingen_en_plek() {
+        let antwoord = serde_json::json!({"response": {"docs": [
+            {"type": "adres", "weergavenaam": "Brink 3, 7411BR Deventer", "id": "adr-1"},
+            {"type": "adres", "weergavenaam": "Brink 3, 7411BR Deventer", "id": "adr-2"},
+            {"type": "weg", "weergavenaam": "Brink, Deventer", "id": "weg-1"},
+        ]}});
+        let namen = lees_aanvullingen(&antwoord);
+        assert_eq!(namen.len(), 2);
+        assert_eq!(namen[0].1, "adr-1");
+        assert_eq!(namen[1].0, "Brink, Deventer");
+        assert_eq!(lees_plek(&antwoord), None);
+        let plek = serde_json::json!({"response": {"docs": [
+            {"weergavenaam": "Brink, Deventer", "centroide_rd": "POINT(207790.936 474067.702)"},
+        ]}});
+        let goed = ("Brink, Deventer".to_string(), [207_790.936, 474_067.702]);
+        assert_eq!(lees_plek(&plek), Some(goed));
     }
 
     #[test]

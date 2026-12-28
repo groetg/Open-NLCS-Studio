@@ -4134,3 +4134,15 @@ kaartbeelden met `PluginRequest::UpdatePanel` naar de titel van het venster.
 Bekeken in de echte host (Brink, Deventer; 1498 objecten): zoeken, slepen, met en zonder
 vlakken, grijs, bewaren, de keuze na een herstart, en ongedaan maken in één stap. Niet
 bekeken: een tekening in millimeters, een gebied van 1 km² en opslaan voor het bedrijf.
+
+**Lagen volgens de mapping van de NLCS** (`nlcs_core/src/bgt_mapping.rs`). De eerste
+versie zette alles op hoofdgroep OG. Daar zijn 228 van de 258 regels bestaand 0,18 mm en
+kleur 7, dus de tekening was bijna helemaal wit. digiGO publiceert een (niet normatieve)
+tabel van BGT 2.2 naar NLCS 5.2; die staat in de tak `development`, nog niet in de release
+van de submodule. Bij wegen bepaalt de verharding de laag en niet de functie. Afwijkend van
+de tabel: het boomsymbool, en een symbool voor een bank. De vulkleuren blijven van PDOK.
+
+**Aanvullen van adressen** met `suggest` van de locatieserver, 200 ms na de laatste toets.
+Ook Enter gebruikt de beste aanvulling: `free` kent geen halve woorden en gaf voor
+"Brink Dev" de Brink in Almelo. De lijst is een `Popup` onder de regel met uitleg; een
+tekstveld kan zelf geen popup openen.

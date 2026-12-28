@@ -4,10 +4,13 @@ In gewone taal, nieuwste bovenaan.
 
 ## Openstaand
 
-- **BGT downloaden** (tab Tools): zoek een plaats of klik op de kaart of luchtfoto, sleep
+- **BGT downloaden** (tab Tools): zoek een plaats of adres, met aanvulling tijdens het
+  typen, of klik op de kaart of luchtfoto, sleep
   het gebied op maat (tot 1 km²) en zet de bestaande topografie in RD-coördinaten in de
   tekening. Alles komt op NLCS-lagen met status Bestaand. Bomen, lichtmasten, putten en
   borden zijn NLCS-symbolen. Bron: PDOK.
+- **BGT in NLCS-kleuren**: de lagen volgen de BGT-tabel van de NLCS. Asfalt, klinkers,
+  groen, water en kunstwerken krijgen zo elk hun eigen laag, kleur en lijndikte.
 - **Gevulde vlakken alleen als u dat wilt**: het vinkje staat uit. De plugin onthoudt uw
   keuze, ook na een herstart.
 - **Ondergrond opmaken** (tab Tools): in kleur of alles in één kleur, zoals grijs 252, met
