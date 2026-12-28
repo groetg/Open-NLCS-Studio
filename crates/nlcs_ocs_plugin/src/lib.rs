@@ -4046,6 +4046,8 @@ enum Aangewezen {
         bedrijf: bool,
     },
     SymboolWeg(PathBuf),
+    /// De objecten waarvan de status wijzigt; daarna volgt `StatusDialoog`.
+    StatusSelectie(Vec<Handle>),
     /// Uit `StatusDialoog`.
     Status(status::StatusOpdracht),
     /// Uit `TaludCommando`.
@@ -4496,19 +4498,18 @@ impl InteractiveCommand for ObjectKiezer {
     }
 }
 
-/// Laat de gebruiker objecten selecteren voor de matchknop; Enter sluit af.
+/// Laat de gebruiker objecten selecteren; Enter sluit af.
 struct SelectieKiezer {
-    doel: String,
+    vraag: String,
+    /// Waar de selectie voor is: `Match` of `StatusSelectie`.
+    klaar: fn(Vec<Handle>) -> Aangewezen,
     gekozen: Vec<Handle>,
     keuze: Arc<Mutex<Option<Aangewezen>>>,
 }
 
 impl InteractiveCommand for SelectieKiezer {
     fn prompt(&self) -> String {
-        format!(
-            "NLCS match: selecteer de objecten die {} krijgen en druk op Enter",
-            self.doel
-        )
+        self.vraag.clone()
     }
 
     fn is_selection_gathering(&self) -> bool {
@@ -4537,7 +4538,7 @@ impl InteractiveCommand for SelectieKiezer {
             return CommandStep::Cancel;
         }
         let gekozen = std::mem::take(&mut self.gekozen);
-        *self.keuze.lock().unwrap() = Some(Aangewezen::Match(gekozen));
+        *self.keuze.lock().unwrap() = Some((self.klaar)(gekozen));
         CommandStep::Done
     }
 }
@@ -12722,7 +12723,11 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 let selectie = host.selection();
                 if selectie.is_empty() {
                     host.start_interactive(Box::new(SelectieKiezer {
-                        doel,
+                        vraag: format!(
+                            "NLCS match: selecteer de objecten die {} krijgen en druk op Enter",
+                            doel
+                        ),
+                        klaar: Aangewezen::Match,
                         gekozen: Vec::new(),
                         keuze: Arc::clone(&state.wizard.aangewezen),
                     }));
@@ -13266,6 +13271,9 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
             match keuze {
                 Some(Aangewezen::Pipet(handle)) => Self::neem_object_over(state, host, handle),
                 Some(Aangewezen::Match(handles)) => Self::zet_over_op(state, host, &handles),
+                Some(Aangewezen::StatusSelectie(handles)) => {
+                    Self::vraag_status(state, host, &handles)
+                }
                 Some(Aangewezen::Status(opdracht)) => Self::wijzig_status(state, host, &opdracht),
                 Some(Aangewezen::Talud(opdracht)) => Self::maak_talud(state, host, opdracht),
                 Some(Aangewezen::EigenObject {
@@ -23475,8 +23483,8 @@ mod tests {
 
     const BOOM: &str = "SGR-BOOM_10JR_1E GROOTTE_BREED_SNEL";
 
-    /// Klikt op "Status wijzigen" en kiest `keuze` in de dialoog. Geeft de
-    /// regels uit de dialoog terug.
+    /// Klikt op "Status wijzigen", selecteert alles in Model en kiest `keuze` in
+    /// de dialoog. Geeft de regels uit de dialoog terug.
     fn wijzig_status(
         plugin: &mut NlcsOpentoolPlugin,
         host: &mut RecordingHost,
@@ -23484,6 +23492,23 @@ mod tests {
     ) -> Vec<String> {
         host.undo_groups.clear();
         assert!(plugin.dispatch(host, CMD_STATUS_WIJZIGEN));
+        let mut kiezer = host.interactive.take().expect("selectie");
+        assert!(kiezer.is_selection_gathering() && kiezer.modal_dialog().is_none());
+        let model = host.doc.block_records.get("*Model_Space").unwrap().handle;
+        let alles = host
+            .doc
+            .entities()
+            .map(EntityType::common)
+            .filter(|gemeen| gemeen.owner_handle == model)
+            .map(|gemeen| gemeen.handle)
+            .collect();
+        kiezer.on_selection_complete(alles);
+        assert!(matches!(kiezer.on_enter(), CommandStep::Done));
+        let klaar = || HostNotification::CommandStateChanged {
+            tab_id: 0,
+            command: None,
+        };
+        plugin.on_notification_with_host(host, None, klaar());
         let mut commando = host.interactive.take().expect("dialoog");
         let dialoog = commando.modal_dialog().unwrap();
         let options = dialoog
@@ -23504,14 +23529,7 @@ mod tests {
             },
         )]);
         commando.on_dialog_response(DialogResponse::Submitted(velden));
-        plugin.on_notification_with_host(
-            host,
-            None,
-            HostNotification::CommandStateChanged {
-                tab_id: 0,
-                command: None,
-            },
-        );
+        plugin.on_notification_with_host(host, None, klaar());
         options
     }
 
@@ -23592,6 +23610,32 @@ mod tests {
         wijzig_status(&mut plugin, &mut host, "Bestaand naar Vervallen");
         assert_eq!(laag(&host, 1), "V-WE-VH-KANTVERHARDING-G");
         assert_eq!(boom_nu(&host).block_name, format!("NLCS_SYM_V-{BOOM}"));
+    }
+
+    #[test]
+    fn status_wijzigen_zonder_objecten_doet_niets() {
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost {
+            echt: true,
+            ..RecordingHost::default()
+        };
+        let mut lijn = EntityType::Line(Line::new());
+        lijn.common_mut().layer = "N-WE-VH-KANTVERHARDING-G".to_string();
+        let handle = host.add_entities(vec![lijn])[0];
+        assert!(plugin.dispatch(&mut host, CMD_STATUS_WIJZIGEN));
+        let mut kiezer = host.interactive.take().expect("selectie");
+        assert!(matches!(kiezer.on_enter(), CommandStep::Cancel));
+        plugin.on_notification_with_host(
+            &mut host,
+            None,
+            HostNotification::CommandStateChanged {
+                tab_id: 0,
+                command: None,
+            },
+        );
+        assert!(host.interactive.is_none());
+        let laag = &host.doc.get_entity(handle).unwrap().common().layer;
+        assert_eq!(laag, "N-WE-VH-KANTVERHARDING-G");
     }
 
     #[test]

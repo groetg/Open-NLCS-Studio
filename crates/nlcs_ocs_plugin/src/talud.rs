@@ -538,8 +538,8 @@ impl NlcsOpentoolPlugin {
                         ),
                         DialogControl::InfoText {
                             text:
-                                "Bijvoorbeeld van Nieuw naar Bestaand. Selecteer eerst wat u wilt \
-                               wijzigen; zonder selectie geldt het voor de hele tekening."
+                                "Bijvoorbeeld van Nieuw naar Bestaand. Selecteer de objecten, druk op \
+                               Enter en kies de nieuwe status."
                                     .to_string(),
                             align_h: None,
                         },

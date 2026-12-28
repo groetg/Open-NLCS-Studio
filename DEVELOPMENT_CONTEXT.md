@@ -4069,3 +4069,7 @@ buitenste. Hulpfuncties die binnen een grotere stap draaien openen er dus zelf g
 **Eigenschappen blijven onder de boom.** Een eigen tab gaf de boom meer hoogte, maar de
 gebruiker vond lijndikte, kleur en lijntype daar niet terug en keurde de tab af. Het is
 nu weer een kopje onder de boom. Dichtgeklapt geeft het dezelfde ruimte.
+
+**Status wijzigen vraagt altijd om objecten.** Eerst gold het zonder selectie voor de
+hele tekening; de gebruiker wilde dat niet. Nu komt er een selectiestap
+(`SelectieKiezer`, gedeeld met match), daarna de dialoog. `ALL` typen selecteert alles.

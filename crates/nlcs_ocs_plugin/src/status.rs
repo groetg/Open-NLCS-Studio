@@ -45,7 +45,6 @@ pub(super) struct StatusOpdracht {
 /// Laat zien wat er kan, met de aantallen, en vraagt welke omzetting het wordt.
 struct StatusDialoog {
     handles: Vec<Handle>,
-    hele_tekening: bool,
     /// Van, naar en hoeveel objecten.
     keuzes: Vec<(&'static str, &'static str, usize)>,
     keuze: Arc<Mutex<Option<Aangewezen>>>,
@@ -57,11 +56,6 @@ impl InteractiveCommand for StatusDialoog {
     }
 
     fn modal_dialog(&self) -> Option<DialogDef> {
-        let waar = if self.hele_tekening {
-            "U hebt niets geselecteerd. Dit geldt voor de HELE tekening (Model)."
-        } else {
-            "Dit geldt voor de objecten die u hebt geselecteerd."
-        };
         let info = |text: &str| DialogControl::InfoText {
             text: text.to_string(),
             align_h: None,
@@ -70,7 +64,7 @@ impl InteractiveCommand for StatusDialoog {
             DialogDef::new("Status wijzigen")
                 .submit_label("Wijzigen")
                 .cancel_label("Annuleren")
-                .with_control(info(waar))
+                .with_control(info("Dit geldt voor de objecten die u hebt geselecteerd."))
                 .with_control(DialogControl::Choice {
                     id: "status_omzetting".to_string(),
                     label: "Wijzig".to_string(),
@@ -172,43 +166,37 @@ fn status_van(laag: &str) -> Option<String> {
 }
 
 impl NlcsOpentoolPlugin {
+    /// Met een selectie meteen de vraag naar de status, anders eerst de objecten.
     pub(super) fn start_status(state: &mut PluginState, host: &mut dyn HostApi) {
         *state.wizard.aangewezen.lock().unwrap() = None;
         let selectie = host.selection();
-        let hele_tekening = selectie.is_empty();
-        let op_papier = matches!(
-            host.system_variable("TILEMODE"),
-            Some(HostSettingValue::Number(n)) if n == 0.0
-        );
-        // Op een papierblad komt een vervangen symbool op dat blad terecht.
-        if hele_tekening && op_papier {
-            return Self::error(
-                state,
-                host,
-                "NLCS status: ga eerst naar Model, of selecteer wat u wilt wijzigen.",
-            );
+        if !selectie.is_empty() {
+            return Self::vraag_status(state, host, &selectie);
         }
+        host.start_interactive(Box::new(SelectieKiezer {
+            vraag: "NLCS status: selecteer de objecten waarvan de status wijzigt en druk op Enter"
+                .to_string(),
+            klaar: Aangewezen::StatusSelectie,
+            gekozen: Vec::new(),
+            keuze: Arc::clone(&state.wizard.aangewezen),
+        }));
+    }
+
+    pub(super) fn vraag_status(
+        state: &mut PluginState,
+        host: &mut dyn HostApi,
+        selectie: &[Handle],
+    ) {
         let mut handles = Vec::new();
         let mut aantallen: HashMap<String, usize> = HashMap::new();
         {
             let doc = host.document();
-            let model = doc.block_records.get("*Model_Space").map(|r| r.handle);
-            let mut tel = |entiteit: &EntityType| {
+            for entiteit in selectie.iter().filter_map(|handle| doc.get_entity(*handle)) {
                 let gemeen = entiteit.common();
                 if let Some(status) = status_van(&gemeen.layer) {
                     *aantallen.entry(status).or_default() += 1;
                     handles.push(gemeen.handle);
                 }
-            };
-            if hele_tekening {
-                doc.entities()
-                    .filter(|e| Some(e.common().owner_handle) == model)
-                    .for_each(&mut tel);
-            } else {
-                selectie
-                    .iter()
-                    .filter_map(|handle| doc.get_entity(*handle))
-                    .for_each(&mut tel);
             }
         }
         let keuzes: Vec<_> = OMZETTINGEN
@@ -216,23 +204,15 @@ impl NlcsOpentoolPlugin {
             .filter_map(|(van, naar)| Some((*van, *naar, *aantallen.get(*van)?)))
             .collect();
         if keuzes.is_empty() {
-            let waar = if hele_tekening {
-                "in deze tekening"
-            } else {
-                "in de selectie"
-            };
             return Self::error(
                 state,
                 host,
-                &format!(
-                    "NLCS status: {waar} staat niets waarvan de status kan wijzigen. Dat kan bij \
-                     Nieuw, Revisie, Bestaand en Vervallen."
-                ),
+                "NLCS status: in de selectie staat niets waarvan de status kan wijzigen. Dat kan \
+                 bij Nieuw, Revisie, Bestaand en Vervallen.",
             );
         }
         host.start_interactive(Box::new(StatusDialoog {
             handles,
-            hele_tekening,
             keuzes,
             keuze: Arc::clone(&state.wizard.aangewezen),
         }));

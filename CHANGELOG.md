@@ -7,9 +7,9 @@ In gewone taal, nieuwste bovenaan.
 - **De pipet heeft een nieuw icoon**, dat meer op een pipet lijkt.
 - **Status wijzigen** (tab Tools): zet objecten over van bijvoorbeeld Nieuw naar
   Bestaand, of van Bestaand naar Vervallen voor een opbreektekening. De lagen en de
-  symbolen gaan mee: een nieuwe boom wordt een bestaande boom. U ziet vooraf hoeveel
-  objecten het zijn. Selecteer eerst wat u wilt wijzigen; zonder selectie geldt het
-  voor de hele tekening. Terug naar Nieuw kan niet, wel ongedaan maken.
+  symbolen gaan mee: een nieuwe boom wordt een bestaande boom. Klik op de
+  knop, selecteer de objecten, druk op Enter en kies de nieuwe status. U ziet vooraf
+  hoeveel objecten het zijn. Terug naar Nieuw kan niet, wel ongedaan maken.
 - **Meer ruimte in het paneel**: de objectenboom vult de vrije hoogte en houdt het
   gekozen object in beeld. De tekenknoppen zijn kleiner; houd de muis erboven voor
   de naam. Een klik op het kopje Eigenschappen klapt het dicht, de laagnaam eronder
