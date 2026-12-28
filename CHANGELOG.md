@@ -2,7 +2,7 @@
 
 In gewone taal, nieuwste bovenaan.
 
-## Openstaand
+## v0.34.0 — Status wijzigen en meer ruimte in het paneel
 
 - **De pipet heeft een nieuw icoon**, dat meer op een pipet lijkt.
 - **Status wijzigen** (tab Tools): zet objecten over van bijvoorbeeld Nieuw naar
