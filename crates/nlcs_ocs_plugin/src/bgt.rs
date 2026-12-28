@@ -324,15 +324,6 @@ fn haal_collectie(
     Ok(uit)
 }
 
-#[derive(Default)]
-enum Download {
-    #[default]
-    Nog,
-    Bezig,
-    Mislukt,
-    Klaar(Vec<Topografie>),
-}
-
 /// De kaartbeelden die nog opgehaald moeten worden.
 #[derive(Default)]
 struct Wachtrij {
@@ -398,7 +389,6 @@ struct Gedeeld {
     sender: Option<Box<dyn PluginRequestSender>>,
     stop: AtomicBool,
     gebied: Mutex<Option<Gebied>>,
-    download: Mutex<Download>,
     wachtrij: Mutex<Wachtrij>,
     werk: Condvar,
     aanvulling: Mutex<Aanvulling>,
@@ -579,10 +569,45 @@ impl Gedeeld {
         let [breedte, hoogte] = gebied.map_or([EERSTE_MAAT; 2], |g| g.maat());
         *gebied.insert(Gebied::rond(midden, breedte, hoogte))
     }
+}
 
-    fn haal_bgt(&self, gebied: Gebied) {
-        // Eerst moet het venster met de voortgang er staan.
+/// Een download die loopt terwijl `BgtWacht` het actieve commando is.
+struct Taak {
+    sender: Box<dyn PluginRequestSender>,
+    stop: Arc<AtomicBool>,
+    gebied: Gebied,
+    vlakken: bool,
+    schaal_index: usize,
+    keuze: Arc<Mutex<Option<Aangewezen>>>,
+}
+
+impl Taak {
+    fn draai(self) {
+        // Eerst moet `BgtWacht` het actieve commando zijn.
         std::thread::sleep(Duration::from_millis(300));
+        let uitkomst = self.haal();
+        let mut keuze = self.keuze.lock().unwrap();
+        if self.stop.load(Ordering::Relaxed) {
+            return;
+        }
+        *keuze = Some(match uitkomst {
+            Ok(objecten) => Aangewezen::Bgt(Box::new(BgtOpdracht {
+                gebied: self.gebied,
+                objecten,
+                vlakken: self.vlakken,
+                schaal_index: self.schaal_index,
+            })),
+            Err(e) => Aangewezen::BgtMislukt(e),
+        });
+        drop(keuze);
+        // Een achtergrondtaak mag niet tekenen. Het wachtende commando beëindigen
+        // geeft een `CommandStateChanged`, en daar pakt de plugin de uitkomst op.
+        let _ = self
+            .sender
+            .request(PluginRequest::ExecuteCommand("ESC".to_string()));
+    }
+
+    fn haal(&self) -> Result<Vec<Topografie>, String> {
         let nu = tijdstip(
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -597,22 +622,20 @@ impl Gedeeld {
                     let Some(collectie) = te_doen.lock().unwrap().pop() else {
                         return;
                     };
-                    match haal_collectie(collectie, &gebied, &nu, &self.stop) {
+                    match haal_collectie(collectie, &self.gebied, &nu, &self.stop) {
                         Ok(nieuw) => {
-                            let (klaar, objecten) = {
+                            let klaar = {
                                 let mut binnen = binnen.lock().unwrap();
                                 binnen.0 += 1;
                                 binnen.1.extend(nieuw);
-                                (binnen.0, binnen.1.len())
+                                binnen.0
                             };
-                            self.meld(
-                                "bgt_voortgang",
-                                format!(
-                                    "Bezig met downloaden: {klaar} van de {} soorten, \
-                                     {objecten} objecten.",
+                            if klaar.is_multiple_of(10) && !self.stop.load(Ordering::Relaxed) {
+                                let _ = self.sender.request(PluginRequest::PushInfo(format!(
+                                    "NLCS BGT: {klaar} van de {} soorten opgehaald.",
                                     kern::COLLECTIES.len()
-                                ),
-                            );
+                                )));
+                            }
                         }
                         Err(e) => {
                             te_doen.lock().unwrap().clear();
@@ -623,45 +646,50 @@ impl Gedeeld {
             }
         });
         let objecten = binnen.into_inner().unwrap().1;
-        let (uitkomst, tekst) = match fout.into_inner().unwrap() {
-            Some(e) => (
-                Download::Mislukt,
-                format!(
-                    "Downloaden bij PDOK is niet gelukt: {e}. Klik op 'In de tekening zetten' om \
-                     het opnieuw te proberen."
-                ),
-            ),
-            None if objecten.is_empty() => (
-                Download::Mislukt,
-                "In dit gebied staat niets in de BGT.".to_string(),
-            ),
-            None => {
-                let tekst = format!(
-                    "Klaar: {} objecten opgehaald. Kies nu de opmaak.",
-                    objecten.len()
-                );
-                (Download::Klaar(objecten), tekst)
-            }
-        };
-        *self.download.lock().unwrap() = uitkomst;
-        self.meld("bgt_voortgang", tekst);
+        match fout.into_inner().unwrap() {
+            Some(e) => Err(format!("downloaden bij PDOK is niet gelukt: {e}")),
+            None if objecten.is_empty() => Err("in dit gebied staat niets in de BGT".to_string()),
+            None => Ok(objecten),
+        }
     }
 }
 
-/// Uit `BgtDialoog`.
+/// Houdt de tekening vast tot de download klaar is. Esc of een ander commando
+/// stopt de download.
+struct BgtWacht {
+    stop: Arc<AtomicBool>,
+}
+
+impl Drop for BgtWacht {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+impl InteractiveCommand for BgtWacht {
+    fn prompt(&self) -> String {
+        "NLCS BGT: bezig met downloaden, een ogenblik. Esc stopt".to_string()
+    }
+
+    fn on_point(&mut self, _pt: [f64; 3]) -> CommandStep {
+        CommandStep::NeedPoint
+    }
+
+    fn on_enter(&mut self) -> CommandStep {
+        CommandStep::NeedPoint
+    }
+}
+
+/// Uit `Taak`: wat er is opgehaald en hoe het in de tekening komt.
 pub(super) struct BgtOpdracht {
     pub gebied: Gebied,
     objecten: Vec<Topografie>,
-    opmaak: ondergrond::Opdracht,
+    vlakken: bool,
+    schaal_index: usize,
 }
 
 struct BgtDialoog {
     gedeeld: Arc<Gedeeld>,
-    /// Het gebied is gekozen; nu de voortgang en de opmaak.
-    tweede: bool,
-    opmaak: ondergrond::Opmaak,
-    schaal_index: usize,
-    beheer: bool,
     keuze: Arc<Mutex<Option<Aangewezen>>>,
 }
 
@@ -764,31 +792,8 @@ impl BgtDialoog {
             .with_control(DialogControl::Checkbox {
                 id: "bgt_vlakken".to_string(),
                 label: "Ook gevulde vlakken in de kleuren van PDOK".to_string(),
-                default: self.opmaak.vlakken,
+                default: ondergrond::vlakken_bij_download(),
             })
-    }
-
-    fn opmaakvenster(&self) -> DialogDef {
-        let mut dialoog = DialogDef::new(TITEL)
-            .submit_label("In de tekening zetten")
-            .cancel_label("Annuleren")
-            .width(460.0)
-            .validate_on_submit(true)
-            .with_control(DialogControl::Label {
-                id: "bgt_voortgang".to_string(),
-                text: "Bezig met downloaden bij PDOK. Kies intussen de opmaak.".to_string(),
-                align_h: None,
-            });
-        for veld in ondergrond::velden(&self.opmaak, self.schaal_index, self.beheer, false) {
-            dialoog = dialoog.with_control(veld);
-        }
-        dialoog
-    }
-
-    fn start_download(&self, gebied: Gebied) {
-        *self.gedeeld.download.lock().unwrap() = Download::Bezig;
-        let gedeeld = Arc::clone(&self.gedeeld);
-        std::thread::spawn(move || gedeeld.haal_bgt(gebied));
     }
 
     fn uitleg(tekst: String) -> DialogActionResponse {
@@ -824,37 +829,12 @@ impl BgtDialoog {
         ]))
     }
 
-    fn bevestig(&mut self, velden: &HashMap<String, DialogValue>) -> DialogActionResponse {
-        let gebied = *self.gedeeld.gebied.lock().unwrap();
-        let Some(gebied) = gebied else {
-            return Self::uitleg("Kies eerst een gebied: klik op de kaart.".to_string());
-        };
-        if !self.tweede {
-            if gebied.bezwaar().is_some() {
-                return Self::uitleg(gebied.uitleg());
-            }
-            self.opmaak.vlakken =
-                matches!(velden.get("bgt_vlakken"), Some(DialogValue::Bool(true)));
-            // Lukt het bewaren niet, dan geldt de keuze alleen nu.
-            let _ = ondergrond::onthoud_vlakken(self.opmaak.vlakken);
-            self.tweede = true;
-            self.start_download(gebied);
-            return DialogActionResponse::ReplaceDialog(Box::new(self.opmaakvenster()));
+    fn bevestig(&self) -> DialogActionResponse {
+        match *self.gedeeld.gebied.lock().unwrap() {
+            None => Self::uitleg("Kies eerst een gebied: klik op de kaart.".to_string()),
+            Some(gebied) if gebied.bezwaar().is_some() => Self::uitleg(gebied.uitleg()),
+            Some(_) => DialogActionResponse::Submit,
         }
-        let mislukt = match &*self.gedeeld.download.lock().unwrap() {
-            Download::Klaar(_) => return DialogActionResponse::Submit,
-            Download::Mislukt => true,
-            _ => false,
-        };
-        if mislukt {
-            self.start_download(gebied);
-        }
-        DialogActionResponse::UpdateValues(HashMap::from([(
-            "bgt_voortgang".to_string(),
-            DialogValue::Text(
-                "Het downloaden is nog bezig. Wacht tot hier 'Klaar' staat.".to_string(),
-            ),
-        )]))
     }
 }
 
@@ -864,11 +844,7 @@ impl InteractiveCommand for BgtDialoog {
     }
 
     fn modal_dialog(&self) -> Option<DialogDef> {
-        Some(if self.tweede {
-            self.opmaakvenster()
-        } else {
-            self.kaartvenster()
-        })
+        Some(self.kaartvenster())
     }
 
     fn on_dialog_action(&mut self, event: DialogEvent) -> DialogActionResponse {
@@ -877,10 +853,7 @@ impl InteractiveCommand for BgtDialoog {
             event.action.as_str(),
             event.value,
         ) {
-            ("accept", "submit", _) => return self.bevestig(&event.current_values),
-            ("opm_standaard", ..) => {
-                return DialogActionResponse::UpdateValues(ondergrond::standaardwaarden())
-            }
+            ("accept", "submit", _) => return self.bevestig(),
             ("bgt_zoeken", ..) | ("bgt_zoek", "submit", _) => {
                 return self.zoek(&event.current_values)
             }
@@ -955,17 +928,11 @@ impl InteractiveCommand for BgtDialoog {
             return CommandStep::Cancel;
         };
         let gebied = *self.gedeeld.gebied.lock().unwrap();
-        let download = std::mem::take(&mut *self.gedeeld.download.lock().unwrap());
-        let (Some(gebied), Download::Klaar(objecten)) = (gebied, download) else {
+        let Some(gebied) = gebied else {
             return CommandStep::Cancel;
         };
-        let mut opmaak = ondergrond::uit_velden(&velden);
-        opmaak.opmaak.vlakken = self.opmaak.vlakken;
-        *self.keuze.lock().unwrap() = Some(Aangewezen::Bgt(Box::new(BgtOpdracht {
-            gebied,
-            objecten,
-            opmaak,
-        })));
+        let vlakken = matches!(velden.get("bgt_vlakken"), Some(DialogValue::Bool(true)));
+        *self.keuze.lock().unwrap() = Some(Aangewezen::BgtGebied(gebied, vlakken));
         CommandStep::Done
     }
 
@@ -1062,7 +1029,6 @@ impl NlcsOpentoolPlugin {
             sender: Some(sender),
             stop: AtomicBool::new(false),
             gebied: Mutex::new(gebied),
-            download: Mutex::default(),
             wachtrij: Mutex::default(),
             werk: Condvar::new(),
             aanvulling: Mutex::default(),
@@ -1073,13 +1039,6 @@ impl NlcsOpentoolPlugin {
         }
         host.start_interactive(Box::new(BgtDialoog {
             gedeeld,
-            tweede: false,
-            opmaak: ondergrond::Opmaak {
-                vlakken: ondergrond::Opmaak::vlakken_bij_download(),
-                ..ondergrond::Opmaak::laad()
-            },
-            schaal_index: Self::ondergrond_schaal(state),
-            beheer: state.wizard.bedrijf_beheer,
             keuze: Arc::clone(&state.wizard.aangewezen),
         }));
     }
@@ -1105,6 +1064,33 @@ impl NlcsOpentoolPlugin {
             .then(|| Gebied::rond(midden, EERSTE_MAAT, EERSTE_MAAT))
     }
 
+    /// Het gebied is gekozen: meteen ophalen, en daarna tekenen (`teken_bgt`).
+    pub(super) fn download_bgt(
+        state: &mut PluginState,
+        host: &mut dyn HostApi,
+        gebied: Gebied,
+        vlakken: bool,
+    ) {
+        // Lukt het bewaren niet, dan geldt de keuze alleen nu.
+        let _ = ondergrond::onthoud_vlakken(vlakken);
+        // Mislukt het, dan begint het venster weer bij dit gebied.
+        state.wizard.bgt_gebied = Some(gebied);
+        let Some(sender) = host.plugin_request_sender() else {
+            return Self::error(state, host, "NLCS BGT: downloaden kan hier niet.");
+        };
+        let stop = Arc::new(AtomicBool::new(false));
+        let taak = Taak {
+            sender,
+            stop: Arc::clone(&stop),
+            gebied,
+            vlakken,
+            schaal_index: Self::ondergrond_schaal(state),
+            keuze: Arc::clone(&state.wizard.aangewezen),
+        };
+        host.start_interactive(Box::new(BgtWacht { stop }));
+        std::thread::spawn(move || taak.draai());
+    }
+
     pub(super) fn teken_bgt(
         state: &mut PluginState,
         host: &mut dyn HostApi,
@@ -1113,16 +1099,12 @@ impl NlcsOpentoolPlugin {
         let BgtOpdracht {
             gebied,
             mut objecten,
-            opmaak,
+            vlakken,
+            schaal_index,
         } = opdracht;
-        state.wizard.bgt_gebied = Some(gebied);
-        Self::bewaar_opmaak(state, host, &opmaak);
+        let stijl = stijl::Stijl::laad();
         // Wat onder een brug of in een tunnel ligt, komt onderop.
         objecten.sort_by_key(|o| o.hoogteligging);
-
-        // Vlakken van een eerdere download blijven in beeld.
-        let mut na_afloop = opmaak.opmaak.clone();
-        na_afloop.vlakken |= Self::toont_vlakken(host);
 
         host.begin_undo_group("NLCS BGT downloaden");
         let units = Self::insert_units(state, host);
@@ -1140,7 +1122,7 @@ impl NlcsOpentoolPlugin {
             (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let mut zonder_symbool = 0;
         let mut zonder_laag = 0;
-        let straatlaag = opmaak.opmaak.straat_hoogte.clone();
+        let straatlaag = stijl.namen.straat_hoogte.clone();
         for object in &objecten {
             let Topografie {
                 collectie,
@@ -1162,7 +1144,7 @@ impl NlcsOpentoolPlugin {
                     let vlak = kern::vlakplek(collectie, soort, plus);
                     let vulkleur = vulkleur
                         .and_then(|_| kern::vlakkleur(vlak.hoofdgroep, vlak.object))
-                        .filter(|_| opmaak.opmaak.vlakken);
+                        .filter(|_| vlakken);
                     if let Some(rgb) = vulkleur {
                         let vlak = (vlak.hoofdgroep, vlak.object);
                         if let Some(laag) = lagen.laag(state, host, vlak, "V", Some(rgb)) {
@@ -1230,7 +1212,7 @@ impl NlcsOpentoolPlugin {
                                     punt.symbool,
                                     &symbolen,
                                     units,
-                                    opmaak.schaal_index,
+                                    schaal_index,
                                 )
                             })
                             .clone()?;
@@ -1273,7 +1255,7 @@ impl NlcsOpentoolPlugin {
                 &format!("NLCS BGT: de vlakken konden niet naar achteren: {e}."),
             );
         }
-        Self::pas_opmaak_toe(state, host, &na_afloop, opmaak.schaal_index);
+        Self::pas_opmaak_toe(state, host, &stijl, &stijl, vlakken, schaal_index);
         host.end_undo_group();
         host.execute_command(&gebied.zoomopdracht(per_meter));
 
@@ -1344,9 +1326,7 @@ pub(super) fn proefopdracht(vlakken: bool) -> BgtOpdracht {
     };
     let [x, y] = [121_000.0, 487_000.0];
     let ring = vec![[x, y], [x + 20.0, y], [x + 20.0, y + 5.0], [x, y]];
-    let mut opmaak = ondergrond::uit_velden(&HashMap::new());
-    opmaak.opmaak.vlakken = vlakken;
-    opmaak.schaal_index = SCHAAL_UI
+    let schaal_index = SCHAAL_UI
         .iter()
         .position(|(_, noemer)| *noemer == Some("200"))
         .unwrap();
@@ -1356,7 +1336,8 @@ pub(super) fn proefopdracht(vlakken: bool) -> BgtOpdracht {
             deel("wegdeel", "voetpad", Vorm::Vlakken(vec![vec![ring]])),
             deel("vegetatieobject_punt", "boom", Vorm::Punten(vec![[x, y]])),
         ],
-        opmaak,
+        vlakken,
+        schaal_index,
     }
 }
 

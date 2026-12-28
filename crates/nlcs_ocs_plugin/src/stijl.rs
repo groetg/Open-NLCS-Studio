@@ -1,7 +1,7 @@
 //! Stijl van de ondergrond: per onderdeel een andere kleur, lijndikte of ander
 //! lijntype dan de NLCS, en per symbool een ander symbool. Een groep geldt voor
 //! alles eronder. De gebruiker of het bedrijf bewaart de stijl; elke download en
-//! elke keer Opmaken past hem toe.
+//! elke wijziging van de stijl past hem toe.
 
 use super::*;
 use nlcs_core::bgt;
@@ -13,6 +13,11 @@ pub(super) const CMD_STIJL: &str = "NLCS_BGT_STIJL";
 /// Drie lijnen met elk een schuifje.
 pub(super) const ICOON_STIJL: &str = r##"<path d="M4 7H20M4 12H20M4 17H20"/><path stroke="#5fbf5f" stroke-width="3.4" d="M8.5 5.6V8.4M15.5 10.6V13.4M10.5 15.6V18.4"/>"##;
 
+const STRAATNAMEN: &str = "stijl_straatnamen";
+const STRAATHOOGTE: &str = "stijl_straathoogte";
+const STRAATKLEUR: &str = "stijl_straatkleur";
+const HUISNUMMERS: &str = "stijl_huisnummers";
+const DIKTEHULP: &str = "stijl_diktehulp";
 const LIJST: &str = "stijl_lijst";
 const ZOEK: &str = "stijl_zoek";
 const KLEUR: &str = "stijl_kleur";
@@ -100,6 +105,53 @@ impl Regel {
 pub(super) struct Stijl {
     regels: BTreeMap<String, Regel>,
     symbolen: BTreeMap<String, String>,
+    pub namen: Namen,
+}
+
+/// De teksten in de ondergrond.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub(super) struct Namen {
+    pub straatnamen: bool,
+    pub straat_hoogte: String,
+    pub straat_kleur: u8,
+    pub huisnummers: bool,
+}
+
+impl Default for Namen {
+    fn default() -> Self {
+        Self {
+            straatnamen: true,
+            straat_hoogte: "T35".to_string(),
+            straat_kleur: 3,
+            huisnummers: true,
+        }
+    }
+}
+
+impl Namen {
+    pub(super) fn hoogte_index(&self) -> usize {
+        TEKST_HOOGTE_OPTIES
+            .iter()
+            .position(|optie| optie.code == self.straat_hoogte)
+            .unwrap_or(2)
+    }
+
+    fn samenvatting(&self) -> String {
+        let anders = Self::default();
+        let mut uit = Vec::new();
+        if !self.straatnamen {
+            uit.push("geen straatnamen");
+        } else if self.straat_hoogte != anders.straat_hoogte
+            || self.straat_kleur != anders.straat_kleur
+        {
+            uit.push("aangepast");
+        }
+        if !self.huisnummers {
+            uit.push("geen huisnummers");
+        }
+        uit.join(", ")
+    }
 }
 
 fn eigen_pad() -> PathBuf {
@@ -158,12 +210,6 @@ impl Stijl {
         if *regel == Regel::default() {
             self.regels.remove(sleutel);
         }
-    }
-
-    fn heeft_kleur(&self) -> bool {
-        self.regels
-            .values()
-            .any(|regel| matches!(regel.kleur, Some(Waarde::Eigen(_))))
     }
 }
 
@@ -236,6 +282,7 @@ fn symboolnaam(symbool: &str) -> String {
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Rij {
     Alles,
+    Namen,
     Groep(usize),
     Object(usize),
     Symbolen,
@@ -274,6 +321,14 @@ fn keuze(id: &str, label: &str, options: Vec<String>, default_index: usize) -> D
         label: label.to_string(),
         options,
         default_index,
+    }
+}
+
+fn vink(id: &str, label: &str, default: bool) -> DialogControl {
+    DialogControl::Checkbox {
+        id: id.to_string(),
+        label: label.to_string(),
+        default,
     }
 }
 
@@ -377,13 +432,14 @@ impl StijlDialoog {
                 let plek = self.objecten[i];
                 Some(objectsleutel(plek.hoofdgroep, plek.object))
             }
-            Rij::Symbolen | Rij::Symbool(_) => None,
+            Rij::Namen | Rij::Symbolen | Rij::Symbool(_) => None,
         }
     }
 
     fn naam(&self, rij: Rij) -> String {
         match rij {
             Rij::Alles => "Alle onderdelen".to_string(),
+            Rij::Namen => "Straatnamen en huisnummers".to_string(),
             Rij::Groep(groep) => bgt::GROEPEN[groep].to_string(),
             Rij::Object(i) => leesbaar(self.objecten[i].object),
             Rij::Symbolen => "Symbolen".to_string(),
@@ -436,6 +492,9 @@ impl StijlDialoog {
         if !zoekt {
             uit.push(Rij::Alles);
         }
+        if self.past(&self.naam(Rij::Namen), "") {
+            uit.push(Rij::Namen);
+        }
         for groep in 0..bgt::GROEPEN.len() {
             let hele_groep = self.past(bgt::GROEPEN[groep], "");
             let leden: Vec<Rij> = self
@@ -479,6 +538,7 @@ impl StijlDialoog {
                 Some(_) => "ander symbool".to_string(),
                 None => String::new(),
             },
+            Rij::Namen => self.stijl.namen.samenvatting(),
             _ => self.eigen_regel(rij).samenvatting(),
         };
         let naam = self.naam(rij);
@@ -494,7 +554,7 @@ impl StijlDialoog {
         self.rijen
             .iter()
             .map(|rij| match rij {
-                Rij::Alles => ListTreeRow::default(),
+                Rij::Alles | Rij::Namen => ListTreeRow::default(),
                 Rij::Groep(groep) => ListTreeRow {
                     depth: 0,
                     expanded: Some(zoekt || self.open.contains(groep)),
@@ -520,6 +580,10 @@ impl StijlDialoog {
             }
             Rij::Groep(_) => self.eigen_regel(rij).anders(self.stijl.regels.get(ALLES)),
             Rij::Alles => self.eigen_regel(rij),
+            Rij::Namen => {
+                let kleur = Vulkleur::Aci(self.stijl.namen.straat_kleur);
+                return Some(NlcsOpentoolPlugin::vulkleur_rgb(kleur));
+            }
             Rij::Symbolen | Rij::Symbool(_) => return None,
         };
         let kleur = match (regel.kleur, rij) {
@@ -551,6 +615,7 @@ impl StijlDialoog {
             Rij::Alles => {
                 "Geldt voor alles, tenzij een groep of onderdeel iets anders zegt.".into()
             }
+            Rij::Namen => "De grootte volgt de schaal op het tabblad Tekenen.".into(),
             Rij::Groep(_) => "Geldt voor alles in deze groep.".into(),
             Rij::Object(_) => format!("Laag {}", self.sleutel(self.gekozen).unwrap_or_default()),
             Rij::Symbolen => "Open deze groep en kies een symbool om het te vervangen.".into(),
@@ -639,6 +704,19 @@ impl StijlDialoog {
             _ => None,
         };
 
+        let namen = &self.stijl.namen;
+        zet(STRAATNAMEN, DialogValue::Bool(namen.straatnamen));
+        zet(
+            STRAATHOOGTE,
+            DialogValue::Choice {
+                index: namen.hoogte_index(),
+                text: String::new(),
+            },
+        );
+        let straatkleur = CadColor::Index(namen.straat_kleur);
+        zet(STRAATKLEUR, DialogValue::CadColor(straatkleur));
+        zet(HUISNUMMERS, DialogValue::Bool(namen.huisnummers));
+
         let mut symbool = None;
         if let Rij::Symbool(i) = rij {
             let nlcs = self.nlcs_symbolen[i].1;
@@ -665,18 +743,23 @@ impl StijlDialoog {
             .and_then(|entry| render_symbol_preview(&entry.path).ok());
         let afwijkend = eigen_kleur.is_some() || lijntype.is_some();
         for (id, zien) in [
+            (STRAATNAMEN, rij == Rij::Namen),
+            (STRAATHOOGTE, rij == Rij::Namen),
+            (STRAATKLEUR, rij == Rij::Namen),
+            (HUISNUMMERS, rij == Rij::Namen),
             (KLEUR, lijn),
             (KLEURVELD, eigen_kleur.is_some()),
             (VULKLEUR, lijn && self.pdok_vulkleur(rij) != Some(None)),
             (VULKLEURVELD, eigen_vulkleur.is_some()),
             (DIKTE, lijn),
+            (DIKTEHULP, lijn),
             (LIJNTYPE, lijn),
             (lijntype::LABEL, false),
             (lijntype::POPUP, lijntype.is_some()),
             (SYMBOOL, symbool.is_some()),
             (BEELD, beeld.is_some()),
             (AFWIJKING, afwijkend),
-            (TERUG, lijn || symbool.is_some()),
+            (TERUG, lijn || symbool.is_some() || rij == Rij::Namen),
         ] {
             zet(&format!("{id}:visible"), DialogValue::Visible(zien));
         }
@@ -684,6 +767,7 @@ impl StijlDialoog {
             zet(BEELD, DialogValue::Sketch(beeld));
         }
         let gewijzigd = regel != Regel::default()
+            || (rij == Rij::Namen && *namen != Namen::default())
             || matches!(rij, Rij::Symbool(i)
                 if self.stijl.symbolen.contains_key(self.nlcs_symbolen[i].1));
         zet(&format!("{TERUG}:enabled"), DialogValue::Enabled(gewijzigd));
@@ -707,7 +791,7 @@ impl StijlDialoog {
             ),
             (format!("{LIJST}:tree"), DialogValue::ListTree(self.boom())),
         ]);
-        let meeste = 1 + bgt::GROEPEN.len() + self.objecten.len() + 1 + self.nlcs_symbolen.len();
+        let meeste = 2 + bgt::GROEPEN.len() + self.objecten.len() + 1 + self.nlcs_symbolen.len();
         for i in 0..meeste {
             let kleur = self.rijen.get(i).and_then(|rij| self.rijkleur(*rij));
             uit.insert(list_row_id(LIJST, i), DialogValue::RowAccent(kleur));
@@ -822,6 +906,33 @@ impl StijlDialoog {
                 align_h: None,
             },
             label("stijl_uitleg", self.uitleg()),
+            vink(
+                STRAATNAMEN,
+                "Straatnamen tonen",
+                self.stijl.namen.straatnamen,
+            ),
+            keuze(
+                STRAATHOOGTE,
+                "Hoogte van de straatnamen",
+                TEKST_HOOGTE_OPTIES
+                    .iter()
+                    .map(|optie| {
+                        let mm = format!("{:.1}", optie.height_mm).replace('.', ",");
+                        format!("{} ({mm} mm)", optie.code)
+                    })
+                    .collect(),
+                self.stijl.namen.hoogte_index(),
+            ),
+            DialogControl::CadColorPicker {
+                id: STRAATKLEUR.to_string(),
+                label: "Kleur van de straatnamen".to_string(),
+                default: CadColor::Index(self.stijl.namen.straat_kleur),
+            },
+            vink(
+                HUISNUMMERS,
+                "Huisnummers tonen",
+                self.stijl.namen.huisnummers,
+            ),
             keuzelijst(KLEUR, "Kleur"),
             DialogControl::CadColorPicker {
                 id: KLEURVELD.to_string(),
@@ -835,6 +946,7 @@ impl StijlDialoog {
                 default: CadColor::Index(252),
             },
             keuzelijst(DIKTE, "Lijndikte"),
+            label(DIKTEHULP, DIKTE_REGEL.to_string()),
             keuzelijst(LIJNTYPE, "Lijntype"),
             lijntype::veld(),
             keuzelijst(SYMBOOL, "Symbool"),
@@ -857,7 +969,8 @@ impl StijlDialoog {
             .with_control(DialogControl::InfoText {
                 text: "Kies links een groep of onderdeel en stel rechts in wat er anders moet dan \
                        in de NLCS. De stijl geldt voor elke BGT die u hierna downloadt, en voor de \
-                       ondergrond in deze tekening."
+                       ondergrond in deze tekening. Teksten en symbolen volgen de schaal op het \
+                       tabblad Tekenen."
                     .to_string(),
                 align_h: None,
             })
@@ -963,6 +1076,19 @@ impl InteractiveCommand for StijlDialoog {
                 }
                 self.gekozen = rij;
             }
+            (STRAATNAMEN, _, Some(DialogValue::Bool(aan))) => self.stijl.namen.straatnamen = aan,
+            (HUISNUMMERS, _, Some(DialogValue::Bool(aan))) => self.stijl.namen.huisnummers = aan,
+            (STRAATHOOGTE, _, Some(DialogValue::Choice { index, .. })) => {
+                if let Some(optie) = TEKST_HOOGTE_OPTIES.get(index) {
+                    self.stijl.namen.straat_hoogte = optie.code.to_string();
+                }
+            }
+            (STRAATKLEUR, _, Some(DialogValue::CadColor(kleur))) => {
+                let aci = NlcsOpentoolPlugin::cadkleur_naar_aci(kleur);
+                if let Some(aci) = aci.and_then(|aci| u8::try_from(aci).ok()) {
+                    self.stijl.namen.straat_kleur = aci;
+                }
+            }
             (KLEUR, _, Some(DialogValue::Choice { index, .. })) => {
                 let ouder = self.ouder_met(gekozen, |r| r.kleur.is_some()).is_some();
                 let begin = self.beginkleur();
@@ -1015,6 +1141,7 @@ impl InteractiveCommand for StijlDialoog {
                 Rij::Symbool(i) => {
                     self.stijl.symbolen.remove(self.nlcs_symbolen[i].1);
                 }
+                Rij::Namen => self.stijl.namen = Namen::default(),
                 _ => self.zet(|regel| *regel = Regel::default()),
             },
             (ALLES_TERUG, ..) => self.stijl = self.beginstijl(),
@@ -1113,17 +1240,9 @@ impl NlcsOpentoolPlugin {
                 );
             }
         }
-        if stijl.heeft_kleur() && !ondergrond::Opmaak::laad().in_kleur {
-            Self::info(
-                state,
-                host,
-                "NLCS stijl: bij Opmaken staat 'Alles in één kleur' als standaard. Een nieuwe \
-                 download krijgt daarom die ene kleur, tot u daar 'In kleur' kiest.",
-            );
-        }
         host.begin_undo_group("NLCS stijl van de ondergrond");
         let schaal_index = Self::ondergrond_schaal(state);
-        Self::zet_stijl(state, host, stijl, oud, true, schaal_index);
+        Self::pas_opmaak_toe(state, host, stijl, oud, false, schaal_index);
         host.end_undo_group();
         Self::update_panel_preview(state, host);
     }
@@ -1136,7 +1255,6 @@ impl NlcsOpentoolPlugin {
         host: &mut dyn HostApi,
         stijl: &Stijl,
         oud: &Stijl,
-        kleuren: bool,
         schaal_index: usize,
     ) {
         let gevuld = Self::toont_vlakken(host);
@@ -1175,7 +1293,6 @@ impl NlcsOpentoolPlugin {
                 continue;
             }
             let kleur = match (&regel.kleur, &vorige.kleur) {
-                _ if !kleuren => None,
                 (Some(Waarde::Eigen(kleur)), _) => Some(Self::vulkleur_naar_lagkleur(*kleur)),
                 (_, Some(Waarde::Eigen(_))) => {
                     let kleur = Color::from_index(basis.kleur as i16);
@@ -1402,6 +1519,31 @@ mod tests {
         stuur(&mut dialoog, TERUG, "click", DialogValue::Bool(true));
         let dikte = dialoog.stijl.regel("OG", "BEBOUWING").dikte;
         assert_eq!(dikte, Some(Waarde::Eigen(-1)));
+    }
+
+    #[test]
+    fn straatnamen_en_huisnummers() {
+        // Een stijl van voor deze keuzes toont gewoon de namen.
+        assert_eq!(proefstijl(r#"{"regels":{}}"#).namen, Namen::default());
+        let mut dialoog = StijlDialoog::nieuw(Stijl::default(), Vec::new(), false, Arc::default());
+        stuur(&mut dialoog, LIJST, "change", index(1));
+        assert_eq!(dialoog.gekozen, Rij::Namen);
+        stuur(
+            &mut dialoog,
+            HUISNUMMERS,
+            "change",
+            DialogValue::Bool(false),
+        );
+        let rood = DialogValue::CadColor(CadColor::Index(1));
+        stuur(&mut dialoog, STRAATKLEUR, "change", rood);
+        let namen = &dialoog.stijl.namen;
+        assert_eq!((namen.huisnummers, namen.straat_kleur), (false, 1));
+        assert_eq!(
+            dialoog.rijtekst(Rij::Namen),
+            "Straatnamen en huisnummers  (aangepast, geen huisnummers)"
+        );
+        stuur(&mut dialoog, TERUG, "click", DialogValue::Bool(true));
+        assert_eq!(dialoog.stijl, Stijl::default());
     }
 
     #[test]

@@ -539,12 +539,6 @@ impl NlcsOpentoolPlugin {
                                     bgt::CMD_BGT,
                                 ),
                                 knop(
-                                    "ondergrond_opmaken",
-                                    "Opmaken",
-                                    ondergrond::ICOON_ONDERGROND,
-                                    ondergrond::CMD_ONDERGROND,
-                                ),
-                                knop(
                                     "ondergrond_stijl",
                                     "Stijl",
                                     stijl::ICOON_STIJL,
@@ -555,9 +549,9 @@ impl NlcsOpentoolPlugin {
                             align_v: None,
                         },
                         DialogControl::InfoText {
-                            text: "Kies een gebied op de kaart en zet de bestaande topografie in \
-                               de tekening. Met Opmaken maakt u die bijvoorbeeld grijs. Met Stijl \
-                               kiest u eigen kleuren, lijnen en symbolen per onderdeel."
+                            text: "Kies een gebied op de kaart; de bestaande topografie komt meteen \
+                               in de tekening. Met Stijl kiest u eigen kleuren, lijnen, symbolen \
+                               en teksten."
                                 .to_string(),
                             align_h: None,
                         },

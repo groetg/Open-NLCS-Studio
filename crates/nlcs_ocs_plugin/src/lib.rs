@@ -321,6 +321,8 @@ const CMD_MATCH: &str = "NLCS_MATCH";
 /// commentaar bij de dispatch-arm.
 const CMD_ZOEK_VOLGENDE: &str = "NLCS_ZOEK_VOLGENDE";
 /// Een eigen subobject onder het gekozen object toevoegen.
+/// Staat overal waar een lijndikte te kiezen is. Formele Beschrijving 5.0 §3.5.2c.
+const DIKTE_REGEL: &str = "Lijndikte: de NLCS staat hooguit 1 stapje dunner of dikker toe.";
 const CMD_EIGEN_OBJECT: &str = "NLCS_EIGEN_OBJECT";
 /// Het gekozen eigen object verwijderen, na een bevestiging.
 const CMD_EIGEN_WEG: &str = "NLCS_EIGEN_VERWIJDEREN";
@@ -4128,12 +4130,13 @@ enum Aangewezen {
     StatusKeuze(&'static str, &'static str),
     /// Uit `StatusDialoog` als er al een selectie was, of na het selecteren.
     Status(status::StatusOpdracht),
-    /// Uit `OndergrondDialoog`.
-    Ondergrond(ondergrond::Opdracht),
     /// Uit `StijlDialoog`.
     Stijl(Box<stijl::StijlOpdracht>),
-    /// Uit `BgtDialoog`.
+    /// Uit `BgtDialoog`: het gebied, en of er vlakken mee moeten.
+    BgtGebied(bgt::Gebied, bool),
+    /// Als het downloaden klaar is.
     Bgt(Box<bgt::BgtOpdracht>),
+    BgtMislukt(String),
     /// Uit `TaludCommando`.
     Talud(talud::TaludOpdracht),
     /// Uit `LaagDialoog`: de laag en de nieuwe afspraak (`None`: geen afspraak),
@@ -4434,6 +4437,10 @@ impl InteractiveCommand for LaagDialoog {
                 self.dikten.teksten(dikte_tekst),
                 self.dikten.gekozen,
             ))
+            .with_control(DialogControl::InfoText {
+                text: DIKTE_REGEL.to_string(),
+                align_h: None,
+            })
             .with_control(keuze(
                 "laag_lijntype",
                 "Lijntype",
@@ -7472,6 +7479,10 @@ impl NlcsOpentoolPlugin {
                     controls: vec![deel(2, lijndikte), deel(3, lijntype::veld())],
                     align_h: None,
                     align_v: None,
+                },
+                DialogControl::InfoText {
+                    text: DIKTE_REGEL.to_string(),
+                    align_h: None,
                 },
             ],
         }
@@ -12790,10 +12801,6 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 Self::start_bgt(&mut self.state.lock().unwrap(), host);
                 true
             }
-            ondergrond::CMD_ONDERGROND => {
-                Self::start_ondergrond(&mut self.state.lock().unwrap(), host);
-                true
-            }
             stijl::CMD_STIJL => {
                 Self::start_stijl(&mut self.state.lock().unwrap(), host);
                 true
@@ -13532,11 +13539,14 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                     Self::selecteer_voor_status(state, host, van, naar)
                 }
                 Some(Aangewezen::Status(opdracht)) => Self::wijzig_status(state, host, &opdracht),
-                Some(Aangewezen::Ondergrond(opdracht)) => {
-                    Self::maak_ondergrond_op(state, host, &opdracht)
-                }
                 Some(Aangewezen::Stijl(opdracht)) => Self::neem_stijl_over(state, host, &opdracht),
+                Some(Aangewezen::BgtGebied(gebied, vlakken)) => {
+                    Self::download_bgt(state, host, gebied, vlakken)
+                }
                 Some(Aangewezen::Bgt(opdracht)) => Self::teken_bgt(state, host, *opdracht),
+                Some(Aangewezen::BgtMislukt(e)) => {
+                    Self::error(state, host, &format!("NLCS BGT: {e}."))
+                }
                 Some(Aangewezen::Talud(opdracht)) => Self::maak_talud(state, host, opdracht),
                 Some(Aangewezen::EigenObject {
                     onder,
@@ -24032,7 +24042,7 @@ mod tests {
                     [(&geel, &leeg, Color::from_index(2)), (&leeg, &geel, roze)]
                 {
                     let state = plugin.state.get_mut().unwrap();
-                    NlcsOpentoolPlugin::zet_stijl(state, &mut host, nieuw, oud, true, 7);
+                    NlcsOpentoolPlugin::zet_stijl(state, &mut host, nieuw, oud, 7);
                     assert_eq!(host.doc.layers.get(vullaag).unwrap().color, goed);
                 }
             }
@@ -24054,10 +24064,17 @@ mod tests {
             eigen.common.handle = Handle::NULL;
             eigen.block_name = "SGR-BOOM_14".to_string();
             host.add_entities(vec![EntityType::Insert(eigen)]);
-            let opmaak = ondergrond::Opmaak::default();
+            let stijl = stijl::Stijl::default();
             let state = plugin.state.get_mut().unwrap();
             let op_500 = SCHAAL_UI.iter().position(|(_, n)| *n == Some("500"));
-            NlcsOpentoolPlugin::pas_opmaak_toe(state, &mut host, &opmaak, op_500.unwrap());
+            NlcsOpentoolPlugin::pas_opmaak_toe(
+                state,
+                &mut host,
+                &stijl,
+                &stijl,
+                false,
+                op_500.unwrap(),
+            );
             let mut maten: Vec<f64> = bomen(&host).iter().map(Insert::x_scale).collect();
             maten.sort_by(f64::total_cmp);
             let goed = [0.5, 1.0];
@@ -24124,7 +24141,7 @@ mod tests {
                 "symbolen":{"SGR-BOOM-SO":"SGR-BOOM_14"}}"#,
         );
         let zet = |state: &mut PluginState, host: &mut RecordingHost, stijl, oud| {
-            NlcsOpentoolPlugin::zet_stijl(state, host, stijl, oud, true, 7);
+            NlcsOpentoolPlugin::zet_stijl(state, host, stijl, oud, 7);
         };
         zet(state, &mut host, &stijl, &leeg);
         let nu = beeld(&host);

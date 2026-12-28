@@ -4118,19 +4118,22 @@ nodig: "sans-serif" viel in de host bijna weg.
 ## BGT downloaden en ondergrond opmaken — 2026-12-28
 
 `nlcs_core/src/bgt.rs` vertaalt BGT naar NLCS en rekent RD om; `bgt.rs` haalt op en
-tekent; `ondergrond.rs` doet de opmaak, ook los. Alles gaat met `curl` naar de OGC API
+tekent; `ondergrond.rs` past kleuren, teksten en schaal toe, en `stijl.rs` is het venster. Alles gaat met `curl` naar de OGC API
 van PDOK. De kaart van de host haalt zelf niets op, dus achtergrondtaken sturen de
 kaartbeelden met `PluginRequest::UpdatePanel` naar de titel van het venster.
 
-- **Tweede pagina** met `DialogActionResponse::ReplaceDialog`: een achtergrondtaak kan
-  geen commando van een plugin starten. Waarden in een groep komen genest terug (`plat`).
+- **Geen tussenvenster**: de knop en het venster Opmaken zijn op verzoek van Guido vervallen.
+  "Alles in één kleur" is bij Stijl een kleur voor alle onderdelen; straatnamen en
+  huisnummers staan daar ook (`Namen`). Een achtergrondtaak kan geen commando van een plugin
+  starten en mag niet tekenen. Daarom houdt `BgtWacht` de tekening vast; is de download
+  klaar, dan zet `Taak` de uitkomst klaar en stuurt `ExecuteCommand("ESC")`. Dat geeft een
+  `CommandStateChanged`, en daarin tekent de plugin (gezien in v2026.53).
 - **Vlakken** staan standaard uit en worden dan ook niet gemaakt. De laatste keuze staat
-  in `bgt-vlakken.txt`, los van `ondergrond.json`: anders zou elk vinkje ook de rest van
-  de bedrijfsstandaard vastzetten. Volgorde: laatste keuze, eigen standaard, bedrijf, uit.
+  in `bgt-vlakken.txt`. Een vlaklaag die de gebruiker zelf uitzet, blijft uit.
 - **Kleuren met vlakken**: kleur 7 wordt donkergrijs en huisnummers worden wit, omdat wit
   op wit en rood op rood wegvallen. Zonder vlakken gelden de NLCS-kleuren.
 - **Schaal**: symbolen gaan door dezelfde regel als elk ander symbool
-  (`schaalfactor_bij`): `-SO` volgt de plotschaal, de rest heeft ware grootte. Opmaken past
+  (`schaalfactor_bij`): `-SO` volgt de plotschaal, de rest heeft ware grootte. Stijl past
   symbolen, straatnamen en huisnummers aan een andere schaal aan. Een eigen boomsymbool
   (`SGR-BOOM_14`) en een factor voor bomen zijn op verzoek van Guido weer vervallen.
 - **Stijl** (`stijl.rs`, gekozen door Guido uit vijf voorstellen, 2026-12-28): een boom met
@@ -4139,8 +4142,7 @@ kaartbeelden met `PluginRequest::UpdatePanel` naar de titel van het venster.
   staan apart, want op één laag (`IE-MEUBILAIR`) staan er tientallen. Bestanden: eigen
   `bgt-stijl.json` gaat voor `ondergrond/stijl.json` in de bedrijfsmap. `zet_stijl` past alleen
   aan wat in de stijl staat; wat de vorige stijl had veranderd gaat terug. Een door het bedrijf
-  vastgelegde laag blijft zoals hij is, en "Alles in één kleur" bij Opmaken gaat voor de
-  kleuren. Een `Popup` in een venster meldt openen als `toggle`, in een paneel als `change`.
+  vastgelegde laag blijft zoals hij is. Een `Popup` in een venster meldt openen als `toggle`, in een paneel als `change`.
   Nog te doen: de knop "Wijs aan" (voorstel 3).
 - **Vlak op functie, lijn op materiaal** (voorstel van Guido, 2026-12-28): PDOK kleurt naar
   functie en de NLCS-mapping legt een laag op materiaal, dus één laag kreeg meerdere kleuren.
