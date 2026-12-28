@@ -10,6 +10,11 @@ In gewone taal, nieuwste bovenaan.
   symbolen gaan mee: een nieuwe boom wordt een bestaande boom. U ziet vooraf hoeveel
   objecten het zijn. Selecteer eerst wat u wilt wijzigen; zonder selectie geldt het
   voor de hele tekening. Terug naar Nieuw kan niet, wel ongedaan maken.
+- **Meer ruimte in het paneel**: de objectenboom vult de vrije hoogte en houdt het
+  gekozen object in beeld. De eigenschappen hebben een eigen tab en de tekenknoppen
+  zijn kleiner; houd de muis erboven voor de naam.
+- **Eigen icoon** voor het paneel in de zijbalk.
+- **Voor Open CAD Studio 2026.53.** Deze versie werkt niet in 2026.52 of ouder.
 
 ## v0.33.0 — Taluds, bedrijfsmap en eigen symbolen
 

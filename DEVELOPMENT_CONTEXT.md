@@ -4050,3 +4050,18 @@ In v2026.52 (API v81) heeft elk pluginpaneel hetzelfde icoon (`PanelId::Plugin` 
 `PanelDef::with_icon(IconKind::Svg(..))`, getekend in één kleur (gelezen op `main` van
 OCS). Bij de overstap: `assets/icons/paneel.svg`, het N-logo zonder tegel, door de
 gebruiker gekozen.
+
+## Status wijzigen en de overstap naar OCS v2026.53 — 2026-12-28
+
+**Status wijzigen** (`nlcs_ocs_plugin/src/status.rs`). Alleen de statusletter van de
+laagnaam verandert; Sub en schaal blijven. Nooit terug naar Nieuw. Van Nieuw naar
+Bestaand mag nooit een vervallen symbool opleveren: ontbreekt de versie voor de nieuwe
+status, dan komt het gewone symbool er en wordt dat gemeld.
+
+**De host kent één undo-groep tegelijk.** Een binnenste `end_undo_group` sluit ook de
+buitenste. Hulpfuncties die binnen een grotere stap draaien openen er dus zelf geen
+(`zorg_voor_blok_in_groep`).
+
+**Pin.** Tag v2026.53 == `ee68090f`, API 108, `acadrust` `48799489`, `opencaddocument`
+`1f567f0d` (uit `Cargo.lock` van de tag). De host publiceert zijn `wire_schema` in
+`OpenCADStudio-v2026.53-plugin-compat.json`: `da732df122af90b6`.

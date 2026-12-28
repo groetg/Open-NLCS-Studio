@@ -8,18 +8,13 @@ license = "GPL-3.0-only"
 repository = "groetg/Open-NLCS-Studio"
 
 [opencad]
-# Rebuilt against host v2026.52 (API_VERSION 81, crates/ocs_plugin_api/
-# src/manifest.rs:479 at tag v2026.52 == commit a9f1cba7...). v2026.52
-# also gates loading on a wire_schema fingerprint (API v14+), not just
-# the API major - see docs/opencad/API-VERSIE-2026.52.md for the full
-# investigation (wire_schema 5a27ddbe4ef52f3a, derived from this
-# acadrust/opencaddocument pin). See DEVELOPMENT_CONTEXT.md for the
-# earlier v46/v66 pin history. acadrust_source bumped to match: the
-# host's own Cargo.lock at this tag resolves opencaddocument to this
-# exact commit.
-api_version = 107
+# Built for host v2026.53 (API_VERSION 108, tag v2026.53 == commit
+# ee68090f). The host also checks a wire_schema fingerprint, see the comment
+# in Cargo.toml and docs/opencad/API-VERSIE-2026.52.md. acadrust_source is
+# the opencaddocument commit in the host's own Cargo.lock at this tag.
+api_version = 108
 rustc_version = "__RUSTC_VERSION__"
-acadrust_source = "git+https://github.com/HakanSeven12/opencaddocument.git?rev=dd247e2582454644f9dc35d093330c7f7d73b628#dd247e2582454644f9dc35d093330c7f7d73b628"
+acadrust_source = "git+https://github.com/HakanSeven12/opencaddocument.git?rev=1f567f0d2d0f875c38209176cda6eebb756a6fc1#1f567f0d2d0f875c38209176cda6eebb756a6fc1"
 ribbon_order = 70
 command_prefixes = ["NLCS_"]
 xdata_apps = ["OPEN_NLCS_STUDIO"]

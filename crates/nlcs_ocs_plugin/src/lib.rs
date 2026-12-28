@@ -3004,8 +3004,9 @@ fn render_arcering_preview(pattern: &str) -> Result<Vec<SketchItem>, String> {
 /// Breedte van een knop in de laagbalk.
 const LAAGBALK_KNOP: f32 = 44.0;
 /// Breedte en hoogte van de gekleurde laagnaam; met het kleurvakje en twee
-/// knoppen ernaast past hij in het paneel van 460 px.
-const LAAGNAAM_BREEDTE: f32 = 290.0;
+/// knoppen ernaast past hij in het paneel van 460 px. Met 290 viel de laatste
+/// letter weg (gezien in OCS v2026.53): de host zet er zelf nog ruimte omheen.
+const LAAGNAAM_BREEDTE: f32 = 276.0;
 const LAAGNAAM_HOOGTE: f32 = 26.0;
 /// Kleur per deel van de laagnaam, als op www.nlcstool.nl: status, discipline,
 /// hoofdgroep, object, element (met eventuele schaal).

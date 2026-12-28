@@ -11,27 +11,23 @@ crate-type = ["cdylib"]
 
 [dependencies]
 nlcs_core = { path = "../nlcs_core" }
-# Pinned to the exact commit the installed host binary (v2026.52,
-# tag v2026.52 == commit a9f1cba7...) was built against - confirmed by
-# shallow-cloning HakanSeven12/OpenCADStudio and reading
-# crates/ocs_plugin_api/src/manifest.rs:API_VERSION directly at that
-# tag (81). API v14+ also gates loading on a wire_schema fingerprint of
-# the codec types (runner.rs), separate from the API major - a plugin
-# built against v2026.51 (api_version 66, wire_schema a7aaeb1c3d6954d0)
-# is refused by a v2026.52 host even though 66 falls inside its accepted
-# major range, because v2026.52's own wire_schema is 5a27ddbe4ef52f3a.
-# See docs/opencad/API-VERSIE-2026.52.md for the full investigation and
-# DEVELOPMENT_CONTEXT.md for the original v46/v66 pin history. Do not
-# trust a GitHub issue thread's version numbers at face value - always
-# confirm against the real tagged source.
-ocs_plugin_api = { git = "https://github.com/HakanSeven12/OpenCADStudio", rev = "33c05e52559605b5f6481fcbd7930f6d60ec2b51", features = [
+# Pinned to the exact commit of the host release this plugin is built for:
+# tag v2026.53 == commit ee68090f, API_VERSION 108 (read from
+# crates/ocs_plugin_api/src/manifest.rs at that tag). Since API v14 the host
+# also compares a wire_schema fingerprint of the codec types (runner.rs), so
+# a plugin built against another host release is refused even when its API
+# major is accepted. The host publishes its own value per release in
+# OpenCADStudio-v<version>-plugin-compat.json (v2026.53: da732df122af90b6).
+# See docs/opencad/API-VERSIE-2026.52.md for the investigation. Always
+# confirm the values against the tagged source, not a GitHub thread.
+ocs_plugin_api = { git = "https://github.com/HakanSeven12/OpenCADStudio", rev = "ee68090f69da8216cb73d8d25d8a2f1caef09f03", features = [
     "host",
 ] }
 # Same acadrust revision the host's opencaddocument already resolves; the
 # render feature compiles a DWG's model space to strokes/polylines for the
 # Symbolen preview (Sketch control, API v64). Without render we could only
 # read entities ourselves and would miss nested INSERT transforms.
-acadrust = { git = "https://github.com/hakanaktt/acadrust.git", rev = "7ffa0932b109f9f6a79245c1c0ddb27933dfb949", features = [
+acadrust = { git = "https://github.com/hakanaktt/acadrust.git", rev = "487994898f5a89fea33dc9148ddea12d6dd681e4", features = [
     "render",
 ] }
 serde = { version = "1", features = ["derive"] }
