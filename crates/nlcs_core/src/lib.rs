@@ -6,6 +6,7 @@
 //! without pulling in `ocs_plugin_api`'s own GPL-3.0 terms. See
 //! `DEVELOPMENT_CONTEXT.md` for the license-split rationale.
 
+pub mod bgt;
 pub mod conformance;
 pub mod csv;
 pub mod database;

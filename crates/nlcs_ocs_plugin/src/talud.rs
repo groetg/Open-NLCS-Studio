@@ -17,7 +17,7 @@ pub(super) const CMD_TALUD: &str = "NLCS_TALUD";
 pub(super) const CMD_TALUD_BIJWERKEN: &str = "NLCS_TALUD_BIJWERKEN";
 /// De regel in het rechtermuismenu van een talud, zie `declarations`.
 pub(super) const MENU_TALUD_BIJWERKEN: &str = "talud_bijwerken";
-const XDATA_APP: &str = "OPEN_NLCS_STUDIO";
+pub(super) const XDATA_APP: &str = "OPEN_NLCS_STUDIO";
 const XDATA_SOORT: &str = "TALUD";
 const BLOK_PREFIX: &str = "NLCS_TALUD_";
 const KNOP_HOOGTE: f32 = 40.0;
@@ -526,6 +526,37 @@ impl NlcsOpentoolPlugin {
         };
         DialogControl::Column {
             controls: vec![
+                DialogControl::Fields {
+                    id: "ondergrond_groep".to_string(),
+                    title: Some("Ondergrond".to_string()),
+                    controls: vec![
+                        DialogControl::Row {
+                            controls: vec![
+                                knop(
+                                    "bgt_downloaden",
+                                    "BGT downloaden",
+                                    bgt::ICOON_BGT,
+                                    bgt::CMD_BGT,
+                                ),
+                                knop(
+                                    "ondergrond_opmaken",
+                                    "Opmaken",
+                                    ondergrond::ICOON_ONDERGROND,
+                                    ondergrond::CMD_ONDERGROND,
+                                ),
+                            ],
+                            align_h: None,
+                            align_v: None,
+                        },
+                        DialogControl::InfoText {
+                            text: "Kies een gebied op de kaart en zet de bestaande topografie in \
+                               de tekening. Met Opmaken maakt u die bijvoorbeeld grijs."
+                                .to_string(),
+                            align_h: None,
+                        },
+                    ],
+                    collapsed: false,
+                },
                 DialogControl::Fields {
                     id: "status_groep".to_string(),
                     title: Some("Status".to_string()),

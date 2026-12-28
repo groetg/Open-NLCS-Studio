@@ -115,7 +115,7 @@ impl InteractiveCommand for StatusDialoog {
 
 /// De laag met een andere status; de rest van de naam blijft zoals hij is.
 /// `None` als het object niet in de NLCS-tabel of bij de eigen objecten staat.
-fn spec_voor(laag: &LayerName, code: &str) -> Option<LayerSpec> {
+pub(super) fn spec_voor(laag: &LayerName, code: &str) -> Option<LayerSpec> {
     let (status_label, status_code) = STATUS_UI.iter().copied().find(|(_, c)| *c == code)?;
     let element = laag.variant.as_deref().unwrap_or_default();
     let heeft = |obj: &nlcs_core::object::NlcsObject| {

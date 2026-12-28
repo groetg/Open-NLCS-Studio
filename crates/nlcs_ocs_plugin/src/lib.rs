@@ -123,7 +123,9 @@
 //! DEVELOPMENT_CONTEXT.md voor de volledige motivering.
 
 mod bedrijf;
+mod bgt;
 mod lijntype;
+mod ondergrond;
 mod status;
 mod talud;
 
@@ -3820,6 +3822,8 @@ struct WizardState {
     /// Hier zet de achtergrondtaak neer wat het bijwerken van de bedrijfsmap
     /// opleverde; een netwerkmap kan traag zijn.
     bedrijf_uitkomst: Arc<Mutex<Option<BedrijfUitkomst>>>,
+    /// Het gebied van de laatste BGT-download.
+    bgt_gebied: Option<bgt::Gebied>,
     /// De gebruiker mag de bedrijfsmap wijzigen.
     bedrijf_beheer: bool,
     /// Wat er in het veld Bedrijfsmap staat, en de regel eronder.
@@ -3994,6 +3998,7 @@ impl Default for WizardState {
         Self {
             aangewezen: Arc::default(),
             bedrijf_uitkomst: Arc::default(),
+            bgt_gebied: None,
             bedrijf_beheer: false,
             bedrijf_veld: String::new(),
             bedrijf_melding: String::new(),
@@ -4119,6 +4124,10 @@ enum Aangewezen {
     StatusSelectie(Vec<Handle>),
     /// Uit `StatusDialoog`.
     Status(status::StatusOpdracht),
+    /// Uit `OndergrondDialoog`.
+    Ondergrond(ondergrond::Opdracht),
+    /// Uit `BgtDialoog`.
+    Bgt(Box<bgt::BgtOpdracht>),
     /// Uit `TaludCommando`.
     Talud(talud::TaludOpdracht),
     /// Uit `LaagDialoog`: de laag en de nieuwe afspraak (`None`: geen afspraak),
@@ -12761,6 +12770,14 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 Self::start_status(&mut self.state.lock().unwrap(), host);
                 true
             }
+            bgt::CMD_BGT => {
+                Self::start_bgt(&mut self.state.lock().unwrap(), host);
+                true
+            }
+            ondergrond::CMD_ONDERGROND => {
+                Self::start_ondergrond(&mut self.state.lock().unwrap(), host);
+                true
+            }
             CMD_TALUD => {
                 Self::start_talud(&self.state.lock().unwrap(), host);
                 true
@@ -13495,6 +13512,10 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                     Self::vraag_status(state, host, &handles)
                 }
                 Some(Aangewezen::Status(opdracht)) => Self::wijzig_status(state, host, &opdracht),
+                Some(Aangewezen::Ondergrond(opdracht)) => {
+                    Self::maak_ondergrond_op(state, host, &opdracht)
+                }
+                Some(Aangewezen::Bgt(opdracht)) => Self::teken_bgt(state, host, *opdracht),
                 Some(Aangewezen::Talud(opdracht)) => Self::maak_talud(state, host, opdracht),
                 Some(Aangewezen::EigenObject {
                     onder,
@@ -14205,6 +14226,13 @@ mod tests {
             self.updated_entities.push(entity);
             true
         }
+        fn set_draw_order(
+            &mut self,
+            _handles: &[Handle],
+            _placement: ocs_plugin_api::host::DrawOrderPlacement,
+        ) -> Result<(), String> {
+            Ok(())
+        }
         fn add_entities(&mut self, entities: Vec<EntityType>) -> Vec<Handle> {
             if self.echt {
                 self.added_entities.extend(entities.iter().cloned());
@@ -14334,6 +14362,11 @@ mod tests {
             }
             self.added_layer_colors
                 .push((config.name.clone(), config.color));
+            if self.echt {
+                let mut laag = acadrust::tables::Layer::new(&config.name);
+                laag.color = config.color.unwrap_or(laag.color);
+                self.doc.layers.add(laag).unwrap();
+            }
             self.added_layers.push(config.name);
             Some(ocs_plugin_api::host::Handle::NULL)
         }
@@ -23921,6 +23954,57 @@ mod tests {
         assert!(host.interactive.is_none());
         let laag = &host.doc.get_entity(handle).unwrap().common().layer;
         assert_eq!(laag, "N-WE-VH-KANTVERHARDING-G");
+    }
+
+    /// Zonder vinkje komen er geen vlakken in de tekening. De boom uit de BGT
+    /// volgt de schaal; een eigen boom op ware grootte blijft gelijk.
+    #[test]
+    fn bgt_met_en_zonder_vlakken() {
+        for vlakken in [false, true] {
+            let mut plugin = NlcsOpentoolPlugin::default();
+            let mut host = RecordingHost {
+                echt: true,
+                ..RecordingHost::default()
+            };
+            let state = plugin.state.get_mut().unwrap();
+            NlcsOpentoolPlugin::teken_bgt(state, &mut host, bgt::proefopdracht(vlakken));
+            assert!(host.error_messages.is_empty(), "{:?}", host.error_messages);
+            let soort = |f: fn(&EntityType) -> bool| host.doc.entities().filter(|e| f(e)).count();
+            let vullingen = soort(|e| matches!(e, EntityType::Hatch(_)));
+            assert_eq!(vullingen, usize::from(vlakken));
+            let vullaag = host.added_layers.iter().any(|laag| laag.ends_with("-V"));
+            assert_eq!(vullaag, vlakken);
+
+            let bomen = |host: &RecordingHost| -> Vec<Insert> {
+                host.doc
+                    .entities()
+                    .filter_map(|e| match e {
+                        EntityType::Insert(i) if i.common.layer.contains("-GR-BOOM") => {
+                            Some(i.clone())
+                        }
+                        _ => None,
+                    })
+                    .collect()
+            };
+            let boom = bomen(&host).remove(0);
+            assert!((boom.x_scale() - 0.2).abs() < 1e-9);
+            let mut eigen = boom.clone().with_uniform_scale(1.0);
+            eigen.common.handle = Handle::NULL;
+            eigen.common.extended_data = Default::default();
+            host.add_entities(vec![EntityType::Insert(eigen)]);
+            let opmaak = ondergrond::Opmaak {
+                boom_factor: 2.0,
+                ..Default::default()
+            };
+            let state = plugin.state.get_mut().unwrap();
+            NlcsOpentoolPlugin::pas_opmaak_toe(state, &mut host, &opmaak, 1);
+            let mut maten: Vec<f64> = bomen(&host).iter().map(Insert::x_scale).collect();
+            maten.sort_by(f64::total_cmp);
+            let bgt = NlcsOpentoolPlugin::schaal_op_papier(6, 1) * 2.0;
+            let mut goed = vec![bgt, 1.0];
+            goed.sort_by(f64::total_cmp);
+            assert_eq!(maten, goed);
+        }
     }
 
     #[test]

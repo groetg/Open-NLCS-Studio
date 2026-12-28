@@ -4113,3 +4113,24 @@ De vormen zijn nagetekend van `NLCS.SHX` (alle 73 gebruikte vormen, gedecodeerd 
 laptop). Daaruit bleek dat `VERWIJDEREN2` `//` is en `KRUISJE` een plus; v0.34.0 en
 v0.34.1 tonen beide als kruisje. Namen in een SVG hebben een vet, gangbaar lettertype
 nodig: "sans-serif" viel in de host bijna weg.
+
+## BGT downloaden en ondergrond opmaken — 2026-12-28
+
+`nlcs_core/src/bgt.rs` vertaalt BGT naar NLCS en rekent RD om; `bgt.rs` haalt op en
+tekent; `ondergrond.rs` doet de opmaak, ook los. Alles gaat met `curl` naar de OGC API
+van PDOK. De kaart van de host haalt zelf niets op, dus achtergrondtaken sturen de
+kaartbeelden met `PluginRequest::UpdatePanel` naar de titel van het venster.
+
+- **Tweede pagina** met `DialogActionResponse::ReplaceDialog`: een achtergrondtaak kan
+  geen commando van een plugin starten. Waarden in een groep komen genest terug (`plat`).
+- **Vlakken** staan standaard uit en worden dan ook niet gemaakt. De laatste keuze staat
+  in `bgt-vlakken.txt`, los van `ondergrond.json`: anders zou elk vinkje ook de rest van
+  de bedrijfsstandaard vastzetten. Volgorde: laatste keuze, eigen standaard, bedrijf, uit.
+- **Kleuren met vlakken**: kleur 7 wordt donkergrijs en huisnummers worden wit, omdat wit
+  op wit en rood op rood wegvallen. Zonder vlakken gelden de NLCS-kleuren.
+- **Boom**: `SGR-BOOM-SO` is een cirkel, daarom `SGR-BOOM_14`. Dat symbool heeft een ware
+  grootte; symbolen uit de BGT krijgen XDATA "BGT", zodat alleen die de schaal volgen.
+
+Bekeken in de echte host (Brink, Deventer; 1498 objecten): zoeken, slepen, met en zonder
+vlakken, grijs, bewaren, de keuze na een herstart, en ongedaan maken in één stap. Niet
+bekeken: een tekening in millimeters, een gebied van 1 km² en opslaan voor het bedrijf.

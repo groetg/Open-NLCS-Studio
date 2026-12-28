@@ -188,6 +188,9 @@ bruikbaar voor NLCS-werk. Dit project is open source en blijft dat.
   `%APPDATA%\Open-NLCS-Studio\vakdisciplines.txt`).
 - **NLCS diagnose**: kopieerbare technische info (versie, databron, laatste
   meldingen) voor als er iets misgaat.
+- **BGT downloaden** (tab Tools): kies een gebied op de kaart of luchtfoto en zet de
+  bestaande topografie van PDOK op NLCS-lagen, met NLCS-symbolen. De opmaak is per
+  gebruiker of bedrijf in te stellen.
 - **Taluds** (tab Tools): taludlijnen tussen een kruin en een teen, in 2D of 3D, op de
   NLCS-lagen. Na een wijziging van de kruin of teen werkt u het talud bij met een
   dubbelklik.

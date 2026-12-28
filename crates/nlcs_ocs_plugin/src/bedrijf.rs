@@ -27,7 +27,12 @@ use std::sync::Mutex;
 /// gekoppeld is, is vaak een lege map; zonder deze controle zou de kopie dan
 /// leeggemaakt worden.
 const KENMERK: &str = "open-nlcs-bedrijf.json";
-const SOORTEN: [(&str, &str); 3] = [("objecten", "json"), ("symbolen", "dwg"), ("lagen", "json")];
+const SOORTEN: [(&str, &str); 4] = [
+    ("objecten", "json"),
+    ("symbolen", "dwg"),
+    ("lagen", "json"),
+    ("ondergrond", "json"),
+];
 
 /// Hoe een laag er bij het bedrijf uitziet.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
