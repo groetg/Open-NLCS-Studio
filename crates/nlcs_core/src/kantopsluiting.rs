@@ -1,26 +1,45 @@
 //! Kantopsluitingen afleiden uit de BGT. Die kent geen banden, maar tussen een
-//! trottoir en een rijweg, drempel, groen of erf ligt er altijd een. De vlakken
-//! van de BGT sluiten op de millimeter aan, dus de gedeelde rand is de band.
+//! trottoir en een rijweg, drempel, groen of erf ligt er altijd een, net als langs
+//! parkeervakken en fietspaden (`met_band`). De vlakken van de BGT sluiten op de millimeter aan, dus de gedeelde rand is de band.
 
 use std::collections::{HashMap, HashSet};
 
-/// Aan welke kant van de band een vlak ligt.
+/// Wat voor vlak er aan een kant van de band ligt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kant {
     Trottoir,
+    Fietspad,
+    Parkeervak,
     /// Rijweg, drempel, groen of erf.
-    Buur,
+    Overig,
+}
+
+/// De regels van Guido: tussen welke vlakken een kantopsluiting ligt. Een inrit
+/// hoort er bewust niet bij.
+fn met_band(langs: Kant, buur: Kant) -> bool {
+    match langs {
+        Kant::Trottoir => buur != Kant::Trottoir,
+        Kant::Fietspad => buur == Kant::Parkeervak,
+        Kant::Parkeervak | Kant::Overig => false,
+    }
 }
 
 /// `materiaal` is het fysiek voorkomen. `None` als er bij dit vlak geen
 /// kantopsluiting hoort.
 pub fn kant(collectie: &str, soort: &str, plus: &str, materiaal: &str) -> Option<Kant> {
     match collectie {
-        "wegdeel" if plus == "verkeersdrempel" || soort.starts_with("rijbaan") => Some(Kant::Buur),
-        "wegdeel" if soort == "voetpad" => Some(Kant::Trottoir),
-        "begroeidterreindeel" => Some(Kant::Buur),
-        "ondersteunendwegdeel" if materiaal == "groenvoorziening" => Some(Kant::Buur),
-        "onbegroeidterreindeel" if soort == "erf" => Some(Kant::Buur),
+        "wegdeel" if plus == "verkeersdrempel" || soort.starts_with("rijbaan") => {
+            Some(Kant::Overig)
+        }
+        "wegdeel" => match soort {
+            "voetpad" => Some(Kant::Trottoir),
+            "fietspad" => Some(Kant::Fietspad),
+            "parkeervlak" => Some(Kant::Parkeervak),
+            _ => None,
+        },
+        "begroeidterreindeel" => Some(Kant::Overig),
+        "ondersteunendwegdeel" if materiaal == "groenvoorziening" => Some(Kant::Overig),
+        "onbegroeidterreindeel" if soort == "erf" => Some(Kant::Overig),
         _ => None,
     }
 }
@@ -35,6 +54,8 @@ pub struct Rand {
 }
 
 type Punt = [f64; 2];
+/// De zijden van alle buren per hoogteligging en vak van de kaart.
+type Zijden = HashMap<(i32, i64, i64), Vec<(Kant, Punt, Punt)>>;
 
 /// Zo ver mogen twee randen uit elkaar liggen om dezelfde te zijn.
 const SPELING: f64 = 0.02;
@@ -73,29 +94,30 @@ fn overlap((a, b): (Punt, Punt), (c, d): (Punt, Punt)) -> Option<(f64, f64)> {
     (tot - van > SPELING || tot - van > 0.9 * lengte).then_some((van, tot))
 }
 
-/// De lijnen waar een trottoir aan een rijweg, drempel, groen of erf grenst. Bij
-/// een gesloten lijn is het laatste punt gelijk aan het eerste.
+/// De lijnen waar twee vlakken met een band ertussen aan elkaar grenzen. Bij een
+/// gesloten lijn is het laatste punt gelijk aan het eerste.
 pub fn kantopsluitingen(randen: &[Rand]) -> Vec<Vec<Punt>> {
-    let mut buren: HashMap<(i32, i64, i64), Vec<(Punt, Punt)>> = HashMap::new();
-    for rand in randen.iter().filter(|r| r.kant == Kant::Buur) {
+    let mut buren = Zijden::new();
+    for rand in randen.iter().filter(|r| r.kant != Kant::Trottoir) {
         for (a, b) in zijden(&rand.punten) {
             for (x, y) in vakken(a, b) {
                 let vak = buren.entry((rand.hoogteligging, x, y)).or_default();
-                vak.push((a, b));
+                vak.push((rand.kant, a, b));
             }
         }
     }
     let mut uit = Vec::new();
     // Een gebied dat twee keer gedownload is, geeft toch maar één lijn.
     let mut gehad = HashSet::new();
-    for rand in randen.iter().filter(|r| r.kant == Kant::Trottoir) {
+    for rand in randen {
         let mut lijnen: Vec<Vec<Punt>> = Vec::new();
         for (a, b) in zijden(&rand.punten) {
             let lengte = afstand(a, b);
             let mut delen: Vec<(f64, f64)> = vakken(a, b)
                 .filter_map(|(x, y)| buren.get(&(rand.hoogteligging, x, y)))
                 .flatten()
-                .filter_map(|zijde| overlap((a, b), *zijde))
+                .filter(|(buur, ..)| met_band(rand.kant, *buur))
+                .filter_map(|(_, c, d)| overlap((a, b), (*c, *d)))
                 .collect();
             delen.sort_by(|p, q| p.0.total_cmp(&q.0));
             let mut samen: Vec<(f64, f64)> = Vec::new();
@@ -162,7 +184,7 @@ mod tests {
     #[test]
     fn vlakken_uit_de_bgt() {
         let trottoir = Some(Kant::Trottoir);
-        let buur = Some(Kant::Buur);
+        let buur = Some(Kant::Overig);
         for (collectie, soort, plus, materiaal, goed) in [
             ("wegdeel", "voetpad", "", "open verharding", trottoir),
             (
@@ -173,6 +195,9 @@ mod tests {
                 buur,
             ),
             ("wegdeel", "rijbaan lokale weg", "verkeersdrempel", "", buur),
+            ("wegdeel", "inrit", "", "open verharding", None),
+            ("wegdeel", "fietspad", "", "", Some(Kant::Fietspad)),
+            ("wegdeel", "parkeervlak", "", "", Some(Kant::Parkeervak)),
             ("begroeidterreindeel", "groenvoorziening", "", "", buur),
             ("ondersteunendwegdeel", "berm", "", "groenvoorziening", buur),
             ("ondersteunendwegdeel", "berm", "", "open verharding", None),
@@ -190,20 +215,45 @@ mod tests {
         let trottoir = rechthoek(Kant::Trottoir, [0.0, 0.0, 20.0, 2.0]);
         let randen = [
             trottoir.clone(),
-            rechthoek(Kant::Buur, [-5.0, -6.0, 8.0, 0.0]),
-            rechthoek(Kant::Buur, [8.0, -6.0, 15.0, 0.0]),
-            rechthoek(Kant::Buur, [-9.0, 0.0, 0.0, 2.0]),
+            rechthoek(Kant::Overig, [-5.0, -6.0, 8.0, 0.0]),
+            rechthoek(Kant::Overig, [8.0, -6.0, 15.0, 0.0]),
+            rechthoek(Kant::Overig, [-9.0, 0.0, 0.0, 2.0]),
             trottoir,
         ];
         let lijnen = kantopsluitingen(&randen);
         assert_eq!(lijnen, [vec![[0.0, 2.0], [0.0, 0.0], [15.0, 0.0]]]);
     }
 
+    /// Elk tweetal vlakken naast elkaar, in beide volgordes.
+    #[test]
+    fn welke_vlakken_een_band_krijgen() {
+        use Kant::{Fietspad, Overig, Parkeervak, Trottoir};
+        for (een, ander, goed) in [
+            (Trottoir, Overig, 1),
+            (Trottoir, Parkeervak, 1),
+            (Trottoir, Fietspad, 1),
+            (Fietspad, Parkeervak, 1),
+            (Fietspad, Overig, 0),
+            (Parkeervak, Overig, 0),
+            (Trottoir, Trottoir, 0),
+        ] {
+            for (onder, boven) in [(een, ander), (ander, een)] {
+                let lijnen = kantopsluitingen(&[
+                    rechthoek(onder, [0.0, 0.0, 9.0, 2.0]),
+                    rechthoek(boven, [0.0, 2.0, 9.0, 5.0]),
+                ]);
+                assert_eq!(lijnen.len(), goed, "{onder:?} en {boven:?}");
+            }
+        }
+    }
+
     #[test]
     fn een_eiland_geeft_een_gesloten_lijn() {
         let vlak = [0.0, 0.0, 20.0, 2.0];
-        let lijnen =
-            kantopsluitingen(&[rechthoek(Kant::Trottoir, vlak), rechthoek(Kant::Buur, vlak)]);
+        let lijnen = kantopsluitingen(&[
+            rechthoek(Kant::Trottoir, vlak),
+            rechthoek(Kant::Overig, vlak),
+        ]);
         assert_eq!(lijnen.len(), 1);
         assert_eq!((lijnen[0].len(), lijnen[0][0]), (5, lijnen[0][4]));
     }
@@ -211,8 +261,8 @@ mod tests {
     #[test]
     fn geen_lijn_bij_een_hoekpunt_of_op_een_brug() {
         let trottoir = rechthoek(Kant::Trottoir, [0.0, 0.0, 20.0, 2.0]);
-        let hoek = rechthoek(Kant::Buur, [20.0, 2.0, 30.0, 9.0]);
-        let mut brug = rechthoek(Kant::Buur, [0.0, -6.0, 20.0, 0.0]);
+        let hoek = rechthoek(Kant::Overig, [20.0, 2.0, 30.0, 9.0]);
+        let mut brug = rechthoek(Kant::Overig, [0.0, -6.0, 20.0, 0.0]);
         brug.hoogteligging = 1;
         assert!(kantopsluitingen(&[trottoir, hoek, brug]).is_empty());
     }

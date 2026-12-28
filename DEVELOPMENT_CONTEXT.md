@@ -4148,12 +4148,12 @@ kaartbeelden met `PluginRequest::UpdatePanel` naar de titel van het venster.
 - **Gebied uit de tekening**: `BgtDialoog` sluit, `SelectieKiezer` of `VensterKiezer` pakt het
   gebied en `open_bgt` toont het op de kaart voor het downloaden. Van een gesloten polylijn
   die geen rechthoek is, telt de omhullende.
-- **Kantopsluitingen** (regel van Guido, 2026-12-28): trottoir naast rijbaan, drempel, groen
-  of erf geeft `VH-KANTOPSLUITING_VOORKANTBAND`, niet plotten. `nlcs_core::kantopsluiting`
+- **Kantopsluitingen** (regel van Guido, 2026-12-28): trottoir naast rijbaan, drempel,
+  parkeervak, fietspad, groen of erf, en fietspad naast parkeervak, geeft `VH-KANTOPSLUITING_VOORKANTBAND`, niet plotten. `nlcs_core::kantopsluiting`
   zoekt de gedeelde randen; op drie plekken bij PDOK lagen die op de millimeter gelijk.
   Een BGT-lijn ligt op de laag van zijn materiaal, dus de functie staat als XDATA op de
-  lijn (`kantopsluiting::herkomst`). Parkeervlak, inrit, fietspad en andere verharding
-  geven geen band, want daar is niets over afgesproken.
+  lijn (`kantopsluiting::herkomst`). Een inrit geeft bewust geen band; over
+  voetgangersgebied en andere verharding is niets afgesproken.
 - **Wijs aan** (voorstel 3): een venster kan niet openblijven terwijl er een object gekozen
   wordt. Het venster sluit daarom, `Concept` bewaart wat er is ingesteld, en na de klik of Esc
   gaat het weer open op de juiste rij. Het aanwijzen is een selectie van één klik: met

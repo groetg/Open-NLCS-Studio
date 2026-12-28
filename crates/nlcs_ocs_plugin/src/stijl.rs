@@ -1152,8 +1152,8 @@ impl StijlDialoog {
         );
         dialoog.tooltips.insert(
             KANTEN.to_string(),
-            "Tekent de voorkant van de band langs elk trottoir dat grenst aan een rijweg, \
-             drempel, groen of erf. De BGT kent geen banden; dit is een aanname. De laag wordt \
+            "Tekent de voorkant van de band tussen een trottoir en een rijweg, drempel, \
+             parkeervak, fietspad, groen of erf, en tussen een fietspad en een parkeervak. De BGT kent geen banden; dit is een aanname. De laag wordt \
              niet geplot."
                 .to_string(),
         );

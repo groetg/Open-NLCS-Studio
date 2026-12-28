@@ -24179,7 +24179,7 @@ mod tests {
             EntityType::LwPolyline(lijn)
         };
         host.add_entities(vec![vlak([121_000.0, 487_000.0], "voetpad")]);
-        assert!(teken(&mut host).unwrap_err().contains("geen trottoir dat"));
+        assert!(teken(&mut host).unwrap_err().contains("geen plek gevonden"));
         host.add_entities(vec![vlak([121_000.0, 486_995.0], "rijbaan lokale weg")]);
 
         let naam = "B-BH-VH-KANTOPSLUITING_VOORKANTBAND-G";

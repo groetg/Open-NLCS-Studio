@@ -32,7 +32,8 @@ In gewone taal, nieuwste bovenaan.
   getekend hebt, of wijs met twee klikken een venster aan. De tekening moet dan op
   RD-coördinaten staan.
 - **Kantopsluitingen uit de BGT**: de knop Kantopsluitingen tekenen bij Stijl van de BGT zet
-  de voorkant van de band langs elk trottoir dat aan een rijweg, drempel, groen of erf grenst.
+  de voorkant van de band tussen een trottoir en een rijweg, drempel, parkeervak, fietspad,
+  groen of erf, en tussen een fietspad en een parkeervak.
   De BGT kent zelf geen banden, dus het is een aanname; de laag wordt niet geplot. Een BGT
   uit een oudere versie moet u opnieuw downloaden.
 - **Gevulde vlakken aan of uit**: een vinkje bij Stijl van de BGT bevriest de vlakken in de

@@ -1,4 +1,4 @@
-//! Kantopsluitingen tekenen langs de trottoirs van een gedownloade BGT. De regels
+//! Kantopsluitingen tekenen langs trottoirs en fietspaden van een gedownloade BGT. De regels
 //! staan in `nlcs_core::kantopsluiting`. De laag van een BGT-lijn zegt het
 //! materiaal en niet de functie, dus elke lijn draagt zijn herkomst als XDATA.
 
@@ -100,7 +100,7 @@ impl NlcsOpentoolPlugin {
         }
         if randen.is_empty() {
             return Err(
-                "Er is geen BGT met trottoirs gevonden. Hebt u de BGT met een oudere versie \
+                "Er is geen BGT met wegen of terreinen gevonden. Hebt u de BGT met een oudere versie \
                  gedownload? Download hem dan opnieuw."
                     .to_string(),
             );
@@ -108,7 +108,7 @@ impl NlcsOpentoolPlugin {
         let lijnen = kantopsluitingen(&randen);
         if lijnen.is_empty() {
             return Err(
-                "Er is geen trottoir dat aan een rijweg, drempel, groen of erf grenst.".to_string(),
+                "In deze BGT is geen plek gevonden waar een kantopsluiting hoort.".to_string(),
             );
         }
         let laag = LayerName::build(
