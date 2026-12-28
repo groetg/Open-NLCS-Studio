@@ -141,7 +141,7 @@ use nlcs_core::snapshot::NlcsSnapshot;
 use nlcs_core::status::Status;
 use ocs_plugin_api::dialog::{
     list_row_id, ButtonStyle, CadColor, ControlWidth, DialogControl, DialogDef, DialogResponse,
-    DialogValue, PanelDef, PanelStyle, SketchItem, VerticalAlign,
+    DialogValue, ListTreeRow, PanelDef, PanelStyle, SketchItem, VerticalAlign,
 };
 use ocs_plugin_api::host::document::types::{Color, LineWeight};
 use ocs_plugin_api::host::{
@@ -206,6 +206,9 @@ const BOOM_MIN_HOOGTE: f32 = 200.0;
 /// gebruiker draaide dat terug naar één altijd-zichtbare boom. De
 /// per-rij disabled-sleutels (`list_row_id`) leiden hier van af.
 const BOOM_ID: &str = "boom";
+/// Het teken voor een open en een dichte tak in de rijen van `flatten_tree_filtered`.
+const TAK_OPEN: char = '\u{25BE}';
+const TAK_DICHT: char = '\u{25B8}';
 /// Zesde ronde (2026-12-22): de Vakdisciplines-config is geen tweede
 /// dock-paneel meer ("de instellingen zijn nu een nieuw palet die vrij
 /// onzichtbaar aan de rechterzijde oppopt, kan dat geen scherm worden die
@@ -3045,6 +3048,13 @@ const LAAGNAAM_KLEUREN: [[u8; 3]; 5] = [
     [0xe0, 0xa8, 0x00],
     [0x1a, 0xa5, 0xa5],
 ];
+
+/// Het streepje voor een rij van de boom: het groen van de hoofdgroep in de
+/// laagnaam, en per niveau dieper een tint lichter.
+fn boom_kleur(diepte: usize) -> [u8; 3] {
+    let deel = [0.0, 0.24, 0.43, 0.59, 0.72][diepte.min(4)];
+    LAAGNAAM_KLEUREN[2].map(|k| (f32::from(k) + (255.0 - f32::from(k)) * deel).round() as u8)
+}
 
 /// Splitst een laagnaam in de vijf delen. Een objectnaam kan zelf een
 /// koppelteken bevatten ("130X150-OP DE KOP"), vandaar `object`.
@@ -8277,7 +8287,8 @@ impl NlcsOpentoolPlugin {
             // bestaat niet meer; ongeschikte rijen zijn per-rij grijs.
             // Eén klik klapt een tak open of dicht. Kiezen (en de tak daarbij
             // open laten) doet `on_notification_with_host`.
-            ("boom", "change", Some(DialogValue::Choice { index, .. })) => {
+            // Een klik op het driehoekje ("toggle") kiest het object niet.
+            ("boom", "change" | "toggle", Some(DialogValue::Choice { index, .. })) => {
                 state.wizard.tree_index = index;
                 if let Some(id) = state.wizard.tree_node_ids.get(index).cloned() {
                     if !Self::tree_children_ids(&id).is_empty()
@@ -8711,9 +8722,9 @@ impl NlcsOpentoolPlugin {
         let marker = if children.is_empty() {
             "  "
         } else if is_expanded {
-            "\u{25BE} "
+            "\u{25BE} " // TAK_OPEN
         } else {
-            "\u{25B8} "
+            "\u{25B8} " // TAK_DICHT
         };
         let indent = "  ".repeat(depth);
         let label = format!("{indent}{marker}{}", Self::tree_node_label(id, parent_id));
@@ -11088,10 +11099,15 @@ impl NlcsOpentoolPlugin {
                 None => vec!["(leeg)".to_string()],
             }
         } else {
-            rows.into_iter().map(|(_, label, _)| label).collect()
+            // De host tekent de inspringing en de driehoekjes, zie `boom_beeld`.
+            rows.iter()
+                .map(|(_, label, _)| label.trim_start_matches([' ', TAK_OPEN, TAK_DICHT]))
+                .map(str::to_string)
+                .collect()
         };
 
         let mut values = Self::tree_row_enabled_values(state, &state.wizard.tree_node_ids);
+        values.extend(Self::boom_beeld(&rows));
         values.insert(
             BOOM_ID.to_string(),
             DialogValue::ChoiceOptions {
@@ -11136,6 +11152,34 @@ impl NlcsOpentoolPlugin {
             );
         }
         values
+    }
+
+    /// Hoe de host de rijen toont: ingesprongen, met een driehoekje en met een
+    /// streepje per niveau. De kleuren gaan in `Fields`, want ze hebben dezelfde
+    /// sleutel als de `Enabled` van een rij.
+    fn boom_beeld(rows: &[(String, String, usize)]) -> [(String, DialogValue); 2] {
+        let mut kleuren = HashMap::new();
+        let mut boom = Vec::new();
+        for (i, (_, label, diepte)) in rows.iter().enumerate() {
+            boom.push(ListTreeRow {
+                depth: *diepte as u16,
+                expanded: match label.trim_start().chars().next() {
+                    Some(TAK_OPEN) => Some(true),
+                    Some(TAK_DICHT) => Some(false),
+                    _ => None,
+                },
+            });
+            let kleur = DialogValue::RowAccent(Some(boom_kleur(*diepte)));
+            kleuren.insert(list_row_id(BOOM_ID, i), kleur);
+        }
+        if rows.is_empty() {
+            // Alleen de melding dat er niets is.
+            kleuren.insert(list_row_id(BOOM_ID, 0), DialogValue::RowAccent(None));
+        }
+        [
+            (format!("{BOOM_ID}:tree"), DialogValue::ListTree(boom)),
+            (format!("{BOOM_ID}:kleuren"), DialogValue::Fields(kleuren)),
+        ]
     }
 
     /// Een opengeklapte tak blijft klikbaar, ook als er voor de modus niets
@@ -13754,6 +13798,8 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                                 if has_children {
                                     Self::render_tree(state, host, Some(&id));
                                 }
+                            } else if action == "toggle" {
+                                Self::render_tree(state, host, Some(&id));
                             } else if action == "double_click"
                                 && Self::tree_row_supported(
                                     &id,
@@ -15178,14 +15224,44 @@ mod tests {
                 BOOM_ID
             );
         };
-        assert!(
-            options.iter().any(|o| o.contains('\u{25BE}') && o.contains("RI")),
-            "RI's row must already show the expanded (\u{25BE}) marker, no extra step needed: {options:?}"
+        let ri = options.iter().position(|o| o.starts_with("RI ")).unwrap();
+        let beeld = |host: &RecordingHost| match host.last_value("boom:tree") {
+            Some(DialogValue::ListTree(rijen)) => (rijen[ri], rijen[ri + 1]),
+            overig => panic!("{overig:?}"),
+        };
+        let (rij, onder) = beeld(&host);
+        assert_eq!((rij.depth, rij.expanded), (0, Some(true)));
+        assert_eq!(onder.depth, 1);
+        let Some(DialogValue::Fields(kleuren)) = host.last_value("boom:kleuren") else {
+            panic!("elke rij hoort een streepje te krijgen");
+        };
+        let kleur = |i| kleuren.get(&list_row_id(BOOM_ID, i)).cloned();
+        let groen = LAAGNAAM_KLEUREN[2];
+        assert_eq!(kleur(ri), Some(DialogValue::RowAccent(Some(groen))));
+        assert_eq!(
+            kleur(ri + 1),
+            Some(DialogValue::RowAccent(Some(boom_kleur(1))))
         );
         assert!(
             options.iter().any(|o| o.contains("DRAINAGE")),
             "RI's children must already be visible in the same redraw: {options:?}"
         );
+
+        // Het driehoekje klapt de tak weer dicht en kiest niets.
+        plugin.on_notification_with_host(
+            &mut host,
+            None,
+            HostNotification::PanelAction {
+                panel_id: PANEL_ID.to_string(),
+                control_id: BOOM_ID.to_string(),
+                action: "toggle".to_string(),
+                value: Some(DialogValue::Choice {
+                    index: ri,
+                    text: String::new(),
+                }),
+            },
+        );
+        assert_eq!(beeld(&host).0.expanded, Some(false));
     }
 
     /// Re-verifies the double-click invariant end-to-end through the real
