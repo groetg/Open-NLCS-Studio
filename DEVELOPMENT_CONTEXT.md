@@ -4065,3 +4065,7 @@ buitenste. Hulpfuncties die binnen een grotere stap draaien openen er dus zelf g
 **Pin.** Tag v2026.53 == `ee68090f`, API 108, `acadrust` `48799489`, `opencaddocument`
 `1f567f0d` (uit `Cargo.lock` van de tag). De host publiceert zijn `wire_schema` in
 `OpenCADStudio-v2026.53-plugin-compat.json`: `da732df122af90b6`.
+
+**Eigenschappen blijven onder de boom.** Een eigen tab gaf de boom meer hoogte, maar de
+gebruiker vond lijndikte, kleur en lijntype daar niet terug en keurde de tab af. Het is
+nu weer een kopje onder de boom. Dichtgeklapt geeft het dezelfde ruimte.

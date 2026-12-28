@@ -172,9 +172,8 @@ static MANIFEST: PluginManifest = PluginManifest {
 const PANEL_ID: &str = "nlcs_laag";
 const PANEEL_TABS_ID: &str = "paneel_tabs";
 const TAB_TEKENEN: usize = 0;
-const TAB_EIGENSCHAPPEN: usize = 1;
 /// Alleen bij de tab "Tekenen" zichtbaar, elk volgens zijn eigen modus.
-const BIJ_TEKENEN: [&str; 9] = [
+const BIJ_TEKENEN: [&str; 11] = [
     "geometrie_line",
     "geometrie_pline",
     "geometrie_circle",
@@ -182,10 +181,12 @@ const BIJ_TEKENEN: [&str; 9] = [
     "symbool_groep",
     "arcering_groep",
     "vlakvulling_groep",
+    "maatvoering_info",
     "maatvoering_groep",
     "tekst_groep",
+    "eigenschappen",
 ];
-/// De laagbalk: onderaan bij "Tekenen" en bij "Eigenschappen".
+/// De laagbalk: onderaan, ook alleen bij de tab "Tekenen".
 const LAAGBALK: [&str; 7] = [
     "laagnaam:visible",
     "resultaat:visible",
@@ -6145,6 +6146,7 @@ impl NlcsOpentoolPlugin {
             "eigenschap_kleur_vakje:visible".to_string(),
             DialogValue::Visible(true),
         );
+        values.insert("eigenschappen".to_string(), DialogValue::Visible(true));
         let tab = state.wizard.paneel_tab;
         values.insert(
             format!("{BOOM_ID}:visible"),
@@ -6152,8 +6154,8 @@ impl NlcsOpentoolPlugin {
         );
         let weg = BIJ_TEKENEN
             .iter()
-            .filter(|_| tab != TAB_TEKENEN)
-            .chain(LAAGBALK.iter().filter(|_| tab > TAB_EIGENSCHAPPEN));
+            .chain(&LAAGBALK)
+            .filter(|_| tab != TAB_TEKENEN);
         for id in weg {
             values.insert(id.to_string(), DialogValue::Visible(false));
         }
@@ -6628,12 +6630,11 @@ impl NlcsOpentoolPlugin {
     fn tabbladen() -> DialogControl {
         DialogControl::Tabs {
             id: PANEEL_TABS_ID.to_string(),
-            labels: ["Tekenen", "Eigenschappen", "Tools", "Instellingen"]
+            labels: ["Tekenen", "Tools", "Instellingen"]
                 .map(str::to_string)
                 .to_vec(),
             pages: vec![
                 Self::hoofdkolom(),
-                Self::eigenschappen_tab(),
                 Self::tools_tab(),
                 Self::instellingen_tab(),
             ],
@@ -7167,7 +7168,7 @@ impl NlcsOpentoolPlugin {
                             },
                             DialogControl::Checkbox {
                                 id: "maatvoering_maskeren".to_string(),
-                                label: "Achtergrond maskeren".to_string(),
+                                label: "Mask".to_string(),
                                 default: false,
                             },
                             Self::start_knop(
@@ -7206,7 +7207,7 @@ impl NlcsOpentoolPlugin {
                             },
                             DialogControl::Checkbox {
                                 id: "tekst_maskeren".to_string(),
-                                label: "Achtergrond maskeren".to_string(),
+                                label: "Mask".to_string(),
                                 default: false,
                             },
                         ],
@@ -7233,6 +7234,7 @@ impl NlcsOpentoolPlugin {
                 ],
                 collapsed: false,
             },
+            Self::eigenschappen_groep(),
             Self::laagbalk(),
             Self::aangepast_groep(),
         ]
@@ -7256,8 +7258,10 @@ impl NlcsOpentoolPlugin {
     // door de gebruiker geaccepteerd functieverlies — zie
     // DEVELOPMENT_CONTEXT.md en de verwijderde tests' doc comments.
 
-    /// De tab "Eigenschappen"; de laagnaam zelf staat in `laagbalk`.
-    fn eigenschappen_tab() -> DialogControl {
+    /// Het kopje "Eigenschappen" onder de boom. Een eigen tab is geprobeerd en
+    /// door de gebruiker afgekeurd (2026-12-28). Een klik op het kopje klapt het
+    /// dicht; de laagnaam staat in `laagbalk` en blijft dan zichtbaar.
+    fn eigenschappen_groep() -> DialogControl {
         // STAP 3 van de Infradesign-indeling (2026-12-21): de
         // Eigenschappen-onderbalk, als LAATSTE control van het paneel. Eén
         // `Fields`-groep met titel (het enige control met een titelveld —
@@ -7289,7 +7293,10 @@ impl NlcsOpentoolPlugin {
         // bekend is — `update_panel_preview` stuurt die meteen mee in een
         // losse update (CadColor kan niet in dezelfde waarde-map, zie
         // daar).
-        DialogControl::Column {
+        DialogControl::Fields {
+            id: "eigenschappen".to_string(),
+            title: Some("Eigenschappen".to_string()),
+            collapsed: false,
             controls: vec![
                 DialogControl::Row {
                     controls: vec![
@@ -7328,8 +7335,6 @@ impl NlcsOpentoolPlugin {
                     default_index: 0,
                 },
             ],
-            align_h: None,
-            align_v: None,
         }
     }
 
@@ -7629,6 +7634,10 @@ impl NlcsOpentoolPlugin {
         .with_tooltip(
             "tekst_maskeren",
             "Zet een vlak in de achtergrondkleur achter de tekst. Start MTEXT in plaats van TEXT, want alleen MTEXT kent een achtergrondmasker.",
+        )
+        .with_tooltip(
+            "maatvoering_maskeren",
+            "Zet een vlak in de achtergrondkleur achter de maattekst.",
         )
         .with_tooltip(
             "tekst_start",
@@ -15243,14 +15252,18 @@ mod tests {
     }
 
     fn eigenschappen_pagina(panel: &PanelDef) -> &[DialogControl] {
-        match panel.controls.first() {
-            Some(DialogControl::Tabs { labels, pages, .. })
-                if labels[TAB_EIGENSCHAPPEN] == "Eigenschappen" =>
-            {
-                &pages[TAB_EIGENSCHAPPEN..=TAB_EIGENSCHAPPEN]
-            }
-            _ => panic!("de tab Eigenschappen hoort na Tekenen"),
-        }
+        onder_boom(panel)
+            .iter()
+            .find_map(|control| match control {
+                DialogControl::Fields {
+                    id,
+                    title: Some(title),
+                    controls,
+                    ..
+                } if id == "eigenschappen" && title == "Eigenschappen" => Some(controls.as_slice()),
+                _ => None,
+            })
+            .expect("het kopje Eigenschappen hoort onder de boom")
     }
 
     /// Sinds 2026-12-27 staat alles in de tab "Tekenen", en de boom met wat
@@ -20157,7 +20170,7 @@ mod tests {
         assert_eq!(scroll(&host), gekozen);
 
         // Bij een andere tab gaat de boom weg, en daarna staat het object er weer.
-        for (tab, boom, balk) in [(1, false, true), (2, false, false), (0, true, true)] {
+        for (tab, boom, balk) in [(1, false, false), (2, false, false), (0, true, true)] {
             host.panel_updates.clear();
             plugin.on_notification_with_host(
                 &mut host,
@@ -20176,6 +20189,7 @@ mod tests {
                 ("boom:visible", boom),
                 ("geometrie_line", boom),
                 ("laagnaam:visible", balk),
+                ("eigenschappen", balk),
                 ("eigenschap_kleur_vakje:visible", balk),
             ] {
                 assert_eq!(
@@ -20186,6 +20200,30 @@ mod tests {
             }
         }
         assert_eq!(scroll(&host), gekozen);
+    }
+
+    #[test]
+    fn maatvoeringsstijl_staat_alleen_bij_tekenen() {
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        klik_modusknop(&mut plugin, &mut host, DrawMode::Maatvoering);
+        for (tab, zichtbaar) in [(0, true), (1, false), (2, false), (0, true)] {
+            host.panel_updates.clear();
+            plugin.on_notification_with_host(
+                &mut host,
+                None,
+                HostNotification::PanelAction {
+                    panel_id: PANEL_ID.to_string(),
+                    control_id: PANEEL_TABS_ID.to_string(),
+                    action: "change".to_string(),
+                    value: Some(DialogValue::Choice {
+                        index: tab,
+                        text: String::new(),
+                    }),
+                },
+            );
+            assert_eq!(host.last_visible("maatvoering_info"), Some(zichtbaar));
+        }
     }
 
     #[test]

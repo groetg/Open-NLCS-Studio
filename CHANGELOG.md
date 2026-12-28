@@ -11,8 +11,9 @@ In gewone taal, nieuwste bovenaan.
   objecten het zijn. Selecteer eerst wat u wilt wijzigen; zonder selectie geldt het
   voor de hele tekening. Terug naar Nieuw kan niet, wel ongedaan maken.
 - **Meer ruimte in het paneel**: de objectenboom vult de vrije hoogte en houdt het
-  gekozen object in beeld. De eigenschappen hebben een eigen tab en de tekenknoppen
-  zijn kleiner; houd de muis erboven voor de naam.
+  gekozen object in beeld. De tekenknoppen zijn kleiner; houd de muis erboven voor
+  de naam. Een klik op het kopje Eigenschappen klapt het dicht, de laagnaam eronder
+  blijft staan.
 - **Eigen icoon** voor het paneel in de zijbalk.
 - **Voor Open CAD Studio 2026.53.** Deze versie werkt niet in 2026.52 of ouder.
 
