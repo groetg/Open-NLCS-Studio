@@ -331,12 +331,11 @@ const CMD_BEDRIJF_LAAG: &str = "NLCS_BEDRIJF_LAAG";
 /// herhaalt dat bij een lege Enter. Na "u" met spatie en Enter kwam een net
 /// ongedaan gemaakte wijziging zo meteen weer terug, want U wordt niet
 /// onthouden (OCS v2026.52, `remember_command` in commands/mod.rs).
-const INSTELKNOPPEN: [(&str, &str); 10] = [
+const INSTELKNOPPEN: [(&str, &str); 9] = [
     ("bedrijf_gebruiken", CMD_BEDRIJF_GEBRUIKEN),
     ("bedrijf_bijwerken", CMD_BEDRIJF_BIJWERKEN),
     ("bedrijf_inrichten", CMD_BEDRIJF_INRICHTEN),
     ("eigenschap_kleur_reset", CMD_EIGENSCHAP_KLEUR_RESET),
-    ("kleur_ander", CMD_EIGENSCHAP_KLEUR_ANDER),
     ("eigenschap_plot_aan", CMD_NIET_PLOTTEN),
     ("eigenschap_plot_uit", CMD_NIET_PLOTTEN),
     ("actief_aan", CMD_ACTIEF),
@@ -4954,8 +4953,80 @@ fn dikte_tekst(dikte: &f64) -> String {
 fn lijntype_tekst(naam: &str) -> String {
     match naam {
         "" => "tekeningstandaard".to_string(),
-        naam => naam.to_string(),
+        naam => match lijntype_voorbeeld(naam) {
+            Some(voorbeeld) => format!("{voorbeeld}  {naam}"),
+            None => naam.to_string(),
+        },
     }
+}
+
+/// Zoveel tekens krijgt het voorbeeld van een lijntype minstens.
+const VOORBEELD_TEKENS: usize = 7;
+
+/// Een lijntype in tekens, zoals `── × ─ ── ×`: een keuzelijst van de host kan
+/// alleen tekst tonen. Vereenvoudigd: lengtes in twee stappen, en een NLCS-vorm
+/// zonder gangbaar teken wordt een ruitje.
+fn lijntype_voorbeeld(naam: &str) -> Option<String> {
+    static VOORBEELDEN: OnceLock<HashMap<String, String>> = OnceLock::new();
+    if naam.eq_ignore_ascii_case("CONTINUOUS") {
+        return Some("─".repeat(VOORBEELD_TEKENS));
+    }
+    let voorbeelden = VOORBEELDEN.get_or_init(|| {
+        let bron = NlcsOpentoolPlugin::nlcs_linetype_source();
+        NlcsOpentoolPlugin::split_linetype_blocks(bron)
+            .into_iter()
+            .filter_map(|(naam, blok)| {
+                let patroon = blok.lines().find_map(|regel| regel.strip_prefix("A,"))?;
+                Some((naam.to_uppercase(), patroon_in_tekens(patroon)?))
+            })
+            .collect()
+    });
+    voorbeelden.get(&naam.trim().to_uppercase()).cloned()
+}
+
+/// Het patroon achter `A,` van een `.lin`-regel, herhaald tot het lang genoeg is.
+fn patroon_in_tekens(patroon: &str) -> Option<String> {
+    let mut een = String::new();
+    let mut rest = patroon.trim();
+    while !rest.is_empty() {
+        if let Some(vorm) = rest.strip_prefix('[') {
+            let (vorm, na) = vorm.split_once(']')?;
+            let naam = vorm.split(',').next().unwrap_or_default().trim();
+            match naam.strip_prefix('"') {
+                Some(tekst) => een.push_str(tekst.trim_end_matches('"')),
+                None => een.push(match naam.to_uppercase().as_str() {
+                    "CIRKEL" | "CIRC" => '○',
+                    "DRIEHOEK" | "DRIEH" => '△',
+                    "VERWIJDEREN2" | "KRUISJE" => '×',
+                    _ => '◇',
+                }),
+            }
+            rest = na;
+        } else {
+            let (getal, na) = rest.split_once(',').unwrap_or((rest, ""));
+            let lengte: f64 = getal.trim().parse().ok()?;
+            match lengte {
+                l if l < 0.0 => {
+                    if !een.ends_with(' ') {
+                        een.push(' ');
+                    }
+                }
+                l if l < 0.1 => een.push('·'),
+                l if l < 4.0 => een.push('─'),
+                _ => een.push_str("───"),
+            }
+            rest = na;
+        }
+        rest = rest.trim_start_matches([',', ' ']);
+    }
+    if een.trim().is_empty() {
+        return None;
+    }
+    let mut uit = een.clone();
+    while uit.chars().count() < VOORBEELD_TEKENS {
+        uit.push_str(&een);
+    }
+    Some(uit.trim().to_string())
 }
 
 /// Waarschuwing als `huidig` niet mag volgens §3.5.2c (zie `lijndikte_keuzes`).
@@ -5361,10 +5432,7 @@ impl NlcsOpentoolPlugin {
     /// Bewust géén LtScale-veld: nergens in de plugin of de NLCS-data wordt
     /// een lijntypeschaal berekend of opgeslagen (geen enkele LTSCALE-
     /// referentie in de codebase — gecontroleerd), dus een bedachte waarde
-    /// zou nieuwe databerekening zijn in plaats van presentatie. Het
-    /// lijntype staat er als naam; een visueel lijntype-voorbeeld (een
-    /// getekende streep) heeft dit dialoog-API niet als eenvoudige
-    /// tekstweergave.
+    /// zou nieuwe databerekening zijn in plaats van presentatie.
     fn eigenschappen_values(spec: &LayerSpec, beeld: &LaagBeeld) -> Vec<(String, DialogValue)> {
         let Some((lijndikte, lijntype, _)) = Self::lijn_keuzes(spec, &beeld.store) else {
             // create_layer weigert deze combinatie ook ("geen eigenschappen
@@ -7417,7 +7485,10 @@ impl NlcsOpentoolPlugin {
         controls.push(DialogControl::Button {
             id: "kleur_ander".to_string(),
             label: "Andere kleur...".to_string(),
-            action: None,
+            // Met commando, want dat loopt altijd via de voorste tekening. Een
+            // venster vanuit een paneelmelding kan bij de starttab uitkomen
+            // ("no drawing is open", OCS v2026.53).
+            action: Some(CMD_EIGENSCHAP_KLEUR_ANDER.to_string()),
             align_h: None,
             width: None,
         });
@@ -7546,7 +7617,7 @@ impl NlcsOpentoolPlugin {
         )
         .with_tooltip(
             "eigenschap_lt",
-            "Lijntype van deze laag. Typ om te zoeken, bijvoorbeeld 'hidden'. De lijntypen van de eigen hoofdgroep staan bovenaan.",
+            "Lijntype van deze laag. Typ om te zoeken, bijvoorbeeld 'hidden'. De lijntypen van de eigen hoofdgroep staan bovenaan. Het voorbeeld is vereenvoudigd; een ruitje is een NLCS-teken.",
         )
         .with_disabled("eigenschap_kleur_reset")
         // De twee placeholder-knoppen uit de schets: zichtbaar maar NIET
@@ -13312,6 +13383,13 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
             ..
         } = &notification
         {
+            if panel_id == PANEL_ID {
+                // Een paneelmelding noemt geen tekening. De host bedient eerst de
+                // voorste tab en daarna de andere, dus een later verzoek kan bij
+                // de starttab uitkomen. Meteen het tab-id vragen legt alle
+                // volgende verzoeken vast op de voorste tekening.
+                let _ = host.tab_id();
+            }
             let knop = INSTELKNOPPEN.iter().find(|(id, _)| id == control_id);
             if let (true, "click", Some((_, commando))) =
                 (panel_id == PANEL_ID, action.as_str(), knop)
@@ -19307,7 +19385,7 @@ mod tests {
         assert_eq!(kleurknop(&host), [210]);
         assert!(
             host.last_options("eigenschap_lt")
-                .is_some_and(|(o, i)| o[i].starts_with("VH-TROTTOIRBAND-SO")),
+                .is_some_and(|(o, i)| o[i].contains("  VH-TROTTOIRBAND-SO")),
             "got {:?}",
             host.last_value("eigenschap_lt")
         );
@@ -21220,6 +21298,22 @@ mod tests {
         }
     }
 
+    #[test]
+    fn lijntypen_krijgen_een_voorbeeld() {
+        let voorbeeld = |naam| lijntype_voorbeeld(naam).unwrap();
+        assert_eq!(voorbeeld("CONTINUOUS"), "───────");
+        assert_eq!(voorbeeld("AM-AS-SO"), "─── ─ ─── ─");
+        assert_eq!(voorbeeld("V-AM-AS-SO"), "───× ─");
+        assert_eq!(lijntype_tekst(""), "tekeningstandaard");
+        let bron = NlcsOpentoolPlugin::nlcs_linetype_source();
+        let zonder: Vec<String> = NlcsOpentoolPlugin::split_linetype_blocks(bron)
+            .into_iter()
+            .map(|(naam, _)| naam)
+            .filter(|naam| lijntype_voorbeeld(naam).is_none())
+            .collect();
+        assert!(zonder.is_empty(), "{zonder:?}");
+    }
+
     /// De kleurknoppen die nu op de plek van het vakje staan.
     fn kleurknop(host: &RecordingHost) -> Vec<u8> {
         (1..=255)
@@ -21320,16 +21414,7 @@ mod tests {
         let mut plugin = NlcsOpentoolPlugin::default();
         selecteer_trottoirband_op_de_kop(&plugin);
         let mut host = RecordingHost::default();
-        plugin.on_notification_with_host(
-            &mut host,
-            None,
-            HostNotification::PanelAction {
-                panel_id: PANEL_ID.to_string(),
-                control_id: "kleur_ander".to_string(),
-                action: "click".to_string(),
-                value: None,
-            },
-        );
+        assert!(plugin.dispatch(&mut host, CMD_EIGENSCHAP_KLEUR_ANDER));
         let mut dialoog = host.interactive.take().expect("kleurvenster");
         let rgb = DialogValue::CadColor(CadColor::Rgb([10, 20, 30]));
         let velden = HashMap::from([("laag_kleur".to_string(), rgb)]);

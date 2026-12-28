@@ -4080,3 +4080,16 @@ er 255 knoppen klaar, een per ACI-kleur, waarvan er een zichtbaar is. De kleurli
 de host klapt niet open binnen een `Popup` (gezien in v2026.53); "Andere kleur..." opent
 daarom een venster (`KleurDialoog`). Dat venster is zo hoog als zijn inhoud en knipt de
 lijst af, vandaar de lege ruimte erin.
+
+**Een venster opent u met een knopcommando, niet vanuit een paneelmelding.** Een
+`PanelAction` noemt geen tekening. De host (`DrainPluginRequests` in
+`src/app/update/shell.rs`) bedient dan eerst de voorste tab en meteen daarna de andere;
+komt een verzoek meer dan 3 ms (`REQUEST_LINGER`) na het vorige, dan kan het bij de
+starttab uitkomen. De gebruiker kreeg zo "could not start its command: no drawing is
+open" bij "Andere kleur...". Een knop met `action` loopt via `dispatch` op de voorste
+tekening. Andere paneelmeldingen vragen nu eerst `host.tab_id()`, dat legt de volgende
+verzoeken vast op die tab. De fout zelf is hier niet nagebootst (6 van 6 keer goed); de
+oorzaak volgt uit de broncode van v2026.53.
+
+**Lijntypen in tekens.** Een `Choice` toont alleen tekst, dus het voorbeeld is tekst
+(`lijntype_voorbeeld`), gemaakt uit het patroon in de `.lin` van de NLCS.

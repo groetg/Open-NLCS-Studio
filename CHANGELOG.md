@@ -16,6 +16,7 @@ In gewone taal, nieuwste bovenaan.
   blijft staan.
 - **Kleur wijzigen met een klik op het kleurvakje** onder Eigenschappen. Er opent een
   klein palet; een andere kleur kan ook. Houd de muis op het vakje voor het nummer.
+- **Voorbeeld van de lijn** voor elke naam in de lijst met lijntypen.
 - **Eigen icoon** voor het paneel in de zijbalk.
 - **Voor Open CAD Studio 2026.53.** Deze versie werkt niet in 2026.52 of ouder.
 
