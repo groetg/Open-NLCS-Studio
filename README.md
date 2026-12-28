@@ -189,7 +189,8 @@ bruikbaar voor NLCS-werk. Dit project is open source en blijft dat.
 - **NLCS diagnose**: kopieerbare technische info (versie, databron, laatste
   meldingen) voor als er iets misgaat.
 - **Kadaster, GWSW en AHN downloaden** (tab Tools): perceelgrenzen en -nummers, riolering in
-  2D of 3D en maaiveldhoogtes, op dezelfde manier als de BGT.
+  2D of 3D en maaiveldhoogtes, op dezelfde manier als de BGT. Verplaatst u een put, dan gaan de
+  aangesloten buizen mee.
 - **BGT downloaden** (tab Tools): kies een gebied op de kaart of luchtfoto en zet de
   bestaande topografie van PDOK op NLCS-lagen, met NLCS-symbolen. De opmaak is per
   gebruiker of bedrijf in te stellen.

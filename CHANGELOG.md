@@ -2,7 +2,7 @@
 
 In gewone taal, nieuwste bovenaan.
 
-## Openstaand
+## v0.35.0 — BGT, Kadaster, riolering en hoogtes downloaden
 
 - **Kadaster downloaden** (tab Tools): perceelgrenzen, sectiegrenzen en perceelnummers,
   met een vinkje ook bebouwing, straatnamen en huisnummers. Bron: Kadaster via PDOK.
