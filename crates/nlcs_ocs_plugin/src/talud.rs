@@ -576,8 +576,8 @@ impl NlcsOpentoolPlugin {
                         ),
                         DialogControl::InfoText {
                             text:
-                                "Bijvoorbeeld van Nieuw naar Bestaand. Selecteer de objecten, druk op \
-                               Enter en kies de nieuwe status."
+                                "Kies van welke naar welke status, bijvoorbeeld van Nieuw naar Bestaand. Selecteer \
+                                 daarna de objecten en druk op Enter."
                                     .to_string(),
                             align_h: None,
                         },

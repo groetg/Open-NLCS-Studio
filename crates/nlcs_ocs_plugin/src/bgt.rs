@@ -61,6 +61,15 @@ impl Gebied {
         [self.max[0] - self.min[0], self.max[1] - self.min[1]]
     }
 
+    /// Brengt het gebied in beeld. Niet de hele tekening: een gracht of weg kan
+    /// kilometers buiten het gebied doorlopen.
+    fn zoomopdracht(&self, per_meter: f64) -> String {
+        let marge = self.maat().map(|m| m * 0.03);
+        let [x0, y0] = [0, 1].map(|i| (self.min[i] - marge[i]) * per_meter);
+        let [x1, y1] = [0, 1].map(|i| (self.max[i] + marge[i]) * per_meter);
+        format!("ZOOM W {x0},{y0} {x1},{y1}")
+    }
+
     fn midden(&self) -> [f64; 2] {
         [0, 1].map(|i| (self.min[i] + self.max[i]) / 2.0)
     }
@@ -1266,7 +1275,7 @@ impl NlcsOpentoolPlugin {
         }
         Self::pas_opmaak_toe(state, host, &na_afloop, opmaak.schaal_index);
         host.end_undo_group();
-        host.execute_command("ZOOM E");
+        host.execute_command(&gebied.zoomopdracht(per_meter));
 
         Self::info(
             state,
@@ -1369,6 +1378,8 @@ mod tests {
         for midden in [[121_125.0, 487_125.0], [176_260.0, 317_742.0]] {
             let gebied = Gebied::rond(midden, 250.0, 400.0);
             assert_eq!(gebied.maat(), [250.0, 400.0]);
+            let zoom = Gebied::rond([200.0, 200.0], 100.0, 100.0).zoomopdracht(1000.0);
+            assert_eq!(zoom, "ZOOM W 147000,147000 253000,253000");
             let terug = Gebied::uit_hoeken(&gebied.hoeken()).unwrap();
             for i in 0..2 {
                 assert!((terug.min[i] - gebied.min[i]).abs() <= 1.0, "{terug:?}");

@@ -385,7 +385,6 @@ impl StijlDialoog {
         match rij {
             Rij::Alles => "Alle onderdelen".to_string(),
             Rij::Groep(groep) => bgt::GROEPEN[groep].to_string(),
-            Rij::Object(i) if self.objecten[i].object == bgt::INRIT => "Weg (inrit)".to_string(),
             Rij::Object(i) => leesbaar(self.objecten[i].object),
             Rij::Symbolen => "Symbolen".to_string(),
             Rij::Symbool(i) => symboolnaam(self.nlcs_symbolen[i].1),

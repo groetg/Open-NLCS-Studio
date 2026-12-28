@@ -42,11 +42,13 @@ pub(super) struct StatusOpdracht {
     pub naar: &'static str,
 }
 
-/// Laat zien wat er kan, met de aantallen, en vraagt welke omzetting het wordt.
+/// Vraagt welke omzetting het wordt. Was er al een selectie, dan staan de
+/// aantallen erbij en is de keuze meteen klaar.
 struct StatusDialoog {
     handles: Vec<Handle>,
-    /// Van, naar en hoeveel objecten.
-    keuzes: Vec<(&'static str, &'static str, usize)>,
+    /// Van, naar en hoeveel objecten er geselecteerd zijn.
+    keuzes: Vec<(&'static str, &'static str, Option<usize>)>,
+    eerste: usize,
     keuze: Arc<Mutex<Option<Aangewezen>>>,
 }
 
@@ -62,25 +64,31 @@ impl InteractiveCommand for StatusDialoog {
         };
         Some(
             DialogDef::new("Status wijzigen")
-                .submit_label("Wijzigen")
+                .submit_label(if self.handles.is_empty() {
+                    "Objecten selecteren"
+                } else {
+                    "Wijzigen"
+                })
                 .cancel_label("Annuleren")
-                .with_control(info("Dit geldt voor de objecten die u hebt geselecteerd."))
-                .with_control(DialogControl::Choice {
+                .with_control(info(if self.handles.is_empty() {
+                    "Kies van welke naar welke status. Daarna selecteert u de objecten."
+                } else {
+                    "Dit geldt voor de objecten die u hebt geselecteerd."
+                }))
+                .with_control(DialogControl::RadioGroup {
                     id: "status_omzetting".to_string(),
                     label: "Wijzig".to_string(),
                     options: self
                         .keuzes
                         .iter()
                         .map(|(van, naar, aantal)| {
-                            format!(
-                                "{} naar {} ({})",
-                                status_label(van),
-                                status_label(naar),
-                                objecten(*aantal)
-                            )
+                            let aantal =
+                                aantal.map_or(String::new(), |n| format!(" ({})", objecten(n)));
+                            format!("{} naar {}{aantal}", status_label(van), status_label(naar))
                         })
                         .collect(),
-                    default_index: 0,
+                    default_index: self.eerste,
+                    horizontal: false,
                 })
                 .with_control(info(
                     "De lagen en de symbolen gaan mee. Er wordt niets verwijderd. Terug naar \
@@ -95,16 +103,17 @@ impl InteractiveCommand for StatusDialoog {
         };
         let index = match velden.get("status_omzetting") {
             Some(DialogValue::Choice { index, .. }) => *index,
-            _ => 0,
+            _ => self.eerste,
         };
         let Some(&(van, naar, _)) = self.keuzes.get(index) else {
             return CommandStep::Cancel;
         };
-        *self.keuze.lock().unwrap() = Some(Aangewezen::Status(StatusOpdracht {
-            handles: std::mem::take(&mut self.handles),
-            van,
-            naar,
-        }));
+        let handles = std::mem::take(&mut self.handles);
+        *self.keuze.lock().unwrap() = Some(if handles.is_empty() {
+            Aangewezen::StatusKeuze(van, naar)
+        } else {
+            Aangewezen::Status(StatusOpdracht { handles, van, naar })
+        });
         CommandStep::Done
     }
 
@@ -114,7 +123,8 @@ impl InteractiveCommand for StatusDialoog {
 }
 
 /// De laag met een andere status; de rest van de naam blijft zoals hij is.
-/// `None` als het object niet in de NLCS-tabel of bij de eigen objecten staat.
+/// `None` als het object niet in de NLCS-tabel of bij de eigen objecten staat;
+/// de eigen objecten van de BGT (`bgt::EIGEN`) kent de plugin zelf.
 pub(super) fn spec_voor(laag: &LayerName, code: &str) -> Option<LayerSpec> {
     let (status_label, status_code) = STATUS_UI.iter().copied().find(|(_, c)| *c == code)?;
     let element = laag.variant.as_deref().unwrap_or_default();
@@ -122,12 +132,20 @@ pub(super) fn spec_voor(laag: &LayerName, code: &str) -> Option<LayerSpec> {
         let basis = &element[..element.len().min(1)];
         obj.elementen.iter().any(|e| e == element || e == basis)
     };
-    let mut eigen: Vec<_> = object_tree()
-        .iter()
-        .filter(|obj| {
-            obj.hoofdgroep == laag.hoofdgroep && obj.omschrijving.eq_ignore_ascii_case(&laag.object)
-        })
-        .collect();
+    let met_naam = |naam: &str| -> Vec<_> {
+        object_tree()
+            .iter()
+            .filter(|obj| {
+                obj.hoofdgroep == laag.hoofdgroep && obj.omschrijving.eq_ignore_ascii_case(naam)
+            })
+            .collect()
+    };
+    let mut eigen = met_naam(&laag.object);
+    if eigen.is_empty() && laag.hoofdgroep == "OG" {
+        let van_bgt = nlcs_core::bgt::EIGEN;
+        let (_, ouder) = van_bgt.iter().find(|(naam, _)| *naam == laag.object)?;
+        eigen = met_naam(ouder);
+    }
     eigen.sort_by_key(|obj| !heeft(obj));
     let eigen = *eigen.first()?;
     // Tekst en maat krijgen hun eigenschappen van ZZ, zie `compose_layer`.
@@ -166,30 +184,14 @@ fn status_van(laag: &str) -> Option<String> {
 }
 
 impl NlcsOpentoolPlugin {
-    /// Met een selectie meteen de vraag naar de status, anders eerst de objecten.
+    /// Eerst de vraag van welke naar welke status, daarna de objecten. Staat er al
+    /// iets geselecteerd, dan toont de vraag wat daarvoor kan.
     pub(super) fn start_status(state: &mut PluginState, host: &mut dyn HostApi) {
         *state.wizard.aangewezen.lock().unwrap() = None;
-        let selectie = host.selection();
-        if !selectie.is_empty() {
-            return Self::vraag_status(state, host, &selectie);
-        }
-        host.start_interactive(Box::new(SelectieKiezer {
-            vraag: "NLCS status: selecteer de objecten waarvan de status wijzigt en druk op Enter"
-                .to_string(),
-            klaar: Aangewezen::StatusSelectie,
-            gekozen: Vec::new(),
-            keuze: Arc::clone(&state.wizard.aangewezen),
-        }));
-    }
-
-    pub(super) fn vraag_status(
-        state: &mut PluginState,
-        host: &mut dyn HostApi,
-        selectie: &[Handle],
-    ) {
         let mut handles = Vec::new();
         let mut aantallen: HashMap<String, usize> = HashMap::new();
-        {
+        let selectie = host.selection();
+        if !selectie.is_empty() {
             let doc = host.document();
             for entiteit in selectie.iter().filter_map(|handle| doc.get_entity(*handle)) {
                 let gemeen = entiteit.common();
@@ -199,21 +201,43 @@ impl NlcsOpentoolPlugin {
                 }
             }
         }
-        let keuzes: Vec<_> = OMZETTINGEN
+        let mut keuzes: Vec<_> = OMZETTINGEN
             .iter()
-            .filter_map(|(van, naar)| Some((*van, *naar, *aantallen.get(*van)?)))
+            .filter_map(|(van, naar)| Some((*van, *naar, Some(*aantallen.get(*van)?))))
             .collect();
         if keuzes.is_empty() {
-            return Self::error(
-                state,
-                host,
-                "NLCS status: in de selectie staat niets waarvan de status kan wijzigen. Dat kan \
-                 bij Nieuw, Revisie, Bestaand en Vervallen.",
-            );
+            handles.clear();
+            keuzes.extend(OMZETTINGEN.iter().map(|(van, naar)| (*van, *naar, None)));
         }
+        let vorige = keuzes
+            .iter()
+            .position(|(van, naar, _)| state.wizard.status_keuze == Some((*van, *naar)));
         host.start_interactive(Box::new(StatusDialoog {
             handles,
             keuzes,
+            eerste: vorige.unwrap_or(0),
+            keuze: Arc::clone(&state.wizard.aangewezen),
+        }));
+    }
+
+    pub(super) fn selecteer_voor_status(
+        state: &mut PluginState,
+        host: &mut dyn HostApi,
+        van: &'static str,
+        naar: &'static str,
+    ) {
+        state.wizard.status_keuze = Some((van, naar));
+        let _ = host.set_selection(&[]);
+        host.start_interactive(Box::new(SelectieKiezer {
+            vraag: format!(
+                "NLCS status {} naar {}: selecteer de objecten en druk op Enter",
+                status_label(van),
+                status_label(naar)
+            ),
+            klaar: Box::new(move |handles| {
+                Aangewezen::Status(StatusOpdracht { handles, van, naar })
+            }),
+            gekozen: Vec::new(),
             keuze: Arc::clone(&state.wizard.aangewezen),
         }));
     }
@@ -260,6 +284,7 @@ impl NlcsOpentoolPlugin {
         opdracht: &StatusOpdracht,
     ) {
         let StatusOpdracht { handles, van, naar } = opdracht;
+        state.wizard.status_keuze = Some((van, naar));
         let entiteiten: Vec<EntityType> = {
             let doc = host.document();
             handles
@@ -269,6 +294,18 @@ impl NlcsOpentoolPlugin {
                 .cloned()
                 .collect()
         };
+        if entiteiten.is_empty() {
+            let label = status_label(van);
+            return Self::error(
+                state,
+                host,
+                &format!(
+                    "NLCS status: in de selectie staat niets met status {label}. Er is niets \
+                     gewijzigd."
+                ),
+            );
+        }
+        let overgeslagen = handles.len() - entiteiten.len();
         let taluds: Vec<Handle> = entiteiten
             .iter()
             .filter(|e| matches!(e, EntityType::Insert(i) if talud::is_talud(i)))
@@ -364,6 +401,13 @@ impl NlcsOpentoolPlugin {
             };
             format!("{}{meer}", eerste.join(", "))
         };
+        if overgeslagen > 0 {
+            meldingen.push(format!(
+                "{} overgeslagen: die hebben niet de status {}.",
+                objecten(overgeslagen),
+                status_label(van)
+            ));
+        }
         if !zonder_versie.is_empty() {
             meldingen.push(format!(
                 "Deze symbolen hebben geen eigen versie voor {}, daar staat nu het gewone \

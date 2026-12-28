@@ -180,25 +180,37 @@ pub fn vulkleur(collectie: &str, soort: &str, plus: &str) -> Option<[u8; 3]> {
     kleur.map(|k| [(k >> 16) as u8, (k >> 8) as u8, k as u8])
 }
 
-/// De laag voor inritten. De NLCS kent een inrit alleen als kantopsluiting en niet
-/// als vlak; daarom komt er op `WEG` niets anders dan inritten.
-pub const INRIT: &str = "WEG";
+/// Eigen subobjecten met het NLCS-object erboven, waar ze de eigenschappen van
+/// krijgen. De NLCS kent deze functies niet bij de wegen; §3.4.1 van de
+/// specificatie staat zo'n extra niveau toe.
+pub const EIGEN: [(&str, &str); 9] = [
+    ("WEG_INRIT", "WEG"),
+    ("WEG_WOONERF", "WEG"),
+    ("WEG_VOETGANGERSGEBIED", "WEG"),
+    ("WEG_BERM", "WEG"),
+    ("WEG_VERKEERSEILAND", "WEG"),
+    ("WEG_RIJWEG_AUTOSNELWEG", "WEG_RIJWEG"),
+    ("WEG_RIJWEG_AUTOWEG", "WEG_RIJWEG"),
+    ("WEG_RIJWEG_REGIONAAL", "WEG_RIJWEG"),
+    (DREMPEL, "WEG_RIJWEG"),
+];
+const DREMPEL: &str = "WEG_RIJWEG_DREMPEL";
 
 /// De functies van een wegdeel, met het object voor de laag van het vlak. Wat er
 /// niet in staat, is door de bronhouder nog niet ingedeeld.
 const WEGFUNCTIES: [(&str, &str); 16] = [
-    ("inrit", INRIT),
-    ("woonerf", "TERREIN_ERF"),
+    ("inrit", "WEG_INRIT"),
+    ("woonerf", "WEG_WOONERF"),
     ("ruiterpad", "WEG_ONVERHARD"),
     ("baan voor vliegverkeer", "WEG_VERHARD"),
-    ("rijbaan autosnelweg", "WEG_HOOFDSTRUCTUUR"),
-    ("rijbaan autoweg", "WEG_HOOFDSTRUCTUUR"),
-    ("rijbaan regionale weg", "WEG_HOOFDSTRUCTUUR"),
+    ("rijbaan autosnelweg", "WEG_RIJWEG_AUTOSNELWEG"),
+    ("rijbaan autoweg", "WEG_RIJWEG_AUTOWEG"),
+    ("rijbaan regionale weg", "WEG_RIJWEG_REGIONAAL"),
     ("rijbaan lokale weg", "WEG_RIJWEG"),
     ("fietspad", "WEG_RIJWIELPAD"),
     ("parkeervlak", "WEG_PARKEERPLAATS"),
     ("voetpad", "WEG_VOETPAD"),
-    ("voetgangersgebied", "WEG_VOETPAD"),
+    ("voetgangersgebied", "WEG_VOETGANGERSGEBIED"),
     ("voetpad op trap", "WEG_VOETPAD_TRAP"),
     ("OV-baan", "WEG_BUSBAAN"),
     ("spoorbaan", "WEG_SPOORBAAN"),
@@ -214,11 +226,16 @@ pub fn vlakplek(collectie: &str, soort: &str, plus: &str) -> Plek {
         object,
     };
     match collectie {
+        "wegdeel" if plus == "verkeersdrempel" => og(DREMPEL),
         "wegdeel" => og(WEGFUNCTIES
             .iter()
             .find(|(functie, _)| *functie == soort)
-            .map_or("WEG_WEGVAK", |(_, object)| object)),
-        "ondersteunendwegdeel" => og("WEG_WEGVAK_WEGVAKONDERDEEL"),
+            .map_or("WEG", |(_, object)| object)),
+        "ondersteunendwegdeel" => og(match soort {
+            "berm" => "WEG_BERM",
+            "verkeerseiland" => "WEG_VERKEERSEILAND",
+            _ => "WEG_WEGVAK_WEGVAKONDERDEEL",
+        }),
         _ => {
             let plek = plek(collectie, soort, plus);
             match (plek.hoofdgroep, plek.object, collectie) {
@@ -248,10 +265,16 @@ fn vlakkleuren() -> &'static [(Plek, [u8; 3])] {
 /// Elke soort vlak met zijn laag en de kleur bij PDOK; de meest gewone kleur van
 /// een laag eerst.
 fn alle_vlakken() -> Vec<(Plek, [u8; 3])> {
-    let mut soorten: Vec<(String, &str, &str)> = ["rijbaan regionale weg", "transitie"]
-        .into_iter()
-        .chain(WEGFUNCTIES.iter().map(|(functie, _)| *functie))
-        .map(|functie| ("wegdeel".to_string(), functie, ""))
+    let mut soorten: Vec<(String, &str, &str)> = WEGFUNCTIES
+        .iter()
+        .map(|(functie, _)| ("wegdeel", *functie, ""))
+        .chain([
+            ("wegdeel", "transitie", ""),
+            ("wegdeel", "rijbaan lokale weg", "verkeersdrempel"),
+            ("ondersteunendwegdeel", "berm", ""),
+            ("ondersteunendwegdeel", "verkeerseiland", ""),
+        ])
+        .map(|(collectie, soort, plus)| (collectie.to_string(), soort, plus))
         .collect();
     for [collectie, soort, plus, ..] in MAPPING {
         if *collectie != "wegdeel" {
@@ -484,9 +507,9 @@ mod tests {
         )));
     }
 
-    /// Elke vlaklaag heeft één kleur, want een vlak staat op ByLayer. Alleen hier
-    /// wijkt dat af van PDOK: de drie soorten hoofdwegen delen een laag, en een
-    /// vegetatievlak zonder soort krijgt het groen van de groenvoorziening.
+    /// Elke vlaklaag heeft één kleur, want een vlak staat op ByLayer. Alleen een
+    /// vegetatievlak zonder soort wijkt daardoor af van PDOK: dat krijgt het groen
+    /// van de groenvoorziening.
     #[test]
     fn elke_vlaklaag_heeft_een_kleur() {
         let mut dubbel = Vec::new();
@@ -496,7 +519,7 @@ mod tests {
                 dubbel.push((plek.object, kleur, laag));
             }
         }
-        dubbel.retain(|(object, ..)| !["WEG_HOOFDSTRUCTUUR", "GROENVOORZIENING"].contains(object));
+        dubbel.retain(|(object, ..)| *object != "GROENVOORZIENING");
         assert!(dubbel.is_empty(), "{dubbel:x?}");
     }
 
@@ -577,6 +600,12 @@ mod tests {
         assert!(bestaat(KRUIN.hoofdgroep, KRUIN.object));
         assert!(bestaat(OVERIG.hoofdgroep, OVERIG.object));
         assert!(bestaat("OG", STRAATNAAM) && bestaat("OG", HUISNUMMER));
+        for (plek, _) in vlakkleuren() {
+            // Komt een eigen object ooit in de NLCS, dan hoort het uit `EIGEN`.
+            let eigen = EIGEN.iter().find(|(eigen, _)| *eigen == plek.object);
+            assert_eq!(eigen.is_none(), bestaat(plek.hoofdgroep, plek.object));
+            assert!(eigen.is_none_or(|(_, ouder)| bestaat("OG", ouder)));
+        }
 
         fn dwgs(map: &std::path::Path, uit: &mut Vec<String>) {
             for item in std::fs::read_dir(map).unwrap().flatten() {

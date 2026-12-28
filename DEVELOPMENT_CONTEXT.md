@@ -4071,8 +4071,9 @@ gebruiker vond lijndikte, kleur en lijntype daar niet terug en keurde de tab af.
 nu weer een kopje onder de boom. Dichtgeklapt geeft het dezelfde ruimte.
 
 **Status wijzigen vraagt altijd om objecten.** Eerst gold het zonder selectie voor de
-hele tekening; de gebruiker wilde dat niet. Nu komt er een selectiestap
-(`SelectieKiezer`, gedeeld met match), daarna de dialoog. `ALL` typen selecteert alles.
+hele tekening; de gebruiker wilde dat niet. Sinds 2026-12-28 komt eerst de dialoog (van en
+naar) en dan de selectie (`SelectieKiezer`, gedeeld met match), ook op zijn verzoek. Was er
+al een selectie, dan is de dialoog genoeg. `ALL` typen selecteert alles.
 
 **Het kleurvakje is de kleurknop.** Een klik opent een palet (`kleur_popup`). Een
 `ImageButton` kan zijn plaatje niet wisselen en een `Sketch` meldt geen klik, dus staan
@@ -4143,9 +4144,10 @@ kaartbeelden met `PluginRequest::UpdatePanel` naar de titel van het venster.
   Nog te doen: de knop "Wijs aan" (voorstel 3).
 - **Vlak op functie, lijn op materiaal** (voorstel van Guido, 2026-12-28): PDOK kleurt naar
   functie en de NLCS-mapping legt een laag op materiaal, dus één laag kreeg meerdere kleuren.
-  `bgt::vlakplek` geeft het vlak een eigen `OG`-object; `vlakkleur` één kleur per laag. De NLCS
-  heeft geen vlakobject voor een inrit: `OG-WEG` is daarom alleen voor inritten. Autosnelweg,
-  autoweg en regionale weg delen `WEG_HOOFDSTRUCTUUR` en dus één kleur.
+  `bgt::vlakplek` geeft het vlak een eigen `OG`-object; `vlakkleur` één kleur per laag. Wat de
+  NLCS niet bij de wegen heeft (inrit, woonerf, drempel, berm, verkeerseiland,
+  voetgangersgebied en de drie soorten hoofdwegen) is op verzoek van Guido een eigen subobject
+  (`bgt::EIGEN`), met de eigenschappen van het object erboven.
 
 Bekeken in de echte host (Brink, Deventer; 1498 objecten): zoeken, slepen, met en zonder
 vlakken, grijs, bewaren, de keuze na een herstart, en ongedaan maken in één stap. Niet

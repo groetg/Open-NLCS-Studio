@@ -21,9 +21,11 @@ In gewone taal, nieuwste bovenaan.
   kleur, een stapje dunnere of dikkere lijn of een ander lijntype, en vervang symbolen door
   andere, ook eigen symbolen. Een beheerder bewaart de stijl voor het hele bedrijf. Daarna
   krijgt elke download die stijl.
+- **Status wijzigen**: u kiest nu eerst van welke naar welke status, en selecteert daarna de
+  objecten. De vorige keuze staat klaar.
 - **Vlakken van de BGT op functie**: gevulde vlakken van wegen staan nu op de laag van hun
-  functie, zoals rijweg, parkeerplaats, voetpad of inrit. De lijnen blijven op de laag van het
-  materiaal. Alles staat op ByLayer, en de vulkleur is per onderdeel te kiezen bij Stijl.
+  functie, zoals rijweg, drempel, parkeerplaats, voetpad, inrit of berm. De lijnen blijven op de laag van het
+  materiaal. Na het downloaden zoomt de tekening naar het gekozen gebied. Alles staat op ByLayer, en de vulkleur is per onderdeel te kiezen bij Stijl.
 - **Lijntype kiezen uit getekende lijnen**: een klik op het lijntype opent een breder
   venster. Elke lijn staat er getekend, met de naam klein ernaast. U kunt zoeken en
   bladeren; de lijntypen van de eigen hoofdgroep staan vooraan. Lijntypen voor

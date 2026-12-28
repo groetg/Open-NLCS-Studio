@@ -3823,6 +3823,8 @@ struct WizardState {
     /// Hier zet de achtergrondtaak neer wat het bijwerken van de bedrijfsmap
     /// opleverde; een netwerkmap kan traag zijn.
     bedrijf_uitkomst: Arc<Mutex<Option<BedrijfUitkomst>>>,
+    /// Van en naar bij de vorige keer Status wijzigen.
+    status_keuze: Option<(&'static str, &'static str)>,
     /// Het gebied van de laatste BGT-download.
     bgt_gebied: Option<bgt::Gebied>,
     /// De gebruiker mag de bedrijfsmap wijzigen.
@@ -3999,6 +4001,7 @@ impl Default for WizardState {
         Self {
             aangewezen: Arc::default(),
             bedrijf_uitkomst: Arc::default(),
+            status_keuze: None,
             bgt_gebied: None,
             bedrijf_beheer: false,
             bedrijf_veld: String::new(),
@@ -4121,9 +4124,9 @@ enum Aangewezen {
     SymboolWeg(PathBuf),
     /// Uit `KleurDialoog`.
     Kleur(CadColor),
-    /// De objecten waarvan de status wijzigt; daarna volgt `StatusDialoog`.
-    StatusSelectie(Vec<Handle>),
-    /// Uit `StatusDialoog`.
+    /// Uit `StatusDialoog`: van en naar; daarna volgt de selectie.
+    StatusKeuze(&'static str, &'static str),
+    /// Uit `StatusDialoog` als er al een selectie was, of na het selecteren.
     Status(status::StatusOpdracht),
     /// Uit `OndergrondDialoog`.
     Ondergrond(ondergrond::Opdracht),
@@ -4636,8 +4639,8 @@ impl InteractiveCommand for KleurDialoog {
 /// Laat de gebruiker objecten selecteren; Enter sluit af.
 struct SelectieKiezer {
     vraag: String,
-    /// Waar de selectie voor is: `Match` of `StatusSelectie`.
-    klaar: fn(Vec<Handle>) -> Aangewezen,
+    /// Waar de selectie voor is: `Match` of `Status`.
+    klaar: Box<dyn Fn(Vec<Handle>) -> Aangewezen + Send>,
     gekozen: Vec<Handle>,
     keuze: Arc<Mutex<Option<Aangewezen>>>,
 }
@@ -12960,7 +12963,7 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                             "NLCS match: selecteer de objecten die {} krijgen en druk op Enter",
                             doel
                         ),
-                        klaar: Aangewezen::Match,
+                        klaar: Box::new(Aangewezen::Match),
                         gekozen: Vec::new(),
                         keuze: Arc::clone(&state.wizard.aangewezen),
                     }));
@@ -13525,8 +13528,8 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 Some(Aangewezen::Kleur(kleur)) => {
                     Self::eigenschap_kleur_gekozen(state, host, kleur, &override_store_path())
                 }
-                Some(Aangewezen::StatusSelectie(handles)) => {
-                    Self::vraag_status(state, host, &handles)
+                Some(Aangewezen::StatusKeuze(van, naar)) => {
+                    Self::selecteer_voor_status(state, host, van, naar)
                 }
                 Some(Aangewezen::Status(opdracht)) => Self::wijzig_status(state, host, &opdracht),
                 Some(Aangewezen::Ondergrond(opdracht)) => {
@@ -23827,8 +23830,8 @@ mod tests {
 
     const BOOM: &str = "SGR-BOOM_10JR_1E GROOTTE_BREED_SNEL";
 
-    /// Klikt op "Status wijzigen", selecteert alles in Model en kiest `keuze` in
-    /// de dialoog. Geeft de regels uit de dialoog terug.
+    /// Klikt op "Status wijzigen", kiest `keuze` in de dialoog en selecteert dan
+    /// alles in Model. Geeft de regels uit de dialoog terug.
     fn wijzig_status(
         plugin: &mut NlcsOpentoolPlugin,
         host: &mut RecordingHost,
@@ -23836,23 +23839,10 @@ mod tests {
     ) -> Vec<String> {
         host.undo_groups.clear();
         assert!(plugin.dispatch(host, CMD_STATUS_WIJZIGEN));
-        let mut kiezer = host.interactive.take().expect("selectie");
-        assert!(kiezer.is_selection_gathering() && kiezer.modal_dialog().is_none());
-        let model = host.doc.block_records.get("*Model_Space").unwrap().handle;
-        let alles = host
-            .doc
-            .entities()
-            .map(EntityType::common)
-            .filter(|gemeen| gemeen.owner_handle == model)
-            .map(|gemeen| gemeen.handle)
-            .collect();
-        kiezer.on_selection_complete(alles);
-        assert!(matches!(kiezer.on_enter(), CommandStep::Done));
         let klaar = || HostNotification::CommandStateChanged {
             tab_id: 0,
             command: None,
         };
-        plugin.on_notification_with_host(host, None, klaar());
         let mut commando = host.interactive.take().expect("dialoog");
         let dialoog = commando.modal_dialog().unwrap();
         let options = dialoog
@@ -23860,7 +23850,7 @@ mod tests {
             .iter()
             .flat_map(|rij| &rij.controls)
             .find_map(|control| match control {
-                DialogControl::Choice { options, .. } => Some(options.clone()),
+                DialogControl::RadioGroup { options, .. } => Some(options.clone()),
                 _ => None,
             })
             .unwrap();
@@ -23873,6 +23863,20 @@ mod tests {
             },
         )]);
         commando.on_dialog_response(DialogResponse::Submitted(velden));
+        plugin.on_notification_with_host(host, None, klaar());
+        let mut kiezer = host.interactive.take().expect("selectie");
+        assert!(kiezer.is_selection_gathering() && kiezer.modal_dialog().is_none());
+        assert!(kiezer.prompt().contains(keuze));
+        let model = host.doc.block_records.get("*Model_Space").unwrap().handle;
+        let alles = host
+            .doc
+            .entities()
+            .map(EntityType::common)
+            .filter(|gemeen| gemeen.owner_handle == model)
+            .map(|gemeen| gemeen.handle)
+            .collect();
+        kiezer.on_selection_complete(alles);
+        assert!(matches!(kiezer.on_enter(), CommandStep::Done));
         plugin.on_notification_with_host(host, None, klaar());
         options
     }
@@ -23919,7 +23923,7 @@ mod tests {
 
         // Lijn, lijn buiten de tabel, boom, kruin, teen en talud.
         let options = wijzig_status(&mut plugin, &mut host, "Nieuw naar Bestaand");
-        assert_eq!(options[0], "Nieuw naar Bestaand (6 objecten)");
+        assert_eq!(options[0], "Nieuw naar Bestaand");
         assert!(options.iter().all(|o| !o.contains("naar Nieuw")));
         assert_eq!(laag(&host, 0), "B03-WE-VH-KANTVERHARDING-G");
         assert_eq!(
@@ -23967,6 +23971,17 @@ mod tests {
         lijn.common_mut().layer = "N-WE-VH-KANTVERHARDING-G".to_string();
         let handle = host.add_entities(vec![lijn])[0];
         assert!(plugin.dispatch(&mut host, CMD_STATUS_WIJZIGEN));
+        let mut dialoog = host.interactive.take().expect("dialoog");
+        let velden = DialogResponse::Submitted(HashMap::new());
+        assert!(matches!(
+            dialoog.on_dialog_response(velden),
+            CommandStep::Done
+        ));
+        let klaar = HostNotification::CommandStateChanged {
+            tab_id: 0,
+            command: None,
+        };
+        plugin.on_notification_with_host(&mut host, None, klaar);
         let mut kiezer = host.interactive.take().expect("selectie");
         assert!(matches!(kiezer.on_enter(), CommandStep::Cancel));
         plugin.on_notification_with_host(
@@ -24048,6 +24063,21 @@ mod tests {
             let goed = [0.5, 1.0];
             assert_eq!(maten, goed);
         }
+    }
+
+    /// Deze functies staan niet in de NLCS, maar hun lagen werken gewoon mee.
+    #[test]
+    fn eigen_objecten_van_de_bgt_hebben_een_laag() {
+        for (object, ouder) in nlcs_core::bgt::EIGEN {
+            let naam = format!("B-WE-OG-{object}-V");
+            let laag = LayerName::parse(&naam).unwrap();
+            let spec = status::spec_voor(&laag, "B").unwrap();
+            assert_eq!(spec.layer_name, naam);
+            assert_eq!(spec.obj.omschrijving, ouder);
+            assert!(ondergrond::ondergrondlaag(&naam).is_some());
+        }
+        let onbekend = LayerName::parse("B-WE-OG-WEG_BESTAATNIET-V").unwrap();
+        assert!(status::spec_voor(&onbekend, "B").is_none());
     }
 
     /// De stijl verandert lagen en symbolen, en gaat ook weer helemaal terug.
