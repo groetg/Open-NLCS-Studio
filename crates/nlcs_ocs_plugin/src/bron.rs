@@ -16,6 +16,7 @@ use nlcs_core::riool::{self, Aansluitingen, Lichaam, Maat, Stelsel};
 use serde_json::Value;
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
+use strengen::{Gegevens, PutGegevens, StrengGegevens};
 
 pub(super) const CMD_KADASTER: &str = "NLCS_KADASTER_DOWNLOADEN";
 pub(super) const CMD_RIOOL: &str = "NLCS_GWSW_DOWNLOADEN";
@@ -199,15 +200,19 @@ impl Bron {
 /// het eerste dat de NLCS kent, geldt. Alles in meters.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Deel {
-    hoofdgroep: &'static str,
-    objecten: Vec<String>,
+    pub hoofdgroep: &'static str,
+    pub objecten: Vec<String>,
     /// De hoogte van een lijn, symbool of tekst; een lichaam heeft zijn eigen hoogte.
-    z: f64,
-    wat: Wat,
+    pub z: f64,
+    pub wat: Wat,
+    /// Bij riolering: de streng of put waar dit bij hoort.
+    pub groep: Option<String>,
+    /// Alleen op het hoofdonderdeel van een groep.
+    pub gegevens: Option<Gegevens>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-enum Wat {
+pub(super) enum Wat {
     Lijn {
         punten: Vec<[f64; 2]>,
         gesloten: bool,
@@ -244,6 +249,8 @@ impl Deel {
             objecten: vec![object.to_string()],
             z: 0.0,
             wat,
+            groep: None,
+            gegevens: None,
         }
     }
 }
@@ -253,6 +260,8 @@ pub(super) struct BronOpdracht {
     bron: Bron,
     gebied: Gebied,
     delen: Vec<Deel>,
+    /// Bij riolering: de strengen gaan mee als een put verschuift.
+    net: Option<strengen::Net>,
     schaal_index: usize,
     /// Wat de gebruiker moet weten over de gegevens zelf.
     opmerking: Option<String>,
@@ -322,6 +331,14 @@ impl Vraag<'_> {
             bron: self.bron,
             gebied: self.gebied,
             delen,
+            net: (self.bron == Bron::Riool).then(|| {
+                strengen::Net::nieuw(
+                    self.keuzes[0] == 1,
+                    self.keuzes[1] == 1,
+                    self.letter * RIOOLTEKST,
+                    self.schaal_index,
+                )
+            }),
             schaal_index: self.schaal_index,
             opmerking,
         })))
@@ -560,23 +577,23 @@ fn kadaster_extra(soort: &str, feature: &Value) -> Vec<Deel> {
 
 /// Een leiding uit het GWSW. De lijn loopt van begin- naar eindpunt; zo is
 /// nagegaan bij Dijk en Waard, Zwolle, Breda en Utrecht.
-struct Leiding {
-    soort: String,
-    stelsel: Stelsel,
-    materiaal: String,
-    maat: Maat,
-    bob: [Option<f64>; 2],
-    lijnen: Vec<Vec<[f64; 2]>>,
+pub(super) struct Leiding {
+    pub soort: String,
+    pub stelsel: Stelsel,
+    pub materiaal: String,
+    pub maat: Maat,
+    pub bob: [Option<f64>; 2],
+    pub lijnen: Vec<Vec<[f64; 2]>>,
 }
 
-struct Put {
-    soort: String,
-    stelsel: Stelsel,
-    naam: String,
-    punt: [f64; 2],
-    maaiveld: Option<f64>,
-    maat: [f64; 2],
-    vorm: String,
+pub(super) struct Put {
+    pub soort: String,
+    pub stelsel: Stelsel,
+    pub naam: String,
+    pub punt: [f64; 2],
+    pub maaiveld: Option<f64>,
+    pub maat: [f64; 2],
+    pub vorm: String,
 }
 
 #[derive(Default)]
@@ -729,18 +746,10 @@ impl Riool {
         for put in &self.punten {
             bezet.tekst(put.punt, 0.0, 2.0 * letter);
         }
-        for leiding in &self.leidingen {
-            let objecten = riool::leiding(&leiding.soort, leiding.stelsel, &leiding.materiaal);
-            // Een goot ligt aan het maaiveld en is geen buis.
-            let is_buis = !leiding.soort.to_lowercase().contains("goot");
-            let hoogtes = match leiding.bob {
-                [Some(van), Some(tot)] if drie_d && is_buis && leiding.lijnen.len() == 1 => {
-                    Some([van, tot])
-                }
-                _ => None,
-            };
-            // Bovenop de buis, zodat de lijn en de teksten van boven te zien zijn.
-            let (mut z, mut opzij) = (0.0, 0.0);
+        let plekken: HashMap<[i64; 2], usize> = (self.punten.iter().enumerate())
+            .map(|(i, put)| (sleutel(put.punt), i))
+            .collect();
+        for (i, leiding) in self.leidingen.iter().enumerate() {
             for lijn in &leiding.lijnen {
                 let [a, b] = [lijn[0], lijn[1]];
                 let hoek = (b[1] - a[1]).atan2(b[0] - a[0]);
@@ -748,48 +757,32 @@ impl Riool {
                 richting
                     .entry(sleutel(lijn[lijn.len() - 1]))
                     .or_insert(hoek);
-                let lichaam = hoogtes.and_then(|bob| riool::buis(lijn, bob, &leiding.maat));
-                let mut deel = |z, wat| {
-                    delen.push(Deel {
-                        hoofdgroep: "RI",
-                        objecten: objecten.clone(),
-                        z,
-                        wat,
-                    });
-                };
-                if let Some(lichaam) = lichaam {
-                    buizen += 1;
-                    let toppen = lichaam.punten.iter().map(|p| p[2]);
-                    z = toppen.fold(f64::NEG_INFINITY, f64::max) + 0.01;
-                    opzij = leiding.maat.binnenmaat().map_or(0.0, |(b, _)| b / 2000.0);
-                    deel(0.0, Wat::Lichaam(lichaam));
-                } else {
-                    plat += 1;
+            }
+            let mut nieuw = leiding.delen(teksten, drie_d, letter, &mut bezet);
+            if let [lijn] = leiding.lijnen.as_slice() {
+                let putten = [lijn[0], lijn[lijn.len() - 1]]
+                    .map(|punt| plekken.get(&sleutel(punt)).map(|i| format!("P{i}")));
+                let mut gegevens = Some(StrengGegevens::van(leiding, lijn, putten));
+                for deel in &mut nieuw.delen {
+                    deel.groep = Some(format!("S{i}"));
+                    if matches!(deel.wat, Wat::Lijn { .. }) {
+                        deel.gegevens = gegevens.take().map(Gegevens::Streng);
+                    }
                 }
-                deel(
-                    z,
-                    Wat::Lijn {
-                        punten: lijn.clone(),
-                        gesloten: false,
-                    },
-                );
             }
-            if teksten {
-                let mut labels = leiding.labels(letter, opzij, &mut bezet);
-                zonder_tekst += usize::from(!labels.volledig);
-                zonder_richting += usize::from(leiding.stroomt_terug().is_none());
-                labels.delen.iter_mut().for_each(|deel| deel.z = z);
-                delen.append(&mut labels.delen);
-            }
+            buizen += nieuw.buizen;
+            plat += leiding.lijnen.len() - nieuw.buizen;
+            zonder_tekst += usize::from(teksten && !nieuw.volledig);
+            zonder_richting += usize::from(teksten && leiding.stroomt_terug().is_none());
+            delen.append(&mut nieuw.delen);
         }
         let mut putten_plat = 0;
-        for put in &self.punten {
+        for (i, put) in self.punten.iter().enumerate() {
+            let van = delen.len();
             let (objecten, symbool) = riool::punt(&put.soort, put.stelsel);
-            let lichaam = put.maaiveld.filter(|_| drie_d).and_then(|boven| {
-                let onder = self.aansluitingen.bodem(put.punt)?;
-                let hoek = richting.get(&sleutel(put.punt)).copied().unwrap_or(0.0);
-                riool::put(put.punt, onder, boven, put.maat, &put.vorm, hoek)
-            });
+            let onder = self.aansluitingen.bodem(put.punt).filter(|_| drie_d);
+            let hoek = richting.get(&sleutel(put.punt)).copied().unwrap_or(0.0);
+            let lichaam = put.lichaam(onder, hoek);
             let z = put.maaiveld.filter(|_| drie_d).map_or(0.0, |z| z + 0.01);
             putten_plat += usize::from(lichaam.is_none() && !put.soort.ends_with("olk"));
             let halve_maat = if lichaam.is_some() {
@@ -803,6 +796,8 @@ impl Riool {
                     objecten: objecten.clone(),
                     z: 0.0,
                     wat: Wat::Lichaam(lichaam),
+                    groep: None,
+                    gegevens: None,
                 });
             }
             delen.push(Deel {
@@ -815,6 +810,8 @@ impl Riool {
                     hoek: self.kolkhoek(put),
                     wit: false,
                 },
+                groep: None,
+                gegevens: Some(Gegevens::Put(PutGegevens::van(put, onder))),
             });
             // Kolken hebben een nummer waar in de tekening niets aan is.
             if teksten && !put.soort.ends_with("olk") {
@@ -822,6 +819,9 @@ impl Riool {
                     leader.z = z;
                     delen.push(leader);
                 }
+            }
+            for deel in &mut delen[van..] {
+                deel.groep = Some(format!("P{i}"));
             }
         }
         let mut opmerkingen = Vec::new();
@@ -857,7 +857,7 @@ impl Riool {
 }
 
 /// Hoe breed een tekst ongeveer is, in meters.
-fn breed(tekst: &str, letter: f64) -> f64 {
+pub(super) fn breed(tekst: &str, letter: f64) -> f64 {
     tekst.chars().count() as f64 * letter * 0.85
 }
 
@@ -871,6 +871,14 @@ pub(super) fn met_komma(getal: f64) -> String {
     }
 }
 
+/// Wat er van een leiding in de tekening komt.
+pub(super) struct LeidingDelen {
+    pub delen: Vec<Deel>,
+    /// Hoeveel lijnen ook een buis hebben.
+    pub buizen: usize,
+    pub volledig: bool,
+}
+
 struct Labels {
     delen: Vec<Deel>,
     /// Alles wat bekend is, paste erop.
@@ -878,6 +886,65 @@ struct Labels {
 }
 
 impl Leiding {
+    /// De lijn, in 3D de buis, en de gegevens erbij.
+    pub(super) fn delen(
+        &self,
+        teksten: bool,
+        drie_d: bool,
+        letter: f64,
+        bezet: &mut Bezet,
+    ) -> LeidingDelen {
+        let objecten = riool::leiding(&self.soort, self.stelsel, &self.materiaal);
+        // Een goot ligt aan het maaiveld en is geen buis.
+        let is_buis = !self.soort.to_lowercase().contains("goot");
+        let hoogtes = match self.bob {
+            [Some(van), Some(tot)] if drie_d && is_buis && self.lijnen.len() == 1 => {
+                Some([van, tot])
+            }
+            _ => None,
+        };
+        let mut uit = LeidingDelen {
+            delen: Vec::new(),
+            buizen: 0,
+            volledig: true,
+        };
+        // Bovenop de buis, zodat de lijn en de teksten van boven te zien zijn.
+        let (mut z, mut opzij) = (0.0, 0.0);
+        for lijn in &self.lijnen {
+            let mut deel = |z, wat| {
+                uit.delen.push(Deel {
+                    hoofdgroep: "RI",
+                    objecten: objecten.clone(),
+                    z,
+                    wat,
+                    groep: None,
+                    gegevens: None,
+                });
+            };
+            if let Some(lichaam) = hoogtes.and_then(|bob| riool::buis(lijn, bob, &self.maat)) {
+                uit.buizen += 1;
+                let toppen = lichaam.punten.iter().map(|p| p[2]);
+                z = toppen.fold(f64::NEG_INFINITY, f64::max) + 0.01;
+                opzij = self.maat.binnenmaat().map_or(0.0, |(b, _)| b / 2000.0);
+                deel(0.0, Wat::Lichaam(lichaam));
+            }
+            deel(
+                z,
+                Wat::Lijn {
+                    punten: lijn.clone(),
+                    gesloten: false,
+                },
+            );
+        }
+        if teksten {
+            let mut labels = self.labels(letter, opzij, bezet);
+            uit.volledig = labels.volledig;
+            labels.delen.iter_mut().for_each(|deel| deel.z = z);
+            uit.delen.append(&mut labels.delen);
+        }
+        uit
+    }
+
     fn lengte(&self) -> f64 {
         let zijden = self.lijnen.iter().flat_map(|lijn| lijn.windows(2));
         zijden.map(|z| lengte_van(z[0], z[1])).sum()
@@ -1051,6 +1118,8 @@ impl Leiding {
                         hoek: hoek + draai,
                         wit: opzij > 0.0,
                     },
+                    groep: None,
+                    gegevens: None,
                 });
             }
         }
@@ -1060,17 +1129,17 @@ impl Leiding {
 
 /// Waar al iets staat: leidingen, en de hartlijnen van teksten.
 #[derive(Default)]
-struct Bezet {
+pub(super) struct Bezet {
     lijnen: Vec<[[f64; 2]; 2]>,
     teksten: Vec<[[f64; 2]; 2]>,
 }
 
 impl Bezet {
-    fn lijn(&mut self, punten: &[[f64; 2]]) {
+    pub(super) fn lijn(&mut self, punten: &[[f64; 2]]) {
         self.lijnen.extend(punten.windows(2).map(|z| [z[0], z[1]]));
     }
 
-    fn tekst(&mut self, [x, y]: [f64; 2], hoek: f64, breed: f64) {
+    pub(super) fn tekst(&mut self, [x, y]: [f64; 2], hoek: f64, breed: f64) {
         let (dy, dx) = hoek.sin_cos();
         let half = breed / 2.0;
         self.teksten.push([
@@ -1147,19 +1216,46 @@ fn raakt_vak([a, b]: &[[f64; 2]; 2], min: [f64; 2], max: [f64; 2]) -> bool {
     van <= tot
 }
 
+/// Een regel tekst bij een put: de letterhoogte, de breedte, en hoe ver het midden
+/// boven of onder de streep ligt.
+type Regel = (f64, f64, f64);
+
+/// Het midden van een regel, vanaf de knik van de put af.
+fn regelmidden(
+    [kx, ky]: [f64; 2],
+    links: bool,
+    letter: f64,
+    (_, breedte, hoog): Regel,
+) -> [f64; 2] {
+    let langs = AANLOOP * letter + breedte / 2.0;
+    [if links { kx - langs } else { kx + langs }, ky + hoog]
+}
+
 impl Put {
-    /// Een leader vanaf de put, op de plek waar de teksten het minst over iets
-    /// anders heen vallen.
-    fn leader(&self, letter: f64, halve_maat: f64, bezet: &mut Bezet) -> Option<Deel> {
-        let naam = Some(self.naam.as_str()).filter(|naam| !matches!(*naam, "" | ":"));
-        let nummer = naam.map(str::to_string);
-        let hoogte = self.maaiveld.map(met_komma);
-        // Per regel de letter, de breedte en het midden boven of onder de streep.
+    /// Alleen met een bekende bodem, dekselhoogte en maat.
+    pub(super) fn lichaam(&self, onder: Option<f64>, hoek: f64) -> Option<Lichaam> {
+        riool::put(
+            self.punt,
+            onder?,
+            self.maaiveld?,
+            self.maat,
+            &self.vorm,
+            hoek,
+        )
+    }
+
+    fn nummer(&self) -> Option<String> {
+        let naam = self.naam.as_str();
+        (!matches!(naam, "" | ":")).then(|| naam.to_string())
+    }
+
+    fn regels(&self, letter: f64) -> Vec<Regel> {
         let regel = |tekst: &Option<String>, letter: f64, omhoog: f64| {
             let tekst = tekst.as_ref()?;
             Some((letter, breed(tekst, letter), omhoog * letter))
         };
-        let regels: Vec<_> = match nummer {
+        let (nummer, hoogte) = (self.nummer(), self.maaiveld.map(met_komma));
+        match nummer {
             Some(_) => [
                 regel(&nummer, PUTNUMMER * letter, 0.7),
                 regel(&hoogte, letter, -1.1),
@@ -1168,7 +1264,28 @@ impl Put {
         }
         .into_iter()
         .flatten()
-        .collect();
+        .collect()
+    }
+
+    /// Houdt de plek van een leader vrij.
+    pub(super) fn bezet_leader(
+        &self,
+        [begin, knik]: [[f64; 2]; 2],
+        links: bool,
+        letter: f64,
+        bezet: &mut Bezet,
+    ) {
+        for regel in self.regels(letter) {
+            bezet.tekst(regelmidden(knik, links, letter, regel), 0.0, regel.1);
+        }
+        bezet.lijn(&[begin, knik]);
+    }
+
+    /// Een leader vanaf de put, op de plek waar de teksten het minst over iets
+    /// anders heen vallen.
+    fn leader(&self, letter: f64, halve_maat: f64, bezet: &mut Bezet) -> Option<Deel> {
+        let (nummer, hoogte) = (self.nummer(), self.maaiveld.map(met_komma));
+        let regels = self.regels(letter);
         if regels.is_empty() {
             return None;
         }
@@ -1181,11 +1298,6 @@ impl Put {
             let ver = straal + ver * letter;
             (begin, [x + ver * cos, y + ver * sin])
         };
-        // Het midden van een regel, vanaf de knik van de put af.
-        let midden = |[kx, ky]: [f64; 2], breedte: f64, omhoog: f64| {
-            let langs = (AANLOOP * letter + breedte / 2.0).copysign(kx - x);
-            [kx + langs, ky + omhoog]
-        };
         const HOEKEN: [f64; 16] = [
             45.0, 135.0, -45.0, -135.0, 70.0, 110.0, -70.0, -110.0, 25.0, 155.0, -25.0, -155.0,
             5.0, 175.0, -5.0, -175.0,
@@ -1195,15 +1307,13 @@ impl Put {
             .into_iter()
             .flat_map(|ver| HOEKEN.map(|graden| plekken(ver, graden)));
         let (begin, knik) = kandidaten.min_by_key(|(begin, knik)| {
-            let teksten = regels.iter().map(|(letter, breedte, omhoog)| {
-                buurt.last(midden(*knik, *breedte, *omhoog), 0.0, *breedte, *letter)
+            let teksten = regels.iter().map(|regel| {
+                let midden = regelmidden(*knik, knik[0] < x, letter, *regel);
+                buurt.last(midden, 0.0, regel.1, regel.0)
             });
             teksten.sum::<usize>() + buurt.kruist([*begin, *knik])
         })?;
-        for (_, breedte, omhoog) in &regels {
-            bezet.tekst(midden(knik, *breedte, *omhoog), 0.0, *breedte);
-        }
-        bezet.lijn(&[begin, knik]);
+        self.bezet_leader([begin, knik], knik[0] < x, letter, bezet);
         let object = if nummer.is_some() {
             "PUTNUMMER"
         } else {
@@ -1220,7 +1330,7 @@ impl Put {
     }
 }
 
-fn lengte_van(a: [f64; 2], b: [f64; 2]) -> f64 {
+pub(super) fn lengte_van(a: [f64; 2], b: [f64; 2]) -> f64 {
     (b[0] - a[0]).hypot(b[1] - a[1])
 }
 
@@ -1383,6 +1493,150 @@ impl InteractiveCommand for Melding {
     }
 }
 
+/// Naam, schaal en attributen van een geladen symbool.
+type Blok = (String, f64, Vec<AttributeEntity>);
+
+/// Maakt van losse delen echte objecten in de tekening, met hun laag, blok en
+/// tekststijl.
+pub(super) struct Tekenaar {
+    lagen: Lagen,
+    symbolen: Vec<SymbolEntry>,
+    units: i16,
+    schaal_index: usize,
+    pub per_meter: f64,
+    blokken: HashMap<&'static str, Option<Blok>>,
+    stijlen: HashMap<&'static str, Option<TekstStijl>>,
+}
+
+impl Tekenaar {
+    pub(super) fn nieuw(lagen: Lagen, units: i16, schaal_index: usize) -> Self {
+        Self {
+            lagen,
+            symbolen: alle_symbolen(),
+            units,
+            schaal_index,
+            per_meter: if units == 4 { 1000.0 } else { 1.0 },
+            blokken: HashMap::new(),
+            stijlen: HashMap::new(),
+        }
+    }
+
+    fn stijl_voor(&mut self, host: &mut dyn HostApi, element: &'static str) -> Option<TekstStijl> {
+        let (units, schaal_index) = (self.units, self.schaal_index);
+        let stijl = self.stijlen.entry(element).or_insert_with(|| {
+            let hoogte = TEKST_HOOGTE_OPTIES.iter().position(|o| o.code == element)?;
+            tekst_stijl_voor(units, schaal_index, hoogte, false)
+                .filter(|stijl| NlcsOpentoolPlugin::ensure_nlcs_tekststijl(stijl, host).is_ok())
+        });
+        stijl.clone()
+    }
+
+    pub(super) fn entiteit(
+        &mut self,
+        state: &mut PluginState,
+        host: &mut dyn HostApi,
+        deel: Deel,
+    ) -> Option<EntityType> {
+        let per_meter = self.per_meter;
+        let z = deel.z * per_meter;
+        let op_plek = |[x, y]: [f64; 2]| Vector3::new(x * per_meter, y * per_meter, z);
+        let element = match &deel.wat {
+            Wat::Lijn { .. } | Wat::Lichaam(_) => "G",
+            Wat::Symbool { .. } => "S",
+            Wat::Tekst { element, .. } => element,
+            Wat::Leader { nummer: None, .. } => "T25",
+            Wat::Leader { .. } => "T35",
+        };
+        let laag = deel.objecten.iter().find_map(|object| {
+            let plek = (deel.hoofdgroep, object.as_str());
+            self.lagen.laag(state, host, plek, element, None)
+        })?;
+        Some(match deel.wat {
+            Wat::Lijn { punten, gesloten } => {
+                let mut lijn = if gesloten {
+                    LwPolyline::from_points(bgt::rand(&punten, per_meter))
+                } else {
+                    let punten = punten
+                        .iter()
+                        .map(|[x, y]| Vector2::new(x * per_meter, y * per_meter));
+                    LwPolyline::from_points(punten.collect())
+                };
+                lijn.is_closed = gesloten;
+                lijn.elevation = z;
+                lijn.common.layer = laag;
+                EntityType::LwPolyline(lijn)
+            }
+            Wat::Lichaam(lichaam) => EntityType::Mesh(als_mesh(&lichaam, per_meter, &laag)),
+            Wat::Leader {
+                nummer,
+                hoogte,
+                begin,
+                knik,
+            } => {
+                let stijl = self.stijl_voor(host, "T25");
+                let letter = stijl.as_ref().map_or(0.5 * per_meter, |s| s.height_units());
+                let mut leader = als_leader(
+                    [nummer, hoogte],
+                    [op_plek(begin), op_plek(knik)],
+                    letter,
+                    &laag,
+                );
+                let doc = host.document();
+                leader.text_style_handle = stijl
+                    .and_then(|stijl| doc.text_styles.get(&stijl.name))
+                    .map(|stijl| stijl.handle);
+                leader.context.text_style_handle = leader.text_style_handle;
+                leader.style_handle = doc.objects.values().find_map(|object| match object {
+                    ObjectType::MultiLeaderStyle(stijl) => Some(stijl.handle),
+                    _ => None,
+                });
+                EntityType::MultiLeader(Box::new(leader))
+            }
+            Wat::Symbool {
+                naam,
+                punt,
+                hoek,
+                wit,
+            } => {
+                let blok = self.blokken.entry(naam).or_insert_with(|| {
+                    NlcsOpentoolPlugin::ondergrondblok(
+                        host,
+                        naam,
+                        &self.symbolen,
+                        self.units,
+                        self.schaal_index,
+                    )
+                });
+                let Some((blok, factor, _)) = blok else {
+                    return None;
+                };
+                let mut insert =
+                    Insert::new(blok.clone(), op_plek(punt)).with_uniform_scale(*factor);
+                insert.rotation = hoek;
+                if wit {
+                    insert.common.color = Color::Index(7);
+                }
+                insert.common.layer = laag;
+                EntityType::Insert(insert)
+            }
+            Wat::Tekst {
+                tekst,
+                punt,
+                hoek,
+                element,
+            } => {
+                let stijl = self.stijl_voor(host, element);
+                let mut tekst = ondergrond::tekst(&tekst, op_plek(punt), hoek, &laag);
+                if let Some(stijl) = stijl {
+                    tekst.style = stijl.name.clone();
+                    tekst.height = stijl.height_units();
+                }
+                EntityType::Text(tekst)
+            }
+        })
+    }
+}
+
 impl NlcsOpentoolPlugin {
     /// Een download zonder resultaat: een venster, want een regel in de
     /// opdrachtregel valt niet op als de tekening leeg blijft.
@@ -1404,125 +1658,35 @@ impl NlcsOpentoolPlugin {
             bron,
             gebied,
             delen,
+            net,
             schaal_index,
             opmerking,
         } = opdracht;
         host.begin_undo_group(&format!("NLCS {}", bron.titel()));
         let units = Self::insert_units(state, host);
-        let per_meter = if units == 4 { 1000.0 } else { 1.0 };
-        let mut lagen = Lagen::nieuw(state);
-        let symbolen = alle_symbolen();
-        let mut blokken: HashMap<&'static str, _> = HashMap::new();
-        let mut stijlen: HashMap<&str, Option<TekstStijl>> = HashMap::new();
-        let mut stijl_voor = |host: &mut dyn HostApi, element: &'static str| {
-            let stijl = stijlen.entry(element).or_insert_with(|| {
-                let hoogte = TEKST_HOOGTE_OPTIES.iter().position(|o| o.code == element)?;
-                tekst_stijl_voor(units, schaal_index, hoogte, false)
-                    .filter(|stijl| Self::ensure_nlcs_tekststijl(stijl, host).is_ok())
-            });
-            stijl.clone()
-        };
+        let mut tekenaar = Tekenaar::nieuw(Lagen::nieuw(state), units, schaal_index);
+        let per_meter = tekenaar.per_meter;
         let aantal = delen.len();
-        let mut entiteiten = Vec::new();
-        let mut namen = false;
-        for deel in delen {
-            let z = deel.z * per_meter;
-            let op_plek = |[x, y]: [f64; 2]| Vector3::new(x * per_meter, y * per_meter, z);
-            let element = match &deel.wat {
-                Wat::Lijn { .. } | Wat::Lichaam(_) => "G",
-                Wat::Symbool { .. } => "S",
-                Wat::Tekst { element, .. } => element,
-                Wat::Leader { nummer: None, .. } => "T25",
-                Wat::Leader { .. } => "T35",
-            };
-            let laag = deel.objecten.iter().find_map(|object| {
-                lagen.laag(state, host, (deel.hoofdgroep, object), element, None)
-            });
-            let Some(laag) = laag else { continue };
-            entiteiten.push(match deel.wat {
-                Wat::Lijn { punten, gesloten } => {
-                    let mut lijn = if gesloten {
-                        LwPolyline::from_points(bgt::rand(&punten, per_meter))
-                    } else {
-                        let punten = punten
-                            .iter()
-                            .map(|[x, y]| Vector2::new(x * per_meter, y * per_meter));
-                        LwPolyline::from_points(punten.collect())
-                    };
-                    lijn.is_closed = gesloten;
-                    lijn.elevation = z;
-                    lijn.common.layer = laag;
-                    EntityType::LwPolyline(lijn)
-                }
-                Wat::Lichaam(lichaam) => EntityType::Mesh(als_mesh(&lichaam, per_meter, &laag)),
-                Wat::Leader {
-                    nummer,
-                    hoogte,
-                    begin,
-                    knik,
-                } => {
-                    let stijl = stijl_voor(host, "T25");
-                    let letter = stijl.as_ref().map_or(0.5 * per_meter, |s| s.height_units());
-                    let mut leader = als_leader(
-                        [nummer, hoogte],
-                        [op_plek(begin), op_plek(knik)],
-                        letter,
-                        &laag,
-                    );
-                    let doc = host.document();
-                    leader.text_style_handle = stijl
-                        .and_then(|stijl| doc.text_styles.get(&stijl.name))
-                        .map(|stijl| stijl.handle);
-                    leader.context.text_style_handle = leader.text_style_handle;
-                    leader.style_handle = doc.objects.values().find_map(|object| match object {
-                        ObjectType::MultiLeaderStyle(stijl) => Some(stijl.handle),
-                        _ => None,
-                    });
-                    EntityType::MultiLeader(Box::new(leader))
-                }
-                Wat::Symbool {
-                    naam,
-                    punt,
-                    hoek,
-                    wit,
-                } => {
-                    let blok = blokken.entry(naam).or_insert_with(|| {
-                        Self::ondergrondblok(host, naam, &symbolen, units, schaal_index)
-                    });
-                    let Some((blok, factor, _)) = blok else {
-                        continue;
-                    };
-                    let mut insert =
-                        Insert::new(blok.clone(), op_plek(punt)).with_uniform_scale(*factor);
-                    insert.rotation = hoek;
-                    if wit {
-                        insert.common.color = Color::Index(7);
-                    }
-                    insert.common.layer = laag;
-                    EntityType::Insert(insert)
-                }
-                Wat::Tekst {
-                    tekst,
-                    punt,
-                    hoek,
-                    element,
-                } => {
-                    let stijl = stijl_voor(host, element);
-                    namen |= deel.hoofdgroep == "OG";
-                    let mut tekst = ondergrond::tekst(&tekst, op_plek(punt), hoek, &laag);
-                    if let Some(stijl) = stijl {
-                        tekst.style = stijl.name.clone();
-                        tekst.height = stijl.height_units();
-                    }
-                    EntityType::Text(tekst)
-                }
-            });
+        let namen = delen.iter().any(|deel| deel.hoofdgroep == "OG");
+        let mut getekend = Vec::new();
+        for mut deel in delen {
+            let (groep, gegevens) = (deel.groep.take(), deel.gegevens.take());
+            if let Some(entiteit) = tekenaar.entiteit(state, host, deel) {
+                getekend.push(strengen::Getekend {
+                    entiteit,
+                    groep,
+                    gegevens,
+                });
+            }
         }
-        let gelukt = host
-            .add_entities(entiteiten)
-            .iter()
-            .filter(|handle| !handle.is_null())
-            .count();
+        let gelukt = match net {
+            Some(net) => net.teken(host, getekend),
+            None => {
+                let entiteiten = getekend.into_iter().map(|g| g.entiteit).collect();
+                let handles = host.add_entities(entiteiten);
+                handles.iter().filter(|handle| !handle.is_null()).count()
+            }
+        };
         if namen {
             // Straatnamen en huisnummers volgen de stijl van de BGT.
             let stijl = stijl::Stijl::laad();
@@ -1597,14 +1761,16 @@ pub(super) fn proefriool(drie_d: bool) -> BronOpdracht {
         vec![],
     ]);
     let (delen, opmerking) = riool.delen(true, drie_d, 0.5);
+    let schaal_index = SCHAAL_UI
+        .iter()
+        .position(|(_, n)| *n == Some("200"))
+        .unwrap();
     BronOpdracht {
         bron: Bron::Riool,
         gebied: Gebied::rond([x, y], 100.0, 100.0),
         delen,
-        schaal_index: SCHAAL_UI
-            .iter()
-            .position(|(_, n)| *n == Some("200"))
-            .unwrap(),
+        net: Some(strengen::Net::nieuw(true, drie_d, 0.5, schaal_index)),
+        schaal_index,
         opmerking,
     }
 }

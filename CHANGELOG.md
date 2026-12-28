@@ -12,6 +12,11 @@ In gewone taal, nieuwste bovenaan.
   plek waar de teksten leesbaar blijven. In 3D komen de buizen en putten erbij, op hoogte en
   met hun echte maat. Levert een gemeente geen rioolgegevens aan, dan zegt een venster dat.
   Bron: Stichting RIONED via PDOK.
+- **Strengen gaan mee met de put**: verplaats een put uit het GWSW en de aangesloten buizen,
+  BOB's, strenglengte, verhang en stroomrichting gaan mee, in 2D en in 3D. De BOB blijft
+  gelijk; het verhang volgt uit de nieuwe lengte. Verschuift u het eind van een buis zelf of
+  een put in 3D, dan werkt de plugin alles bij zodra u op Esc drukt. Eén keer ongedaan maken
+  zet alles terug. Voor riolering die u eerder hebt gedownload, geldt dit niet.
 - **AHN downloaden** (tab Tools): hoogtes op een vast raster, of alleen waar u klikt.
   Standaard uit de nieuwste versie die het gebied dekt; AHN1 tot en met AHN6 zijn te kiezen.
 - **Kolken liggen langs de weg**: het symbool draait mee met de rand van de rijbaan of

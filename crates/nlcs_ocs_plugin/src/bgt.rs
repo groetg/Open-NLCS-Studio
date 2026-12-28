@@ -1105,6 +1105,8 @@ impl InteractiveCommand for BgtDialoog {
 
 /// De lagen voor één download: elke laag wordt één keer gemaakt.
 pub(super) struct Lagen {
+    status: String,
+    substatus: Option<u8>,
     discipline: String,
     gemaakt: HashMap<String, Option<String>>,
 }
@@ -1112,10 +1114,22 @@ pub(super) struct Lagen {
 impl Lagen {
     pub(super) fn nieuw(state: &PluginState) -> Self {
         Self {
+            status: "B".to_string(),
+            substatus: None,
             discipline: discipline_codes()
                 .get(state.wizard.discipline_index)
                 .cloned()
                 .unwrap_or_else(|| "WE".to_string()),
+            gemaakt: HashMap::new(),
+        }
+    }
+
+    /// Lagen met de status en vakdiscipline van een bestaande laag.
+    pub(super) fn zoals(laag: &LayerName) -> Self {
+        Self {
+            status: laag.status.clone(),
+            substatus: laag.substatus,
+            discipline: laag.discipline.clone(),
             gemaakt: HashMap::new(),
         }
     }
@@ -1130,8 +1144,8 @@ impl Lagen {
         vulkleur: Option<[u8; 3]>,
     ) -> Option<String> {
         let laag = LayerName::build(
-            "B",
-            None,
+            &self.status,
+            self.substatus,
             &self.discipline,
             hoofdgroep,
             object,
@@ -1142,7 +1156,7 @@ impl Lagen {
         if let Some(laag) = self.gemaakt.get(&naam) {
             return laag.clone();
         }
-        let gemaakt = status::spec_voor(&laag, "B").and_then(|spec| {
+        let gemaakt = status::spec_voor(&laag, &self.status).and_then(|spec| {
             let vulling = vulkleur.map(|[r, g, b]| (Some(Vulkleur::Rgb(r, g, b)), false));
             if !NlcsOpentoolPlugin::maak_laag_van(state, host, spec, vulling, false) {
                 return None;

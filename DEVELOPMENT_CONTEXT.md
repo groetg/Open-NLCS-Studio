@@ -4219,5 +4219,31 @@ Breda (kolken), Deventer (venster zonder gegevens), Kadaster en AHN6 in Deventer
 klikken), BGT in Deventer. Niet bekeken: tekening in millimeters, oudere AHN-versies in de host,
 een gebied van 1 km², en de leaders in een ander CAD-programma.
 
-**Volgende stap (voorstel)**: dynamische strengen. Gegevens als XDATA op buis en put, en
-opnieuw tekenen als een put is verplaatst, zoals bij het talud.
+## Dynamische strengen — 2026-12-28
+
+`strengen.rs`. Putsymbool en rioollijn dragen hun gegevens als XDATA (`RIOOLPUT`,
+`RIOOLSTRENG`), met de eigen handle (herkent kopieën, zoals bij het talud), de handles van de
+putten aan beide einden en die van de bijbehorende teksten, pijl, buis en leader. Bij een put
+staat ook de plek waar de strengen op aansluiten; wijkt het symbool daarvan af, dan is de put
+verschoven. Onderdelen worden op hun plek gewijzigd, zodat eigen kleuren en een versleepte
+leader blijven.
+
+- **Wanneer**: `DocumentChangedDelta`, met `begin_undo_group_joining` voor één stap ongedaan
+  maken. Bij slepen met een greep meldt v2026.53 al wijzigingen vóór de eigen stap `GRIP`
+  bestaat; een reactie daarop kwam bij de vórige stap terecht, en ongedaan maken zette dan
+  alleen de put terug. `drawing.edits@1` (API v104) noemt MOVE en ongedaan maken, maar geen
+  grepen. Gemeten: een symbool geeft precies twee meldingen (begin en loslaten), een lijn
+  of mesh doorlopend. Dus: bekende opdracht of niet geselecteerd = meteen, symbool = bij de
+  tweede melding, de rest = als de selectie verandert, ongedaan maken = nooit.
+- **Records**: na het openen van een bestand wint bij opslaan de oude ruwe EED, behalve na
+  `write_record`. `update_entities` met nieuwe XDATA mag dus alleen voor net geplaatste
+  objecten.
+- **Losse einden**: twee buizen sluiten soms zonder put op elkaar aan (34 van de 134 einden in
+  Heerhugowaard hebben geen put, deels door de rand van de download). Blijft de andere buis
+  liggen, dan blijft het eind liggen.
+- Een buis die in meer stukken uit het GWSW komt, blijft los.
+
+Bekeken in de echte host in Heerhugowaard, 2D en 3D: greep, MOVE met een kruisend venster,
+ongedaan maken en opnieuw, kopie van een put, eind van een buis slepen, en opslaan als DWG,
+openen en weer slepen. Niet bekeken: het 3D-lichaam van een put slepen (wel getest zonder
+host) en een tekening in millimeters.

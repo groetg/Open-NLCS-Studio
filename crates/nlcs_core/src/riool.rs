@@ -33,6 +33,22 @@ impl Stelsel {
         }
     }
 
+    /// Omgekeerd van `naam`; een onbekende naam is `Overig`.
+    pub fn van_naam(naam: &str) -> Self {
+        [
+            Stelsel::Drainage,
+            Stelsel::Pers,
+            Stelsel::Vacuum,
+            Stelsel::Itr,
+            Stelsel::Hwa,
+            Stelsel::Dwa,
+            Stelsel::Gwa,
+        ]
+        .into_iter()
+        .find(|stelsel| stelsel.naam() == naam)
+        .unwrap_or(Stelsel::Overig)
+    }
+
     /// Uit de soort van de leiding, en anders uit het soort stelsel. "Rioolstelsel"
     /// zegt niets: daar kan alles in zitten.
     pub fn van(soort: &str, stelseltype: &str) -> Self {

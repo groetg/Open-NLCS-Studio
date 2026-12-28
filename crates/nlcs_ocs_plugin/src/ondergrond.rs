@@ -8,7 +8,7 @@ use nlcs_core::bgt;
 use stijl::{Namen, Stijl};
 
 /// De eerste schaal zonder Annotatief; de ondergrond heeft een vaste schaal.
-const EERSTE_SCHAAL: usize = 1;
+pub(super) const EERSTE_SCHAAL: usize = 1;
 const RAND: Color = {
     let [r, g, b] = bgt::RANDKLEUR;
     Color::Rgb { r, g, b }

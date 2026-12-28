@@ -131,6 +131,7 @@ mod lijntype;
 mod ondergrond;
 mod status;
 mod stijl;
+mod strengen;
 mod talud;
 
 use acadrust::entities::{AttributeEntity, EntityCommon, Insert};
@@ -4084,6 +4085,9 @@ struct PluginState {
     /// Ring buffer of recent command-line messages for `NLCS_DIAG` (section
     /// 5.3.5: replace "send me a screenshot" with "send me this output").
     recent_messages: Vec<String>,
+    /// De tab en versie van de laatste `DocumentChangedDelta`.
+    riool_versie: Option<(u64, u64)>,
+    riool_wacht: Option<strengen::Wacht>,
 }
 
 /// What `create_layer` should do for a layer, decided from facts read out
@@ -14023,9 +14027,21 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                     Self::herstel_hatch_venster(state, host);
                 }
             }
-            HostNotification::DocumentChangedDelta { added, .. } if !added.is_empty() => {
+            HostNotification::DocumentChangedDelta {
+                tab_id,
+                version,
+                added,
+                modified,
+                ..
+            } => {
                 let state = self.state.get_mut().unwrap();
-                Self::masker_nieuwe_tekst(state, host, &added);
+                if !added.is_empty() {
+                    Self::masker_nieuwe_tekst(state, host, &added);
+                }
+                Self::volg_wijziging(state, host, (tab_id, version), &modified);
+            }
+            HostNotification::SelectionChangedDigest { .. } => {
+                Self::volg_na_selectie(self.state.get_mut().unwrap(), host);
             }
             _ => {}
         }
@@ -14104,6 +14120,7 @@ mod tests {
         run_commands: Vec<String>,
         weiger_run_command: bool,
         geannuleerd: usize,
+        geselecteerd: Vec<Handle>,
         /// Objecten, blokken en XDATA komen echt in `doc`, zoals in de host.
         echt: bool,
         /// Synthetic handles returned by `add_entities`.
@@ -14141,6 +14158,7 @@ mod tests {
         fn default() -> Self {
             Self {
                 gewijzigde_lagen: Vec::new(),
+                geselecteerd: Vec::new(),
                 doc: Default::default(),
                 panel_updates: Vec::new(),
                 toggled_panels: Vec::new(),
@@ -14322,6 +14340,9 @@ mod tests {
                 .map(|h| self.batch.iter().find(|e| e.common().handle == *h).cloned())
                 .collect())
         }
+        fn selection(&self) -> Vec<Handle> {
+            self.geselecteerd.clone()
+        }
         fn update_entity(&mut self, entity: EntityType) -> bool {
             if self.echt {
                 let Some(oud) = self.doc.get_entity_mut(entity.common().handle) else {
@@ -14384,7 +14405,7 @@ mod tests {
             let Some(entity) = self.doc.get_entity_mut(handle).filter(|_| self.echt) else {
                 return false;
             };
-            entity.common_mut().extended_data.add_record(record);
+            entity.common_mut().extended_data.upsert_record(record);
             true
         }
         fn remove_record(
@@ -24282,6 +24303,118 @@ mod tests {
             assert!(hoogtes.contains(&("NLCS-ISO-M200-T25".to_string(), 500)));
             let plat = host.info_messages.iter().any(|m| m.contains("1 van de 2"));
             assert_eq!(plat, drie_d, "{:?}", host.info_messages);
+        }
+    }
+
+    /// Een put verschuiven, met het symbool of in 3D met het lichaam: de streng
+    /// volgt, en een tweede melding verandert niets meer.
+    #[test]
+    fn strengen_volgen_een_verschoven_put() {
+        for (drie_d, met_lichaam) in [(false, false), (true, false), (true, true)] {
+            let mut plugin = NlcsOpentoolPlugin::default();
+            let mut host = RecordingHost {
+                echt: true,
+                ..RecordingHost::default()
+            };
+            let state = plugin.state.get_mut().unwrap();
+            NlcsOpentoolPlugin::teken_bron(state, &mut host, bron::proefriool(drie_d));
+            let aantal = host.doc.entities().count();
+            let melding = |host: &RecordingHost, modified: Vec<Handle>| {
+                HostNotification::DocumentChangedDelta {
+                    tab_id: host.tab_id(),
+                    version: 7,
+                    added: Vec::new(),
+                    modified,
+                    deleted: Vec::new(),
+                    records: Vec::new(),
+                    snapshot: None,
+                    full_refresh_required: false,
+                }
+            };
+            let alles: Vec<Handle> = host.doc.entities().map(|e| e.common().handle).collect();
+            let voor = host.undo_groups.len();
+            let m = melding(&host, alles);
+            plugin.on_notification_with_host(&mut host, None, m);
+            assert_eq!(host.undo_groups.len(), voor, "tekenen zelf telt niet");
+
+            let put = "B-BH-RI-GWA_RIOOLPUT_OVERSTORTPUT-";
+            let put_laag = format!("{put}{}", if met_lichaam { "G" } else { "S" });
+            let mut geraakt = Handle::NULL;
+            for entiteit in host.doc.entities_mut() {
+                if entiteit.common().layer != put_laag {
+                    continue;
+                }
+                geraakt = entiteit.common().handle;
+                match entiteit {
+                    EntityType::Insert(insert) => insert.insert_point.x -= 10.0,
+                    EntityType::Mesh(mesh) => {
+                        mesh.vertices.iter_mut().for_each(|v| v.x -= 10.0);
+                    }
+                    _ => panic!(),
+                }
+            }
+            // Met een greep: eerst een melding bij het begin van het slepen. Een
+            // symbool is bij de tweede losgelaten; op een 3D-lichaam wachten we tot
+            // de selectie verandert.
+            host.geselecteerd = vec![geraakt];
+            let deselectie = HostNotification::SelectionChangedDigest {
+                tab_id: host.tab_id(),
+                revision: 2,
+                count: 0,
+            };
+            let m = melding(&host, vec![geraakt]);
+            let stappen = [
+                (m.clone(), 0),
+                (m.clone(), if met_lichaam { 0 } else { 2 }),
+                (deselectie, 2),
+                (m, 2),
+            ];
+            for (m, erbij) in stappen {
+                plugin.on_notification_with_host(&mut host, None, m);
+                assert_eq!(host.undo_groups.len(), voor + erbij);
+            }
+            host.geselecteerd.clear();
+            assert!(host.error_messages.is_empty(), "{:?}", host.error_messages);
+            assert_eq!(host.doc.entities().count(), aantal);
+            let mut teksten = Vec::new();
+            for entiteit in host.doc.entities() {
+                let laag = entiteit.common().layer.as_str();
+                match entiteit {
+                    EntityType::Text(t) => teksten.push(t.value.as_str()),
+                    EntityType::Insert(i) if laag.starts_with(put) => {
+                        assert!((i.insert_point.x - 120_990.0).abs() < 1e-6);
+                    }
+                    EntityType::LwPolyline(l) if l.vertices[0].location.y < 487_005.0 => {
+                        assert!((l.vertices[0].location.x - 120_990.0).abs() < 1e-6);
+                        assert!((l.vertices[1].location.x - 121_040.0).abs() < 1e-6);
+                    }
+                    EntityType::Mesh(m) => {
+                        let x = m.vertices.iter().map(|v| v.x);
+                        let links = x.fold(f64::INFINITY, f64::min);
+                        assert!((links - 120_990.0).abs() < 0.6, "{links}");
+                    }
+                    EntityType::MultiLeader(l) => {
+                        let begin = l.context.leader_roots[0].lines[0].points[0];
+                        assert!((begin.x - 120_990.0).abs() < 1.0, "{begin:?}");
+                    }
+                    _ => {}
+                }
+            }
+            assert!(teksten.contains(&"50,00 m  1:500"), "{teksten:?}");
+            assert!(teksten.contains(&"40,00 m"), "{teksten:?}");
+
+            // Een kopie van de put trekt niets mee.
+            let mut kopie = host.doc.entities().find_map(|e| match e {
+                EntityType::Insert(i) if i.common.layer == format!("{put}S") => Some(i.clone()),
+                _ => None,
+            });
+            let kopie = kopie.as_mut().unwrap();
+            kopie.common.handle = Handle::NULL;
+            kopie.insert_point.x += 99.0;
+            let handles = host.add_entities(vec![EntityType::Insert(kopie.clone())]);
+            let m = melding(&host, handles);
+            plugin.on_notification_with_host(&mut host, None, m);
+            assert_eq!(host.undo_groups.len(), voor + 2);
         }
     }
 
