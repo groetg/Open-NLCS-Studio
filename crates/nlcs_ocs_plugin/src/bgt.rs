@@ -852,6 +852,19 @@ impl BgtDialoog {
                     },
                 ],
             })
+            .with_control(DialogControl::Row {
+                controls: vec![
+                    DialogControl::Label {
+                        id: "bgt_in_tekening".to_string(),
+                        text: "Of kies het gebied in de tekening:".to_string(),
+                        align_h: None,
+                    },
+                    knop(RECHTHOEK, "Rechthoek selecteren"),
+                    knop(VENSTER, "Venster aanwijzen"),
+                ],
+                align_h: None,
+                align_v: Some(VerticalAlign::Middle),
+            })
             .with_control(DialogControl::Map {
                 id: KAART.to_string(),
                 height: 440.0,
@@ -869,19 +882,6 @@ impl BgtDialoog {
                        kleiner te maken."
                     .to_string(),
                 align_h: None,
-            })
-            .with_control(DialogControl::Row {
-                controls: vec![
-                    DialogControl::Label {
-                        id: "bgt_in_tekening".to_string(),
-                        text: "Of kies het gebied in de tekening:".to_string(),
-                        align_h: None,
-                    },
-                    knop(RECHTHOEK, "Rechthoek selecteren"),
-                    knop(VENSTER, "Venster aanwijzen"),
-                ],
-                align_h: None,
-                align_v: Some(VerticalAlign::Middle),
             })
             .with_control(DialogControl::Checkbox {
                 id: "bgt_vlakken".to_string(),

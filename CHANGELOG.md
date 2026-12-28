@@ -31,6 +31,8 @@ In gewone taal, nieuwste bovenaan.
 - **Gebied kiezen in de tekening**: selecteer bij BGT downloaden een rechthoek die u al
   getekend hebt, of wijs met twee klikken een venster aan. De tekening moet dan op
   RD-coördinaten staan.
+- **Tekenblad in een layout**: op het papier van een layout komen symbolen en tekenbladen 1 op 1,
+  zonder schaalfactor. In Model en in een viewport blijft de schaal gelden.
 - **Kantopsluitingen uit de BGT**: de knop Kantopsluitingen tekenen bij Stijl van de BGT zet
   de voorkant van de band tussen een trottoir en een rijweg, drempel, parkeervak, fietspad,
   groen of erf, en tussen een fietspad en een parkeervak.

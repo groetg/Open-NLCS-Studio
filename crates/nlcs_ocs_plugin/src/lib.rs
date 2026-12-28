@@ -10523,6 +10523,10 @@ impl NlcsOpentoolPlugin {
             }
             _ => return,
         };
+        // In een layout staat een blok 1 op 1, dat zegt niets over de schaal.
+        if matches!(entiteit, EntityType::Insert(_)) && Self::op_papier(host) {
+            return;
+        }
         // Alleen bij een vaste maat op papier zegt de grootte iets over de schaal.
         let units = Self::insert_units(state, host);
         let per_meter = if units == 4 { 1000.0 } else { 1.0 };
@@ -10605,6 +10609,12 @@ impl NlcsOpentoolPlugin {
                 .map(|(id, waarde)| (id.to_string(), waarde))
                 .collect(),
         );
+    }
+
+    /// Staat het papier van een layout open? Dat is in millimeters, net als een
+    /// tekenblad. In een viewport werkt de gebruiker gewoon in het model.
+    fn op_papier(host: &dyn HostApi) -> bool {
+        matches!(host.system_variable("CVPORT"), Some(HostSettingValue::Number(n)) if n == 1.0)
     }
 
     /// Tekeneenheid (INSUNITS 4 of 6) waarin een symbool terechtkomt.
@@ -10967,7 +10977,11 @@ impl NlcsOpentoolPlugin {
             .ok()
             .and_then(|mut reader| reader.read().ok())
             .map_or(0, |doc| doc.header.insertion_units);
-        let scale = Self::nlcs_schaalfactor(state, &entry.name, units, bestand);
+        let scale = if Self::op_papier(host) {
+            (1.0, "1 op 1 in de layout".to_string())
+        } else {
+            Self::nlcs_schaalfactor(state, &entry.name, units, bestand)
+        };
         if Self::start_direct_symbol_insert(host, entry, layer, &scale) {
             let msg = Self::symbol_insert_message(entry, &scale, on_s_layer);
             Self::info(state, host, &msg);
@@ -14065,6 +14079,8 @@ mod tests {
         /// Drawing units the simulated host reports for INSUNITS. Defaults
         /// to meters (6) so CMD_LAAG does not need to change it in tests.
         insunits: f64,
+        /// Antwoord op CVPORT: 1 is het papier van een layout.
+        cvport: Option<f64>,
         /// Entities handed to `add_entities`, in order (direct symbol route).
         added_entities: Vec<EntityType>,
         /// Wat `entities_batch` kan teruggeven, en wat `update_entity` kreeg.
@@ -14122,6 +14138,7 @@ mod tests {
                 current_layer: None,
                 linetypes_loaded: Vec::new(),
                 insunits: 6.0,
+                cvport: None,
                 added_entities: Vec::new(),
                 batch: Vec::new(),
                 updated_entities: Vec::new(),
@@ -14227,6 +14244,8 @@ mod tests {
                 self.current_layer.clone().map(HostSettingValue::Text)
             } else if name.eq_ignore_ascii_case("INSUNITS") {
                 Some(HostSettingValue::Number(self.insunits))
+            } else if name.eq_ignore_ascii_case("CVPORT") {
+                self.cvport.map(HostSettingValue::Number)
             } else {
                 None
             }
@@ -22663,6 +22682,39 @@ mod tests {
     // melding) staat al in
     // `inserting_from_the_symbol_tab_creates_the_s_layer_and_runs_insertfile`.
 
+    /// Een A0 in een layout is meteen 1189 bij 841 mm; in een viewport (CVPORT 2)
+    /// geldt de schaal van het paneel. Overnemen in de layout wijzigt die niet.
+    #[test]
+    fn tekenblad_komt_in_een_layout_1_op_1() {
+        let naam = "SAL-TEKENBLAD_A0-SO";
+        let path = real_symbol(&format!("SAL/{naam}.dwg"));
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+        for (cvport, factor) in [(2.0, 0.2), (1.0, 1.0)] {
+            host.cvport = Some(cvport);
+            select_real_symbol(&plugin, naam, &path, "1:200");
+            host.executed_commands.clear();
+            assert!(plugin.dispatch(&mut host, CMD_SYMBOOL_OBJECT_INVOEGEN));
+            assert!(
+                host.executed_commands.is_empty(),
+                "{:?}",
+                host.executed_commands
+            );
+            let mut command = host.interactive.take().unwrap();
+            let insert = insert_from_command(command.as_mut(), [0.0; 3]);
+            assert_eq!(insert.x_scale(), factor, "CVPORT {cvport}");
+        }
+        let schaal = plugin.state.lock().unwrap().wizard.schaal_index;
+        let blok = Insert::new(format!("{NLCS_BLOCK_PREFIX}{naam}"), Vector3::ZERO);
+        let laag = "X-XX-AL-TEKENBLAD-S";
+        pipet_object(&mut plugin, &mut host, EntityType::Insert(blok), laag);
+        let wizard = &plugin.state.lock().unwrap().wizard;
+        assert!(host.error_messages.is_empty(), "{:?}", host.error_messages);
+        assert_eq!(wizard.active_mode, Some(DrawMode::Symbolen));
+        assert_eq!(wizard.schaal_index, schaal);
+    }
+
     /// v0.11.1: the scale factor follows the panel's Schaal choice; with
     /// Annotatief (or 1:1) no extra `S <factor>` prompt is sent. Vijfde
     /// ronde (2026-12-22): herschreven naar het object-gebonden
@@ -22737,6 +22789,13 @@ mod tests {
         assert!(plugin.dispatch(&mut host, CMD_SYMBOOL_OBJECT_INVOEGEN));
         assert_eq!(host.executed_commands.len(), 1);
         assert!(host.executed_commands[0].starts_with("_-INSERTFILE \""));
+
+        // In een layout 1 op 1, ook bij een schaal.
+        host.executed_commands.clear();
+        host.cvport = Some(1.0);
+        plugin.state.lock().unwrap().wizard.schaal_index = 5;
+        assert!(plugin.dispatch(&mut host, CMD_SYMBOOL_OBJECT_INVOEGEN));
+        assert_eq!(host.executed_commands.len(), 1);
         let _ = std::fs::remove_file(&path);
     }
 
