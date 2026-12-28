@@ -85,6 +85,11 @@ const OVERIG: Plek = Plek {
     hoofdgroep: "OG",
     object: "TOPOGRAFIE",
 };
+/// Afgeleid uit de BGT, zie `kantopsluiting`.
+pub const VOORKANTBAND: Plek = Plek {
+    hoofdgroep: "VH",
+    object: "KANTOPSLUITING_VOORKANTBAND",
+};
 pub const STRAATNAAM: &str = "WEG_STRAATNAAM";
 pub const HUISNUMMER: &str = "BEBOUWING_HUISNUMMER";
 pub const BOOM: Punt = Punt {
@@ -327,7 +332,9 @@ pub fn punt(collectie: &str, soort: &str, plus: &str) -> Option<Punt> {
 /// Komt dit object uit de BGT, en hoort het dus bij de ondergrond?
 pub fn is_ondergrond(hoofdgroep: &str, object: &str) -> bool {
     hoofdgroep == "OG"
-        || (hoofdgroep, object) == (KRUIN.hoofdgroep, KRUIN.object)
+        || [KRUIN, VOORKANTBAND]
+            .iter()
+            .any(|plek| (hoofdgroep, object) == (plek.hoofdgroep, plek.object))
         || MAPPING
             .iter()
             .any(|[_, _, _, h, o, _]| *h == hoofdgroep && *o == object)
@@ -377,7 +384,7 @@ pub fn onderdelen() -> Vec<Plek> {
     let mut uit: Vec<Plek> = MAPPING
         .iter()
         .map(|&[_, _, _, hoofdgroep, object, _]| Plek { hoofdgroep, object })
-        .chain([KRUIN, OVERIG, huisnummer])
+        .chain([KRUIN, OVERIG, huisnummer, VOORKANTBAND])
         .chain(vlakkleuren().iter().map(|(plek, _)| *plek))
         .collect();
     uit.sort_by_key(|plek| (plek.object, plek.hoofdgroep));

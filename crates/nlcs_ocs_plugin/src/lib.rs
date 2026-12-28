@@ -124,6 +124,7 @@
 
 mod bedrijf;
 mod bgt;
+mod kantopsluiting;
 mod lijntype;
 mod ondergrond;
 mod status;
@@ -4141,6 +4142,8 @@ enum Aangewezen {
     /// "Wijs aan" in `StijlDialoog`, en daarna het object.
     StijlWijsAan(Box<stijl::Concept>),
     StijlObject(Handle),
+    /// "Kantopsluitingen tekenen" in `StijlDialoog`.
+    StijlKanten(Box<stijl::Concept>),
     /// Uit `BgtDialoog`: het gebied, en of er vlakken mee moeten.
     BgtGebied(bgt::Gebied, bool),
     /// Uit `BgtDialoog`: wijs het gebied aan in de tekening, met wat er al gekozen was.
@@ -13568,8 +13571,9 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                     Self::wijs_stijl_aan(state, host, *concept)
                 }
                 Some(Aangewezen::StijlObject(handle)) => {
-                    Self::open_stijl_weer(state, host, Some(handle))
+                    Self::open_stijl_weer(state, host, Some(handle), None)
                 }
+                Some(Aangewezen::StijlKanten(concept)) => Self::stijl_kanten(state, host, *concept),
                 Some(Aangewezen::BgtInTekening(hoe, gebied, vlakken)) => {
                     Self::wijs_bgt_aan(state, host, hoe, gebied, vlakken)
                 }
@@ -13578,7 +13582,7 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 }
                 // Esc tijdens het aanwijzen.
                 None if command.is_none() && state.wizard.bgt_wacht => Self::start_bgt(state, host),
-                None if command.is_none() => Self::open_stijl_weer(state, host, None),
+                None if command.is_none() => Self::open_stijl_weer(state, host, None, None),
                 Some(Aangewezen::BgtGebied(gebied, vlakken)) => {
                     Self::download_bgt(state, host, gebied, vlakken)
                 }
@@ -14465,6 +14469,7 @@ mod tests {
                     let laag = self.doc.layers.get_mut(&config.name);
                     if let Some(laag) = laag.filter(|_| self.echt) {
                         laag.color = config.color.unwrap_or(laag.color);
+                        laag.is_plottable = config.plottable.unwrap_or(laag.is_plottable);
                         laag.flags.off = config.off.unwrap_or(laag.flags.off);
                         laag.flags.frozen = config.frozen.unwrap_or(laag.flags.frozen);
                         laag.line_weight = config.lineweight.unwrap_or(laag.line_weight);
@@ -24143,6 +24148,52 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Zonder buur geen lijn; opnieuw tekenen vervangt de vorige.
+    #[test]
+    fn kantopsluiting_langs_een_trottoir() {
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost {
+            echt: true,
+            ..RecordingHost::default()
+        };
+        let state = plugin.state.get_mut().unwrap();
+        let stijl = stijl::Stijl::default();
+        let mut teken = |host: &mut RecordingHost| {
+            NlcsOpentoolPlugin::teken_kantopsluitingen(state, host, &stijl)
+        };
+        assert!(teken(&mut host)
+            .unwrap_err()
+            .contains("Download hem dan opnieuw"));
+        let vlak = |[x, y]: [f64; 2], soort| {
+            let hoeken = [[x, y], [x + 20.0, y], [x + 20.0, y + 5.0], [x, y + 5.0]];
+            let punten = hoeken
+                .map(|[x, y]| acadrust::types::Vector2::new(x, y))
+                .to_vec();
+            let mut lijn = LwPolyline::from_points(punten);
+            lijn.close();
+            lijn.common.layer = "B-BH-VH-OPENVERHARDING-G".to_string();
+            let herkomst = kantopsluiting::herkomst(["wegdeel", soort, "", ""], 0);
+            lijn.common.extended_data.add_record(herkomst);
+            EntityType::LwPolyline(lijn)
+        };
+        host.add_entities(vec![vlak([121_000.0, 487_000.0], "voetpad")]);
+        assert!(teken(&mut host).unwrap_err().contains("geen trottoir dat"));
+        host.add_entities(vec![vlak([121_000.0, 486_995.0], "rijbaan lokale weg")]);
+
+        let naam = "B-BH-VH-KANTOPSLUITING_VOORKANTBAND-G";
+        for plot in [false, true] {
+            let melding = teken(&mut host).unwrap();
+            assert!(melding.starts_with("20 meter"), "{melding}");
+            let lijnen = host.doc.entities().filter(|e| e.common().layer == naam);
+            assert_eq!(lijnen.count(), 1);
+            // Een eigen keuze voor plotten blijft bij de tweede keer staan.
+            let laag = host.doc.layers.get_mut(naam).unwrap();
+            assert_eq!(laag.is_plottable, plot);
+            laag.is_plottable = true;
+        }
+        assert!(host.error_messages.is_empty(), "{:?}", host.error_messages);
     }
 
     /// Deze functies staan niet in de NLCS, maar hun lagen werken gewoon mee.

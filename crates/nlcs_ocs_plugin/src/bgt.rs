@@ -1316,6 +1316,7 @@ impl NlcsOpentoolPlugin {
         let (mut vullingen, mut lijnen, mut inserts, mut teksten) =
             (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let mut zonder_symbool = 0;
+        let mut app_van = None;
         let mut zonder_laag = 0;
         let straatlaag = stijl.namen.straat_hoogte.clone();
         for object in &objecten {
@@ -1353,10 +1354,17 @@ impl NlcsOpentoolPlugin {
                         zonder_laag += 1;
                         continue;
                     };
+                    let voorkomen = materiaal.as_ref().map_or("", |(soort, _)| soort);
+                    let herkomst = kantopsluiting::herkomst(
+                        [collectie, soort, plus, voorkomen],
+                        object.hoogteligging,
+                    );
                     for ring in delen.iter().flatten() {
                         let mut lijn = LwPolyline::from_points(rand(ring, per_meter));
                         lijn.close();
                         lijn.common.layer = laag.clone();
+                        lijn.common.extended_data.add_record(herkomst.clone());
+                        app_van = Some((lijnen.len(), herkomst.clone()));
                         lijnen.push(EntityType::LwPolyline(lijn));
                     }
                 }
@@ -1437,6 +1445,13 @@ impl NlcsOpentoolPlugin {
         lijnen.append(&mut inserts);
         lijnen.extend(teksten.into_iter().map(EntityType::Text));
         let rest = host.add_entities(lijnen);
+        // `add_entities` meldt de applicatie van de XDATA niet aan in de tekening,
+        // `write_record` wel. Eén keer is genoeg.
+        if let Some((index, herkomst)) = app_van {
+            if let Some(handle) = rest.get(index).filter(|h| !h.is_null()) {
+                host.write_record(*handle, herkomst);
+            }
+        }
         let gelukt = achtergrond.len() + rest.iter().filter(|h| !h.is_null()).count();
         let naar_achter = if achtergrond.is_empty() {
             Ok(())

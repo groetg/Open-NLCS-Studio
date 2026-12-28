@@ -31,6 +31,7 @@ const BEELD: &str = "stijl_symboolbeeld";
 const AFWIJKING: &str = "stijl_afwijking";
 const TERUG: &str = "stijl_terug";
 const VLAKKEN: &str = "stijl_vlakken";
+const KANTEN: &str = "stijl_kanten";
 const WIJS_AAN: &str = "stijl_wijs_aan";
 const TITEL: &str = "Stijl van de BGT";
 const ALLES_TERUG: &str = "stijl_alles_terug";
@@ -379,6 +380,8 @@ struct StijlDialoog {
     vlakken: Vlakken,
     /// Het venster sluit om een object te laten aanwijzen.
     wijst_aan: bool,
+    /// Het venster sluit om de kantopsluitingen te tekenen.
+    tekent_kanten: bool,
     /// Waarom een aangewezen object niet gevonden is; staat er tot de volgende keuze.
     melding: Option<String>,
     keuze: Arc<Mutex<Option<Aangewezen>>>,
@@ -480,6 +483,7 @@ impl StijlDialoog {
             bedrijf: beheer,
             vlakken: Vlakken::default(),
             wijst_aan: false,
+            tekent_kanten: false,
             melding: None,
             keuze,
         };
@@ -1100,11 +1104,18 @@ impl StijlDialoog {
                 align_h: None,
                 align_v: Some(VerticalAlign::Top),
             })
-            .with_control(vink(
-                VLAKKEN,
-                "Gevulde vlakken tonen in deze tekening",
-                self.vlakken.tonen,
-            ))
+            .with_control(DialogControl::Row {
+                controls: vec![
+                    vink(
+                        VLAKKEN,
+                        "Gevulde vlakken tonen in deze tekening",
+                        self.vlakken.tonen,
+                    ),
+                    knop(KANTEN, "Kantopsluitingen tekenen"),
+                ],
+                align_h: None,
+                align_v: Some(VerticalAlign::Middle),
+            })
             .with_control(keuze(
                 BEWAREN,
                 "Bewaren",
@@ -1140,6 +1151,13 @@ impl StijlDialoog {
                 .to_string(),
         );
         dialoog.tooltips.insert(
+            KANTEN.to_string(),
+            "Tekent de voorkant van de band langs elk trottoir dat grenst aan een rijweg, \
+             drempel, groen of erf. De BGT kent geen banden; dit is een aanname. De laag wordt \
+             niet geplot."
+                .to_string(),
+        );
+        dialoog.tooltips.insert(
             WIJS_AAN.to_string(),
             "Klik een object in de tekening; het onderdeel staat daarna klaar in dit venster."
                 .to_string(),
@@ -1170,6 +1188,10 @@ impl InteractiveCommand for StijlDialoog {
         } = event;
         if control_id == WIJS_AAN {
             self.wijst_aan = true;
+            return DialogActionResponse::Submit;
+        }
+        if control_id == KANTEN {
+            self.tekent_kanten = true;
             return DialogActionResponse::Submit;
         }
         let typen = self.lijntypekeuzes();
@@ -1311,8 +1333,13 @@ impl InteractiveCommand for StijlDialoog {
         if let Some(DialogValue::Bool(tonen)) = velden.get(VLAKKEN) {
             self.vlakken.tonen = *tonen;
         }
-        if self.wijst_aan {
-            *self.keuze.lock().unwrap() = Some(Aangewezen::StijlWijsAan(Box::new(Concept {
+        if self.wijst_aan || self.tekent_kanten {
+            let verder = if self.wijst_aan {
+                Aangewezen::StijlWijsAan
+            } else {
+                Aangewezen::StijlKanten
+            };
+            *self.keuze.lock().unwrap() = Some(verder(Box::new(Concept {
                 stijl: std::mem::take(&mut self.stijl),
                 oud: std::mem::take(&mut self.oud),
                 bedrijf,
@@ -1371,10 +1398,26 @@ impl NlcsOpentoolPlugin {
         }));
     }
 
+    /// Tekent de kantopsluitingen. Het venster komt alleen terug als het niet lukt
+    /// of als er nog iets te bewaren is; anders is het resultaat meteen te zien.
+    pub(super) fn stijl_kanten(state: &mut PluginState, host: &mut dyn HostApi, concept: Concept) {
+        let uitkomst = Self::teken_kantopsluitingen(state, host, &concept.oud);
+        if let Ok(melding) = &uitkomst {
+            Self::info(state, host, &format!("NLCS: {melding}"));
+            if concept.stijl == concept.oud && concept.vlakken.wijziging().is_none() {
+                return;
+            }
+        }
+        state.wizard.stijl_wacht = Some(concept);
+        let (Ok(melding) | Err(melding)) = uitkomst;
+        Self::open_stijl_weer(state, host, None, Some(melding));
+    }
+
     pub(super) fn open_stijl_weer(
         state: &mut PluginState,
         host: &mut dyn HostApi,
         aangewezen: Option<Handle>,
+        melding: Option<String>,
     ) {
         let Some(concept) = state.wizard.stijl_wacht.take() else {
             return;
@@ -1387,6 +1430,7 @@ impl NlcsOpentoolPlugin {
             Arc::clone(&state.wizard.aangewezen),
         );
         dialoog.oud = concept.oud;
+        dialoog.melding = melding;
         dialoog.vlakken = concept.vlakken;
         dialoog.bedrijf = concept.bedrijf && dialoog.beheer;
         let mut rij = concept.gekozen;

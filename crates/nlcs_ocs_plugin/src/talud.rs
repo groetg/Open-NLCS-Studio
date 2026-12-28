@@ -17,7 +17,7 @@ pub(super) const CMD_TALUD: &str = "NLCS_TALUD";
 pub(super) const CMD_TALUD_BIJWERKEN: &str = "NLCS_TALUD_BIJWERKEN";
 /// De regel in het rechtermuismenu van een talud, zie `declarations`.
 pub(super) const MENU_TALUD_BIJWERKEN: &str = "talud_bijwerken";
-const XDATA_APP: &str = "OPEN_NLCS_STUDIO";
+pub(super) const XDATA_APP: &str = "OPEN_NLCS_STUDIO";
 const XDATA_SOORT: &str = "TALUD";
 const BLOK_PREFIX: &str = "NLCS_TALUD_";
 const KNOP_HOOGTE: f32 = 40.0;
