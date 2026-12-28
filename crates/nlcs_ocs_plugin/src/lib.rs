@@ -3049,11 +3049,15 @@ const LAAGNAAM_KLEUREN: [[u8; 3]; 5] = [
     [0x1a, 0xa5, 0xa5],
 ];
 
-/// Het streepje voor een rij van de boom: het groen van de hoofdgroep in de
-/// laagnaam, en per niveau dieper een tint lichter.
+/// Het streepje voor een rij van de boom, in de kleuren van de laagnaam: groen
+/// voor de hoofdgroep en mosterdgeel voor de objecten daaronder, met per niveau
+/// dieper een tint lichter.
 fn boom_kleur(diepte: usize) -> [u8; 3] {
-    let deel = [0.0, 0.24, 0.43, 0.59, 0.72][diepte.min(4)];
-    LAAGNAAM_KLEUREN[2].map(|k| (f32::from(k) + (255.0 - f32::from(k)) * deel).round() as u8)
+    let Some(onder) = diepte.checked_sub(1) else {
+        return LAAGNAAM_KLEUREN[2];
+    };
+    let deel = [0.0, 0.24, 0.43, 0.59, 0.72][onder.min(4)];
+    LAAGNAAM_KLEUREN[3].map(|k| (f32::from(k) + (255.0 - f32::from(k)) * deel).round() as u8)
 }
 
 /// Splitst een laagnaam in de vijf delen. Een objectnaam kan zelf een
