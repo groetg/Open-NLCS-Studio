@@ -4093,3 +4093,11 @@ oorzaak volgt uit de broncode van v2026.53.
 
 **Lijntypen in tekens.** Een `Choice` toont alleen tekst, dus het voorbeeld is tekst
 (`lijntype_voorbeeld`), gemaakt uit het patroon in de `.lin` van de NLCS.
+
+**Het paneel openen kan bij de start geweigerd worden.** Gezien op de laptop
+(2026-12-28, twee starts op v2026.53): `TogglePanel` en `UpdatePanel` kregen "cannot be
+served inline while the host waits on a call with no drawing behind it; send it again
+after that call returns". De host wacht dan op de plugin, die nog in de melding zit;
+wachten in de melding helpt dus niet. `open_paneel_later` vraagt het vanuit een andere
+thread opnieuw, en de melding "shown" (API v98) vult het paneel. Nagebootst in de echte
+host door de eerste poging over te slaan: met de aanpassing opent het paneel, zonder niet.

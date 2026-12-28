@@ -2723,6 +2723,31 @@ fn install_library_blocking() -> Result<usize, String> {
     Ok(count)
 }
 
+/// Opent het paneel alsnog. Tijdens het starten kan de host zelf op de plugin
+/// wachten; hij weigert dan alles wat bij een tekening hoort ("send it again after
+/// that call returns", OCS v2026.53). Dat wachten eindigt pas als de plugin
+/// terugkeert, dus een andere thread vraagt het opnieuw.
+fn open_paneel_later(host: &dyn HostApi) {
+    use ocs_plugin_api::ipc::protocol::{PluginRequest, PluginResponse};
+    let Some(sender) = host.plugin_request_sender() else {
+        return;
+    };
+    let _ = std::thread::Builder::new()
+        .name("nlcs-paneel".to_string())
+        .spawn(move || {
+            for _ in 0..50 {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                let antwoord = sender.request(PluginRequest::TogglePanel {
+                    panel_id: PANEL_ID.to_string(),
+                    show: Some(true),
+                });
+                if matches!(antwoord, Ok(PluginResponse::PanelToggled(true))) {
+                    return;
+                }
+            }
+        });
+}
+
 /// Start the one-time library download on first use. Open CAD Studio's
 /// Plugin Manager installs the small plugin asset; the official NLCS symbol
 /// library is attached separately to the same GitHub release because it is
@@ -5250,7 +5275,6 @@ impl NlcsOpentoolPlugin {
     /// `eenheden_zetten` uit: dan staat het startscherm voor of is er net een
     /// tekening geopend, en die hoort niet ongevraagd te wijzigen.
     fn toon_paneel(state: &mut PluginState, host: &mut dyn HostApi, eenheden_zetten: bool) {
-        state.wizard.paneel_getoond = true;
         state.wizard.bedrijf_veld = bedrijfsmap()
             .map(|(map, _)| map.display().to_string())
             .unwrap_or_default();
@@ -5377,7 +5401,12 @@ impl NlcsOpentoolPlugin {
             Self::render_tree(state, host, focus_id.as_deref());
         }
         Self::update_panel_preview(state, host);
-        host.toggle_panel(PANEL_ID, Some(true));
+        // Als laatste: weigert de host dit, dan kan hij ook waarden erboven
+        // geweigerd hebben, en vult de volgende melding het paneel opnieuw.
+        state.wizard.paneel_getoond = host.toggle_panel(PANEL_ID, Some(true));
+        if !state.wizard.paneel_getoond {
+            open_paneel_later(host);
+        }
     }
 
     /// Make the drawing's INSUNITS match the "Drawing units" choice. Uses the
@@ -13467,6 +13496,16 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                     Self::update_panel_preview(state, host);
                 }
             }
+            // Het paneel kwam in beeld nadat de host het openen eerst weigerde
+            // (zie `open_paneel_later`); de waarden ontbreken dan nog.
+            HostNotification::PanelAction {
+                panel_id, action, ..
+            } if panel_id == PANEL_ID
+                && action == "shown"
+                && !self.state.get_mut().unwrap().wizard.paneel_getoond =>
+            {
+                Self::toon_paneel(self.state.get_mut().unwrap(), host, false);
+            }
             HostNotification::PanelAction {
                 panel_id,
                 control_id,
@@ -13857,6 +13896,8 @@ mod tests {
         /// ronde, 2026-12-22: CMD_INSTELLINGEN toont het aparte
         /// instellingenpaneel zo).
         toggled_panels: Vec<(String, Option<bool>)>,
+        /// Antwoord op `toggle_panel` als de host nog op de plugin wacht.
+        weigert_paneel: bool,
         /// Zesde ronde (2026-12-22): elke `show_dialog`-aanroep, in
         /// orde — CMD_INSTELLINGEN opent het modale
         /// instellingenscherm zo (spiegel van de echte host, die de
@@ -13922,6 +13963,7 @@ mod tests {
                 doc: Default::default(),
                 panel_updates: Vec::new(),
                 toggled_panels: Vec::new(),
+                weigert_paneel: false,
                 shown_dialogs: Vec::new(),
                 error_messages: Vec::new(),
                 info_messages: Vec::new(),
@@ -14203,7 +14245,7 @@ mod tests {
         /// beide panelen zijn in de echt geregistreerd via `on_load`).
         fn toggle_panel(&mut self, panel_id: &str, show: Option<bool>) -> bool {
             self.toggled_panels.push((panel_id.to_string(), show));
-            true
+            !self.weigert_paneel
         }
 
         /// Zesde ronde (2026-12-22): registreert de show_dialog-aanroep
@@ -21369,6 +21411,36 @@ mod tests {
         // Pas bij het tekenen krijgt een tekening zonder eenheid meters.
         plugin.dispatch(&mut host, CMD_TEKST_START);
         assert_eq!(host.executed_commands.first().unwrap(), "INSUNITS 6");
+    }
+
+    /// Weigert de host het openen bij de start, dan vult de plugin het paneel
+    /// alsnog zodra het in beeld komt, en daarna niet nog eens.
+    #[test]
+    fn paneel_wordt_gevuld_na_een_weigering() {
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost {
+            weigert_paneel: true,
+            ..RecordingHost::default()
+        };
+        let tab = HostNotification::TabActivated { tab_id: 1 };
+        plugin.on_notification_with_host(&mut host, None, tab);
+        assert!(!plugin.state.lock().unwrap().wizard.paneel_getoond);
+        host.weigert_paneel = false;
+        host.panel_updates.clear();
+        for _ in 0..2 {
+            plugin.on_notification_with_host(
+                &mut host,
+                None,
+                HostNotification::PanelAction {
+                    panel_id: PANEL_ID.to_string(),
+                    control_id: String::new(),
+                    action: "shown".to_string(),
+                    value: None,
+                },
+            );
+        }
+        assert!(host.last_value("discipline").is_some());
+        assert_eq!(host.toggled_panels.len(), 2);
     }
 
     /// Formele beschrijving NLCS §5.2.3, inclusief de twee voorbeelden

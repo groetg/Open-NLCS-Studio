@@ -2,6 +2,11 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## Openstaand
+
+- **Het paneel opent weer vanzelf** bij het starten van Open CAD Studio. Dat lukte
+  sinds Open CAD Studio 2026.53 niet altijd.
+
 ## v0.34.0 — Status wijzigen en meer ruimte in het paneel
 
 - **De pipet heeft een nieuw icoon**, dat meer op een pipet lijkt.
