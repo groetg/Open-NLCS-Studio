@@ -1,6 +1,8 @@
-//! Waar het kaartvenster van `bgt.rs` gegevens haalt: BGT, Kadaster, GWSW en AHN.
+//! Waar het kaartvenster van `bgt.rs` gegevens haalt: BGT, Kadaster, GWSW, AHN
+//! en luchtfoto's.
 //! De BGT tekent zichzelf; van Kadaster en GWSW maakt dit bestand losse delen
-//! op NLCS-lagen, en `ahn.rs` maakt de hoogtes.
+//! op NLCS-lagen, `ahn.rs` maakt de hoogtes en
+//! `luchtfoto.rs` de foto's.
 
 use super::*;
 use acadrust::entities::{
@@ -21,12 +23,15 @@ use strengen::{Gegevens, PutGegevens, StrengGegevens};
 pub(super) const CMD_KADASTER: &str = "NLCS_KADASTER_DOWNLOADEN";
 pub(super) const CMD_RIOOL: &str = "NLCS_GWSW_DOWNLOADEN";
 pub(super) const CMD_AHN: &str = "NLCS_AHN_DOWNLOADEN";
+pub(super) const CMD_FOTO: &str = "NLCS_LUCHTFOTO_DOWNLOADEN";
 /// Percelen met een pijl naar beneden.
 pub(super) const ICOON_KADASTER: &str = r##"<path d="M20 11V4H4V20H12M4 11H20M11 4V11M14 11V13"/><path stroke="#5fbf5f" d="M17.5 13.5V20.5M14.6 17.8L17.5 20.7L20.4 17.8"/>"##;
 /// Twee putten met een buis ertussen.
 pub(super) const ICOON_RIOOL: &str = r##"<circle cx="6" cy="7" r="3"/><circle cx="18" cy="7" r="3"/><path d="M9 6H15M9 8H15M6 10V20"/><path stroke="#5fbf5f" d="M17.5 13.5V20.5M14.6 17.8L17.5 20.7L20.4 17.8"/>"##;
 /// Een helling met hoogtepunten.
 pub(super) const ICOON_AHN: &str = r##"<path d="M3 19L8 11L12 14L20 4M3 19H12"/><circle cx="8" cy="11" r="1.4"/><circle cx="12" cy="14" r="1.4"/><path stroke="#5fbf5f" d="M17.5 13.5V20.5M14.6 17.8L17.5 20.7L20.4 17.8"/>"##;
+/// Een foto met een landschap.
+pub(super) const ICOON_FOTO: &str = r##"<path d="M20 11V4H4V20H12M4 16L9 10.5L13 15"/><circle cx="15.5" cy="8.5" r="1.6"/><path stroke="#5fbf5f" d="M17.5 13.5V20.5M14.6 17.8L17.5 20.7L20.4 17.8"/>"##;
 
 const KADASTER_API: &str = "https://api.pdok.nl/kadaster/brk-kadastrale-kaart/ogc/v1/collections";
 const GWSW_API: &str = "https://service.pdok.nl/rioned/beheerstedelijkwater/wfs/v1_0\
@@ -46,6 +51,7 @@ pub(super) enum Bron {
     Kadaster,
     Riool,
     Ahn,
+    Foto,
 }
 
 /// Wat er onder de kaart gekozen is, op volgorde van `Bron::velden`. Een vinkje
@@ -61,6 +67,7 @@ impl Bron {
             CMD_KADASTER => Bron::Kadaster,
             CMD_RIOOL => Bron::Riool,
             CMD_AHN => Bron::Ahn,
+            CMD_FOTO => Bron::Foto,
             _ => return None,
         })
     }
@@ -71,6 +78,7 @@ impl Bron {
             Bron::Kadaster => "Kadaster",
             Bron::Riool => "GWSW",
             Bron::Ahn => "AHN",
+            Bron::Foto => "Luchtfoto",
         }
     }
 
@@ -80,6 +88,7 @@ impl Bron {
             Bron::Kadaster => "Kadaster downloaden",
             Bron::Riool => "GWSW downloaden",
             Bron::Ahn => "AHN downloaden",
+            Bron::Foto => "Luchtfoto downloaden",
         }
     }
 
@@ -98,7 +107,7 @@ impl Bron {
 
     fn lees_bewaard(self, tekst: &str) -> Keuzes {
         let mut keuzes = match self {
-            Bron::Bgt | Bron::Kadaster => [0; 3],
+            Bron::Bgt | Bron::Kadaster | Bron::Foto => [0; 3],
             Bron::Riool => [1, 0, 0],
             Bron::Ahn => [0, ahn::EERSTE_AFSTAND, 0],
         };
@@ -106,6 +115,7 @@ impl Bron {
             Bron::Bgt => [2, 1, 1],
             Bron::Kadaster | Bron::Riool => [2, 2, 1],
             Bron::Ahn => [ahn::VERSIES.len(), ahn::AFSTANDEN.len(), 2],
+            Bron::Foto => [luchtfoto::JAREN.len(), 2, 1],
         };
         for (i, deel) in tekst.split_whitespace().take(3).enumerate() {
             if let Some(waarde) = deel.parse().ok().filter(|w| *w < aantallen[i]) {
@@ -188,6 +198,31 @@ impl Bron {
                 align_h: None,
                 align_v: None,
             }],
+            Bron::Foto => vec![DialogControl::Row {
+                controls: vec![
+                    lijst(
+                        0,
+                        "Jaar",
+                        luchtfoto::JAREN.map(|(jaar, _)| jaar.to_string()).to_vec(),
+                    ),
+                    rondjes(
+                        1,
+                        "Pixels van",
+                        ["8 cm (tot 640 x 640 meter)", "25 cm (tot 4 km²)"],
+                    ),
+                ],
+                align_h: None,
+                align_v: None,
+            }],
+        }
+    }
+
+    /// Waarom een gebied niet kan bij deze keuzes.
+    pub(super) fn bezwaar(self, gebied: &Gebied, keuzes: Keuzes) -> Option<String> {
+        match self {
+            Bron::Ahn => ahn::bezwaar(gebied, keuzes),
+            Bron::Foto => luchtfoto::bezwaar(gebied, keuzes),
+            Bron::Bgt | Bron::Kadaster | Bron::Riool => None,
         }
     }
 
@@ -315,7 +350,7 @@ fn getal_van(velden: &Value, naam: &str) -> Option<f64> {
     }
 }
 
-/// Alles wat de drie andere bronnen nodig hebben.
+/// Alles wat de andere bronnen nodig hebben.
 pub(super) struct Vraag<'a> {
     pub bron: Bron,
     pub gebied: Gebied,
@@ -323,6 +358,8 @@ pub(super) struct Vraag<'a> {
     pub schaal_index: usize,
     /// De hoogte van de kleinste tekst, in meters.
     pub letter: f64,
+    /// Waar luchtfoto's komen.
+    pub map: PathBuf,
     pub stop: &'a AtomicBool,
 }
 
@@ -331,6 +368,7 @@ impl Vraag<'_> {
     pub(super) fn haal(&self) -> Result<Aangewezen, String> {
         let (delen, opmerking) = match self.bron {
             Bron::Ahn => return ahn::haal(self),
+            Bron::Foto => return luchtfoto::haal(self),
             Bron::Kadaster => (self.haal_kadaster()?, None),
             Bron::Riool => self.haal_riool()?,
             Bron::Bgt => return Err("De BGT gaat niet langs deze weg.".to_string()),
@@ -1798,7 +1836,13 @@ mod tests {
         assert_eq!(Bron::Riool.lees_bewaard("0 1 0"), [0, 1, 0]);
         assert_eq!(Bron::Riool.lees_bewaard("7 x"), [1, 0, 0]);
         assert_eq!(Bron::Ahn.lees_bewaard("")[1], ahn::EERSTE_AFSTAND);
-        for bron in [Bron::Bgt, Bron::Kadaster, Bron::Riool, Bron::Ahn] {
+        for bron in [
+            Bron::Bgt,
+            Bron::Kadaster,
+            Bron::Riool,
+            Bron::Ahn,
+            Bron::Foto,
+        ] {
             assert!(!bron.velden().is_empty() && bron.titel().starts_with(bron.naam()));
         }
     }

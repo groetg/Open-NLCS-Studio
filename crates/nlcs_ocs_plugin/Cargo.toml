@@ -13,6 +13,8 @@ crate-type = ["cdylib"]
 nlcs_core = { path = "../nlcs_core" }
 # Reads the AHN elevation rasters (deflate with a float predictor).
 tiff = "0.11.3"
+# Joins the aerial photo tiles into one JPEG; acadrust already pulls it in.
+image = { version = "0.25.10", default-features = false, features = ["jpeg"] }
 # Pinned to the exact commit of the host release this plugin is built for:
 # tag v2026.53 == commit ee68090f, API_VERSION 108 (read from
 # crates/ocs_plugin_api/src/manifest.rs at that tag). Since API v14 the host

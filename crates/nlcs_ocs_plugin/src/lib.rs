@@ -128,6 +128,7 @@ mod bgt;
 mod bron;
 mod kantopsluiting;
 mod lijntype;
+mod luchtfoto;
 mod ondergrond;
 mod status;
 mod stijl;
@@ -4162,6 +4163,7 @@ enum Aangewezen {
     Bgt(Box<bgt::BgtOpdracht>),
     Bron(Box<bron::BronOpdracht>),
     Ahn(Box<ahn::AhnOpdracht>),
+    Foto(Box<luchtfoto::FotoOpdracht>),
     /// Waarom er niets te tekenen is.
     DownloadMislukt(String),
     /// Uit `TaludCommando`.
@@ -12843,7 +12845,11 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 Self::start_status(&mut self.state.lock().unwrap(), host);
                 true
             }
-            bgt::CMD_BGT | bron::CMD_KADASTER | bron::CMD_RIOOL | bron::CMD_AHN => {
+            bgt::CMD_BGT
+            | bron::CMD_KADASTER
+            | bron::CMD_RIOOL
+            | bron::CMD_AHN
+            | bron::CMD_FOTO => {
                 let bron = bron::Bron::van_commando(cmd).unwrap_or_default();
                 Self::start_download(&mut self.state.lock().unwrap(), host, bron);
                 true
@@ -13619,6 +13625,7 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 Some(Aangewezen::Bgt(opdracht)) => Self::teken_bgt(state, host, *opdracht),
                 Some(Aangewezen::Bron(opdracht)) => Self::teken_bron(state, host, *opdracht),
                 Some(Aangewezen::Ahn(opdracht)) => Self::teken_ahn(state, host, *opdracht),
+                Some(Aangewezen::Foto(opdracht)) => Self::teken_foto(state, host, *opdracht),
                 Some(Aangewezen::DownloadMislukt(reden)) => {
                     Self::download_mislukt(state, host, reden)
                 }
@@ -24447,6 +24454,31 @@ mod tests {
         let water = prikker.on_point([121_018.0, 487_018.0, 0.0]);
         assert!(matches!(water, CommandStep::NeedPoint));
         assert!(prikker.prompt().contains("geen maaiveld"));
+    }
+
+    #[test]
+    fn luchtfoto_op_ware_grootte_onder_de_tekening() {
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost {
+            echt: true,
+            ..RecordingHost::default()
+        };
+        let state = plugin.state.get_mut().unwrap();
+        NlcsOpentoolPlugin::teken_foto(state, &mut host, luchtfoto::proeffoto());
+        assert!(host.error_messages.is_empty(), "{:?}", host.error_messages);
+        let fotos: Vec<_> = host
+            .doc
+            .entities()
+            .filter_map(|e| match e {
+                EntityType::RasterImage(foto) => Some(foto),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(fotos.len(), 1);
+        assert_eq!(fotos[0].common.layer, "B-BH-OG-TOPOKAART-G");
+        let (breed, hoog) = (fotos[0].width(), fotos[0].height());
+        assert!((breed - 300.0).abs() < 1e-6 && (hoog - 100.0).abs() < 1e-6);
+        assert!((fotos[0].insertion_point.x - 120_850.0).abs() < 1e-6);
     }
 
     /// Een leeg resultaat is een venster, geen regel die niemand ziet.

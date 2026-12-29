@@ -401,7 +401,7 @@ pub(super) fn eerste_adres(api: &str, collectie: &str, gebied: &Gebied) -> Strin
 }
 
 /// Het tijdstip van nu, voor de objecten die nu gelden.
-fn nu() -> String {
+pub(super) fn nu() -> String {
     tijdstip(
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -530,6 +530,8 @@ fn lees_plek(antwoord: &Value) -> Option<(String, [f64; 2])> {
 
 struct Gedeeld {
     bron: Bron,
+    /// Wat de gebruiker vooraf moet weten.
+    let_op: Option<&'static str>,
     sender: Option<Box<dyn PluginRequestSender>>,
     stop: AtomicBool,
     gebied: Mutex<Option<Gebied>>,
@@ -716,6 +718,7 @@ struct Taak {
     keuzes: Keuzes,
     schaal_index: usize,
     letter: f64,
+    map: PathBuf,
     keuze: Arc<Mutex<Option<Aangewezen>>>,
 }
 
@@ -732,6 +735,7 @@ impl Taak {
                 keuzes: self.keuzes,
                 schaal_index: self.schaal_index,
                 letter: self.letter,
+                map: self.map.clone(),
                 stop: &self.stop,
             };
             vraag.haal()
@@ -957,7 +961,7 @@ impl BgtDialoog {
                         id: "bgt_achtergrond".to_string(),
                         label: String::new(),
                         options: vec!["Kaart".to_string(), "Luchtfoto".to_string()],
-                        default_index: 0,
+                        default_index: usize::from(self.gedeeld.bron == Bron::Foto),
                         horizontal: true,
                     },
                 ],
@@ -1046,18 +1050,25 @@ impl BgtDialoog {
         ]))
     }
 
-    /// Bij het AHN hangt het af van de keuzes onder de kaart of een gebied kan.
-    fn te_veel_punten(&self, velden: &HashMap<String, DialogValue>) -> Option<String> {
+    /// Bij het AHN en de luchtfoto hangt het af van de keuzes onder de kaart of een gebied kan.
+    fn bezwaar_nu(&self, velden: &HashMap<String, DialogValue>) -> Option<String> {
         let bron = self.gedeeld.bron;
-        let gebied = (*self.gedeeld.gebied.lock().unwrap())
-            .filter(|gebied| bron == Bron::Ahn && gebied.bezwaar().is_none())?;
-        ahn::bezwaar(&gebied, bron.lees(velden))
+        let gebied =
+            (*self.gedeeld.gebied.lock().unwrap()).filter(|gebied| gebied.bezwaar().is_none())?;
+        bron.bezwaar(&gebied, bron.lees(velden))
     }
 
     /// De regel onder de kaart bij het gebied en de keuzes van dit moment.
     fn uitleg_nu(&self, gebied: &Gebied, velden: &HashMap<String, DialogValue>) -> Uitleg {
-        self.te_veel_punten(velden)
-            .map_or_else(|| gebied.uitleg(), Uitleg::Fout)
+        if let Some(bezwaar) = self.bezwaar_nu(velden) {
+            return Uitleg::Fout(bezwaar);
+        }
+        match (gebied.uitleg(), self.gedeeld.let_op) {
+            (Uitleg::Gewoon(tekst) | Uitleg::LetOp(tekst), Some(let_op)) => {
+                Uitleg::LetOp(format!("{tekst} {let_op}"))
+            }
+            (uitleg, _) => uitleg,
+        }
     }
 
     fn bevestig(&self) -> DialogActionResponse {
@@ -1092,7 +1103,7 @@ impl InteractiveCommand for BgtDialoog {
             event.value,
         ) {
             ("accept", "submit", _) => {
-                let te_veel = self.te_veel_punten(&event.current_values);
+                let te_veel = self.bezwaar_nu(&event.current_values);
                 return te_veel.map_or_else(
                     || self.bevestig(),
                     |bezwaar| Self::fout(format!("Downloaden kan niet. {bezwaar}")),
@@ -1128,7 +1139,7 @@ impl InteractiveCommand for BgtDialoog {
                     return self.zoek_op(naam, Some(id));
                 }
             }
-            (id, ..) if self.gedeeld.bron == Bron::Ahn && bron::KEUZE_IDS.contains(&id) => {
+            (id, ..) if bron::KEUZE_IDS.contains(&id) => {
                 let gebied = *self.gedeeld.gebied.lock().unwrap();
                 if let Some(gebied) = gebied {
                     let uitleg = self.uitleg_nu(&gebied, &event.current_values);
@@ -1398,12 +1409,18 @@ impl NlcsOpentoolPlugin {
             );
         };
         let gebied = state.wizard.bgt_gebied.or_else(|| Self::gebied_van(host));
+        let bron = state.wizard.bron;
         let gedeeld = Arc::new(Gedeeld {
-            bron: state.wizard.bron,
+            bron,
+            let_op: (bron == Bron::Foto && !luchtfoto::map_voor(host).1)
+                .then_some("Sla de tekening liever eerst op: dan komt de foto in een map ernaast."),
             sender: Some(sender),
             stop: AtomicBool::new(false),
             gebied: Mutex::new(gebied),
-            wachtrij: Mutex::default(),
+            wachtrij: Mutex::new(Wachtrij {
+                luchtfoto: bron == Bron::Foto,
+                ..Default::default()
+            }),
             werk: Condvar::new(),
             aanvulling: Mutex::default(),
         });
@@ -1463,6 +1480,7 @@ impl NlcsOpentoolPlugin {
             letter: tekst_stijl_voor(6, schaal_index, 0, false)
                 .map_or(0.36, |stijl| stijl.height_units()),
             schaal_index,
+            map: luchtfoto::map_voor(host).0,
             keuze: Arc::clone(&state.wizard.aangewezen),
         };
         host.start_interactive(Box::new(BgtWacht { bron, stop }));
@@ -1638,6 +1656,7 @@ impl NlcsOpentoolPlugin {
             Ok(())
         } else {
             host.set_draw_order(&achtergrond, DrawOrderPlacement::Back)
+                .and_then(|()| luchtfoto::naar_achter(host))
         };
         if let Err(e) = naar_achter {
             Self::error(

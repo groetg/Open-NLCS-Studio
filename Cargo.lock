@@ -723,6 +723,7 @@ name = "nlcs_ocs_plugin"
 version = "0.35.0"
 dependencies = [
  "acadrust",
+ "image",
  "nlcs_core",
  "ocs_plugin_api",
  "serde",

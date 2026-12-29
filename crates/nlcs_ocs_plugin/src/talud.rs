@@ -562,10 +562,16 @@ impl NlcsOpentoolPlugin {
                             align_h: None,
                             align_v: None,
                         },
+                        knop(
+                            "luchtfoto_downloaden",
+                            "Luchtfoto",
+                            bron::ICOON_FOTO,
+                            bron::CMD_FOTO,
+                        ),
                         DialogControl::InfoText {
                             text: "Kies een gebied op de kaart; het resultaat komt meteen in de \
                                tekening. Kadaster: grenzen en perceelnummers. GWSW: riolering. \
-                               AHN: hoogtes."
+                               AHN: hoogtes. Luchtfoto: onder de tekening."
                                 .to_string(),
                             align_h: None,
                         },

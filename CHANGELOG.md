@@ -4,6 +4,10 @@ In gewone taal, nieuwste bovenaan.
 
 ## Openstaand
 
+- **Luchtfoto downloaden** (tab Tools): kies een gebied en de luchtfoto van PDOK komt op
+  RD-coördinaten onder de tekening. Met pixels van 8 cm (tot 640 x 640 meter) of 25 cm (tot
+  4 km²), en van elk jaar vanaf 2016; 8 cm is er vanaf 2021. De foto staat als bestand in de
+  map `luchtfoto` naast de tekening. Stuur die map mee als u de tekening verstuurt.
 - **Volledige perceelnummers**: bij Kadaster downloaden kiest u tussen verkort (D 3052) en
   volledig, met de kadastrale gemeente ervoor (HHG00 D 3052). Verkort is de standaard; de
   plugin onthoudt uw keuze.

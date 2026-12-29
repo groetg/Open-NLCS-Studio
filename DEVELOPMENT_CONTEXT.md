@@ -4266,3 +4266,27 @@ host) en een tekening in millimeters.
   | GWSW in 3D | 4 km² | minder dan 20 s | 0,6 GB |
 
 - Volledig perceelnummer: `akr_kadastrale_gemeente_code_waarde` + sectie + perceelnummer.
+
+## Luchtfoto downloaden — 2026-12-29
+
+`luchtfoto.rs`, met hetzelfde kaartvenster als de BGT (`Bron::Foto`).
+
+- **Bron**: WMS `luchtfotorgb` van PDOK, CC BY 4.0. Uit de GetCapabilities: `orthoHR` (8 cm)
+  van 2021 tot en met 2026, `ortho25` vanaf 2016, hooguit 2500 x 2500 pixels per beeld.
+  Buiten de foto's komt een effen wit beeld van 0,006 byte per pixel (gemeten); daaraan
+  herkent `is_leeg` het.
+- **Eén bestand**: de eerste versie plaatste elk beeld los. De host tekent om elke foto een
+  kader, dus liepen er witte strepen door de foto. IMAGEFRAME uitzetten geldt voor de hele
+  tekening, ook voor foto's van de gebruiker. Daarom voegt de plugin de beelden samen (JPG,
+  kwaliteit 90). De crate `image` zat al in de plugin via acadrust.
+- **Grens** `MAX_PIXELS` = 64 miljoen: net onder de 8192 x 8192 waarboven de host verkleint
+  (`MAX_DISPLAY_PIXELS` in `ocs_model/src/media/image_source.rs`), en precies 4 km² van 25 cm.
+- **Plek van het bestand**: map `luchtfoto` naast de tekening; zonder opgeslagen tekening in
+  de map van de plugin, en dan staat er een oranje advies in het venster. Verhuist de map
+  mee met de tekening, dan vindt de host de foto terug (`moved_with_drawing`).
+- **Laag**: de NLCS heeft geen object voor een luchtfoto. Gekozen: `OG-TOPOKAART`.
+- **Volgorde**: BGT-vlakken gaan naar achteren; `naar_achter` legt de foto daar weer onder.
+- Gemeten in Heerhugowaard, v2026.53 met softwarerendering: 4 km² van 25 cm kost 34 s, een
+  bestand van 21 MB en ongeveer 1 GB extra geheugen.
+
+Niet bekeken: een tekening in millimeters en een ander CAD-programma.

@@ -191,6 +191,8 @@ bruikbaar voor NLCS-werk. Dit project is open source en blijft dat.
 - **Kadaster, GWSW en AHN downloaden** (tab Tools): perceelgrenzen en -nummers, riolering in
   2D of 3D en maaiveldhoogtes, op dezelfde manier als de BGT. Verplaatst u een put, dan gaan de
   aangesloten buizen mee.
+- **Luchtfoto downloaden** (tab Tools): de luchtfoto van PDOK, van 2016 tot nu, op
+  RD-coördinaten onder de tekening. Het bestand komt in een map naast de tekening.
 - **BGT downloaden** (tab Tools): kies een gebied op de kaart of luchtfoto en zet de
   bestaande topografie van PDOK op NLCS-lagen, met NLCS-symbolen. De opmaak is per
   gebruiker of bedrijf in te stellen.
