@@ -134,6 +134,7 @@ mod status;
 mod stijl;
 mod strengen;
 mod talud;
+mod tools;
 mod vliegdata;
 
 use acadrust::entities::{AttributeEntity, EntityCommon, Insert};
@@ -6871,7 +6872,7 @@ impl NlcsOpentoolPlugin {
                 .to_vec(),
             pages: vec![
                 Self::hoofdkolom(),
-                Self::tools_tab(),
+                tools::tabblad(),
                 Self::instellingen_tab(),
             ],
             default_index: 0,
@@ -7710,6 +7711,8 @@ impl NlcsOpentoolPlugin {
             "talud_tekenen",
             "Vraagt de afstand en laat u de kruin en de teen aanklikken.",
         )
+        .with_tooltip(luchtfoto::OUDER, "Dezelfde plek, een jaar eerder")
+        .with_tooltip(luchtfoto::NIEUWER, "Dezelfde plek, een jaar later")
         .with_tooltip(
             "taluds_bijwerken",
             "Maakt alle taluds in de tekening opnieuw uit hun kruin en teen.",
@@ -12560,94 +12563,7 @@ impl CadModule for NlcsModule {
 
     fn ribbon_groups(&self) -> &[RibbonGroup] {
         static GROUPS: OnceLock<Vec<RibbonGroup>> = OnceLock::new();
-        GROUPS.get_or_init(|| {
-            vec![
-                RibbonGroup {
-                    title: "Laag",
-                    tools: vec![
-                        RibbonItem::LargeTool(ToolDef {
-                            id: CMD_LAAG,
-                            label: "NLCS laag kiezen",
-                            icon: lint_icoon(logo_svg()),
-                            event: ModuleEvent::Command(CMD_LAAG.to_string()),
-                        }),
-                        // "Zoek object"-linttool verwijderd (vijfde ronde,
-                        // 2026-12-22): zoeken leeft nu per modus-popup in het
-                        // paneel; de aparte Zoeken-pagina die deze tool vulde
-                        // bestaat niet meer. "Laag aanmaken" is al eerder weg
-                        // (v0.8.0) — zie `panel_def`'s comment bij de
-                        // verwijderde knop.
-                    ],
-                },
-                RibbonGroup {
-                    title: "Controle",
-                    tools: vec![RibbonItem::LargeTool(ToolDef {
-                        id: CMD_DIAG,
-                        label: "NLCS diagnose",
-                        icon: lint_icoon(tegel_svg(
-                            r##"<path d="M6 4.5h12v15H6zM9 11.5l2.2 2.2L15 9"/>"##,
-                            &[(9.0, 16.8)],
-                            false,
-                            false,
-                        )),
-                        event: ModuleEvent::Command(CMD_DIAG.to_string()),
-                    })],
-                },
-                // "Tekenen" (v0.7.0 — this is Fase 3 starting, see
-                // DEVELOPMENT_CONTEXT.md): matches InfraDesign's own
-                // left-side icon set. Each tool sets the matching variant's
-                // layer current on the selected object; the user then
-                // draws with OCS's own native commands — see
-                // `Self::draw_trigger`. "Instellingen" remains Fase 4
-                // scope, still deliberately left off the ribbon.
-                RibbonGroup {
-                    title: "Tekenen",
-                    tools: vec![
-                        RibbonItem::LargeTool(ToolDef {
-                            id: CMD_TEKEN_GEOMETRIE,
-                            label: "Geometrie",
-                            icon: lint_icoon(DrawMode::Geometrie.icoon_svg()),
-                            event: ModuleEvent::Command(CMD_TEKEN_GEOMETRIE.to_string()),
-                        }),
-                        RibbonItem::LargeTool(ToolDef {
-                            id: CMD_TEKEN_SYMBOLEN,
-                            label: "Symbolen",
-                            icon: lint_icoon(DrawMode::Symbolen.icoon_svg()),
-                            event: ModuleEvent::Command(CMD_TEKEN_SYMBOLEN.to_string()),
-                        }),
-                        RibbonItem::LargeTool(ToolDef {
-                            id: CMD_TEKEN_ARCERING,
-                            label: "Arcering",
-                            icon: lint_icoon(DrawMode::Arcering.icoon_svg()),
-                            event: ModuleEvent::Command(CMD_TEKEN_ARCERING.to_string()),
-                        }),
-                        RibbonItem::LargeTool(ToolDef {
-                            id: CMD_TEKEN_VLAKVULLING,
-                            label: "Vlakvulling",
-                            icon: lint_icoon(DrawMode::Vlakvulling.icoon_svg()),
-                            event: ModuleEvent::Command(CMD_TEKEN_VLAKVULLING.to_string()),
-                        }),
-                        RibbonItem::LargeTool(ToolDef {
-                            id: CMD_TEKEN_TEKST,
-                            label: "Tekst",
-                            icon: lint_icoon(DrawMode::Tekst.icoon_svg()),
-                            event: ModuleEvent::Command(CMD_TEKEN_TEKST.to_string()),
-                        }),
-                        RibbonItem::LargeTool(ToolDef {
-                            id: CMD_TEKEN_MAATVOERING,
-                            label: "Maatvoering",
-                            icon: lint_icoon(DrawMode::Maatvoering.icoon_svg()),
-                            event: ModuleEvent::Command(CMD_TEKEN_MAATVOERING.to_string()),
-                        }),
-                    ],
-                },
-                // "Instellingen" remains Fase 4 scope — deliberately left
-                // off the ribbon for now rather than shown disabled, since OCS's
-                // RibbonItem has no "disabled" state to show a clear "nog niet
-                // actief" without a dummy command that would do nothing when
-                // clicked (worse than not showing it yet). See DEVELOPMENT_CONTEXT.md.
-            ]
-        })
+        GROUPS.get_or_init(tools::lintgroepen)
     }
 }
 
@@ -12734,6 +12650,12 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
             CMD_DIAG => {
                 let text = Self::diag_text(&self.state.lock().unwrap());
                 host.push_info(&text);
+                // De geschiedenis is dicht na een klik in het paneel.
+                host.start_interactive(Box::new(bron::Melding {
+                    titel: "Diagnose".to_string(),
+                    tekst: text,
+                    kopieerbaar: true,
+                }));
                 true
             }
             // CMD_ZOEKEN en CMD_ZOEK_WIS zijn verwijderd (vijfde ronde,
@@ -13585,10 +13507,12 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 // volgende verzoeken vast op de voorste tekening.
                 let _ = host.tab_id();
             }
-            let knop = INSTELKNOPPEN.iter().find(|(id, _)| id == control_id);
-            if let (true, "click", Some((_, commando))) =
-                (panel_id == PANEL_ID, action.as_str(), knop)
-            {
+            let knop = INSTELKNOPPEN
+                .iter()
+                .find(|(id, _)| id == control_id)
+                .map(|(_, commando)| *commando)
+                .or_else(|| tools::commando_van(control_id));
+            if let (true, "click", Some(commando)) = (panel_id == PANEL_ID, action.as_str(), knop) {
                 self.dispatch(host, commando);
                 return;
             }
@@ -16958,7 +16882,7 @@ mod tests {
     }
 
     #[test]
-    fn mode_buttons_are_a_left_aligned_panel_column_and_colorful_ribbon_tools() {
+    fn mode_buttons_are_a_left_aligned_panel_column() {
         let panel = NlcsOpentoolPlugin::panel_def();
         for mode in DrawMode::ALL {
             let id = mode.button_id();
@@ -17004,44 +16928,11 @@ mod tests {
                 "both variants of {id} must carry the button title in a tooltip"
             );
         }
-        let module = NlcsModule;
-        let groups = module.ribbon_groups();
-        let tools = groups
+        // De modusknoppen staan alleen op het tabblad Tekenen, niet in het lint.
+        assert!(NlcsModule
+            .ribbon_groups()
             .iter()
-            .find(|g| g.title == "Tekenen")
-            .expect("ribbon group Tekenen must exist")
-            .tools
-            .as_slice();
-        let expected: [(&str, &str); 6] = [
-            ("Geometrie", "NLCS_TEKEN_GEOMETRIE"),
-            ("Symbolen", "NLCS_TEKEN_SYMBOLEN"),
-            ("Arcering", "NLCS_TEKEN_ARCERING"),
-            ("Vlakvulling", "NLCS_TEKEN_VLAKVULLING"),
-            ("Tekst", "NLCS_TEKEN_TEKST"),
-            ("Maatvoering", "NLCS_TEKEN_MAATVOERING"),
-        ];
-        assert_eq!(tools.len(), 6, "six mode tools in the ribbon");
-        for (label, command) in expected {
-            let found = tools.iter().find_map(|item| match item {
-                RibbonItem::LargeTool(tool) if tool.label == label => Some(tool),
-                _ => None,
-            });
-            let Some(tool) = found else {
-                panic!("ribbon tool {label} is missing");
-            };
-            assert_eq!(tool.id, command);
-            match tool.icon {
-                IconKind::Svg(bytes) => {
-                    let svg = std::str::from_utf8(bytes).expect("ribbon icon must be UTF-8");
-                    assert!(svg.contains("<svg"), "{label} needs an SVG icon");
-                    assert!(
-                        svg.contains(HUISSTIJL_GROEN) && !svg.contains("#ffffff"),
-                        "{label} moet een huisstijltegel zijn zonder puur wit (zie HUISSTIJL_WIT)"
-                    );
-                }
-                _ => panic!("{label} must have an inline SVG icon"),
-            }
-        }
+            .all(|groep| groep.title != "Tekenen"));
         assert!(
             panel
                 .disabled

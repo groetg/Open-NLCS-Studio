@@ -1517,9 +1517,11 @@ fn als_mesh(lichaam: &Lichaam, per_meter: f64, laag: &str) -> Mesh {
 }
 
 /// Een melding die niet te missen is.
-struct Melding {
-    titel: String,
-    tekst: String,
+pub(super) struct Melding {
+    pub titel: String,
+    pub tekst: String,
+    /// Als tekstvak, zodat de gebruiker de tekst kan kopiëren.
+    pub kopieerbaar: bool,
 }
 
 impl InteractiveCommand for Melding {
@@ -1532,10 +1534,19 @@ impl InteractiveCommand for Melding {
             DialogDef::new(self.titel.as_str())
                 .submit_label("Sluiten")
                 .cancel_label("")
-                .width(480.0)
-                .with_control(DialogControl::InfoText {
-                    text: self.tekst.clone(),
-                    align_h: None,
+                .width(if self.kopieerbaar { 700.0 } else { 480.0 })
+                .with_control(if self.kopieerbaar {
+                    DialogControl::TextArea {
+                        id: "melding_tekst".to_string(),
+                        label: String::new(),
+                        default: self.tekst.clone(),
+                        lines: 14,
+                    }
+                } else {
+                    DialogControl::InfoText {
+                        text: self.tekst.clone(),
+                        align_h: None,
+                    }
                 }),
         )
     }
@@ -1702,6 +1713,7 @@ impl NlcsOpentoolPlugin {
         host.start_interactive(Box::new(Melding {
             titel: bron.titel().to_string(),
             tekst: reden,
+            kopieerbaar: false,
         }));
     }
 

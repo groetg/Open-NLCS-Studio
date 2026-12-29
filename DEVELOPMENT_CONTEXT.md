@@ -4321,3 +4321,12 @@ Beeldmateriaal Nederland (CC BY 4.0), door `scripts/vliegdata.py` samengevat tot
   precies gelijk en een bekeken jaar komt uit het bestand. Foto's van daarvoor hebben soms een
   andere maat en worden bij het wisselen eenmaal iets groter.
 - **Datum in de tekening**: op de laag van de foto, want `OG-TOPOKAART` heeft geen tekstlaag.
+
+## Tools op het tabblad en in het lint — 2026-12-29
+
+Keuze van de gebruiker uit vijf voorstellen: op het tabblad een lijst met uitleg, in het lint losse
+knoppen zonder menu's, met dezelfde groepen. `GROEPEN` in `tools.rs` is de enige lijst; het
+tabblad en het lint worden er beide uit gemaakt. Een nieuwe tool sluit achteraan in een groep aan.
+Een regel is een `ListRow` (API v92); die meldt alleen "click" met zijn id, en `commando_van` zoekt
+het commando erbij. De datum en de jaarpijlen staan onder de naam Luchtfoto: als losse regel met
+knoppen leken ze bij een andere tool te horen.

@@ -57,8 +57,7 @@ hand.
   </tr>
 </table>
 
-Kies eerst wat je gaat tekenen, dan het object. Dezelfde iconen staan in het
-paneel en in het lint.
+Kies eerst wat je gaat tekenen, dan het object.
 
 <p align="center">
   <img src="assets/paneel.png" alt="Het paneel NLCS laag kiezen, met de zes tekenknoppen, de objectenboom en de eigenschappen van de gekozen laag" width="440">
@@ -136,8 +135,7 @@ bruikbaar voor NLCS-werk. Dit project is open source en blijft dat.
   **Symbolen**, **Arcering**, **Vlakvulling**, **Tekst**, **Maatvoering**)
   staan als kleine vaste knoppen in één rij boven de tabbladen (buiten de
   boom), met een symbool en hover-uitleg; de actieve modus krijgt de
-  Primary-kleurstijl. Dezelfde zes staan als groene icoonknoppen in de
-  lintgroep **Tekenen**. De objectenboom houdt de volle breedte en de
+  Primary-kleurstijl. De objectenboom houdt de volle breedte en de
   statusregel boven de boom noemt de actieve modus. Elke modus onthoudt het
   laatst gekozen object; klik je de modus opnieuw terwijl het huidige object
   niet past, dan pakt de plugin dat laatste object en start het commando.
@@ -188,11 +186,14 @@ bruikbaar voor NLCS-werk. Dit project is open source en blijft dat.
   `%APPDATA%\Open-NLCS-Studio\vakdisciplines.txt`).
 - **NLCS diagnose**: kopieerbare technische info (versie, databron, laatste
   meldingen) voor als er iets misgaat.
+- **Tools in het paneel en in het lint**: beide met dezelfde groepen: Ondergrond, Bewerken en
+  Controleren.
 - **Kadaster, GWSW en AHN downloaden** (tab Tools): perceelgrenzen en -nummers, riolering in
   2D of 3D en maaiveldhoogtes, op dezelfde manier als de BGT. Verplaatst u een put, dan gaan de
   aangesloten buizen mee.
 - **Luchtfoto downloaden** (tab Tools): de luchtfoto van PDOK, van 2016 tot nu, op
-  RD-coördinaten onder de tekening. Het bestand komt in een map naast de tekening.
+  RD-coördinaten onder de tekening, met de datum erbij. Met de pijlen ernaast ziet u dezelfde
+  plek in een ander jaar. Het bestand komt in een map naast de tekening.
 - **BGT downloaden** (tab Tools): kies een gebied op de kaart of luchtfoto en zet de
   bestaande topografie van PDOK op NLCS-lagen, met NLCS-symbolen. De opmaak is per
   gebruiker of bedrijf in te stellen.

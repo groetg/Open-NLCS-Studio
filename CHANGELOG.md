@@ -4,6 +4,11 @@ In gewone taal, nieuwste bovenaan.
 
 ## Openstaand
 
+- **Alle tools ook in het lint**, en het tabblad Tools opnieuw ingedeeld. Beide hebben dezelfde
+  groepen: Ondergrond, Bewerken en Controleren. Op het tabblad staat bij elke tool in een paar
+  woorden wat hij doet. De tekenknoppen (Geometrie, Symbolen en zo verder) staan niet meer in
+  het lint, alleen nog op het tabblad Tekenen.
+- **Diagnose opent een venster** met de tekst, die u daar kunt kopiëren.
 - **Luchtfoto downloaden** (tab Tools): kies een gebied en de luchtfoto van PDOK komt op
   RD-coördinaten onder de tekening. Met pixels van 8 cm (tot 640 x 640 meter) of 25 cm (tot
   4 km²), en van elk jaar vanaf 2016; 8 cm is er vanaf 2021. De foto staat als bestand in de
@@ -12,8 +17,8 @@ In gewone taal, nieuwste bovenaan.
 - **Zien van wanneer de luchtfoto is**: de datum staat linksboven bij de foto in de tekening en
   op het tabblad Tools, zoals "29 april 2023". Van 2026 is alleen de laatste vliegdag van het
   gebied bekend; dan staat er "uiterlijk" voor.
-- **Wisselen van jaar**: met Ouder en Nieuwer op het tabblad Tools komt dezelfde plek in een
-  ander jaar in beeld, van 2016 tot nu. Een jaar dat u al bekeek, staat er meteen.
+- **Wisselen van jaar**: met de pijlen naast de datum, bij Luchtfoto op het tabblad Tools, komt
+  dezelfde plek in een ander jaar in beeld, van 2016 tot nu. Een jaar dat u al bekeek, staat er meteen.
 - **AHN-hoogtepunten zijn één object**: het kruisje en de hoogte zitten samen in één blok, met
   de hoogte als attribuut. Verplaatsen en verwijderen gaan dus in één keer.
 - **Volledige perceelnummers**: bij Kadaster downloaden kiest u tussen verkort (D 3052) en

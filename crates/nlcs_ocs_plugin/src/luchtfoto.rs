@@ -678,19 +678,23 @@ impl NlcsOpentoolPlugin {
             .first()
             .map(|(_, opname, foto)| (jaarplek(opname), datum_van(opname, foto)));
         let zichtbaar = eerste.is_some();
-        let zien = [DATUM, OUDER, NIEUWER]
-            .map(|id| (format!("{id}:visible"), DialogValue::Visible(zichtbaar)));
-        host.update_panel(PANEL_ID, HashMap::from(zien));
+        let mut zien: HashMap<_, _> = [DATUM, OUDER, NIEUWER]
+            .map(|id| (format!("{id}:visible"), DialogValue::Visible(zichtbaar)))
+            .into();
+        for (id, aan) in [
+            (tools::MET_FOTO, zichtbaar),
+            (tools::ZONDER_FOTO, !zichtbaar),
+        ] {
+            zien.insert(id.to_string(), DialogValue::Visible(aan));
+        }
+        host.update_panel(PANEL_ID, zien);
         state.wizard.foto_strook = zichtbaar;
         if let Some((plek, datum)) = eerste {
             let aan = |aan| DialogValue::Enabled(aan);
             host.update_panel(
                 PANEL_ID,
                 HashMap::from([
-                    (
-                        DATUM.to_string(),
-                        DialogValue::Text(format!("Foto van {datum}")),
-                    ),
+                    (DATUM.to_string(), DialogValue::Text(datum)),
                     (
                         OUDER.to_string(),
                         aan(plek.is_some_and(|plek| plek + 1 < JAREN.len())),

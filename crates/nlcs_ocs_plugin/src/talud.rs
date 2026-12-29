@@ -20,11 +20,10 @@ pub(super) const MENU_TALUD_BIJWERKEN: &str = "talud_bijwerken";
 pub(super) const XDATA_APP: &str = "OPEN_NLCS_STUDIO";
 const XDATA_SOORT: &str = "TALUD";
 const BLOK_PREFIX: &str = "NLCS_TALUD_";
-const KNOP_HOOGTE: f32 = 40.0;
 /// Kruin en teen in geel, met om en om een lange en een korte taludlijn.
-const ICOON_TEKENEN: &str = r##"<path stroke="#fefefe" stroke-width="1.1" d="M7.6 6L4.6 18M12 6V18M16.4 6L19.4 18M9.8 6L9 12M14.2 6L15 12"/><path d="M6.5 6H17.5M3.8 18.3H20.2"/>"##;
+pub(super) const ICOON_TEKENEN: &str = r##"<path stroke="#fefefe" stroke-width="1.1" d="M7.6 6L4.6 18M12 6V18M16.4 6L19.4 18M9.8 6L9 12M14.2 6L15 12"/><path d="M6.5 6H17.5M3.8 18.3H20.2"/>"##;
 /// Hetzelfde talud, met een ronde pijl op de plek waar het opnieuw komt.
-const ICOON_BIJWERKEN: &str = r##"<path stroke="#fefefe" stroke-width="1.1" d="M7.6 6L4.6 18M9.8 6L9 12M12 6V9"/><path d="M6.5 6H17.5M3.8 18.3H7.6"/><path stroke-width="1.8" d="M19.8 15.8A4.2 4.2 0 1 1 17.9 12.3"/><path d="M19.4 10.2V13.2H16.4Z" fill="#ffd23f" stroke-width="0.8"/>"##;
+pub(super) const ICOON_BIJWERKEN: &str = r##"<path stroke="#fefefe" stroke-width="1.1" d="M7.6 6L4.6 18M9.8 6L9 12M12 6V9"/><path d="M6.5 6H17.5M3.8 18.3H7.6"/><path stroke-width="1.8" d="M19.8 15.8A4.2 4.2 0 1 1 17.9 12.3"/><path d="M19.4 10.2V13.2H16.4Z" fill="#ffd23f" stroke-width="0.8"/>"##;
 /// Vertex van een vloeiende polylijn die zelf niet op de lijn ligt.
 const STUURPUNT: u8 = 16;
 
@@ -511,152 +510,6 @@ fn bereken_tussen(
 }
 
 impl NlcsOpentoolPlugin {
-    pub(super) fn tools_tab() -> DialogControl {
-        // Elk in een kolom, zodat ze even breed zijn; zie `GEOMETRIE_KNOPPEN`.
-        let knop = |id: &str, label: &str, icoon: &str, commando: &str| DialogControl::Column {
-            controls: vec![DialogControl::ImageButton {
-                id: id.to_string(),
-                label: Some(label.to_string()),
-                svg: tegel_svg(icoon, &[], false, false),
-                height: Some(KNOP_HOOGTE),
-                action: Some(commando.to_string()),
-            }],
-            align_h: None,
-            align_v: None,
-        };
-        DialogControl::Column {
-            controls: vec![
-                DialogControl::Fields {
-                    id: "ondergrond_groep".to_string(),
-                    title: Some("Ondergrond".to_string()),
-                    controls: vec![
-                        DialogControl::Row {
-                            controls: vec![
-                                knop(
-                                    "bgt_downloaden",
-                                    "BGT downloaden",
-                                    bgt::ICOON_BGT,
-                                    bgt::CMD_BGT,
-                                ),
-                                knop(
-                                    "ondergrond_stijl",
-                                    "Stijl van de BGT",
-                                    stijl::ICOON_STIJL,
-                                    stijl::CMD_STIJL,
-                                ),
-                            ],
-                            align_h: None,
-                            align_v: None,
-                        },
-                        DialogControl::Row {
-                            controls: vec![
-                                knop(
-                                    "kadaster_downloaden",
-                                    "Kadaster",
-                                    bron::ICOON_KADASTER,
-                                    bron::CMD_KADASTER,
-                                ),
-                                knop("gwsw_downloaden", "GWSW", bron::ICOON_RIOOL, bron::CMD_RIOOL),
-                                knop("ahn_downloaden", "AHN", bron::ICOON_AHN, bron::CMD_AHN),
-                            ],
-                            align_h: None,
-                            align_v: None,
-                        },
-                        knop(
-                            "luchtfoto_downloaden",
-                            "Luchtfoto",
-                            bron::ICOON_FOTO,
-                            bron::CMD_FOTO,
-                        ),
-                        DialogControl::Label {
-                            id: luchtfoto::DATUM.to_string(),
-                            text: String::new(),
-                            align_h: Some(ocs_plugin_api::dialog::HorizontalAlign::Center),
-                        },
-                        DialogControl::Row {
-                            controls: [
-                                (luchtfoto::OUDER, "◀ Ouder", luchtfoto::CMD_OUDER),
-                                (luchtfoto::NIEUWER, "Nieuwer ▶", luchtfoto::CMD_NIEUWER),
-                            ]
-                            .map(|(id, label, commando)| DialogControl::Button {
-                                id: id.to_string(),
-                                label: label.to_string(),
-                                action: Some(commando.to_string()),
-                                align_h: Some(ocs_plugin_api::dialog::HorizontalAlign::Center),
-                                width: None,
-                            })
-                            .to_vec(),
-                            align_h: Some(ocs_plugin_api::dialog::HorizontalAlign::Center),
-                            align_v: None,
-                        },
-                        DialogControl::InfoText {
-                            text: "Kies een gebied op de kaart; het resultaat komt meteen in de \
-                               tekening. Kadaster: grenzen en perceelnummers. GWSW: riolering. \
-                               AHN: hoogtes. Luchtfoto: onder de tekening."
-                                .to_string(),
-                            align_h: None,
-                        },
-                    ],
-                    collapsed: false,
-                },
-                DialogControl::Fields {
-                    id: "status_groep".to_string(),
-                    title: Some("Status".to_string()),
-                    controls: vec![
-                        knop(
-                            "status_wijzigen",
-                            "Status wijzigen",
-                            status::ICOON_STATUS,
-                            status::CMD_STATUS_WIJZIGEN,
-                        ),
-                        DialogControl::InfoText {
-                            text:
-                                "Kies van welke naar welke status, bijvoorbeeld van Nieuw naar Bestaand. Selecteer \
-                                 daarna de objecten en druk op Enter."
-                                    .to_string(),
-                            align_h: None,
-                        },
-                    ],
-                    collapsed: false,
-                },
-                DialogControl::Fields {
-                    id: "talud_groep".to_string(),
-                    title: Some("Talud".to_string()),
-                    controls: vec![
-                        DialogControl::InfoText {
-                            text: "Tekent taludlijnen tussen een kruin en een teen. Liggen die op \
-                               hoogte, dan worden het 3D-lijnen van hoog naar laag."
-                                .to_string(),
-                            align_h: None,
-                        },
-                        DialogControl::Row {
-                            controls: vec![
-                                knop("talud_tekenen", "Talud tekenen", ICOON_TEKENEN, CMD_TALUD),
-                                knop(
-                                    "taluds_bijwerken",
-                                    "Alles bijwerken",
-                                    ICOON_BIJWERKEN,
-                                    CMD_TALUD_BIJWERKEN,
-                                ),
-                            ],
-                            align_h: None,
-                            align_v: None,
-                        },
-                        DialogControl::InfoText {
-                            text: "Kruin of teen gewijzigd? Dubbelklik op het talud om het bij te \
-                               werken."
-                                .to_string(),
-                            align_h: None,
-                        },
-                    ],
-                    collapsed: false,
-                },
-            ],
-            align_h: None,
-            align_v: None,
-        }
-    }
-
     pub(super) fn start_talud(state: &PluginState, host: &mut dyn HostApi) {
         *state.wizard.aangewezen.lock().unwrap() = None;
         host.start_interactive(Box::new(TaludCommando {
