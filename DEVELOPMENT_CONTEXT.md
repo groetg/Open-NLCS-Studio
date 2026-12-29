@@ -4290,3 +4290,13 @@ host) en een tekening in millimeters.
   bestand van 21 MB en ongeveer 1 GB extra geheugen.
 
 Niet bekeken: een tekening in millimeters en een ander CAD-programma.
+- **Jaar van "Meest recente"**: PDOK vermeldt het niet, maar `Actueel_orthoHR` geeft byte voor
+  byte hetzelfde beeld als de laag van dat jaar (2026-12-29: gelijk aan `2026_orthoHR` op vier
+  plekken). `jaar_van_actueel` vergelijkt een klein stukje; het jaar komt in de bestandsnaam.
+
+## AHN-hoogtepunt als één blok — 2026-12-29
+
+Het NLCS-symbool `SOG-HOOGTEPUNT-SO` heeft geen attribuut. De plugin maakt er een eigen blok van,
+`NLCS_SYM_SOG-HOOGTEPUNT-SO_HOOGTE`, met het attribuut `HOOGTE`. Het gewone blok blijft zoals de
+NLCS het levert. Het blok staat op laag `-S`, het attribuut op `-T18`, op de hoogte van het punt.
+Status wijzigen past sindsdien ook de laag aan van attributen die op een NLCS-laag staan.

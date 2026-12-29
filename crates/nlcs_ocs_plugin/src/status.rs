@@ -324,15 +324,27 @@ impl NlcsOpentoolPlugin {
         let (mut blijft, mut mislukt) = (0, 0);
         for mut entiteit in entiteiten {
             let oude_laag = entiteit.common().layer.clone();
-            let laag = match lagen.get(&oude_laag) {
-                Some(laag) => laag.clone(),
-                None => {
-                    let laag = Self::laag_met_status(state, host, &oude_laag, naar);
-                    lagen.insert(oude_laag.clone(), laag.clone());
-                    laag
+            let mut nieuwe_laag = |oud: &str| {
+                if let Some(laag) = lagen.get(oud) {
+                    return laag.clone();
                 }
+                let laag = Self::laag_met_status(state, host, oud, naar);
+                lagen.insert(oud.to_string(), laag.clone());
+                laag
             };
-            let Some(laag) = laag else {
+            // Een attribuut op een eigen NLCS-laag, zoals bij een hoogtepunt.
+            if let EntityType::Insert(blok) = &mut entiteit {
+                for attribuut in &mut blok.attributes {
+                    let oud = &attribuut.common.layer;
+                    if LayerName::parse(oud).is_ok_and(|laag| laag.status == *van) {
+                        if let Some(laag) = nieuwe_laag(oud) {
+                            attribuut.common.layer = laag;
+                            attribuut.common.layer_handle = None;
+                        }
+                    }
+                }
+            }
+            let Some(laag) = nieuwe_laag(&oude_laag) else {
                 blijft += 1;
                 onbekend.insert(oude_laag);
                 continue;

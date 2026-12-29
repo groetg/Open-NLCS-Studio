@@ -151,6 +151,30 @@ impl Foto {
         Ok(Some(beeld.into_rgb8()))
     }
 
+    /// PDOK zegt niet van welk jaar de actuele foto is. Hetzelfde stukje van dat
+    /// jaar geeft precies hetzelfde beeld, dus dat is te vergelijken.
+    fn jaar_van_actueel(&self, nu: &str) -> Option<String> {
+        let proef = Foto {
+            breed: self.breed.min(250),
+            hoog: self.hoog.min(250),
+            ..*self
+        };
+        let nu: usize = nu.parse().ok()?;
+        let lagen = [nu, nu - 1, nu - 2].map(|jaar| format!("{jaar}_orthoHR"));
+        let [a, b, c] = &lagen;
+        // Een jaar dat er nog niet is, geeft een foutmelding als tekst.
+        let beelden = bron::tegelijk(&[JAREN[0].1, a, b, c], |laag| {
+            Ok(bgt::haal(&proef.adres(laag)).unwrap_or_default())
+        })
+        .ok()?;
+        let (actueel, jaren) = beelden.split_first()?;
+        if !actueel.starts_with(&[0xff, 0xd8]) || proef.is_leeg(actueel) {
+            return None;
+        }
+        let index = jaren.iter().position(|beeld| beeld == actueel)?;
+        Some(lagen[index][..4].to_string())
+    }
+
     /// Buiten de foto's stuurt PDOK een effen wit beeld; dat is 0,006 byte per pixel.
     fn is_leeg(&self, jpg: &[u8]) -> bool {
         jpg.starts_with(&[0xff, 0xd8])
@@ -221,11 +245,19 @@ pub(super) struct FotoOpdracht {
 
 /// Haalt de foto op en bewaart hem, op een achtergrondtaak.
 pub(super) fn haal(vraag: &Vraag) -> Result<Aangewezen, String> {
-    let (label, laag) = JAREN[vraag.keuzes[0].min(JAREN.len() - 1)];
-    // Wat "actueel" is, verandert elk jaar; de datum houdt de bestanden uit elkaar.
-    let opname = match vraag.keuzes[0] {
-        0 => format!("actueel-{}", &bgt::nu()[..10]),
-        _ => laag[..4].to_string(),
+    let (_, laag) = JAREN[vraag.keuzes[0].min(JAREN.len() - 1)];
+    let foto = Foto::van(&vraag.gebied, pixelmaat(vraag.keuzes));
+    let nu = bgt::nu();
+    let (opname, jaar) = if vraag.keuzes[0] > 0 {
+        (laag[..4].to_string(), laag[..4].to_string())
+    } else if let Some(jaar) = foto.jaar_van_actueel(&nu[..4]) {
+        (jaar.clone(), format!("{jaar}, de meest recente"))
+    } else {
+        // De datum houdt de bestanden van verschillende jaren uit elkaar.
+        (
+            format!("actueel-{}", &nu[..10]),
+            "de meest recente".to_string(),
+        )
     };
     let map = &vraag.map;
     let schrijffout = |e: String| {
@@ -236,7 +268,6 @@ pub(super) fn haal(vraag: &Vraag) -> Result<Aangewezen, String> {
     };
     // Eerst de map: is die er niet, dan hoeft er ook niets te worden opgehaald.
     std::fs::create_dir_all(map).map_err(|e| schrijffout(e.to_string()))?;
-    let foto = Foto::van(&vraag.gebied, pixelmaat(vraag.keuzes));
     let pad = map.join(foto.naam(&opname));
     if !pad.is_file() {
         let wit = image::Rgb([255; 3]);
@@ -266,7 +297,7 @@ pub(super) fn haal(vraag: &Vraag) -> Result<Aangewezen, String> {
         gebied: vraag.gebied,
         foto,
         pad,
-        jaar: label.split(" (").next().unwrap_or(label).to_lowercase(),
+        jaar,
     })))
 }
 

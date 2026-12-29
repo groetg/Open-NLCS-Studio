@@ -10898,6 +10898,17 @@ impl NlcsOpentoolPlugin {
         entities: Vec<EntityType>,
     ) -> Option<String> {
         let block_name = Self::direct_symbol_block_name(host.document(), &entry.path);
+        Self::zorg_voor_blok_met_naam(host, block_name, entry, base, entities)
+    }
+
+    /// Voor een blok dat van `entry` is gemaakt, maar anders heet.
+    fn zorg_voor_blok_met_naam(
+        host: &mut dyn HostApi,
+        block_name: String,
+        entry: &SymbolEntry,
+        base: [f64; 3],
+        entities: Vec<EntityType>,
+    ) -> Option<String> {
         let block_exists = host.document().block_records.get(&block_name).is_some();
         if !block_exists {
             let expected = entities.len();
@@ -24440,6 +24451,10 @@ mod tests {
             _ => None,
         });
         let hoogtes: Vec<f64> = punten.collect();
+        assert!(!host
+            .doc
+            .entities()
+            .any(|e| matches!(e, EntityType::Text(_))));
         // 25 punten, waarvan 4 in het water.
         assert_eq!(hoogtes.len(), 21);
         assert!(hoogtes.iter().all(|z| (1.0..1.2).contains(z)));
@@ -24449,7 +24464,33 @@ mod tests {
         let CommandStep::CommitMany(stuks) = prikker.on_point([121_005.0, 487_005.0, 0.0]) else {
             panic!()
         };
-        assert!(matches!(&stuks[1], EntityType::Text(t) if t.value == "1,05"));
+        let [EntityType::Insert(punt)] = &stuks[..] else {
+            panic!("{stuks:?}")
+        };
+        let hoogte = &punt.attributes[0];
+        assert_eq!(
+            (hoogte.tag.as_str(), hoogte.value.as_str()),
+            ("HOOGTE", "1,05")
+        );
+        assert_eq!(hoogte.common.layer, "B-BH-OG-HOOGTEPUNT-T18");
+        // 1,8 mm op 1:200, boven het kruisje.
+        assert!((hoogte.height - 0.36).abs() < 1e-9, "{}", hoogte.height);
+        assert!((hoogte.insertion_point.x - 121_005.0).abs() < 1e-6);
+        assert!((hoogte.insertion_point.y - 487_005.54).abs() < 1e-6);
+
+        // De tekst krijgt met het blok een andere status.
+        let handles = host.add_entities(stuks);
+        let opdracht = status::StatusOpdracht {
+            handles: handles.clone(),
+            van: "B",
+            naar: "V",
+        };
+        NlcsOpentoolPlugin::wijzig_status(state, &mut host, &opdracht);
+        let Some(EntityType::Insert(punt)) = host.doc.get_entity(handles[0]) else {
+            panic!()
+        };
+        assert_eq!(punt.common.layer, "V-BH-OG-HOOGTEPUNT-S");
+        assert_eq!(punt.attributes[0].common.layer, "V-BH-OG-HOOGTEPUNT-T18");
         assert!(prikker.prompt().contains("1,05 m NAP"));
         let water = prikker.on_point([121_018.0, 487_018.0, 0.0]);
         assert!(matches!(water, CommandStep::NeedPoint));

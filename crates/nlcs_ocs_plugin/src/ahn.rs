@@ -4,6 +4,8 @@
 //! geven hetzelfde raster van een halve meter: op vijf plekken vergeleken.
 
 use super::*;
+use acadrust::entities::attribute_definition::{HorizontalAlignment, VerticalAlignment};
+use acadrust::entities::AttributeDefinition;
 use bgt::{Gebied, Lagen};
 use bron::Vraag;
 use tiff::decoder::{Decoder, DecodingResult, Limits};
@@ -16,6 +18,10 @@ const PER_METER: f64 = 2.0;
 const MAX_PUNTEN: usize = 10_000;
 const HOOGTEPUNT: (&str, &str) = ("OG", "HOOGTEPUNT");
 const SYMBOOL: &str = "SOG-HOOGTEPUNT-SO";
+/// Het symbool heeft zelf geen attribuut. Een eigen naam, want wie het symbool los
+/// plaatst krijgt het blok zoals de NLCS het levert.
+const BLOK: &str = "SOG-HOOGTEPUNT-SO_HOOGTE";
+const ATTRIBUUT: &str = "HOOGTE";
 
 pub(super) struct Versie {
     pub label: &'static str,
@@ -261,37 +267,30 @@ fn kies_nieuwste(binnen: &mut Vec<Result<Hoogtes, String>>) -> Result<Hoogtes, S
     binnen.swap_remove(index)
 }
 
-/// Hoe een hoogtepunt in de tekening komt.
+/// Hoe een hoogtepunt in de tekening komt: één blok, met de hoogte als attribuut.
 #[derive(Clone)]
 struct Stempel {
-    /// Naam en schaal van het blok, en de laag.
-    blok: Option<(String, f64, String)>,
-    tekstlaag: String,
-    stijl: Option<(String, f64)>,
-    /// De letterhoogte in tekeneenheden.
-    letter: f64,
+    blok: String,
+    factor: f64,
+    laag: String,
+    /// Op de plek en met de maat die hij in het blok heeft.
+    attribuut: AttributeEntity,
     per_meter: f64,
 }
 
 impl Stempel {
-    /// Het symbool staat op de echte hoogte, de tekst plat ernaast.
-    fn zet(&self, [x, y]: [f64; 2], hoogte: f64) -> Vec<EntityType> {
-        let [x, y] = [x, y].map(|w| w * self.per_meter);
-        let mut uit = Vec::new();
-        if let Some((blok, factor, laag)) = &self.blok {
-            let plek = Vector3::new(x, y, hoogte * self.per_meter);
-            let mut insert = Insert::new(blok.clone(), plek).with_uniform_scale(*factor);
-            insert.common.layer = laag.clone();
-            uit.push(EntityType::Insert(insert));
-        }
-        let plek = Vector3::new(x, y + 1.5 * self.letter, 0.0);
-        let mut tekst = ondergrond::tekst(&bron::met_komma(hoogte), plek, 0.0, &self.tekstlaag);
-        if let Some((stijl, hoogte)) = &self.stijl {
-            tekst.style = stijl.clone();
-            tekst.height = *hoogte;
-        }
-        uit.push(EntityType::Text(tekst));
-        uit
+    /// Het punt staat op de echte hoogte.
+    fn zet(&self, [x, y]: [f64; 2], hoogte: f64) -> EntityType {
+        let [x, y, z] = [x, y, hoogte].map(|w| w * self.per_meter);
+        let plek = Vector3::new(x, y, z);
+        let mut insert = Insert::new(self.blok.clone(), plek).with_uniform_scale(self.factor);
+        insert.common.layer = self.laag.clone();
+        let mut tekst = self.attribuut.clone();
+        tekst.set_value(bron::met_komma(hoogte));
+        let schaal = Vector3::new(self.factor, self.factor, self.factor);
+        tekst.apply_insert_transform(plek, schaal, 0.0);
+        insert.attributes = vec![tekst];
+        EntityType::Insert(insert)
     }
 }
 
@@ -315,7 +314,7 @@ impl InteractiveCommand for Prikker {
         match self.hoogtes.op(punt) {
             Some(hoogte) => {
                 self.laatste = format!(". Laatste: {} m NAP", bron::met_komma(hoogte));
-                CommandStep::CommitMany(self.stempel.zet(punt, hoogte))
+                CommandStep::CommitMany(vec![self.stempel.zet(punt, hoogte)])
             }
             None => {
                 self.laatste =
@@ -332,6 +331,58 @@ impl InteractiveCommand for Prikker {
 }
 
 impl NlcsOpentoolPlugin {
+    /// Maakt de lagen en het blok: het NLCS-symbool met een attribuut erboven.
+    fn hoogtestempel(
+        state: &mut PluginState,
+        host: &mut dyn HostApi,
+        units: i16,
+        schaal_index: usize,
+    ) -> Option<Stempel> {
+        let per_meter = if units == 4 { 1000.0 } else { 1.0 };
+        let mut lagen = Lagen::nieuw(state);
+        let laag = lagen.laag(state, host, HOOGTEPUNT, "S", None)?;
+        let tekstlaag = lagen.laag(state, host, HOOGTEPUNT, "T18", None)?;
+        let symbolen = alle_symbolen();
+        let (entry, factor, plan) = Self::ondergrondplan(SYMBOOL, &symbolen, units, schaal_index)?;
+        let stijl = tekst_stijl_voor(units, schaal_index, 0, false)
+            .filter(|stijl| Self::ensure_nlcs_tekststijl(stijl, host).is_ok());
+        let letter = stijl
+            .as_ref()
+            .map_or(0.36 * per_meter, |stijl| stijl.height_units())
+            / factor;
+
+        let prompt = "Hoogte in meters NAP".to_string();
+        let mut definitie = AttributeDefinition::new(ATTRIBUUT.to_string(), prompt, String::new());
+        let [x, y, z] = plan.base;
+        definitie.insertion_point = Vector3::new(x, y + 1.5 * letter, z);
+        definitie.alignment_point = definitie.insertion_point;
+        definitie.horizontal_alignment = HorizontalAlignment::Center;
+        definitie.vertical_alignment = VerticalAlignment::Middle;
+        definitie.height = letter;
+        if let Some(stijl) = stijl {
+            definitie.text_style = stijl.name.clone();
+        }
+        definitie.common.layer = tekstlaag;
+        definitie.common.color = Color::ByLayer;
+
+        let mut attribuut = AttributeEntity::from_definition(&definitie, None);
+        attribuut.attdef_handle = Handle::NULL;
+        attribuut.insertion_point = Vector3::new(0.0, 1.5 * letter, 0.0);
+        attribuut.alignment_point = attribuut.insertion_point;
+
+        let naam = Self::direct_symbol_block_name(host.document(), Path::new(BLOK));
+        let mut onderdelen = plan.entities;
+        onderdelen.push(EntityType::AttributeDefinition(definitie));
+        let blok = Self::zorg_voor_blok_met_naam(host, naam, entry, plan.base, onderdelen)?;
+        Some(Stempel {
+            blok,
+            factor,
+            laag,
+            attribuut,
+            per_meter,
+        })
+    }
+
     pub(super) fn teken_ahn(
         state: &mut PluginState,
         host: &mut dyn HostApi,
@@ -345,27 +396,13 @@ impl NlcsOpentoolPlugin {
         host.begin_undo_group("NLCS AHN downloaden");
         let units = Self::insert_units(state, host);
         let per_meter = if units == 4 { 1000.0 } else { 1.0 };
-        let mut lagen = Lagen::nieuw(state);
-        let blok = Self::ondergrondblok(host, SYMBOOL, &alle_symbolen(), units, schaal_index);
-        let blok = blok.and_then(|(blok, factor, _)| {
-            let laag = lagen.laag(state, host, HOOGTEPUNT, "S", None)?;
-            Some((blok, factor, laag))
-        });
-        let stijl = tekst_stijl_voor(units, schaal_index, 0, false)
-            .filter(|stijl| Self::ensure_nlcs_tekststijl(stijl, host).is_ok())
-            .map(|stijl| (stijl.name.clone(), stijl.height_units()));
-        let Some(tekstlaag) = lagen.laag(state, host, HOOGTEPUNT, "T18", None) else {
+        let Some(stempel) = Self::hoogtestempel(state, host, units, schaal_index) else {
             host.end_undo_group();
-            return Self::error(state, host, "NLCS AHN: de laag kon niet worden gemaakt.");
-        };
-        let stempel = Stempel {
-            blok,
-            tekstlaag,
-            letter: stijl
-                .as_ref()
-                .map_or(0.36 * per_meter, |(_, hoogte)| *hoogte),
-            stijl,
-            per_meter,
+            return Self::error(
+                state,
+                host,
+                "NLCS AHN: de laag of het blok voor de hoogtepunten kon niet worden gemaakt.",
+            );
         };
         let zoom = hoogtes.gebied.zoomopdracht(per_meter);
         let Some(afstand) = afstand else {
@@ -382,11 +419,8 @@ impl NlcsOpentoolPlugin {
         let entiteiten: Vec<EntityType> = punten
             .iter()
             .filter_map(|punt| Some(stempel.zet(*punt, hoogtes.op(*punt)?)))
-            .flatten()
             .collect();
-        let gevraagd = entiteiten.len();
-        let per_punt = if stempel.blok.is_some() { 2 } else { 1 };
-        let aantal = gevraagd / per_punt;
+        let aantal = entiteiten.len();
         let gelukt = host
             .add_entities(entiteiten)
             .iter()
@@ -407,13 +441,13 @@ impl NlcsOpentoolPlugin {
             );
         }
         Self::info(state, host, &melding);
-        if gelukt < gevraagd {
+        if gelukt < aantal {
             Self::error(
                 state,
                 host,
                 &format!(
                     "NLCS AHN: {} onderdelen konden niet worden getekend.",
-                    gevraagd - gelukt
+                    aantal - gelukt
                 ),
             );
         }

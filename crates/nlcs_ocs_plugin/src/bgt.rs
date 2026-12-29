@@ -1716,6 +1716,18 @@ impl NlcsOpentoolPlugin {
         units: i16,
         schaal_index: usize,
     ) -> Option<(String, f64, Vec<AttributeEntity>)> {
+        let (entry, factor, plan) = Self::ondergrondplan(symbool, symbolen, units, schaal_index)?;
+        let blok = Self::zorg_voor_blok_in_groep(host, entry, plan.base, plan.entities)?;
+        Some((blok, factor, plan.attributes))
+    }
+
+    /// Het symbool voor Bestaand en zijn schaal, nog zonder blok in de tekening.
+    pub(super) fn ondergrondplan<'a>(
+        symbool: &str,
+        symbolen: &'a [SymbolEntry],
+        units: i16,
+        schaal_index: usize,
+    ) -> Option<(&'a SymbolEntry, f64, DirectSymbolPlan)> {
         let entry = symbool_voor_status(symbool, "B", symbolen)?;
         let plan = Self::prepare_direct_symbol(&entry.path, 1.0)?;
         let bestand = acadrust::DwgReader::from_file(&entry.path)
@@ -1723,8 +1735,7 @@ impl NlcsOpentoolPlugin {
             .and_then(|mut lezer| lezer.read().ok())
             .map_or(0, |doc| doc.header.insertion_units);
         let (factor, _) = Self::schaalfactor_bij(schaal_index, &entry.name, units, bestand);
-        let blok = Self::zorg_voor_blok_in_groep(host, entry, plan.base, plan.entities)?;
-        Some((blok, factor, plan.attributes))
+        Some((entry, factor, plan))
     }
 }
 
