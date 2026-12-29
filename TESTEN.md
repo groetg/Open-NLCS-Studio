@@ -736,9 +736,8 @@ zitten — `GD`, niet een los toegevoegd teken achter de hele laagnaam).
    de "D" zit vast aan de "G", niet er los achteraan.
 2. Zoek `(M)` (het maatvoeringsobject in hoofdgroep ZZ — enige variant:
    M), kies het. Elementcode: **Doorsnede**. Klik **Maatvoering**.
-   **Verwacht resultaat:** een duidelijke foutmelding die naar §5.1.6
-   verwijst — er bestaat geen `MD`-code, Doorsnede is alleen gedefinieerd
-   voor G/A/S.
+   **Verwacht resultaat:** de maat komt op de gewone `-M`-laag, net als bij
+   Bovenaanzicht. Er bestaat geen `MD` of `T25D`; tekst werkt hetzelfde.
 3. Zoek `bentoniet`, kies `GESLOTENVERHARDING_BENTONIET` (standaardvariant
    G, niet A). Elementcode: **Niet zichtbaar**. Klik **Arcering** (niet
    **Geometrie** — die zou de standaardvariant G gebruiken; de knop
@@ -877,9 +876,9 @@ het DWG-bestand, niet alleen in de huidige sessie.
 - [ ] ✅/❌ Stap 3i.1: Elementcode Doorsnede op `KANTOPSLUITING_OPSLUITBAND`
       (variant G) geeft laagnaam eindigend op `-GD` (vast aan elkaar,
       geen los teken)
-- [ ] ✅/❌ Stap 3i.2-3: Doorsnede op `(M)` (variant M), en Niet zichtbaar
-      via de **Arcering**-knop (variant A), worden allebei geweigerd met
-      een duidelijke §5.1.6-fout — zet Elementcode terug op Bovenaanzicht
+- [ ] ✅/❌ Stap 3i.2-3: Doorsnede op `(M)` geeft de gewone `-M`-laag, en
+      Niet zichtbaar via de **Arcering**-knop (variant A) wordt geweigerd
+      met een duidelijke §5.1.6-fout — zet Elementcode terug op Bovenaanzicht
       na deze stap
 - [ ] ✅/❌ Stap 3j: de "Zoeken"-sectie staat onder "NLCS-objecten" in het
       paneel (niet erboven); er is geen zichtbaar "Variant"-veld meer

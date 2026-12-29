@@ -92,7 +92,8 @@ fn nlcs_default_for_layer(
         .iter()
         .find(|o| o.hoofdgroep == layer.hoofdgroep && o.omschrijving == layer.object)?;
     let weergave_als = &db.statussen.get(&layer.status)?.weergave_als;
-    obj.eigenschappen.for_status(weergave_als).cloned()
+    let props = obj.eigenschappen.for_status(weergave_als)?;
+    Some(props.voor_element(layer.variant.as_deref().unwrap_or_default()))
 }
 
 fn load_database(data_override: Option<&str>) -> NlcsDatabase {
@@ -234,6 +235,7 @@ fn cmd_zoek(db: &NlcsDatabase, zoekterm: &str, discipline: &str) {
                 continue;
             };
             for variant in &variants {
+                let props = props.voor_element(variant.unwrap_or_default());
                 let layer = LayerName::build(
                     status,
                     None,
@@ -300,7 +302,9 @@ fn cmd_laag(db: &NlcsDatabase, naam: &str) {
                 Some(obj) => {
                     let status_entry = db.statussen.get(&layer.status);
                     let weergave_als = status_entry.map(|s| s.weergave_als.as_str()).unwrap_or("?");
-                    match obj.eigenschappen.for_status(weergave_als) {
+                    let element = layer.variant.as_deref().unwrap_or_default();
+                    let props = obj.eigenschappen.for_status(weergave_als);
+                    match props.map(|props| props.voor_element(element)) {
                         Some(props) => println!(
                             "  NLCS-conform: ja (verwacht kleur={}, lijndikte={}, lijntype={})",
                             props.kleur, props.lijndikte, props.lijntype
@@ -512,6 +516,7 @@ fn cmd_export_lagenlijst(db: &NlcsDatabase, pad: &Path, discipline: &str) {
                 continue;
             };
             for variant in &variants {
+                let props = props.voor_element(variant.unwrap_or_default());
                 let layer = LayerName::build(
                     status,
                     None,

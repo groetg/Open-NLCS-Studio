@@ -2,6 +2,36 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## v2026.53.3 — doorsneden, maatvoering en pipet verbeterd
+
+- **Maatvoering houdt de nullen achteraan**: in een tekening in meters staat er nu 2.50 in plaats
+  van 2.5. In millimeters blijft 2500 gewoon 2500.
+- **Korte hulplijnen bij maten**: naast de maatlijn staat nu een kort streepje (2 mm aan elke kant,
+  op papier) in plaats van een lijn tot aan het gemeten punt. Maten die al in de tekening staan,
+  houden hun lange lijnen. Wilt u die ook kort: klik er een aan met de pipet, selecteer de maten,
+  typ `DIMUPDATE`, sla de tekening op en open haar opnieuw.
+- **Maten associatief of niet**: bij Maatvoering staat een vinkje **Associatief**. Uit (de standaard):
+  een nieuwe maat blijft staan als u de lijn eronder verplaatst. Aan: hij beweegt mee. De plugin
+  onthoudt uw keuze.
+- **Pipet werkt ook op vullingen**: een klik in het grijs van een band of in een arcering raakte
+  niets, dus de modus bleef staan. Nu gaat de tool ook dan naar de juiste modus en het object.
+- **Symbolen kiezen is leesbaar**: bij lange namen toont de keuzelijst alleen het deel dat verschilt,
+  zoals `130 150X250-D` in plaats van een afgekapte `SVH-KANTOPSLUITING_TROTTO...`.
+- **Doorsnede met doorgetrokken lijn**: lagen voor doorsneden, symbolen en arceringen krijgen geen
+  streepjeslijn meer, zoals de NLCS voorschrijft. Een trottoirband in een dwarsprofiel is dus strak.
+- **Vulling van doorsnede-symbolen is lichtgrijs** (kleur 253) in plaats van de kleur van de laag.
+  Lagen en symbolen die al in de tekening staan, worden goed gezet als u ze opnieuw gebruikt.
+- **Zoeken naar een algemeen object** (hoogtelabel, hulplijn, peil) toont het nu bij uw huidige
+  hoofdgroep en bij AL. Met **Volgende** springt u van de een naar de ander.
+- **Symbolen bij een maat**: kiest u een object dat zelf geen symbolen heeft, zoals
+  TROTTOIRBAND_130X150, dan stapt **Symbolen** over op het object erboven dat ze wel heeft.
+- **Tekst en maatvoering in een doorsnede**: staat Elementcode op Doorsnede of Niet zichtbaar, dan
+  kunt u gewoon tekst en maten plaatsen. Ze komen op de normale laag, zoals `-T25` of `-M`, want
+  een `T25D` bestaat niet in de NLCS.
+- **Maten niet meer te groot na heropenen**: in een tekening die was opgeslagen en weer geopend,
+  kon een nieuwe maat 5x te groot zijn. Open CAD Studio gebruikte dan nog waarden van de vorige
+  maatstijl. De plugin wist die nu.
+
 ## v2026.53.2 — luchtfoto van elk jaar, en alle tools in het lint
 
 - **Nieuwe versienummers**: het nummer begint voortaan met de versie van Open CAD Studio waar

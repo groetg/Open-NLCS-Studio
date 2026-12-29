@@ -4330,3 +4330,19 @@ tabblad en het lint worden er beide uit gemaakt. Een nieuwe tool sluit achteraan
 Een regel is een `ListRow` (API v92); die meldt alleen "click" met zijn id, en `commando_van` zoekt
 het commando erbij. De datum en de jaarpijlen staan onder de naam Luchtfoto: als losse regel met
 knoppen leken ze bij een andere tool te horen.
+
+## Doorsneden, maatvoering en pipet — 2026-12-29
+
+Kleine punten uit het tekenen van een echt dwarsprofiel (v2026.53.3).
+
+- **Doorgetrokken lijn**: de NLCS geeft A, AD, S, SD en GD lijntype continuous;
+  `Eigenschappen::voor_element` zet dat boven de waarde uit de objectentabel.
+- **Korte hulplijnen**: `dimfxlon`/`dimfxl` in de maatstijl. Een bestaande maat heeft zijn beeld in
+  een eigen blok. Gezien in OCS v2026.53: stijl wijzigen, DIMREGEN, REGEN en opnieuw openen
+  veranderen dat niet; DIMUPDATE wel, maar pas zichtbaar na opslaan en heropenen.
+- **Associatief**: DIMASSOC via SETVAR, want `set_system_variable` kent hem niet. De host zet hem in
+  een nieuwe tekening op 2; de plugin standaard op 1, naar wens van de gebruiker.
+- **Pipet**: met `needs_object_pick` raakt een klik in een vulling niets
+  (`entity_pick_includes_fills` staat voor plugins uit). `SelectieKiezer` met `direct` wel.
+- **Oude maatwaarden**: `StyleSetCurrent` laat de maatvariabelen in de kop staan; na heropenen
+  leest de host het verschil als afwijkingen van de stijl. Zie `wis_maatafwijkingen`.

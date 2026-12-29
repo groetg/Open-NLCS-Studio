@@ -61,6 +61,20 @@ pub struct Eigenschappen {
     pub vulkleur: Option<Vulkleur>,
 }
 
+impl Eigenschappen {
+    /// Deze eigenschappen voor een laag met `element` achteraan. Het lijntype
+    /// uit de objecttabel geldt voor geometrie in bovenaanzicht; arceringen,
+    /// symbolen en alles in doorsnede zijn doorgetrokken (Formele beschrijving
+    /// NLCS 5.0, tabel in hoofdstuk 3: A, AD, S, SD en GD "continuous").
+    pub fn voor_element(&self, element: &str) -> Self {
+        let mut eigenschappen = self.clone();
+        if matches!(element, "A" | "AD" | "S" | "SD" | "GD") {
+            eigenschappen.lijntype = "CONTINUOUS".to_string();
+        }
+        eigenschappen
+    }
+}
+
 /// The four property sets an NLCS object row carries, one per status group.
 /// Column suffixes: `_b` = bestaand, `_n` = nieuw, `_t` = tijdelijk, `_v` =
 /// vervallen/verwijderd. There is no separate `_x`/`_r` column group: status
