@@ -351,7 +351,7 @@ ingelezen — niet met de hand overgetypt.)
   praktijktests en beheer; de maker van Open NLCS Studio. Handelsnaam van
   [Groet Infra B.V.](https://www.groet-infra.nl).
 - **[SEGSO-InfraBuild](https://www.segso.nl/)** — ontwerp van de huisstijl en
-  hosting van de website [opennlcs.studio](https://opennlcs.studio).
+  van de website [opennlcs.studio](https://opennlcs.studio) (map `website/`).
 - **Hermes Agent** — AI-assistent voor onderzoek, code, tests en documentatie.
 - **[Claude](https://claude.com/claude-code)** (Anthropic) — AI-assistent voor
   onderzoek, code, tests en documentatie.

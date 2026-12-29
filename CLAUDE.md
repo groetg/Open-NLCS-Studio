@@ -113,6 +113,13 @@ the Open CAD Studio release it is built for, plus our own counter for that
 release, starting at 1. The next plugin release for OCS 2026.54 is 2026.54.1.
 Never go back to 0.x: it would sort as older.
 
+## Website
+
+`website/` is opennlcs.studio: one static page, no build step. It must say the
+same as the README. With every release, update the version (hero, step 3,
+`softwareVersion`), the features, the date in `sitemap.xml` and, if the privacy
+text changed, its date. No visitor data beyond what that text describes.
+
 ## Layer naming
 
 Core domain logic lives in `crates/nlcs_core/src/layer_name.rs`. Grammar:
