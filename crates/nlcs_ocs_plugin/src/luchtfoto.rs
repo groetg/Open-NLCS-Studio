@@ -6,13 +6,14 @@
 //! krijgen in de tekening elk een kader, en dan lopen er strepen door de foto.
 
 use super::*;
-use acadrust::entities::RasterImage;
+use acadrust::entities::{RasterImage, Text};
+use acadrust::CadDocument;
 use bgt::{Gebied, Lagen};
 use bron::{Keuzes, Vraag};
 use image::codecs::jpeg::JpegEncoder;
 use image::{GenericImage, ImageFormat, RgbImage};
 use ocs_plugin_api::host::DrawOrderPlacement;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const WMS: &str = "https://service.pdok.nl/hwh/luchtfotorgb/wms/v1_0?service=WMS&version=1.3.0\
      &request=GetMap&styles=&crs=EPSG:28992&format=image/jpeg";
@@ -28,6 +29,19 @@ const TAKEN: usize = 4;
 const LAAG: (&str, &str) = ("OG", "TOPOKAART");
 const VOORVOEGSEL: &str = "luchtfoto_";
 const MAP: &str = "luchtfoto";
+/// De maat van een foto is een veelvoud hiervan, in centimeters: dat past bij
+/// pixels van 8 en van 25 cm, dus alle jaren van een gebied liggen precies gelijk.
+const STAP: f64 = 200.0;
+const VAN_ACTUEEL: &str = "actueel-";
+
+/// Op het paneel, onder de knop: van wanneer de foto is, en een ander jaar.
+pub(super) const CMD_OUDER: &str = "NLCS_LUCHTFOTO_OUDER";
+pub(super) const CMD_NIEUWER: &str = "NLCS_LUCHTFOTO_NIEUWER";
+pub(super) const DATUM: &str = "luchtfoto_datum";
+pub(super) const OUDER: &str = "luchtfoto_ouder";
+pub(super) const NIEUWER: &str = "luchtfoto_nieuwer";
+/// Zo begint de tekst bij de foto.
+const BIJSCHRIFT: &str = "Luchtfoto ";
 
 /// Wat er te kiezen is, en de laag bij PDOK. Foto's van 8 cm zijn er vanaf 2021.
 pub(super) const JAREN: [(&str, &str); 12] = [
@@ -91,13 +105,44 @@ impl Foto {
         let [x, y] = gebied.min.map(|w| (w * 100.0).floor() as i64);
         let [breed, hoog] = gebied
             .maat()
-            .map(|maat| (maat * 100.0 / cm as f64).ceil().max(1.0) as u32);
+            .map(|maat| ((maat * 100.0 / STAP).ceil().max(1.0) * STAP / cm as f64) as u32);
         Self {
             x,
             y,
             breed,
             hoog,
             cm,
+        }
+    }
+
+    /// De foto en de opname uit de bestandsnaam, zie `naam`.
+    fn uit_naam(pad: &str) -> Option<(String, Self)> {
+        let naam = pad.rsplit(['/', '\\']).next()?;
+        let mut delen = naam
+            .strip_prefix(VOORVOEGSEL)?
+            .strip_suffix(".jpg")?
+            .split('_');
+        let opname = delen.next()?.to_string();
+        let cm = delen.next()?.strip_suffix("cm")?.parse().ok()?;
+        let x = delen.next()?.parse().ok()?;
+        let y = delen.next()?.parse().ok()?;
+        let (breed, hoog) = delen.next()?.split_once('x')?;
+        let foto = Self {
+            x,
+            y,
+            breed: breed.parse().ok()?,
+            hoog: hoog.parse().ok()?,
+            cm,
+        };
+        Some((opname, foto))
+    }
+
+    fn gebied(&self) -> Gebied {
+        let min = [self.x, self.y].map(|w| w as f64 / 100.0);
+        let maat = [self.breed, self.hoog].map(|p| f64::from(p) * self.cm as f64 / 100.0);
+        Gebied {
+            min,
+            max: [min[0] + maat[0], min[1] + maat[1]],
         }
     }
 
@@ -240,26 +285,44 @@ pub(super) struct FotoOpdracht {
     gebied: Gebied,
     foto: Foto,
     pad: PathBuf,
-    jaar: String,
+    datum: String,
+    meest_recent: bool,
 }
 
-/// Haalt de foto op en bewaart hem, op een achtergrondtaak.
-pub(super) fn haal(vraag: &Vraag) -> Result<Aangewezen, String> {
-    let (_, laag) = JAREN[vraag.keuzes[0].min(JAREN.len() - 1)];
-    let foto = Foto::van(&vraag.gebied, pixelmaat(vraag.keuzes));
-    let nu = bgt::nu();
-    let (opname, jaar) = if vraag.keuzes[0] > 0 {
-        (laag[..4].to_string(), laag[..4].to_string())
-    } else if let Some(jaar) = foto.jaar_van_actueel(&nu[..4]) {
-        (jaar.clone(), format!("{jaar}, de meest recente"))
-    } else {
-        // De datum houdt de bestanden van verschillende jaren uit elkaar.
-        (
-            format!("actueel-{}", &nu[..10]),
-            "de meest recente".to_string(),
-        )
+/// Een foto in de tekening die plaatsmaakt voor een ander jaar.
+pub(super) struct Wissel {
+    oud: Handle,
+    foto: Foto,
+    pad: PathBuf,
+    datum: String,
+}
+
+/// Van wanneer een foto is, uit de naam van het bestand.
+fn datum_van(opname: &str, foto: &Foto) -> String {
+    match opname.parse() {
+        Ok(jaar) => vliegdata::datum(jaar, &foto.gebied()),
+        Err(_) => format!("opgehaald op {}", opname.trim_start_matches(VAN_ACTUEEL)),
+    }
+}
+
+/// Voor in het venster: van wanneer de foto is die er bij deze keuzes komt.
+pub(super) fn wanneer(gebied: &Gebied, keuzes: Keuzes) -> String {
+    let (naam, laag) = JAREN[keuzes[0].min(JAREN.len() - 1)];
+    let Ok(jaar) = laag[..4].parse() else {
+        return format!("Foto: {}.", naam.to_lowercase());
     };
-    let map = &vraag.map;
+    format!("Foto van {}.", vliegdata::datum(jaar, gebied))
+}
+
+/// Haalt een foto op en bewaart hem; staat het bestand er al, dan is dat genoeg.
+/// `None` als er in dit gebied geen foto is.
+fn haal_bestand(
+    foto: &Foto,
+    laag: &str,
+    opname: &str,
+    map: &Path,
+    stop: &AtomicBool,
+) -> Result<Option<PathBuf>, String> {
     let schrijffout = |e: String| {
         format!(
             "De luchtfoto kan niet worden bewaard in {}: {e}. Mag u in die map schrijven?",
@@ -268,52 +331,136 @@ pub(super) fn haal(vraag: &Vraag) -> Result<Aangewezen, String> {
     };
     // Eerst de map: is die er niet, dan hoeft er ook niets te worden opgehaald.
     std::fs::create_dir_all(map).map_err(|e| schrijffout(e.to_string()))?;
-    let pad = map.join(foto.naam(&opname));
-    if !pad.is_file() {
-        let wit = image::Rgb([255; 3]);
-        let mut beeld = RgbImage::from_pixel(foto.breed, foto.hoog, wit);
-        let mut leeg = true;
-        for groep in foto.stukken().chunks(TAKEN) {
-            if vraag.stop.load(Ordering::Relaxed) {
-                return Err("Gestopt.".to_string());
-            }
-            let gehaald = bron::tegelijk(groep, |(plek, stuk)| Ok((plek, stuk.haal(laag)?)))
-                .map_err(|e| vraag.mislukt(&e))?;
-            for ((links, boven), stuk) in gehaald {
-                if let Some(stuk) = stuk {
-                    beeld
-                        .copy_from(&stuk, links, boven)
-                        .map_err(|e| vraag.mislukt(&e.to_string()))?;
-                    leeg = false;
-                }
-            }
-        }
-        if leeg {
-            return Err("Voor dit gebied is er geen luchtfoto. Kies een ander jaar.".to_string());
-        }
-        bewaar(&beeld, &pad).map_err(schrijffout)?;
+    let pad = map.join(foto.naam(opname));
+    if pad.is_file() {
+        return Ok(Some(pad));
     }
+    let wit = image::Rgb([255; 3]);
+    let mut beeld = RgbImage::from_pixel(foto.breed, foto.hoog, wit);
+    let mut leeg = true;
+    for groep in foto.stukken().chunks(TAKEN) {
+        if stop.load(Ordering::Relaxed) {
+            return Err("Gestopt.".to_string());
+        }
+        let gehaald = bron::tegelijk(groep, |(plek, stuk)| Ok((plek, stuk.haal(laag)?)))
+            .map_err(|e| bron::mislukt(&e))?;
+        for ((links, boven), stuk) in gehaald {
+            if let Some(stuk) = stuk {
+                beeld
+                    .copy_from(&stuk, links, boven)
+                    .map_err(|e| bron::mislukt(&e.to_string()))?;
+                leeg = false;
+            }
+        }
+    }
+    if leeg {
+        return Ok(None);
+    }
+    bewaar(&beeld, &pad).map_err(schrijffout)?;
+    Ok(Some(pad))
+}
+
+/// Haalt de foto op en bewaart hem, op een achtergrondtaak.
+pub(super) fn haal(vraag: &Vraag) -> Result<Aangewezen, String> {
+    let (_, laag) = JAREN[vraag.keuzes[0].min(JAREN.len() - 1)];
+    let foto = Foto::van(&vraag.gebied, pixelmaat(vraag.keuzes));
+    let nu = bgt::nu();
+    let meest_recent = vraag.keuzes[0] == 0;
+    let opname = if !meest_recent {
+        laag[..4].to_string()
+    } else {
+        // De datum houdt de bestanden van verschillende jaren uit elkaar.
+        foto.jaar_van_actueel(&nu[..4])
+            .unwrap_or_else(|| format!("{VAN_ACTUEEL}{}", &nu[..10]))
+    };
+    let pad = haal_bestand(&foto, laag, &opname, &vraag.map, vraag.stop)?
+        .ok_or("Voor dit gebied is er geen luchtfoto. Kies een ander jaar.")?;
     Ok(Aangewezen::Foto(Box::new(FotoOpdracht {
         gebied: vraag.gebied,
         foto,
         pad,
-        jaar,
+        datum: datum_van(&opname, &foto),
+        meest_recent,
     })))
+}
+
+/// De plek in `JAREN` van een foto; `None` als het jaar niet te kiezen is.
+fn jaarplek(opname: &str) -> Option<usize> {
+    let jaar = opname.trim_start_matches(VAN_ACTUEEL).get(..4)?;
+    JAREN.iter().position(|(_, laag)| laag.starts_with(jaar))
+}
+
+/// Dezelfde plek in een ander jaar. Voor 2021 is er alleen 25 cm; daarna geldt
+/// weer de scherpte die de gebruiker het laatst koos.
+fn zelfde_plek(foto: &Foto, van: usize, naar: usize, gekozen: usize) -> Foto {
+    let gebied = foto.gebied();
+    let scherpte = if pixelmaat([van, 0, 0]) == 8 {
+        usize::from(foto.cm == 25)
+    } else {
+        gekozen
+    };
+    let keuzes = [naar, scherpte, 0];
+    let grof = bezwaar(&gebied, keuzes).is_some();
+    Foto::van(&gebied, if grof { 25 } else { pixelmaat(keuzes) })
+}
+
+/// Haalt voor elke foto het eerstvolgende jaar op dat er is.
+fn haal_ander_jaar(
+    fotos: &[(Handle, Foto)],
+    van: usize,
+    ouder: bool,
+    map: &Path,
+    stop: &AtomicBool,
+) -> Result<Aangewezen, String> {
+    let gekozen = bron::Bron::Foto.bewaard()[1];
+    let jaren: Vec<usize> = if ouder {
+        (van + 1..JAREN.len()).collect()
+    } else {
+        (1..van).rev().collect()
+    };
+    for naar in jaren {
+        let laag = JAREN[naar].1;
+        let opname = &laag[..4];
+        let mut wissels = Vec::new();
+        for (oud, foto) in fotos {
+            let foto = zelfde_plek(foto, van, naar, gekozen);
+            if let Some(pad) = haal_bestand(&foto, laag, opname, map, stop)? {
+                wissels.push(Wissel {
+                    oud: *oud,
+                    foto,
+                    pad,
+                    datum: datum_van(opname, &foto),
+                });
+            }
+        }
+        if !wissels.is_empty() {
+            return Ok(Aangewezen::FotoWissel(wissels));
+        }
+    }
+    let kant = if ouder { "oudere" } else { "nieuwere" };
+    Err(format!("Van dit gebied is er geen {kant} luchtfoto."))
+}
+
+/// De luchtfoto's in de tekening die van deze plugin zijn.
+fn fotos_in(host: &dyn HostApi) -> Vec<(&RasterImage, String, Foto)> {
+    host.document()
+        .entities()
+        .filter_map(|entiteit| match entiteit {
+            EntityType::RasterImage(beeld) => {
+                let (opname, foto) = Foto::uit_naam(&beeld.file_path)?;
+                Some((beeld, opname, foto))
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 /// Legt alle luchtfoto's onder de rest, ook onder vlakken die net naar achteren
 /// zijn gegaan.
 pub(super) fn naar_achter(host: &mut dyn HostApi) -> Result<(), String> {
-    let fotos: Vec<Handle> = host
-        .document()
-        .entities()
-        .filter_map(|entiteit| match entiteit {
-            EntityType::RasterImage(foto) => {
-                let naam = foto.file_path.rsplit(['/', '\\']).next()?;
-                naam.starts_with(VOORVOEGSEL).then_some(foto.common.handle)
-            }
-            _ => None,
-        })
+    let fotos: Vec<Handle> = fotos_in(host)
+        .iter()
+        .map(|(beeld, ..)| beeld.common.handle)
         .collect();
     if fotos.is_empty() {
         return Ok(());
@@ -322,6 +469,47 @@ pub(super) fn naar_achter(host: &mut dyn HostApi) -> Result<(), String> {
 }
 
 impl NlcsOpentoolPlugin {
+    /// De datum bij de foto, linksboven erbuiten. Op de laag van de foto: gaat die
+    /// uit, dan gaat de datum mee.
+    fn foto_met_bijschrift(
+        state: &mut PluginState,
+        host: &mut dyn HostApi,
+        (foto, pad, datum): (&Foto, &Path, &str),
+        laag: &str,
+    ) -> Vec<EntityType> {
+        let units = Self::insert_units(state, host);
+        let per_meter = if units == 4 { 1000.0 } else { 1.0 };
+        // De grootste teksthoogte van de NLCS: van een hele foto is 2,5 mm niet te lezen.
+        let stijl = tekst_stijl_voor(
+            units,
+            Self::ondergrond_schaal(state),
+            TEKST_HOOGTE_OPTIES.len() - 1,
+            false,
+        )
+        .filter(|stijl| Self::ensure_nlcs_tekststijl(stijl, host).is_ok());
+        let gebied = foto.gebied();
+        // Ook leesbaar als de hele foto in beeld is.
+        let letter = stijl
+            .as_ref()
+            .map_or(per_meter, |stijl| stijl.height_units())
+            .max(gebied.maat()[1] / 40.0 * per_meter);
+        let mut tekst = Text::with_value(
+            format!("{BIJSCHRIFT}{datum}"),
+            Vector3::new(
+                gebied.min[0] * per_meter,
+                gebied.max[1] * per_meter + letter / 2.0,
+                0.0,
+            ),
+        );
+        tekst.height = letter;
+        if let Some(stijl) = stijl {
+            tekst.style = stijl.name.clone();
+        }
+        tekst.common.layer = laag.to_string();
+        tekst.common.color = Color::ByLayer;
+        vec![foto.entiteit(pad, per_meter, laag), EntityType::Text(tekst)]
+    }
+
     pub(super) fn teken_foto(
         state: &mut PluginState,
         host: &mut dyn HostApi,
@@ -331,7 +519,8 @@ impl NlcsOpentoolPlugin {
             gebied,
             foto,
             pad,
-            jaar,
+            datum,
+            meest_recent,
         } = opdracht;
         host.begin_undo_group("NLCS Luchtfoto downloaden");
         let per_meter = if Self::insert_units(state, host) == 4 {
@@ -347,7 +536,8 @@ impl NlcsOpentoolPlugin {
                 "NLCS Luchtfoto: de laag kon niet worden gemaakt.",
             );
         };
-        let handles = host.add_entities(vec![foto.entiteit(&pad, per_meter, &laag)]);
+        let nieuw = Self::foto_met_bijschrift(state, host, (&foto, &pad, &datum), &laag);
+        let handles = host.add_entities(nieuw);
         if let Err(e) = naar_achter(host) {
             Self::error(
                 state,
@@ -357,25 +547,180 @@ impl NlcsOpentoolPlugin {
         }
         host.end_undo_group();
         host.execute_command(&gebied.zoomopdracht(per_meter));
-        if handles.iter().all(|handle| handle.is_null()) {
+        Self::toon_foto(state, host);
+        if handles.first().is_none_or(|handle| handle.is_null()) {
             return Self::error(
                 state,
                 host,
                 "NLCS Luchtfoto: de foto kon niet worden geplaatst.",
             );
         }
+        let recent = if meest_recent {
+            ", de meest recente"
+        } else {
+            ""
+        };
         Self::info(
             state,
             host,
             &format!(
-                "NLCS Luchtfoto: de foto ({jaar}, {} cm) staat op laag {laag}. Het bestand is {}; \
-                 stuur dat mee met de tekening. Bron: Beeldmateriaal Nederland via PDOK, CC BY \
-                 4.0.",
+                "NLCS Luchtfoto: foto van {datum}{recent} ({} cm), op laag {laag}. Het bestand is \
+                 {}; stuur dat mee met de tekening. Bron: Beeldmateriaal Nederland via PDOK, CC \
+                 BY 4.0.",
                 foto.cm,
                 pad.display()
             ),
         );
     }
+
+    /// Een klik op Ouder of Nieuwer: hetzelfde gebied in een ander jaar. Een jaar
+    /// dat al eens is opgehaald staat er meteen.
+    pub(super) fn wissel_foto(state: &mut PluginState, host: &mut dyn HostApi, ouder: bool) {
+        let fotos: Vec<(Handle, String, Foto)> = fotos_in(host)
+            .into_iter()
+            .map(|(beeld, opname, foto)| (beeld.common.handle, opname, foto))
+            .collect();
+        let Some(van) = fotos.first().and_then(|(_, opname, _)| jaarplek(opname)) else {
+            Self::toon_foto(state, host);
+            return Self::error(
+                state,
+                host,
+                "NLCS Luchtfoto: er staat geen luchtfoto in de tekening. Download er eerst een.",
+            );
+        };
+        let Some(sender) = host.plugin_request_sender() else {
+            return Self::error(state, host, "NLCS: downloaden kan hier niet.");
+        };
+        state.wizard.bron = bron::Bron::Foto;
+        let stop = Arc::new(AtomicBool::new(false));
+        let keuze = Arc::clone(&state.wizard.aangewezen);
+        let map = map_voor(host).0;
+        host.start_interactive(Box::new(bgt::BgtWacht {
+            bron: bron::Bron::Foto,
+            stop: Arc::clone(&stop),
+        }));
+        std::thread::spawn(move || {
+            let fotos: Vec<_> = fotos.iter().map(|(h, _, foto)| (*h, *foto)).collect();
+            bgt::rond_af(sender.as_ref(), &stop, &keuze, || {
+                haal_ander_jaar(&fotos, van, ouder, &map, &stop)
+            });
+        });
+    }
+
+    pub(super) fn zet_andere_foto(
+        state: &mut PluginState,
+        host: &mut dyn HostApi,
+        wissels: Vec<Wissel>,
+    ) {
+        host.begin_undo_group("NLCS ander jaar luchtfoto");
+        let per_meter = if Self::insert_units(state, host) == 4 {
+            1000.0
+        } else {
+            1.0
+        };
+        for wissel in &wissels {
+            let Some(EntityType::RasterImage(oud)) = host.document().get_entity(wissel.oud) else {
+                continue;
+            };
+            let laag = oud.common.layer.clone();
+            let mut weg = vec![wissel.oud];
+            weg.extend(bijschriften(
+                host.document(),
+                &wissel.foto.gebied(),
+                per_meter,
+                &laag,
+            ));
+            let nieuw = Self::foto_met_bijschrift(
+                state,
+                host,
+                (&wissel.foto, &wissel.pad, &wissel.datum),
+                &laag,
+            );
+            // Eerst de nieuwe: lukt dat niet, dan blijft de oude staan.
+            let gelukt = host
+                .add_entities(nieuw)
+                .first()
+                .is_some_and(|handle| !handle.is_null());
+            if gelukt {
+                host.remove_entities(weg);
+            } else {
+                Self::error(
+                    state,
+                    host,
+                    "NLCS Luchtfoto: de foto kon niet worden vervangen.",
+                );
+            }
+        }
+        if let Err(e) = naar_achter(host) {
+            Self::error(
+                state,
+                host,
+                &format!("NLCS Luchtfoto: de foto kon niet naar achteren: {e}."),
+            );
+        }
+        host.end_undo_group();
+        Self::toon_foto(state, host);
+        if let Some(wissel) = wissels.first() {
+            Self::info(
+                state,
+                host,
+                &format!(
+                    "NLCS Luchtfoto: foto van {} ({} cm).",
+                    wissel.datum, wissel.foto.cm
+                ),
+            );
+        }
+    }
+
+    /// Zet op het paneel van wanneer de foto is, of verbergt die regel.
+    pub(super) fn toon_foto(state: &mut PluginState, host: &mut dyn HostApi) {
+        let eerste = fotos_in(host)
+            .first()
+            .map(|(_, opname, foto)| (jaarplek(opname), datum_van(opname, foto)));
+        let zichtbaar = eerste.is_some();
+        let zien = [DATUM, OUDER, NIEUWER]
+            .map(|id| (format!("{id}:visible"), DialogValue::Visible(zichtbaar)));
+        host.update_panel(PANEL_ID, HashMap::from(zien));
+        state.wizard.foto_strook = zichtbaar;
+        if let Some((plek, datum)) = eerste {
+            let aan = |aan| DialogValue::Enabled(aan);
+            host.update_panel(
+                PANEL_ID,
+                HashMap::from([
+                    (
+                        DATUM.to_string(),
+                        DialogValue::Text(format!("Foto van {datum}")),
+                    ),
+                    (
+                        OUDER.to_string(),
+                        aan(plek.is_some_and(|plek| plek + 1 < JAREN.len())),
+                    ),
+                    (NIEUWER.to_string(), aan(plek.is_some_and(|plek| plek > 1))),
+                ]),
+            );
+        }
+    }
+}
+
+/// De datums die bij een foto op deze plek horen.
+fn bijschriften(doc: &CadDocument, gebied: &Gebied, per_meter: f64, laag: &str) -> Vec<Handle> {
+    let marge = gebied.maat().map(|m| m * 0.1);
+    doc.entities()
+        .filter_map(|entiteit| match entiteit {
+            EntityType::Text(tekst)
+                if tekst.value.starts_with(BIJSCHRIFT) && tekst.common.layer == laag =>
+            {
+                let plek = [tekst.insertion_point.x, tekst.insertion_point.y];
+                (0..2)
+                    .all(|i| {
+                        let w = plek[i] / per_meter;
+                        (gebied.min[i] - marge[i]..=gebied.max[i] + marge[i]).contains(&w)
+                    })
+                    .then_some(tekst.common.handle)
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -386,7 +731,19 @@ pub(super) fn proeffoto() -> FotoOpdracht {
         gebied,
         foto,
         pad: Path::new("/werk/luchtfoto").join(foto.naam("2025")),
-        jaar: "2025".to_string(),
+        datum: datum_van("2025", &foto),
+        meest_recent: false,
+    }
+}
+
+#[cfg(test)]
+pub(super) fn proefwissel(oud: Handle) -> Wissel {
+    let foto = zelfde_plek(&proeffoto().foto, 2, 9, 0);
+    Wissel {
+        oud,
+        foto,
+        pad: Path::new("/werk/luchtfoto").join(foto.naam("2018")),
+        datum: datum_van("2018", &foto),
     }
 }
 
@@ -412,6 +769,21 @@ mod tests {
             .1
             .adres("Actueel_orthoHR")
             .ends_with("&width=1250&height=500&bbox=121050.00,486880.00,121150.00,486920.00"));
+    }
+
+    /// Heen en weer tussen de jaren geeft steeds hetzelfde bestand.
+    #[test]
+    fn ander_jaar_ligt_precies_gelijk() {
+        let scherp = Foto::van(&Gebied::rond([121_000.0, 487_000.0], 333.0, 101.0), 8);
+        let grof = zelfde_plek(&scherp, 2, 9, 0);
+        assert_eq!((grof.cm, grof.gebied()), (25, scherp.gebied()));
+        assert_eq!(zelfde_plek(&grof, 9, 2, 0), scherp);
+        assert_eq!(zelfde_plek(&grof, 9, 2, 1).cm, 25);
+        let (opname, terug) = Foto::uit_naam(&format!(r"C:\werk\{}", scherp.naam("2025"))).unwrap();
+        assert_eq!((opname.as_str(), terug), ("2025", scherp));
+        assert_eq!(jaarplek("2025"), Some(2));
+        assert_eq!(jaarplek("actueel-2026-12-29"), Some(1));
+        assert_eq!(Foto::uit_naam("luchtfoto_van_mij.jpg"), None);
     }
 
     #[test]

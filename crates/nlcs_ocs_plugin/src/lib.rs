@@ -134,6 +134,7 @@ mod status;
 mod stijl;
 mod strengen;
 mod talud;
+mod vliegdata;
 
 use acadrust::entities::{AttributeEntity, EntityCommon, Insert};
 use acadrust::objects::ObjectType;
@@ -3838,6 +3839,8 @@ struct WizardState {
     bgt_gebied: Option<bgt::Gebied>,
     /// De gebruiker wijst een gebied aan; daarna gaat het venster weer open.
     bgt_wacht: bool,
+    /// Het paneel toont de datum van de luchtfoto en de knoppen ernaast.
+    foto_strook: bool,
     /// Welke gegevens het kaartvenster downloadt.
     bron: bron::Bron,
     /// De gebruiker mag de bedrijfsmap wijzigen.
@@ -4018,6 +4021,7 @@ impl Default for WizardState {
             stijl_wacht: None,
             bgt_gebied: None,
             bgt_wacht: false,
+            foto_strook: false,
             bron: bron::Bron::Bgt,
             bedrijf_beheer: false,
             bedrijf_veld: String::new(),
@@ -4164,6 +4168,7 @@ enum Aangewezen {
     Bron(Box<bron::BronOpdracht>),
     Ahn(Box<ahn::AhnOpdracht>),
     Foto(Box<luchtfoto::FotoOpdracht>),
+    FotoWissel(Vec<luchtfoto::Wissel>),
     /// Waarom er niets te tekenen is.
     DownloadMislukt(String),
     /// Uit `TaludCommando`.
@@ -12865,6 +12870,11 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 Self::start_download(&mut self.state.lock().unwrap(), host, bron);
                 true
             }
+            luchtfoto::CMD_OUDER | luchtfoto::CMD_NIEUWER => {
+                let ouder = cmd == luchtfoto::CMD_OUDER;
+                Self::wissel_foto(&mut self.state.lock().unwrap(), host, ouder);
+                true
+            }
             stijl::CMD_STIJL => {
                 Self::start_stijl(&mut self.state.lock().unwrap(), host);
                 true
@@ -13637,6 +13647,9 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 Some(Aangewezen::Bron(opdracht)) => Self::teken_bron(state, host, *opdracht),
                 Some(Aangewezen::Ahn(opdracht)) => Self::teken_ahn(state, host, *opdracht),
                 Some(Aangewezen::Foto(opdracht)) => Self::teken_foto(state, host, *opdracht),
+                Some(Aangewezen::FotoWissel(wissels)) => {
+                    Self::zet_andere_foto(state, host, wissels)
+                }
                 Some(Aangewezen::DownloadMislukt(reden)) => {
                     Self::download_mislukt(state, host, reden)
                 }
@@ -13668,6 +13681,10 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 }
                 None => {}
             }
+            // Ongedaan maken of wissen verandert de foto ook.
+            if command.is_none() && state.wizard.foto_strook {
+                Self::toon_foto(state, host);
+            }
         }
         match notification {
             // De host meldt na het starten altijd welk tabblad voor staat (API
@@ -13687,6 +13704,7 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                     // De printerknop volgt de laag in de tekening die nu voor staat.
                     Self::update_panel_preview(state, host);
                 }
+                Self::toon_foto(state, host);
             }
             // Het paneel kwam in beeld nadat de host het openen eerst weigerde
             // (zie `open_paneel_later`); de waarden ontbreken dan nog.
@@ -24520,6 +24538,37 @@ mod tests {
         let (breed, hoog) = (fotos[0].width(), fotos[0].height());
         assert!((breed - 300.0).abs() < 1e-6 && (hoog - 100.0).abs() < 1e-6);
         assert!((fotos[0].insertion_point.x - 120_850.0).abs() < 1e-6);
+        let oud = fotos[0].common.handle;
+        let datums = |host: &RecordingHost| -> Vec<String> {
+            host.doc
+                .entities()
+                .filter_map(|e| match e {
+                    EntityType::Text(tekst) => Some(tekst.value.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert!(datums(&host)[0].ends_with(" 2025"), "{:?}", datums(&host));
+
+        // Een ander jaar vervangt de foto en de datum, op dezelfde plek.
+        let state = plugin.state.get_mut().unwrap();
+        assert!(state.wizard.foto_strook);
+        let wissel = luchtfoto::proefwissel(oud);
+        NlcsOpentoolPlugin::zet_andere_foto(state, &mut host, vec![wissel]);
+        assert!(host.error_messages.is_empty(), "{:?}", host.error_messages);
+        let paden: Vec<_> = host
+            .doc
+            .entities()
+            .filter_map(|e| match e {
+                EntityType::RasterImage(foto) => Some((foto.file_path.clone(), foto.width())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(paden.len(), 1);
+        assert!(paden[0].0.contains("luchtfoto_2018_25cm_"));
+        assert!((paden[0].1 - 300.0).abs() < 1e-6);
+        assert_eq!(datums(&host).len(), 1);
+        assert!(datums(&host)[0].ends_with(" 2018"));
     }
 
     /// Een leeg resultaat is een venster, geen regel die niemand ziet.

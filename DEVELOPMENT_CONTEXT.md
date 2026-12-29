@@ -4300,3 +4300,24 @@ Het NLCS-symbool `SOG-HOOGTEPUNT-SO` heeft geen attribuut. De plugin maakt er ee
 `NLCS_SYM_SOG-HOOGTEPUNT-SO_HOOGTE`, met het attribuut `HOOGTE`. Het gewone blok blijft zoals de
 NLCS het levert. Het blok staat op laag `-S`, het attribuut op `-T18`, op de hoogte van het punt.
 Status wijzigen past sindsdien ook de laag aan van attributen die op een NLCS-laag staan.
+
+## Vliegdatum en wisselen van jaar bij de luchtfoto — 2026-12-29
+
+PDOK geeft per laag alleen het jaar. De dag komt uit de overzichten van alle opnames van
+Beeldmateriaal Nederland (CC BY 4.0), door `scripts/vliegdata.py` samengevat tot
+`assets/vliegdata.bin` (162 kB, vakken van 500 meter, 2016 tot en met 2026).
+
+- **Waarom meegeleverd**: Rijkswaterstaat heeft een WFS (`beeldmiddenoverzicht_luchtfoto`, CC0),
+  maar die stopt bij 2023, mist bij enkele jaren de datum en deed eenmaal 12 s over een antwoord.
+  De lagen van Esri Nederland zijn volledig, maar mogen alleen met Esri-software gebruikt worden.
+- **Nauwkeurigheid**: de dag van de dichtstbijzijnde opname. Is een opname van een andere dag
+  bijna even dichtbij, dan noemt de plugin beide. Waar de naad in de samengestelde foto loopt,
+  staat nergens. De test vergelijkt acht datums met de WFS van Rijkswaterstaat.
+- **2026**: er is nog geen overzicht van opnames; de voortgangskaart geeft per blok de laatste
+  vliegdag, vandaar "uiterlijk". Komt het overzicht, draai dan het script opnieuw, en elk jaar
+  een jaar erbij (ook in `JAREN`).
+- **Wisselen**: gebied en jaar staan in de bestandsnaam (`Foto::uit_naam`). De maat van een foto
+  is een veelvoud van 2 meter: dat past bij pixels van 8 en van 25 cm, dus alle jaren liggen
+  precies gelijk en een bekeken jaar komt uit het bestand. Foto's van daarvoor hebben soms een
+  andere maat en worden bij het wisselen eenmaal iets groter.
+- **Datum in de tekening**: op de laag van de foto, want `OG-TOPOKAART` heeft geen tekstlaag.

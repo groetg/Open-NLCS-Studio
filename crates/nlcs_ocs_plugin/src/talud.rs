@@ -568,6 +568,27 @@ impl NlcsOpentoolPlugin {
                             bron::ICOON_FOTO,
                             bron::CMD_FOTO,
                         ),
+                        DialogControl::Label {
+                            id: luchtfoto::DATUM.to_string(),
+                            text: String::new(),
+                            align_h: Some(ocs_plugin_api::dialog::HorizontalAlign::Center),
+                        },
+                        DialogControl::Row {
+                            controls: [
+                                (luchtfoto::OUDER, "◀ Ouder", luchtfoto::CMD_OUDER),
+                                (luchtfoto::NIEUWER, "Nieuwer ▶", luchtfoto::CMD_NIEUWER),
+                            ]
+                            .map(|(id, label, commando)| DialogControl::Button {
+                                id: id.to_string(),
+                                label: label.to_string(),
+                                action: Some(commando.to_string()),
+                                align_h: Some(ocs_plugin_api::dialog::HorizontalAlign::Center),
+                                width: None,
+                            })
+                            .to_vec(),
+                            align_h: Some(ocs_plugin_api::dialog::HorizontalAlign::Center),
+                            align_v: None,
+                        },
                         DialogControl::InfoText {
                             text: "Kies een gebied op de kaart; het resultaat komt meteen in de \
                                tekening. Kadaster: grenzen en perceelnummers. GWSW: riolering. \

@@ -350,6 +350,13 @@ fn getal_van(velden: &Value, naam: &str) -> Option<f64> {
     }
 }
 
+pub(super) fn mislukt(reden: &str) -> String {
+    format!(
+        "Het downloaden is niet gelukt: {reden}. Controleer de internetverbinding en probeer het \
+         nog eens."
+    )
+}
+
 /// Alles wat de andere bronnen nodig hebben.
 pub(super) struct Vraag<'a> {
     pub bron: Bron,
@@ -391,10 +398,7 @@ impl Vraag<'_> {
     }
 
     pub(super) fn mislukt(&self, reden: &str) -> String {
-        format!(
-            "Het downloaden is niet gelukt: {reden}. Controleer de internetverbinding en \
-             probeer het nog eens."
-        )
+        mislukt(reden)
     }
 
     fn haal_kadaster(&self) -> Result<Vec<Deel>, String> {

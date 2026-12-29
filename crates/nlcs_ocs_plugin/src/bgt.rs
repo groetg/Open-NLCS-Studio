@@ -709,6 +709,28 @@ impl Gedeeld {
     }
 }
 
+/// Voert een download uit terwijl `BgtWacht` het actieve commando is, en geeft de
+/// uitkomst door aan de plugin.
+pub(super) fn rond_af(
+    sender: &dyn PluginRequestSender,
+    stop: &AtomicBool,
+    keuze: &Mutex<Option<Aangewezen>>,
+    haal: impl FnOnce() -> Result<Aangewezen, String>,
+) {
+    // Eerst moet `BgtWacht` het actieve commando zijn.
+    std::thread::sleep(Duration::from_millis(300));
+    let uitkomst = haal();
+    let mut keuze = keuze.lock().unwrap();
+    if stop.load(Ordering::Relaxed) {
+        return;
+    }
+    *keuze = Some(uitkomst.unwrap_or_else(Aangewezen::DownloadMislukt));
+    drop(keuze);
+    // Een achtergrondtaak mag niet tekenen. Het wachtende commando beëindigen
+    // geeft een `CommandStateChanged`, en daar pakt de plugin de uitkomst op.
+    let _ = sender.request(PluginRequest::ExecuteCommand("ESC".to_string()));
+}
+
 /// Een download die loopt terwijl `BgtWacht` het actieve commando is.
 struct Taak {
     sender: Box<dyn PluginRequestSender>,
@@ -724,11 +746,10 @@ struct Taak {
 
 impl Taak {
     fn draai(self) {
-        // Eerst moet `BgtWacht` het actieve commando zijn.
-        std::thread::sleep(Duration::from_millis(300));
-        let uitkomst = if self.bron == Bron::Bgt {
-            self.haal()
-        } else {
+        rond_af(self.sender.as_ref(), &self.stop, &self.keuze, || {
+            if self.bron == Bron::Bgt {
+                return self.haal();
+            }
             let vraag = bron::Vraag {
                 bron: self.bron,
                 gebied: self.gebied,
@@ -739,18 +760,7 @@ impl Taak {
                 stop: &self.stop,
             };
             vraag.haal()
-        };
-        let mut keuze = self.keuze.lock().unwrap();
-        if self.stop.load(Ordering::Relaxed) {
-            return;
-        }
-        *keuze = Some(uitkomst.unwrap_or_else(Aangewezen::DownloadMislukt));
-        drop(keuze);
-        // Een achtergrondtaak mag niet tekenen. Het wachtende commando beëindigen
-        // geeft een `CommandStateChanged`, en daar pakt de plugin de uitkomst op.
-        let _ = self
-            .sender
-            .request(PluginRequest::ExecuteCommand("ESC".to_string()));
+        });
     }
 
     fn haal(&self) -> Result<Aangewezen, String> {
@@ -806,9 +816,9 @@ impl Taak {
 
 /// Houdt de tekening vast tot de download klaar is. Esc of een ander commando
 /// stopt de download.
-struct BgtWacht {
-    bron: Bron,
-    stop: Arc<AtomicBool>,
+pub(super) struct BgtWacht {
+    pub bron: Bron,
+    pub stop: Arc<AtomicBool>,
 }
 
 impl Drop for BgtWacht {
@@ -1063,7 +1073,15 @@ impl BgtDialoog {
         if let Some(bezwaar) = self.bezwaar_nu(velden) {
             return Uitleg::Fout(bezwaar);
         }
-        match (gebied.uitleg(), self.gedeeld.let_op) {
+        let bron = self.gedeeld.bron;
+        let uitleg = match (gebied.uitleg(), bron) {
+            (Uitleg::Gewoon(tekst), Bron::Foto) => {
+                let wanneer = luchtfoto::wanneer(gebied, bron.lees(velden));
+                Uitleg::Gewoon(format!("{tekst} {wanneer}"))
+            }
+            (uitleg, _) => uitleg,
+        };
+        match (uitleg, self.gedeeld.let_op) {
             (Uitleg::Gewoon(tekst) | Uitleg::LetOp(tekst), Some(let_op)) => {
                 Uitleg::LetOp(format!("{tekst} {let_op}"))
             }
