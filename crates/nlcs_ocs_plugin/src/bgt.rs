@@ -38,11 +38,84 @@ const API: &str = "https://api.pdok.nl/lv/bgt/ogc/v1/collections";
 const RD: &str = "http://www.opengis.net/def/crs/EPSG/0/28992";
 /// Een stad van deze grootte geeft al zo'n 10.000 objecten.
 const MAX_OPPERVLAK: f64 = 1_000_000.0;
+const UITLEG: &str = "bgt_uitleg";
+/// Maten van de regel onder de kaart: twee regels tekst met een kader.
+const UITLEG_BREEDTE: f32 = 780.0;
+const UITLEG_HOOGTE: f32 = 48.0;
+const UITLEG_LETTER: f32 = 15.0;
 const EERSTE_MAAT: f64 = 250.0;
 /// Pas vanaf dit zoomniveau is het gebied goed te zien.
 const ZOOM_GEBIED: u8 = 14;
 const TEGELTAKEN: usize = 6;
 const BGT_TAKEN: usize = 6;
+
+/// De regel onder de kaart. Een Sketch, want een `Label` is altijd grijs en
+/// valt niet op als er iets mis is.
+#[derive(Debug, PartialEq)]
+enum Uitleg {
+    Gewoon(String),
+    Fout(String),
+}
+
+impl Uitleg {
+    /// Zet er tekst voor, met behoud van de soort.
+    fn na(self, voor: &str) -> Self {
+        match self {
+            Self::Gewoon(tekst) => Self::Gewoon(format!("{voor} {tekst}")),
+            Self::Fout(tekst) => Self::Fout(format!("{voor} {tekst}")),
+        }
+    }
+
+    fn teken(&self) -> Vec<SketchItem> {
+        let (tekst, color, links) = match self {
+            Self::Gewoon(tekst) => (tekst, None, 0.0),
+            Self::Fout(tekst) => (tekst, Some([0xe5, 0x53, 0x3d]), 12.0),
+        };
+        let past = |regel: &str| {
+            let breedte: f32 = regel.chars().map(teken_breedte).sum();
+            breedte * UITLEG_LETTER <= UITLEG_BREEDTE - 2.0 * links
+        };
+        let mut regels = vec![String::new()];
+        for woord in tekst.split_whitespace() {
+            let regel = regels.last_mut().unwrap();
+            let langer = format!("{regel} {woord}");
+            if regel.is_empty() || past(&langer) {
+                *regel = langer.trim_start().to_string();
+            } else {
+                regels.push(woord.to_string());
+            }
+        }
+        let stap = (UITLEG_HOOGTE - 8.0) / regels.len().max(2) as f32;
+        let boven = (UITLEG_HOOGTE - stap * regels.len() as f32) / 2.0;
+        let size = UITLEG_LETTER.min(stap * 0.8);
+        let mut items: Vec<SketchItem> = regels
+            .into_iter()
+            .enumerate()
+            .map(|(i, text)| SketchItem::Text {
+                at: [links, boven + i as f32 * stap],
+                text,
+                size,
+                color,
+            })
+            .collect();
+        if color.is_some() {
+            // Een dubbel kader valt op in een licht en een donker thema.
+            items.extend([1.0, 2.0].map(|rand| {
+                let (rechts, onder) = (UITLEG_BREEDTE - rand, UITLEG_HOOGTE - rand);
+                SketchItem::Polyline {
+                    points: vec![[rand, rand], [rechts, rand], [rechts, onder], [rand, onder]],
+                    closed: true,
+                    color,
+                }
+            }));
+        }
+        items
+    }
+
+    fn waarde(&self) -> (String, DialogValue) {
+        (UITLEG.to_string(), DialogValue::Sketch(self.teken()))
+    }
+}
 
 /// Een rechthoek in RD, in meters.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -115,23 +188,29 @@ impl Gebied {
     }
 
     /// Waarom dit gebied niet kan.
-    fn bezwaar(&self) -> Option<&'static str> {
+    fn bezwaar(&self) -> Option<String> {
         let [breedte, hoogte] = self.maat();
         if !kern::in_nederland(self.midden()) {
-            Some("Dit gebied ligt niet in Nederland.")
+            Some("Dit gebied ligt niet in Nederland.".to_string())
         } else if breedte * hoogte > MAX_OPPERVLAK {
-            Some("Dit gebied is te groot. Het mag hooguit 1 vierkante kilometer zijn.")
+            // Naar boven afgerond: net te groot is niet "1,00 km²".
+            let km2 = (breedte * hoogte / 10_000.0).ceil() / 100.0;
+            Some(format!(
+                "Gebied te groot: {breedte:.0} x {hoogte:.0} meter is {} km². Het mag hooguit \
+                 {:.0} km² zijn. Sleep aan de zijden om het kleiner te maken.",
+                format!("{km2:.2}").replace('.', ","),
+                MAX_OPPERVLAK / 1_000_000.0
+            ))
         } else {
             None
         }
     }
 
-    fn uitleg(&self) -> String {
+    fn uitleg(&self) -> Uitleg {
         let [breedte, hoogte] = self.maat();
-        let maat = format!("Gebied: {breedte:.0} x {hoogte:.0} meter.");
         match self.bezwaar() {
-            Some(bezwaar) => format!("{maat} {bezwaar}"),
-            None => maat,
+            Some(bezwaar) => Uitleg::Fout(bezwaar),
+            None => Uitleg::Gewoon(format!("Gebied: {breedte:.0} x {hoogte:.0} meter.")),
         }
     }
 
@@ -470,10 +549,6 @@ impl Gedeeld {
         }
     }
 
-    fn meld(&self, id: &str, tekst: String) {
-        self.toon(HashMap::from([(id.to_string(), DialogValue::Text(tekst))]));
-    }
-
     fn haal_kaartbeelden(&self) {
         loop {
             let (tegel, luchtfoto) = {
@@ -599,22 +674,18 @@ impl Gedeeld {
     fn zoek_plaats(&self, vraag: &str, id: Option<String>) {
         let (naam, plek) = match vind_plek(vraag, id) {
             Ok(Some(gevonden)) => gevonden,
-            Ok(None) => return self.meld("bgt_uitleg", format!("'{vraag}' is niet gevonden.")),
-            Err(e) => {
-                return self.meld(
-                    "bgt_uitleg",
-                    format!("Zoeken bij PDOK is niet gelukt: {e}."),
-                )
-            }
+            Ok(None) => return self.meld_fout(format!("'{vraag}' is niet gevonden.")),
+            Err(e) => return self.meld_fout(format!("Zoeken bij PDOK is niet gelukt: {e}.")),
         };
         let gebied = self.zet_midden(plek);
         self.toon(HashMap::from([
             (KAART.to_string(), DialogValue::Map(gebied.kaartbeeld())),
-            (
-                "bgt_uitleg".to_string(),
-                DialogValue::Text(format!("{naam}. {}", gebied.uitleg())),
-            ),
+            gebied.uitleg().na(&format!("{naam}.")).waarde(),
         ]));
+    }
+
+    fn meld_fout(&self, tekst: String) {
+        self.toon(HashMap::from([Uitleg::Fout(tekst).waarde()]));
     }
 
     /// Verplaatst het gebied, met de maat die het had.
@@ -838,11 +909,11 @@ impl BgtDialoog {
             ),
         };
         let uitleg = match (&self.melding, gebied) {
-            (Some(melding), _) => melding.clone(),
-            (None, Some(gebied)) => gebied.uitleg(),
-            (None, None) => {
-                "Zoek een plaats of klik op de kaart om een gebied te kiezen.".to_string()
-            }
+            (Some(melding), _) => Uitleg::Fout(melding.clone()),
+            (None, Some(gebied)) => self.uitleg_nu(&gebied, &HashMap::new()),
+            (None, None) => Uitleg::Gewoon(
+                "Zoek een plaats of klik op de kaart om een gebied te kiezen.".to_string(),
+            ),
         };
         let knop = |id: &str, tekst: &str| DialogControl::Button {
             id: id.to_string(),
@@ -921,10 +992,11 @@ impl BgtDialoog {
                 area,
                 credit: "Kadaster, PDOK, Beeldmateriaal Nederland".to_string(),
             })
-            .with_control(DialogControl::Label {
-                id: "bgt_uitleg".to_string(),
-                text: uitleg,
-                align_h: None,
+            .with_control(DialogControl::Sketch {
+                id: UITLEG.to_string(),
+                width: UITLEG_BREEDTE,
+                height: UITLEG_HOOGTE,
+                items: uitleg.teken(),
             })
             .with_control(DialogControl::InfoText {
                 text: "Klik om het gebied te verplaatsen en sleep aan de zijden om het groter of \
@@ -936,11 +1008,8 @@ impl BgtDialoog {
         velden.into_iter().fold(venster, DialogDef::with_control)
     }
 
-    fn uitleg(tekst: String) -> DialogActionResponse {
-        DialogActionResponse::UpdateValues(HashMap::from([(
-            "bgt_uitleg".to_string(),
-            DialogValue::Text(tekst),
-        )]))
+    fn fout(tekst: impl Into<String>) -> DialogActionResponse {
+        DialogActionResponse::UpdateValues(HashMap::from([Uitleg::Fout(tekst.into()).waarde()]))
     }
 
     fn zoek(&self, velden: &HashMap<String, DialogValue>) -> DialogActionResponse {
@@ -949,7 +1018,7 @@ impl BgtDialoog {
             _ => String::new(),
         };
         if vraag.is_empty() {
-            return Self::uitleg("Vul eerst een plaats of adres in.".to_string());
+            return Self::fout("Vul eerst een plaats of adres in.");
         }
         self.zoek_op(vraag, None)
     }
@@ -962,22 +1031,37 @@ impl BgtDialoog {
         DialogActionResponse::UpdateValues(HashMap::from([
             (AANVULLINGEN.to_string(), DialogValue::Bool(false)),
             ("bgt_zoek".to_string(), DialogValue::Text(veld)),
-            (
-                "bgt_uitleg".to_string(),
-                DialogValue::Text("Bezig met zoeken.".to_string()),
-            ),
+            Uitleg::Gewoon("Bezig met zoeken.".to_string()).waarde(),
         ]))
+    }
+
+    /// Bij het AHN hangt het af van de keuzes onder de kaart of een gebied kan.
+    fn te_veel_punten(&self, velden: &HashMap<String, DialogValue>) -> Option<String> {
+        let bron = self.gedeeld.bron;
+        let gebied = (*self.gedeeld.gebied.lock().unwrap())
+            .filter(|gebied| bron == Bron::Ahn && gebied.bezwaar().is_none())?;
+        ahn::bezwaar(&gebied, bron.lees(velden))
+    }
+
+    /// De regel onder de kaart bij het gebied en de keuzes van dit moment.
+    fn uitleg_nu(&self, gebied: &Gebied, velden: &HashMap<String, DialogValue>) -> Uitleg {
+        self.te_veel_punten(velden)
+            .map_or_else(|| gebied.uitleg(), Uitleg::Fout)
     }
 
     fn bevestig(&self) -> DialogActionResponse {
         if self.in_tekening.is_some() {
             return DialogActionResponse::Submit;
         }
-        match *self.gedeeld.gebied.lock().unwrap() {
-            None => Self::uitleg("Kies eerst een gebied: klik op de kaart.".to_string()),
-            Some(gebied) if gebied.bezwaar().is_some() => Self::uitleg(gebied.uitleg()),
-            Some(_) => DialogActionResponse::Submit,
-        }
+        let Some(gebied) = *self.gedeeld.gebied.lock().unwrap() else {
+            return Self::fout("Kies eerst een gebied: klik op de kaart.");
+        };
+        // De reden staat er vaak al; de tekst ervoor laat zien dat de klik aankwam.
+        gebied
+            .bezwaar()
+            .map_or(DialogActionResponse::Submit, |bezwaar| {
+                Self::fout(format!("Downloaden kan niet. {bezwaar}"))
+            })
     }
 }
 
@@ -997,12 +1081,11 @@ impl InteractiveCommand for BgtDialoog {
             event.value,
         ) {
             ("accept", "submit", _) => {
-                let bron = self.gedeeld.bron;
-                let gebied = *self.gedeeld.gebied.lock().unwrap();
-                let te_veel = gebied
-                    .filter(|gebied| bron == Bron::Ahn && gebied.bezwaar().is_none())
-                    .and_then(|g| ahn::bezwaar(&g, bron.lees(&event.current_values)));
-                return te_veel.map_or_else(|| self.bevestig(), Self::uitleg);
+                let te_veel = self.te_veel_punten(&event.current_values);
+                return te_veel.map_or_else(
+                    || self.bevestig(),
+                    |bezwaar| Self::fout(format!("Downloaden kan niet. {bezwaar}")),
+                );
             }
             (RECHTHOEK, ..) => {
                 self.in_tekening = Some(InTekening::Rechthoek);
@@ -1034,6 +1117,13 @@ impl InteractiveCommand for BgtDialoog {
                     return self.zoek_op(naam, Some(id));
                 }
             }
+            (id, ..) if self.gedeeld.bron == Bron::Ahn && bron::KEUZE_IDS.contains(&id) => {
+                let gebied = *self.gedeeld.gebied.lock().unwrap();
+                if let Some(gebied) = gebied {
+                    let uitleg = self.uitleg_nu(&gebied, &event.current_values);
+                    return DialogActionResponse::UpdateValues(HashMap::from([uitleg.waarde()]));
+                }
+            }
             ("bgt_achtergrond", _, Some(DialogValue::Choice { index, .. })) => {
                 self.gedeeld.wissel_achtergrond(index == 1);
             }
@@ -1045,7 +1135,7 @@ impl InteractiveCommand for BgtDialoog {
                     return DialogActionResponse::None;
                 };
                 if !kern::in_nederland(punt) {
-                    return Self::uitleg("Kies een plek in Nederland.".to_string());
+                    return Self::fout("Kies een plek in Nederland.");
                 }
                 let gebied = self.gedeeld.zet_midden(punt);
                 let ver_weg = {
@@ -1059,16 +1149,16 @@ impl InteractiveCommand for BgtDialoog {
                 }
                 return DialogActionResponse::UpdateValues(HashMap::from([
                     (KAART.to_string(), DialogValue::Map(beeld)),
-                    ("bgt_uitleg".to_string(), DialogValue::Text(gebied.uitleg())),
+                    self.uitleg_nu(&gebied, &event.current_values).waarde(),
                 ]));
             }
             (KAART, actie, Some(DialogValue::MapPoints(hoeken))) => {
                 let Some(gebied) = Gebied::uit_hoeken(&hoeken) else {
                     return DialogActionResponse::None;
                 };
-                let mut values =
-                    HashMap::from([("bgt_uitleg".to_string(), DialogValue::Text(gebied.uitleg()))]);
                 *self.gedeeld.gebied.lock().unwrap() = Some(gebied);
+                let mut values =
+                    HashMap::from([self.uitleg_nu(&gebied, &event.current_values).waarde()]);
                 if actie == "resized" {
                     let mut beeld = gebied.kaartbeeld();
                     beeld.view = None;
@@ -1682,6 +1772,19 @@ mod tests {
         }
         let groot = Gebied::rond([121_000.0, 487_000.0], 1_001.0, 1_000.0);
         assert!(groot.bezwaar().unwrap().contains("te groot"));
+        assert!(groot.bezwaar().unwrap().contains("1,01 km²"));
+        // Een fout heeft een kader, en past met de aanloop van Downloaden op twee regels.
+        let regels = |uitleg: Uitleg| {
+            let items = uitleg.teken();
+            let tekst = |item: &&SketchItem| matches!(item, SketchItem::Text { .. });
+            let n = items.iter().filter(tekst).count();
+            (n, items.len() - n)
+        };
+        assert_eq!(regels(groot.uitleg().na("Downloaden kan niet.")), (2, 2));
+        assert_eq!(
+            regels(Uitleg::Gewoon("Gebied: 1 x 1 meter.".into())),
+            (1, 0)
+        );
         assert!(Gebied::uit_hoeken(&[[5.0, 52.0]; 4]).is_none());
     }
 

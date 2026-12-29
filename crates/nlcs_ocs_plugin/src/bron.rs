@@ -52,7 +52,7 @@ pub(super) enum Bron {
 /// is 0 of 1, een lijst het nummer van de rij.
 pub(super) type Keuzes = [usize; 3];
 
-const KEUZE_IDS: [&str; 3] = ["bron_keuze_1", "bron_keuze_2", "bron_keuze_3"];
+pub(super) const KEUZE_IDS: [&str; 3] = ["bron_keuze_1", "bron_keuze_2", "bron_keuze_3"];
 
 impl Bron {
     pub(super) fn van_commando(commando: &str) -> Option<Self> {
@@ -103,8 +103,8 @@ impl Bron {
             Bron::Ahn => [0, ahn::EERSTE_AFSTAND, 0],
         };
         let aantallen = match self {
-            Bron::Bgt | Bron::Kadaster => [2, 1, 1],
-            Bron::Riool => [2, 2, 1],
+            Bron::Bgt => [2, 1, 1],
+            Bron::Kadaster | Bron::Riool => [2, 2, 1],
             Bron::Ahn => [ahn::VERSIES.len(), ahn::AFSTANDEN.len(), 2],
         };
         for (i, deel) in tekst.split_whitespace().take(3).enumerate() {
@@ -149,9 +149,17 @@ impl Bron {
         };
         match self {
             Bron::Bgt => vec![vink("Ook gevulde vlakken in de kleuren van PDOK")],
-            Bron::Kadaster => vec![vink(
-                "Ook bebouwing, straatnamen en huisnummers (die zitten ook in de BGT)",
-            )],
+            Bron::Kadaster => vec![
+                vink("Ook bebouwing, straatnamen en huisnummers (die zitten ook in de BGT)"),
+                rondjes(
+                    1,
+                    "Perceelnummers",
+                    [
+                        "Verkort, zoals D 3052",
+                        "Volledig met kadastrale gemeente, zoals HHG00 D 3052",
+                    ],
+                ),
+            ],
             Bron::Riool => vec![
                 vink("Ook putnummers, hoogtes, stroomrichting en gegevens van de leidingen"),
                 rondjes(
@@ -363,7 +371,7 @@ impl Vraag<'_> {
         .map_err(|e| self.mislukt(&e))?
         .into_iter();
         let mut volgende = || binnen.next().unwrap_or_default();
-        let mut delen = kadaster_delen(&volgende(), &volgende(), self.letter);
+        let mut delen = kadaster_delen(&volgende(), &volgende(), self.letter, self.keuzes[1] == 1);
         for (soort, objecten) in soorten[2..].iter().zip(binnen) {
             delen.extend(objecten.iter().flat_map(|f| kadaster_extra(soort, f)));
         }
@@ -449,8 +457,9 @@ impl Vraag<'_> {
 }
 
 /// Grenzen en perceelnummers. Een grens tussen twee secties of kadastrale
-/// gemeenten heeft in de NLCS een eigen laag.
-fn kadaster_delen(percelen: &[Value], grenzen: &[Value], letter: f64) -> Vec<Deel> {
+/// gemeenten heeft in de NLCS een eigen laag. `volledig`: met de code van de
+/// kadastrale gemeente ervoor, zoals in de Basisregistratie Kadaster.
+fn kadaster_delen(percelen: &[Value], grenzen: &[Value], letter: f64, volledig: bool) -> Vec<Deel> {
     let mut delen = Vec::new();
     let mut secties: HashMap<String, (String, String)> = HashMap::new();
     for perceel in percelen {
@@ -466,6 +475,11 @@ fn kadaster_delen(percelen: &[Value], grenzen: &[Value], letter: f64) -> Vec<Dee
             ),
         );
         let nummer = tekst_van(velden, "perceelnummer");
+        let gemeente = if volledig {
+            tekst_van(velden, "akr_kadastrale_gemeente_code_waarde")
+        } else {
+            String::new()
+        };
         let getal = |naam| getal_van(velden, naam);
         let (Some(x), Some(y)) = (
             getal("perceelnummer_plaatscoordinaat_x"),
@@ -497,7 +511,7 @@ fn kadaster_delen(percelen: &[Value], grenzen: &[Value], letter: f64) -> Vec<Dee
             "KADASTRAAL",
             Wat::Tekst {
                 element: "T18",
-                tekst: format!("{sectie} {nummer}").trim().to_string(),
+                tekst: format!("{gemeente} {sectie} {nummer}").trim().to_string(),
                 punt,
                 hoek,
             },
@@ -1794,6 +1808,7 @@ mod tests {
         let perceel = |id: &str, sectie: &str, delta: f64| {
             serde_json::json!({ "properties": {
                 "identificatie_lokaal_id": id, "kadastrale_gemeente_code": "214",
+                "akr_kadastrale_gemeente_code_waarde": "HHG00",
                 "sectie": sectie, "perceelnummer": 12, "perceelnummer_rotatie": 30.0,
                 "perceelnummer_plaatscoordinaat_x": 100.0,
                 "perceelnummer_plaatscoordinaat_y": 50.0,
@@ -1814,7 +1829,10 @@ mod tests {
             ],
             &[grens("1", "2"), grens("2", "3"), grens("3", "weg")],
             0.36,
+            false,
         );
+        let volledig = kadaster_delen(&[perceel("1", "B", 0.0)], &[], 0.36, true);
+        assert!(matches!(&volledig[0].wat, Wat::Tekst { tekst, .. } if tekst == "HHG00 B 12"));
         let objecten: Vec<&str> = delen.iter().map(|d| d.objecten[0].as_str()).collect();
         assert_eq!(
             objecten[4..],

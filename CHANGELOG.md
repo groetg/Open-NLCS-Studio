@@ -2,6 +2,14 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## Openstaand
+
+- **Volledige perceelnummers**: bij Kadaster downloaden kiest u tussen verkort (D 3052) en
+  volledig, met de kadastrale gemeente ervoor (HHG00 D 3052). Verkort is de standaard; de
+  plugin onthoudt uw keuze.
+- **Duidelijke melding als een gebied niet kan**: is het gebied te groot, of vraagt u bij het
+  AHN te veel hoogtepunten, dan staat dat meteen in een rood kader onder de kaart.
+
 ## v0.35.0 — BGT, Kadaster, riolering en hoogtes downloaden
 
 - **Kadaster downloaden** (tab Tools): perceelgrenzen, sectiegrenzen en perceelnummers,

@@ -4247,3 +4247,15 @@ Bekeken in de echte host in Heerhugowaard, 2D en 3D: greep, MOVE met een kruisen
 ongedaan maken en opnieuw, kopie van een put, eind van een buis slepen, en opslaan als DWG,
 openen en weer slepen. Niet bekeken: het 3D-lichaam van een put slepen (wel getest zonder
 host) en een tekening in millimeters.
+
+## Melding bij een te groot gebied, volledige perceelnummers — 2026-12-29
+
+- De regel onder de kaart (`Uitleg` in `bgt.rs`) is een `Sketch`: een `Label` is altijd grijs
+  en `StyledText` heeft geen id, dus die is niet bij te werken. Een fout krijgt rood met een
+  kader. Bij het AHN hangt het bezwaar af van de keuzes onder de kaart (`te_veel_punten`).
+- `MAX_OPPERVLAK` (1 km²) is een eigen, voorzichtige keuze; PDOK heeft zo'n grens niet en
+  levert in bladzijden van 1000 objecten. Gemeten op 2026-12-29 met de BGT van Heerhugowaard
+  zonder vlakken, in v2026.53 met softwarerendering: 1 km² duurt ongeveer 40 seconden en kost
+  ruim 600 MB extra geheugen, 4 km² ongeveer 2 minuten en ruim 1,8 GB. Beide komen goed in
+  de tekening. Met vlakken, en voor Kadaster en GWSW, is 4 km² niet gemeten.
+- Volledig perceelnummer: `akr_kadastrale_gemeente_code_waarde` + sectie + perceelnummer.
