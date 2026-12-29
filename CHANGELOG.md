@@ -2,7 +2,11 @@
 
 In gewone taal, nieuwste bovenaan.
 
-## Openstaand
+## v2026.53.2 — luchtfoto van elk jaar, en alle tools in het lint
+
+- **Nieuwe versienummers**: het nummer begint voortaan met de versie van Open CAD Studio waar
+  de plugin voor is, hier 2026.53. Het laatste cijfer telt onze eigen versies. v0.35.0 was de
+  eerste voor 2026.53, dus dit is de tweede.
 
 - **Alle tools ook in het lint**, en het tabblad Tools opnieuw ingedeeld. Beide hebben dezelfde
   groepen: Ondergrond, Bewerken en Controleren. Op het tabblad staat bij elke tool in een paar

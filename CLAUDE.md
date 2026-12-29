@@ -106,6 +106,13 @@ at that tag), not a GitHub issue comment or `main`'s HEAD. Update
 `plugin.toml`'s `api_version`/`acadrust_source` and the `Cargo.toml` `rev`
 together.
 
+## Version numbers
+
+Since v2026.53.2 (decision 2026-12-29) the plugin version is `<OCS version>.<n>`:
+the Open CAD Studio release it is built for, plus our own counter for that
+release, starting at 1. The next plugin release for OCS 2026.54 is 2026.54.1.
+Never go back to 0.x: it would sort as older.
+
 ## Layer naming
 
 Core domain logic lives in `crates/nlcs_core/src/layer_name.rs`. Grammar:

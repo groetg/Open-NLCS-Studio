@@ -194,6 +194,11 @@ bruikbaar voor NLCS-werk. Dit project is open source en blijft dat.
 - **Luchtfoto downloaden** (tab Tools): de luchtfoto van PDOK, van 2016 tot nu, op
   RD-coördinaten onder de tekening, met de datum erbij. Met de pijlen ernaast ziet u dezelfde
   plek in een ander jaar. Het bestand komt in een map naast de tekening.
+
+  <img src="assets/tools.jpg" alt="Het tabblad Tools en het NLCS-lint met dezelfde tools, en een luchtfoto met de datum erboven in de tekening" width="100%">
+
+  <em>Luchtfoto: Beeldmateriaal Nederland via PDOK, CC BY 4.0.</em>
+
 - **BGT downloaden** (tab Tools): kies een gebied op de kaart of luchtfoto en zet de
   bestaande topografie van PDOK op NLCS-lagen, met NLCS-symbolen. De opmaak is per
   gebruiker of bedrijf in te stellen.
