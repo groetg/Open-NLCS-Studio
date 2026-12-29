@@ -36,8 +36,11 @@ const MAX_AANVULLINGEN: usize = 8;
 const TYPPAUZE: Duration = Duration::from_millis(200);
 const API: &str = "https://api.pdok.nl/lv/bgt/ogc/v1/collections";
 const RD: &str = "http://www.opengis.net/def/crs/EPSG/0/28992";
-/// Een stad van deze grootte geeft al zo'n 10.000 objecten.
-const MAX_OPPERVLAK: f64 = 1_000_000.0;
+/// Een eigen grens; PDOK heeft er geen. De BGT van 4 km² stad kost ongeveer
+/// 2 minuten en 2 GB geheugen.
+const MAX_OPPERVLAK: f64 = 4_000_000.0;
+/// Hierboven waarschuwt het venster dat het lang kan duren.
+const GROOT_OPPERVLAK: f64 = 1_000_000.0;
 const UITLEG: &str = "bgt_uitleg";
 /// Maten van de regel onder de kaart: twee regels tekst met een kader.
 const UITLEG_BREEDTE: f32 = 780.0;
@@ -54,6 +57,8 @@ const BGT_TAKEN: usize = 6;
 #[derive(Debug, PartialEq)]
 enum Uitleg {
     Gewoon(String),
+    /// Het kan wel, maar de gebruiker moet iets weten.
+    LetOp(String),
     Fout(String),
 }
 
@@ -62,6 +67,7 @@ impl Uitleg {
     fn na(self, voor: &str) -> Self {
         match self {
             Self::Gewoon(tekst) => Self::Gewoon(format!("{voor} {tekst}")),
+            Self::LetOp(tekst) => Self::LetOp(format!("{voor} {tekst}")),
             Self::Fout(tekst) => Self::Fout(format!("{voor} {tekst}")),
         }
     }
@@ -69,6 +75,7 @@ impl Uitleg {
     fn teken(&self) -> Vec<SketchItem> {
         let (tekst, color, links) = match self {
             Self::Gewoon(tekst) => (tekst, None, 0.0),
+            Self::LetOp(tekst) => (tekst, Some([0xe0, 0x8a, 0x1e]), 12.0),
             Self::Fout(tekst) => (tekst, Some([0xe5, 0x53, 0x3d]), 12.0),
         };
         let past = |regel: &str| {
@@ -210,6 +217,10 @@ impl Gebied {
         let [breedte, hoogte] = self.maat();
         match self.bezwaar() {
             Some(bezwaar) => Uitleg::Fout(bezwaar),
+            None if breedte * hoogte > GROOT_OPPERVLAK => Uitleg::LetOp(format!(
+                "Groot gebied: {breedte:.0} x {hoogte:.0} meter. Het downloaden kan enkele \
+                 minuten duren."
+            )),
             None => Uitleg::Gewoon(format!("Gebied: {breedte:.0} x {hoogte:.0} meter.")),
         }
     }
@@ -1770,9 +1781,13 @@ mod tests {
             }
             assert_eq!(gebied.bezwaar(), None);
         }
-        let groot = Gebied::rond([121_000.0, 487_000.0], 1_001.0, 1_000.0);
+        let groot = Gebied::rond([121_000.0, 487_000.0], 2_001.0, 2_000.0);
         assert!(groot.bezwaar().unwrap().contains("te groot"));
-        assert!(groot.bezwaar().unwrap().contains("1,01 km²"));
+        assert!(groot.bezwaar().unwrap().contains("4,01 km²"));
+        let uitleg = |zijde| Gebied::rond([121_000.0, 487_000.0], zijde, zijde).uitleg();
+        assert!(matches!(uitleg(1_000.0), Uitleg::Gewoon(_)));
+        assert!(matches!(uitleg(1_001.0), Uitleg::LetOp(_)));
+        assert!(matches!(uitleg(2_000.0), Uitleg::LetOp(_)));
         // Een fout heeft een kader, en past met de aanloop van Downloaden op twee regels.
         let regels = |uitleg: Uitleg| {
             let items = uitleg.teken();

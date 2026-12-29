@@ -4253,9 +4253,16 @@ host) en een tekening in millimeters.
 - De regel onder de kaart (`Uitleg` in `bgt.rs`) is een `Sketch`: een `Label` is altijd grijs
   en `StyledText` heeft geen id, dus die is niet bij te werken. Een fout krijgt rood met een
   kader. Bij het AHN hangt het bezwaar af van de keuzes onder de kaart (`te_veel_punten`).
-- `MAX_OPPERVLAK` (1 km²) is een eigen, voorzichtige keuze; PDOK heeft zo'n grens niet en
-  levert in bladzijden van 1000 objecten. Gemeten op 2026-12-29 met de BGT van Heerhugowaard
-  zonder vlakken, in v2026.53 met softwarerendering: 1 km² duurt ongeveer 40 seconden en kost
-  ruim 600 MB extra geheugen, 4 km² ongeveer 2 minuten en ruim 1,8 GB. Beide komen goed in
-  de tekening. Met vlakken, en voor Kadaster en GWSW, is 4 km² niet gemeten.
+- `MAX_OPPERVLAK` ging van 1 naar 4 km², met een oranje kader vanaf 1 km² (`Uitleg::LetOp`).
+  Het is een eigen grens; PDOK heeft er geen en levert in bladzijden van 1000 objecten.
+  Gemeten op 2026-12-29 in Heerhugowaard, in v2026.53 met softwarerendering:
+
+  | Bron | Gebied | Duur | Extra geheugen |
+  |---|---|---|---|
+  | BGT zonder vlakken | 1 km² | 40 s | 0,6 GB |
+  | BGT zonder vlakken | 4 km² | 2 min | 1,8 GB |
+  | BGT met vlakken | 4 km² | ruim 2 min | 2,3 GB |
+  | Kadaster met bebouwing | 4 km² | bijna 3 min, vooral wachten op PDOK | 0,4 GB |
+  | GWSW in 3D | 4 km² | minder dan 20 s | 0,6 GB |
+
 - Volledig perceelnummer: `akr_kadastrale_gemeente_code_waarde` + sectie + perceelnummer.

@@ -9,6 +9,8 @@ In gewone taal, nieuwste bovenaan.
   plugin onthoudt uw keuze.
 - **Duidelijke melding als een gebied niet kan**: is het gebied te groot, of vraagt u bij het
   AHN te veel hoogtepunten, dan staat dat meteen in een rood kader onder de kaart.
+- **Gebieden tot 4 km² downloaden**, eerst was dat 1 km². Vanaf 1 km² meldt het venster dat
+  het enkele minuten kan duren.
 
 ## v0.35.0 — BGT, Kadaster, riolering en hoogtes downloaden
 
