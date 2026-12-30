@@ -127,7 +127,11 @@ impl NlcsOpentoolPlugin {
             let vulling = laag.variant.as_deref() == Some("V");
             let straatnaam = laag.object == bgt::STRAATNAAM;
             let kleur = if straatnaam {
-                Some(Color::from_index(i16::from(namen.straat_kleur)))
+                Some(kleur_in_beeld(
+                    &laag,
+                    Color::from_index(i16::from(namen.straat_kleur)),
+                    gevuld,
+                ))
             } else if vulling {
                 None
             } else {

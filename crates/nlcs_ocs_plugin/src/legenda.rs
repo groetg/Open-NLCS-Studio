@@ -20,10 +20,6 @@ const TUSSEN: f64 = 2.0;
 
 /// Staat altijd bovenaan, ook als de ondergrond niet geselecteerd is.
 const BESTAAND: &str = "bestaande situatie";
-/// Grijs, voor als de tekening nog geen laag van de ondergrond heeft: de
-/// NLCS-kleur van TOPOGRAFIE is wit.
-const GRIJS: u8 = 252;
-
 const LAAG_VAK: &str = "X-XX-AL-LEGENDA-GD";
 
 pub(super) fn tekstlaag(hoogte: &str) -> String {
@@ -513,7 +509,6 @@ fn bestaande_lijn<'a>(
         _ if geselecteerd => return None,
         _ => {
             lijn.common.layer = "B-WE-OG-TOPOGRAFIE-G".to_string();
-            lijn.common.color = Color::from_index(i16::from(GRIJS));
         }
     }
     Some(EntityType::LwPolyline(lijn))
@@ -681,7 +676,7 @@ pub(super) fn voorbeeldtekening(stijl: &Legendastijl) -> Tekening {
         height: 2.5,
         ..Text::default()
     };
-    hoogte.common = op("N-WE-ZZ-HOOGTELABEL-T25");
+    hoogte.common = op("N-WE-VH-HOOGTELABEL-T25");
     let mut put = Insert::new("PUT", Vector3::ZERO);
     put.common = op("N-WE-RI-DWA_PUT_INSPECTIE-S");
     let voorkant = "N-WE-VH-KANTOPSLUITING_VOORKANTBAND-G".to_string();
@@ -689,8 +684,7 @@ pub(super) fn voorbeeldtekening(stijl: &Legendastijl) -> Tekening {
     let kleur = |wat: &str, anders: &str| kleur_uit(&kleuren, wat).unwrap_or(anders.into());
     let band = "trottoirband 130/150x250";
     let steensoort = "bss, kf, kv";
-    let mut ondergrond = op("B-WE-OG-TOPOGRAFIE-G");
-    ondergrond.color = Color::from_index(i16::from(GRIJS));
+    let ondergrond = op("B-WE-OG-TOPOGRAFIE-G");
     let regels = [
         (
             "",
@@ -1241,7 +1235,7 @@ mod tests {
         assert_eq!(laag(&lagen[..3], false).as_deref(), Some(lagen[2]));
         let nieuw = bestaande_lijn(["0"].into_iter(), false).unwrap();
         assert_eq!(nieuw.common().layer, "B-WE-OG-TOPOGRAFIE-G");
-        assert_eq!(nieuw.common().color, Color::Index(GRIJS));
+        assert_eq!(nieuw.common().color, Color::ByLayer);
     }
 
     #[test]

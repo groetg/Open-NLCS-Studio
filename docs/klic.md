@@ -18,9 +18,9 @@ de NLCS-tabellen; kleur, dikte en lijntype ook.
 | Riool | `RI-DWA_…`, `HWA_…`, `GWA_RIOOLLEIDING`, `PERSLEIDING`, `HWA_KOLK`, putten |
 | Mantelbuis | `…_MANTELBUIS` van het net |
 | Weesleiding | `KL-WEESLEIDING`, met de tekst WEESLEIDING |
-| Gebied van de melding | `ZZ-GRENS_ONDERZOEK`, graafgebied `ZZ-GRENS_WERK` |
+| Gebied van de melding | `KL-GRENS_ONDERZOEK`, graafgebied `KL-GRENS_WERK` |
 
-Element `G` is de lijn, `S` het NLCS-symbool, `M` maatvoering, `T18` tekst en `A` het vlak van een
+Element `G` is de lijn, `S` het NLCS-symbool, `M` maatvoering, `T18` tekst en `V` het vlak van een
 eis voorzorgsmaatregel. Een hulpstuk waar de NLCS geen symbool voor heeft, is een rondje op `G`.
 
 ## Eigen aanvullingen

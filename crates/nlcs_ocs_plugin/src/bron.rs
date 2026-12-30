@@ -264,8 +264,6 @@ pub(super) enum Wat {
         naam: &'static str,
         punt: [f64; 2],
         hoek: f64,
-        /// Op een buis van dezelfde kleur is een pijl anders niet te zien.
-        wit: bool,
     },
     /// Met het midden op `punt`; de hoek linksom in radialen.
     Tekst {
@@ -864,7 +862,6 @@ impl Riool {
                     naam: symbool,
                     punt: put.punt,
                     hoek: self.kolkhoek(put),
-                    wit: false,
                 },
                 groep: None,
                 gegevens: Some(Gegevens::Put(PutGegevens::van(put, onder))),
@@ -1157,9 +1154,20 @@ impl Leiding {
                 uit.delen.push(Deel::nieuw("RI", &object, wat));
             }
         }
+        // Naast een buis in 3D staat de pijl voorbij de teksten in het midden.
+        let pijl = match opzij > 0.0 && past_midden {
+            true => (midden + midden_breed / 2.0 + 1.5 * letter).min(lengte - rand),
+            false => midden,
+        };
         // De pijl is 5 mm op papier, een letter 2,5.
         if let (Some(terug), true) = (self.stroomt_terug(), lengte >= 5.0 * letter) {
-            if let Some((punt, hoek)) = op_lijn(lijn, midden) {
+            if let Some((mut punt, hoek)) = op_lijn(lijn, pijl) {
+                if opzij > 0.0 {
+                    // Op een buis van dezelfde kleur is de pijl niet te zien.
+                    let naast = opzij + 0.6 * letter;
+                    punt[0] += hoek.sin() * naast;
+                    punt[1] -= hoek.cos() * naast;
+                }
                 let draai = if terug { std::f64::consts::PI } else { 0.0 };
                 uit.delen.push(Deel {
                     hoofdgroep: "RI",
@@ -1172,7 +1180,6 @@ impl Leiding {
                         naam: "SRI-STROOMRICHTING-SO",
                         punt,
                         hoek: hoek + draai,
-                        wit: opzij > 0.0,
                     },
                     groep: None,
                     gegevens: None,
@@ -1674,12 +1681,7 @@ impl Tekenaar {
                 });
                 EntityType::MultiLeader(Box::new(leader))
             }
-            Wat::Symbool {
-                naam,
-                punt,
-                hoek,
-                wit,
-            } => {
+            Wat::Symbool { naam, punt, hoek } => {
                 let blok = self.blokken.entry(naam).or_insert_with(|| {
                     NlcsOpentoolPlugin::ondergrondblok(
                         host,
@@ -1695,9 +1697,6 @@ impl Tekenaar {
                 let mut insert =
                     Insert::new(blok.clone(), op_plek(punt)).with_uniform_scale(*factor);
                 insert.rotation = hoek;
-                if wit {
-                    insert.common.color = Color::Index(7);
-                }
                 insert.common.layer = laag;
                 EntityType::Insert(insert)
             }

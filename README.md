@@ -191,6 +191,8 @@ bruikbaar voor NLCS-werk. Dit project is open source en blijft dat.
 - **Kadaster, GWSW en AHN downloaden** (tab Tools): perceelgrenzen en -nummers, riolering in
   2D of 3D en maaiveldhoogtes, op dezelfde manier als de BGT. Verplaatst u een put, dan gaan de
   aangesloten buizen mee.
+- **NLCS-controle** (tab Tools): controleert de tekening aan de checklist van de NLCS 5.2 en zoomt naar
+  elke fout. Wat fout is en wat afwijkt maar mag, staat apart. Het rapport komt als PDF naast de tekening, om mee te leveren.
 - **KLIC importeren** (tab Tools): kies de zip van het Kadaster, of een melding die al is uitgepakt,
   en de kabels en leidingen staan op bestaande NLCS-lagen, met symbolen, maatvoering en teksten.
   Zie [docs/klic.md](docs/klic.md).
@@ -226,8 +228,8 @@ bruikbaar voor NLCS-werk. Dit project is open source en blijft dat.
 
 **Nog niet gebouwd** (gepland): het automatisch aanmaken van de NLCS-objecten
 zelf (nu start het paneel het bijpassende native tekencommando of
-`_-INSERTFILE` op de NLCS-laag) en de controle-/overname-commando's
-(`NLCS_CHECK`/`NLCS_STATUS`/`NLCS_OVERNEMEN`). Zie `DEVELOPMENT_CONTEXT.md`
+`_-INSERTFILE` op de NLCS-laag) en het in één keer
+herstellen van wat de NLCS-controle vindt. Zie `DEVELOPMENT_CONTEXT.md`
 voor de volledige stand van zaken.
 
 ## Installeren in drie stappen

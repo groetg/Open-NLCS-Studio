@@ -129,10 +129,25 @@ impl Default for Namen {
         Self {
             straatnamen: true,
             straat_hoogte: "T35".to_string(),
-            straat_kleur: 3,
+            straat_kleur: hoogtekleur("T35"),
             huisnummers: true,
         }
     }
+}
+
+/// De kleur die in de NLCS-tabel bij een teksthoogte hoort.
+fn hoogtekleur(code: &str) -> u8 {
+    TEKST_HOOGTE_OPTIES
+        .iter()
+        .find(|optie| optie.code == code)
+        .and_then(|optie| {
+            object_tree()
+                .iter()
+                .find(|obj| obj.hoofdgroep == "ZZ" && obj.omschrijving == optie.marker)
+        })
+        .and_then(|obj| obj.eigenschappen.for_status("B"))
+        .and_then(|eigen| u8::try_from(eigen.kleur).ok())
+        .unwrap_or(7)
 }
 
 impl Namen {
@@ -389,7 +404,12 @@ struct StijlDialoog {
     keuze: Arc<Mutex<Option<Aangewezen>>>,
 }
 
-pub(super) fn keuze(id: &str, label: &str, options: Vec<String>, default_index: usize) -> DialogControl {
+pub(super) fn keuze(
+    id: &str,
+    label: &str,
+    options: Vec<String>,
+    default_index: usize,
+) -> DialogControl {
     DialogControl::Choice {
         id: id.to_string(),
         label: label.to_string(),
@@ -1253,7 +1273,12 @@ impl InteractiveCommand for StijlDialoog {
             (HUISNUMMERS, _, Some(DialogValue::Bool(aan))) => self.stijl.namen.huisnummers = aan,
             (STRAATHOOGTE, _, Some(DialogValue::Choice { index, .. })) => {
                 if let Some(optie) = TEKST_HOOGTE_OPTIES.get(index) {
-                    self.stijl.namen.straat_hoogte = optie.code.to_string();
+                    let namen = &mut self.stijl.namen;
+                    // Een zelf gekozen kleur blijft; anders hoort hij bij de hoogte.
+                    if namen.straat_kleur == hoogtekleur(&namen.straat_hoogte) {
+                        namen.straat_kleur = hoogtekleur(optie.code);
+                    }
+                    namen.straat_hoogte = optie.code.to_string();
                 }
             }
             (STRAATKLEUR, _, Some(DialogValue::CadColor(kleur))) => {
@@ -1795,8 +1820,12 @@ mod tests {
             "change",
             DialogValue::Bool(false),
         );
+        // De kleur volgt de hoogte, tot de gebruiker er zelf een kiest.
+        stuur(&mut dialoog, STRAATHOOGTE, "change", index(1));
+        assert_eq!(dialoog.stijl.namen.straat_kleur, 7);
         let rood = DialogValue::CadColor(CadColor::Index(1));
         stuur(&mut dialoog, STRAATKLEUR, "change", rood);
+        stuur(&mut dialoog, STRAATHOOGTE, "change", index(2));
         let namen = &dialoog.stijl.namen;
         assert_eq!((namen.huisnummers, namen.straat_kleur), (false, 1));
         assert_eq!(

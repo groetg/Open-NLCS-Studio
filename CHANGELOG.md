@@ -2,8 +2,22 @@
 
 In gewone taal, nieuwste bovenaan.
 
-## v2026.53.4 — KLIC importeren, legenda en dwarsprofiel
+## v2026.53.4 — KLIC importeren, NLCS-controle, legenda en dwarsprofiel
 
+- **NLCS-controle** (tab Tools en lint, of typ `NLCSCONTROLE`): controleert de tekening aan de
+  checklist van de NLCS 5.2: laagnamen, kleuren, lijntypes, lijndiktes, de elementsoort, symbolen,
+  arceringen, teksthoogtes, stijlnamen en lettertypes. De uitkomst staat in twee groepen: **Fout: mag
+  niet** en **Afwijking: mag wel**, met bij elk onderdeel de regel uit de norm. Een lijndikte mag een
+  stap dunner of dikker zijn, een andere kleur mag maar wordt ontraden, een ander lijntype mag niet.
+  Klik op een regel en de tekening zoomt ernaartoe. De controle wijzigt niets.
+- **Rapport opslaan (PDF)** in de NLCS-controle: zet een rapport naast de tekening, om mee te leveren.
+  Vooraan staat hoeveel fouten en toegestane afwijkingen er zijn. Er staat ook in op welke
+  NLCS-versie is gecontroleerd en wat niet is gecontroleerd.
+- **Eigen tools strikter volgens de NLCS**: lijndikte en lijntype volgen nu voor elk element de
+  Formele Beschrijving, zoals 0,18 mm voor een arcering en gestreept voor niet zichtbaar. Straatnamen
+  uit de BGT krijgen de NLCS-kleur in plaats van groen, een cursieve tekststijl heet `_CURSIEF` en de
+  stroomrichting van riool in 3D staat naast de buis in de kleur van de laag. Lagen die al in een
+  tekening staan, veranderen niet vanzelf.
 - **KLIC importeren** (tab Tools en lint, of typ `KLIC`): kies de zip van het Kadaster en de melding
   staat in de tekening. Uitpakken hoeft niet; een melding die al is uitgepakt, kan ook. Kabels en
   leidingen komen op bestaande NLCS-lagen, riool bij RI, en maatvoering en teksten elk op een eigen

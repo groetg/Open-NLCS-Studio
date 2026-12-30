@@ -758,7 +758,8 @@ pub fn lees(xml: &str) -> Result<Levering, String> {
                         beheerder: None,
                         thema: Thema::Overig,
                         plek: Plek::nlcs(
-                            "ZZ",
+                            // ZZ zelf is geen hoofdgroep om op te tekenen (§5.1.3f).
+                            "KL",
                             match k.soort {
                                 "Graafpolygoon" => "GRENS_WERK",
                                 _ => "GRENS_ONDERZOEK",

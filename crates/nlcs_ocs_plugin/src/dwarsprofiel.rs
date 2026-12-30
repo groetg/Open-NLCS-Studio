@@ -61,11 +61,13 @@ const LAAG_STRAATLAAG: &str = "N-WE-GW-GROND_ZAND";
 const LAAG_FUNDERING: &str = "N-WE-VH-FUNDERING_GRANULAAT_MENG";
 const LAAG_ZANDBED: &str = "N-WE-GW-GROND_ZAND_CUNETZAND";
 const LAAG_SPECIE: &str = "N-WE-VH-FUNDERING_STELSPECIE";
-const LAAG_BETON: &str = "N-WE-VH-BEDRIJFSVLOERPLAAT_BETON-AD";
+const LAAG_BETON: &str = "N-WE-VH-BEDRIJFSVLOERPLAAT_BETON-V";
 const LAAG_SLEUF: &str = "N-WE-GW-SLEUF";
 // De NLCS kent geen VWA; vuilwater heet daar DWA.
 const LAAG_RIOOL: &str = "N-WE-RI-DWA";
-const LAAG_AANPIJLING: &str = "N-WE-ZZ-AANPIJLING";
+/// Niet op ZZ: die mag niet als hoofdgroep (Formele Beschrijving §5.1.3f).
+const LAAG_AANPIJLING: &str = "N-WE-VH-AANPIJLING";
+const LAAG_AANPIJLING_RIOOL: &str = "N-WE-RI-AANPIJLING";
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Soort {
@@ -1004,18 +1006,6 @@ fn teken(
                 (x1, onder),
             ],
         );
-        // Het lijntype staat in mm op papier, voor deze schaal.
-        let schaal = SCHAAL_FACTOR / doc.header.linetype_scale;
-        // In een doorsnede is de laag zelf doorgetrokken; de strook houdt zijn
-        // streepjes uit de situatie.
-        let streepjes = doc
-            .layers
-            .get(&format!("{laag}-G"))
-            .map(|l| l.line_type.clone());
-        t.laatste(|c| {
-            c.linetype_scale = schaal;
-            c.linetype = streepjes.unwrap_or_default();
-        });
         let plek = onder.min(diepste) - 0.20;
         t.tekst(&tekst, "nutstrac\u{e9}", (x1 + x2) / 2.0, plek, true);
         diepste = diepste.min(plek);
@@ -1120,10 +1110,7 @@ fn teken(
         t.vorm(&ad, patroon, SCHAAL_FACTOR, 0.0, &[&rand, &cirkel]);
         t.lijn(&gd, &[rand[3], rand[0], rand[1], rand[2]]);
         let laag = format!("{LAAG_RIOOL}-GD");
-        let mut buis = Circle::from_center_radius(Vector3::new(hart, midden, 0.0), straal);
-        // De buis wordt zwart geplot, met een lijn van 0,35 mm.
-        buis.common.color = Color::Index(7);
-        buis.common.line_weight = LineWeight::Value(35);
+        let buis = Circle::from_center_radius(Vector3::new(hart, midden, 0.0), straal);
         t.voeg_toe(EntityType::Circle(buis), &laag);
 
         // Naam en bob op een streep ter hoogte van de binnenonderkant buis.
@@ -1145,7 +1132,7 @@ fn teken(
             .map(|r| tekstbreedte(r, LETTER))
             .fold(0.0, f64::max);
         t.lijn(
-            &format!("{LAAG_AANPIJLING}-GD"),
+            &format!("{LAAG_AANPIJLING_RIOOL}-GD"),
             &[(hart, streep), (begin + kant * breed, streep)],
         );
         let t25 = MText {
@@ -1814,12 +1801,7 @@ mod tests {
             let spec = status::spec_voor(&laag, "N").unwrap();
             spec.obj.elementen.iter().any(|e| e == "A")
         };
-        for laag in [
-            LAAG_ZANDBED,
-            LAAG_FUNDERING,
-            LAAG_SPECIE,
-            LAAG_BETON.trim_end_matches("-AD"),
-        ] {
+        for laag in [LAAG_ZANDBED, LAAG_FUNDERING, LAAG_SPECIE] {
             assert!(heeft(laag), "{laag}");
         }
         assert!(!heeft(LAAG_SLEUF));

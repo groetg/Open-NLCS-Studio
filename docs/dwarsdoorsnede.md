@@ -104,7 +104,7 @@ een A noemt; het programma controleert dat. Lijnen worden zwart geplot (kleur 1 
 | Rioolbuis | `N-WE-RI-DWA-GD` (NLCS kent geen VWA) | geen |
 | Naam en bob | `N-WE-RI-DWA_BOB-T25`, lijn `-GD` | |
 | Nutstrace | de laag uit de situatie, met `-GD` / `-V` / `-T25` | geen; vulkleur 252 |
-| Omschrijving | `N-WE-ZZ-AANPIJLING-T25`, lijnen `-GD` | |
+| Omschrijving | `N-WE-VH-AANPIJLING-T25`, bij het riool `N-WE-RI-AANPIJLING`, lijnen `-GD` | |
 
 ## Later
 Betonbuizen, asfaltlagen, tegels in de rijbaan, een parkeervak naast de rijbaan, tekeningen in

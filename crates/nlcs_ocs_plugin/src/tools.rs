@@ -127,14 +127,23 @@ const GROEPEN: [(&str, &str, &[Tool]); 4] = [
     ),
     (
         "controleren_groep",
-        "Hulp",
-        &[Tool {
-            id: "diagnose",
-            naam: "Diagnose",
-            uitleg: "Technische gegevens als er iets misgaat",
-            icoon: r##"<path d="M6 4.5h12v15H6zM9 11.5l2.2 2.2L15 9"/>"##,
-            commando: CMD_DIAG,
-        }],
+        "Controleren",
+        &[
+            Tool {
+                id: "nlcs_controle",
+                naam: "NLCS-controle",
+                uitleg: "Kloppen de lagen met de standaard?",
+                icoon: controle::ICOON,
+                commando: controle::CMD_CONTROLE,
+            },
+            Tool {
+                id: "diagnose",
+                naam: "Diagnose",
+                uitleg: "Technische gegevens als er iets misgaat",
+                icoon: r##"<path d="M6 4.5h12v15H6zM9 11.5l2.2 2.2L15 9"/>"##,
+                commando: CMD_DIAG,
+            },
+        ],
     ),
 ];
 
@@ -281,9 +290,12 @@ mod tests {
     fn lint_en_tabblad_hebben_dezelfde_tools() {
         let groepen = lintgroepen();
         let titels: Vec<_> = groepen.iter().map(|g| g.title).collect();
-        assert_eq!(titels, ["Laag", "Ondergrond", "Bewerken", "Maken", "Hulp"]);
+        assert_eq!(
+            titels,
+            ["Laag", "Ondergrond", "Bewerken", "Maken", "Controleren"]
+        );
         let aantal: usize = GROEPEN.iter().map(|(_, _, tools)| tools.len()).sum();
-        assert_eq!(aantal, 13);
+        assert_eq!(aantal, 14);
         for (groep, (_, _, tools)) in groepen[1..].iter().zip(&GROEPEN) {
             assert_eq!(groep.tools.len(), tools.len());
             for (item, tool) in groep.tools.iter().zip(*tools) {

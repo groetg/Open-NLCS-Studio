@@ -126,6 +126,9 @@ mod ahn;
 mod bedrijf;
 mod bgt;
 mod bron;
+mod controle;
+mod controle_inhoud;
+mod controle_rapport;
 mod dwarsprofiel;
 mod kantopsluiting;
 mod klic;
@@ -182,7 +185,7 @@ static MANIFEST: PluginManifest = PluginManifest {
     api_version: ApiVersion::CURRENT,
     ribbon_order: 70,
     xdata_apps: &["OPEN_NLCS_STUDIO"],
-    command_prefixes: &["NLCS_", "LEGENDA", "DWARSPROFIEL", "KLIC"],
+    command_prefixes: &["NLCS_", "LEGENDA", "DWARSPROFIEL", "KLIC", "NLCSCONTROLE"],
 };
 
 const PANEL_ID: &str = "nlcs_laag";
@@ -952,7 +955,7 @@ fn laag_standaard(spec: &LayerSpec) -> Option<LaagStandaard> {
         .obj
         .eigenschappen
         .for_status(&status.weergave_als)?
-        .voor_element(element);
+        .voor_element(element, spec.status_code);
     let mut geldt = nlcs.clone();
     let afspraak = bedrijf::laagafspraak(&bedrijfskopie_dir(), &spec.layer_name);
     if let Some(afspraak) = &afspraak {
@@ -3664,7 +3667,7 @@ fn tekst_stijl_voor(
 ) -> Option<TekstStijl> {
     let optie = TEKST_HOOGTE_OPTIES.get(hoogte_index)?;
     let (prefix, annotative, denominator) = schaal_prefix(units_code, schaal_index)?;
-    let italic_suffix = if cursief { "_ITALIC" } else { "" };
+    let italic_suffix = if cursief { "_CURSIEF" } else { "" };
     Some(TekstStijl {
         name: format!("NLCS-ISO-{prefix}-{}{italic_suffix}", optie.code),
         height_mm: optie.height_mm,
@@ -3764,6 +3767,8 @@ fn maatvoering_uit_naam(naam: &str, units: i16) -> Option<(usize, usize, bool, i
 
 /// De schaal, teksthoogte en cursief achter een stijlnaam uit `tekst_stijl_voor`.
 fn tekst_uit_naam(naam: &str, units: i16) -> Option<(usize, usize, bool)> {
+    // Zo heette cursief tot en met v2026.53.3; de NLCS schrijft _CURSIEF.
+    let naam = &naam.to_uppercase().replace("_ITALIC", "_CURSIEF");
     (0..SCHAAL_UI.len()).find_map(|schaal| {
         (0..TEKST_HOOGTE_OPTIES.len()).find_map(|hoogte| {
             [false, true].into_iter().find_map(|cursief| {
@@ -4079,7 +4084,7 @@ struct WizardState {
     maatvoering_symbool_index: usize,
     /// v0.24.5: chosen InfraDesign text height (index in TEKST_HOOGTE_OPTIES).
     tekst_hoogte_index: usize,
-    /// v0.24.6: Tekst 'Cursief' checkbox; selects the _ITALIC text style.
+    /// v0.24.6: Tekst 'Cursief' checkbox; selects the _CURSIEF text style.
     tekst_cursief: bool,
     /// Tekst 'Achtergrond maskeren' (v0.31.0).
     tekst_maskeren: bool,
@@ -4251,6 +4256,7 @@ impl Default for WizardState {
 
 #[derive(Default)]
 struct PluginState {
+    controle: controle::Uitslag,
     wizard: WizardState,
     /// v0.16.0: personal visible-hoofdgroep lists, keyed by Vakdiscipline
     /// code. Only disciplines whose choice differs from the built-in table
@@ -8146,7 +8152,7 @@ impl NlcsOpentoolPlugin {
         )
         .with_tooltip(
             "tekst_cursief",
-            "Cursief: gebruikt de cursieve NLCS-tekststijl met _ITALIC in de naam.",
+            "Cursief: gebruikt de cursieve NLCS-tekststijl met _CURSIEF in de naam.",
         )
         .with_tooltip(
             "tekst_maskeren",
@@ -13290,6 +13296,10 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 Self::start_stijl(&mut self.state.lock().unwrap(), host);
                 true
             }
+            controle::CMD_CONTROLE | "NLCSCONTROLE" => {
+                Self::start_controle(&mut self.state.lock().unwrap(), host);
+                true
+            }
             klic::CMD_KLIC | "KLIC" => {
                 Self::start_klic(&self.state.lock().unwrap(), host);
                 true
@@ -14165,6 +14175,16 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 && !self.state.get_mut().unwrap().wizard.paneel_getoond =>
             {
                 Self::toon_paneel(self.state.get_mut().unwrap(), host, false);
+            }
+            HostNotification::PanelAction {
+                panel_id,
+                control_id,
+                action,
+                ..
+            } if panel_id == controle::PANEEL => {
+                if matches!(action.as_str(), "click" | "button") {
+                    Self::toon_bevinding(self.state.get_mut().unwrap(), host, &control_id);
+                }
             }
             HostNotification::PanelAction {
                 panel_id,
@@ -18870,7 +18890,7 @@ mod tests {
             assert_eq!(spec.layer_name, "N-WE-VH-MATERIAALGRENS-T35");
         }
 
-        // Cursief checkbox: style becomes NLCS-ISO-M200-T35_ITALIC with 15° oblique.
+        // Cursief checkbox: style becomes NLCS-ISO-M200-T35_CURSIEF with 15° oblique.
         plugin.on_notification_with_host(
             &mut host,
             None,
@@ -18882,12 +18902,12 @@ mod tests {
             },
         );
         assert!(plugin.state.lock().unwrap().wizard.tekst_cursief);
-        assert!(last_panel_text(&host, "tekst_info").contains("NLCS-ISO-M200-T35_ITALIC"));
+        assert!(last_panel_text(&host, "tekst_info").contains("NLCS-ISO-M200-T35_CURSIEF"));
         assert!(
             host.created_text_style_obliques
                 .iter()
                 .any(|(name, oblique)| {
-                    name == "NLCS-ISO-M200-T35_ITALIC"
+                    name == "NLCS-ISO-M200-T35_CURSIEF"
                         && oblique.is_some_and(|angle| (angle - 15.0_f64.to_radians()).abs() < 1e-9)
                 }),
             "italic style oblique: {:?}",
@@ -18896,7 +18916,7 @@ mod tests {
         assert!(
             host.current_styles
                 .last()
-                .is_some_and(|(is_dim, name)| !*is_dim && name == "NLCS-ISO-M200-T35_ITALIC"),
+                .is_some_and(|(is_dim, name)| !*is_dim && name == "NLCS-ISO-M200-T35_CURSIEF"),
             "current styles: {:?}",
             host.current_styles
         );
@@ -19049,7 +19069,7 @@ mod tests {
         assert_eq!(ann.name, "NLCS-ISO-ANNOTATIEF-T25");
         assert!(ann.annotative);
         let schuin = tekst_stijl_voor(6, schaal_200, 1, true).expect("cursief");
-        assert_eq!(schuin.name, "NLCS-ISO-M200-T25_ITALIC");
+        assert_eq!(schuin.name, "NLCS-ISO-M200-T25_CURSIEF");
         assert!(schuin.cursief);
         assert!((schuin.height_units() - 0.5).abs() < 1e-9);
     }
@@ -22074,7 +22094,7 @@ mod tests {
         assert!(plugin.state.lock().unwrap().wizard.tekst_maskeren);
         assert_eq!(
             host.current_styles.last().unwrap(),
-            &(false, "NLCS-ISO-M500-T35_ITALIC".to_string())
+            &(false, "NLCS-ISO-M500-T35_CURSIEF".to_string())
         );
         assert_eq!(SCHAAL_UI[host.last_options("schaal").unwrap().1].0, "1:500");
 

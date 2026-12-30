@@ -265,7 +265,7 @@ fn element_van(onderdeel: &Onderdeel) -> &'static str {
     match (onderdeel.rol, &onderdeel.vorm) {
         (Rol::Maatvoering, _) => "M",
         (Rol::Tekst, _) => "T18",
-        (Rol::Voorzorg, _) => "A",
+        (Rol::Voorzorg, _) => "V",
         (
             Rol::Net,
             Vorm::Punt {
@@ -659,7 +659,7 @@ impl NlcsOpentoolPlugin {
                     grens = Some([x0.min(x), y0.min(y), x1.max(x), y1.max(y)]);
                 }
             }
-            // Het vlak van een voorzorgsmaatregel op A, de rand op G.
+            // Het vlak van een voorzorgsmaatregel op V, de rand op G.
             let randlaag = match onderdeel.rol {
                 Rol::Voorzorg => lagen.laag(state, host, onderdeel, "G"),
                 _ => None,
@@ -765,8 +765,8 @@ mod tests {
     #[test]
     fn objecten_en_grenzen_staan_in_de_nlcs() {
         for (hoofdgroep, object) in [
-            ("ZZ", "GRENS_WERK"),
-            ("ZZ", "GRENS_ONDERZOEK"),
+            ("KL", "GRENS_WERK"),
+            ("KL", "GRENS_ONDERZOEK"),
             ("KL", "TRACE"),
             ("KL", "WATER"),
             ("KL", "GAS_HD"),

@@ -4403,3 +4403,37 @@ van nu later niet opnieuw gedownload hoeft te worden. Eerst vragen wat er misgin
 - Draaihoeken in de melding lopen met de klok mee; in de tekening is de hoek dus negatief.
 - Nagemeten op een echte melding (62 MB XML, ruim 40.000 objecten): ongeveer 15 seconden, en alle lagen
   in de opgeslagen DWG vergeleken met de objectentabellen. Echte meldingen horen niet in de repo.
+
+## NLCS-controle (2026-12-30, v2026.53.4)
+
+- Basis: requirementssoftware 5.2 §2.4 (checklist controle tooling). Die zegt dat een andere
+  lijndikte niet gemeld hoeft te worden; op verzoek van Guido telt de grens van één stap uit de
+  Formele Beschrijving §3.5.2c wel. In doorsnede (GD) en niet zichtbaar (GN) schuift het midden een
+  stap (§3.5.2f en g).
+- Alleen lagen met objecten in de tekening of op een layout tellen mee ("actief gebruikte
+  objecten"). Lagen in blokken, xref-lagen en Defpoints niet.
+- Een eigen paneel en geen venster: het blijft open terwijl u de tekening herstelt. De host houdt een
+  paneel open als het opnieuw wordt geregistreerd, dus zo komt er een nieuwe lijst in.
+- Hoofdgroep ZZ is een fout (§5.1.3f). Zo kwam ook de fout in de KLIC-import aan het licht.
+- Doel van Guido: wat de plugin zelf tekent, moet foutloos door de eigen controle. `voor_element` in
+  nlcs_core volgt daarom de hele tabel van §3.5.9; de controle en het maken van lagen gebruiken die
+  samen. Dat bracht aan het licht: ZZ en eigen kleuren in het dwarsprofiel, vlakvulling op `-A(D)` in
+  dwarsprofiel en KLIC (nu `-V`), `_ITALIC` in plaats van `_CURSIEF`, groene straatnamen en een witte
+  pijl in het riool in 3D.
+- Bij tegenspraak gaat de tabel van 5.2 voor de Formele Beschrijving 5.0. T35 is in de tabel kleur 40
+  (5.0: 50), en T30 staat alleen in de tabel (`(T3.0)`, kleur 160). Waar T30 voor is, staat nergens;
+  gevraagd in nl-digigo/NLCS#978.
+- Twee groepen (verzoek van Guido): `Fout` mag niet, `Afwijking` mag wel. De Formele Beschrijving
+  beslist, want de checklist noemt ook een toegestane afwijking een foutmelding. Andere laagkleur mag
+  (§3.5.4b en d), dus ook BGT in PDOK-kleuren en KLIC in KLIC-kleuren. Lijndikte mag een stap (§3.5.2c),
+  bij GD ook een pen dunner dan G (§3.5.2f). Ander lijntype en een eigen kleur per object mogen niet
+  (§3.5.3, §3.1e). Een maat mag nooit uit elkaar zijn gehaald (§3.1f), behalve wat een netbeheerder zo
+  levert (discipline OI). De regel staat per onderdeel in `Punt::regel`.
+- Rapport: digiGO eist alleen de NLCS-versie (requirementssoftware §2.2) en de eigen laagnamen (Formele
+  Beschrijving §5.1h). De PDF wordt zonder extra afhankelijkheid gemaakt (`controle_rapport.rs`),
+  met Helvetica die elke lezer zelf heeft.
+- Een echte tekening controleren: `NLCS_DWG=pad cargo test -p nlcs_ocs_plugin -- --ignored
+  controleer_bestand --nocapture`, met `NLCS_PDF=pad` ook het rapport.
+- Getest in de host: riool in 3D met BGT samen 61 lagen zonder fouten; dwarsprofiel voegt geen nieuwe
+  soorten fouten toe. Nog niet zo getest: legenda, taluds, AHN en luchtfoto.
+- Nog te doen: herstellen vanuit de lijst.

@@ -62,16 +62,40 @@ pub struct Eigenschappen {
 }
 
 impl Eigenschappen {
-    /// Deze eigenschappen voor een laag met `element` achteraan. Het lijntype
-    /// uit de objecttabel geldt voor geometrie in bovenaanzicht; arceringen,
-    /// symbolen en alles in doorsnede zijn doorgetrokken (Formele beschrijving
-    /// NLCS 5.0, tabel in hoofdstuk 3: A, AD, S, SD en GD "continuous").
-    pub fn voor_element(&self, element: &str) -> Self {
-        let mut eigenschappen = self.clone();
-        if matches!(element, "A" | "AD" | "S" | "SD" | "GD") {
-            eigenschappen.lijntype = "CONTINUOUS".to_string();
+    /// Deze eigenschappen voor een laag met `element` achteraan. De objecttabel
+    /// geldt voor geometrie in aanzicht (G) en voor vlakvulling; voor de rest
+    /// staat de lijndikte of het lijntype vast (Formele Beschrijving NLCS 5.0,
+    /// tabel in §3.5.9). `status` is de code uit de laagnaam.
+    pub fn voor_element(&self, element: &str, status: &str) -> Self {
+        /// De lijngroep van §3.5.2, van dun naar dik.
+        const PENNEN: [f64; 7] = [0.13, 0.18, 0.25, 0.35, 0.50, 0.70, 1.00];
+        let pen = PENNEN
+            .iter()
+            .position(|pen| (pen - self.lijndikte).abs() < 0.001);
+        let bestaand = status == "B";
+        let dikte = match element {
+            "A" | "AD" | "O" | "M" | "T18" => Some(0.18),
+            "S" if bestaand => Some(0.18),
+            "S" | "SV" | "T25" => Some(0.25),
+            "SN" if bestaand => Some(0.13),
+            "SN" => Some(0.18),
+            "T35" => Some(0.35),
+            "T50" => Some(0.50),
+            "T70" => Some(0.70),
+            "GD" => pen.and_then(|pen| PENNEN.get(pen + 1)).copied(),
+            "GN" => pen.and_then(|pen| PENNEN.get(pen.checked_sub(1)?)).copied(),
+            _ => None,
+        };
+        let lijntype = match element {
+            "" | "G" => None,
+            "GN" | "SN" => Some("ZZ-HIDDEN-SO"),
+            _ => Some("CONTINUOUS"),
+        };
+        Self {
+            lijndikte: dikte.unwrap_or(self.lijndikte),
+            lijntype: lijntype.unwrap_or(&self.lijntype).to_string(),
+            ..self.clone()
         }
-        eigenschappen
     }
 }
 
