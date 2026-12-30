@@ -1,17 +1,19 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 300" width="760" height="300" role="img" aria-label="Downloads van Open NLCS Studio: 86 op 29 dec 2026">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 300" width="760" height="300" role="img" aria-label="Downloads van Open NLCS Studio: 107 op 30 dec 2026">
 <style>text{font:13px system-ui,-apple-system,'Segoe UI',sans-serif;fill:#52514e}.v{fill:#fcfcfb}.k{font-size:16px;font-weight:600;fill:#0b0b0b}.w{font-weight:600;fill:#0b0b0b}.r{stroke:#e1e0d9}.l{fill:none;stroke:#2a78d6;stroke-width:2;stroke-linejoin:round}.p{fill:#2a78d6;stroke:#fcfcfb;stroke-width:2}.s{fill:#2a78d6}@media(prefers-color-scheme:dark){text{fill:#c3c2b7}.v{fill:#1a1a19}.k,.w{fill:#fff}.r{stroke:#383835}.l{stroke:#3987e5}.p{fill:#3987e5;stroke:#1a1a19}.s{fill:#3987e5}}</style>
 <rect class="v" width="760" height="300" rx="8"/>
 <text class="k" x="20" y="30">Totaal aantal downloads van de plugin</text>
-<text x="20" y="50">Windows, Linux en macOS samen, gemeten t/m 29 dec 2026</text>
+<text x="20" y="50">Windows, Linux en macOS samen, gemeten t/m 30 dec 2026</text>
 <line class="r" x1="56" x2="700" y1="250.0" y2="250.0"/>
 <text x="46" y="254.0" text-anchor="end">0</text>
-<line class="r" x1="56" x2="700" y1="165.0" y2="165.0"/>
-<text x="46" y="169.0" text-anchor="end">50</text>
+<line class="r" x1="56" x2="700" y1="193.3" y2="193.3"/>
+<text x="46" y="197.3" text-anchor="end">50</text>
+<line class="r" x1="56" x2="700" y1="136.7" y2="136.7"/>
+<text x="46" y="140.7" text-anchor="end">100</text>
 <line class="r" x1="56" x2="700" y1="80.0" y2="80.0"/>
-<text x="46" y="84.0" text-anchor="end">100</text>
-<polyline class="l" points="56.0,226.2 270.7,226.2 485.3,175.2 700.0,103.8"/>
-<text x="700" y="274" text-anchor="middle">29 dec</text>
+<text x="46" y="84.0" text-anchor="end">150</text>
+<polyline class="l" points="56.0,234.1 217.0,234.1 378.0,200.1 539.0,152.5 700.0,128.7"/>
+<text x="700" y="274" text-anchor="middle">30 dec</text>
 <text x="56" y="274" text-anchor="middle">26 dec</text>
-<circle class="p" cx="700.0" cy="103.8" r="5"/>
-<text class="w" x="711.0" y="107.8">86</text>
+<circle class="p" cx="700.0" cy="128.7" r="5"/>
+<text class="w" x="711.0" y="132.7">107</text>
 </svg>
