@@ -1,0 +1,1431 @@
+//! Legenda (verklaring) van een stuk situatie. De gebruiker selecteert objecten;
+//! elke soort komt een keer in de legenda, met een voorbeeld en een omschrijving.
+//!
+//! Lijnen worden een stukje lijn, arceringen een vakje en symbolen staan los.
+//! Tussen de teksten zit een vaste afstand; wat daar niet in past, komt onderaan.
+//! Hoe het eruitziet staat in `legendastijl.rs`.
+//! De maten komen uit de legenda die de gebruiker als voorbeeld gaf (2026-12-30).
+
+use super::*;
+use acadrust::entities::{Hatch, HatchPattern, Text};
+use legendastijl::Legendastijl;
+use tekening::{randpad, tekstbreedte, Tekening};
+
+pub(super) const CMD_LEGENDA: &str = "NLCS_LEGENDA";
+/// Drie regels: een lijn, een vakje en een symbool, met tekst ernaast.
+pub(super) const ICOON_LEGENDA: &str = r##"<path d="M4 6H10M4 10H10V14H4Z"/><circle cx="7" cy="18.4" r="1.8"/><path stroke="#fefefe" stroke-width="1.3" d="M13 6H20M13 12H20M13 18.4H20"/>"##;
+
+/// Ruimte tussen grote voorbeelden onder elkaar.
+const TUSSEN: f64 = 2.0;
+
+/// Staat altijd bovenaan, ook als de ondergrond niet geselecteerd is.
+const BESTAAND: &str = "bestaande situatie";
+/// Grijs, voor als de tekening nog geen laag van de ondergrond heeft: de
+/// NLCS-kleur van TOPOGRAFIE is wit.
+const GRIJS: u8 = 252;
+
+const LAAG_VAK: &str = "X-XX-AL-LEGENDA-GD";
+
+pub(super) fn tekstlaag(hoogte: &str) -> String {
+    format!("X-XX-AL-LEGENDA-{hoogte}")
+}
+
+fn verband_kort(naam: &str) -> String {
+    match naam {
+        "KEPER" => "kv".into(),
+        "HALFST" => "hv".into(),
+        "ELLEBOOG" | "ELLEB" => "ev".into(),
+        anders => anders.to_lowercase().replace('_', " "),
+    }
+}
+
+/// Omschrijving van een verharding uit de naam van de NLCS-arcering: van
+/// `AVH-BSS_KEIFORMAAT_KEPER` "bss, kf, kv", van `AVH-TEGEL_300X300_HALFST`
+/// "btt 300x300". Bij tegels hoort nog de dikte.
+pub(super) fn stenen(patroon: &str) -> Option<String> {
+    let naam = patroon.strip_prefix("AVH-")?;
+    let naam = naam.strip_suffix("-SO").unwrap_or(naam);
+    if let Some(tegel) = naam.strip_prefix("TEGEL_") {
+        let maat = tegel.split('_').next()?;
+        return maat
+            .contains('X')
+            .then(|| format!("btt {}", maat.replace('X', "x")));
+    }
+    let mut delen = naam.splitn(3, '_');
+    let steen = match delen.next()? {
+        "BSS" => "bss",
+        "SBS" => "sbs",
+        _ => return None,
+    };
+    let formaat = match delen.next()? {
+        "KEIFORMAAT" => "kf",
+        "DIKFORMAAT" => "df",
+        "WAALFORMAAT" => "wf",
+        "LINGEFORMAAT" => "lf",
+        _ => return None,
+    };
+    Some(format!(
+        "{steen}, {formaat}, {}",
+        verband_kort(delen.next()?)
+    ))
+}
+
+/// Een band uit de naam van zijn object.
+#[derive(Debug, PartialEq)]
+pub(super) struct Band {
+    /// Voluit, zoals in een legenda: "trottoirband 130/150x250".
+    pub naam: String,
+    /// Met de afkorting: "tb 130/150x250".
+    pub kort: String,
+    /// In meters.
+    pub breedte: f64,
+    pub hoogte: f64,
+}
+
+/// `KANTOPSLUITING_TROTTOIRBAND_130X150` is 130/150x250,
+/// `KANTOPSLUITING_OPSLUITBAND_100X200` is 100x200. Een trottoirband heeft
+/// boven en onder een andere breedte; zonder derde maat is hij 250 hoog.
+pub(super) fn band(object: &str) -> Option<Band> {
+    let mut delen = object.strip_prefix("KANTOPSLUITING_")?.split('_');
+    let soort = delen.next()?.to_lowercase();
+    let maat = delen.next()?;
+    let derde = delen.next().filter(|d| d.parse::<f64>().is_ok());
+    let (a, b) = maat.split_once('X')?;
+    let (a_m, b_m) = (
+        a.parse::<f64>().ok()? / 1000.0,
+        b.parse::<f64>().ok()? / 1000.0,
+    );
+    let (maat, breedte, hoogte) = if soort == "trottoirband" || derde.is_some() {
+        let hoog = derde.unwrap_or("250");
+        (
+            format!("{a}/{b}x{hoog}"),
+            b_m,
+            hoog.parse::<f64>().ok()? / 1000.0,
+        )
+    } else {
+        (format!("{a}x{b}"), a_m, b_m)
+    };
+    let kort = match soort.as_str() {
+        "trottoirband" => "tb",
+        "opsluitband" => "ob",
+        anders => anders,
+    };
+    Some(Band {
+        kort: format!("{kort} {maat}"),
+        naam: format!("{soort} {maat}"),
+        breedte,
+        hoogte,
+    })
+}
+
+/// Een regel zonder verschillen in spelling: kleine letters, geen komma's.
+fn gelijk_gemaakt(regel: &str) -> String {
+    let regel = regel
+        .to_lowercase()
+        .replace(',', " ")
+        .replace("trottoirband", "tb")
+        .replace("opsluitband", "ob");
+    regel.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn alleen_kleur(rest: &str) -> Option<String> {
+    let mut kleur = rest.trim();
+    for verband in ["hv ", "kv ", "ev "] {
+        kleur = kleur.strip_prefix(verband).unwrap_or(kleur);
+    }
+    let kleur = kleur.strip_prefix("kleur:").unwrap_or(kleur).trim();
+    (!kleur.is_empty() && !kleur.contains("###")).then(|| kleur.to_string())
+}
+
+/// De kleur bij deze omschrijving in de legenda, bijvoorbeeld "rood/bruin".
+pub(super) fn kleur_uit(legenda: &[String], omschrijving: &str) -> Option<String> {
+    let zoek = gelijk_gemaakt(omschrijving);
+    legenda.iter().find_map(|regel| {
+        let regel = gelijk_gemaakt(regel);
+        alleen_kleur(regel.strip_prefix(&zoek)?.strip_prefix(' ')?)
+    })
+}
+
+/// De dikte (mm) en de kleur van een tegel "btt 300x300" in de legenda, waar hij
+/// bijvoorbeeld "btt 300x300x50, kleur: grijs" heet.
+pub(super) fn tegel_uit(legenda: &[String], omschrijving: &str) -> Option<(u32, Option<String>)> {
+    let zoek = gelijk_gemaakt(omschrijving);
+    legenda.iter().find_map(|regel| {
+        let regel = gelijk_gemaakt(regel).replacen("btt ", "btt", 1);
+        let rest = regel
+            .strip_prefix(&zoek.replacen("btt ", "btt", 1))?
+            .strip_prefix('x')?;
+        let (dikte, kleur) = rest.split_once(' ').unwrap_or((rest, ""));
+        Some((dikte.parse().ok()?, alleen_kleur(kleur)))
+    })
+}
+
+/// Waar de kleuren vandaan komen: de legenda in de tekening, en daarna de vaste
+/// kleuren uit de stijl.
+pub(super) fn lees_legenda(
+    doc: &ocs_plugin_api::host::Document,
+    stijl: &Legendastijl,
+) -> Vec<String> {
+    let mut regels = legenda_in_tekening(doc, stijl);
+    regels.extend(stijl.kleurregels());
+    regels
+}
+
+/// De regels van een legenda die al in de tekening staat.
+pub(super) fn legenda_in_tekening(
+    doc: &ocs_plugin_api::host::Document,
+    stijl: &Legendastijl,
+) -> Vec<String> {
+    doc.entities()
+        .filter(|e| e.common().layer.to_uppercase().contains("LEGENDA"))
+        .filter_map(|e| match e {
+            EntityType::Text(t) => Some(t.value.clone()),
+            EntityType::MText(t) => Some(t.value.replace("\\P", " ")),
+            _ => None,
+        })
+        .map(|regel| stijl.herken(&regel))
+        .collect()
+}
+
+/// `OPENVERHARDING_BETONTEGEL` wordt "openverharding betontegel".
+fn gewoon(naam: &str) -> String {
+    naam.replace('_', " ").trim().to_lowercase()
+}
+
+fn met_status(tekst: String, status: &str) -> String {
+    match status {
+        "B" => format!("{tekst} (bestaand)"),
+        "V" => format!("{tekst} (vervalt)"),
+        "T" => format!("{tekst} (tijdelijk)"),
+        _ => tekst,
+    }
+}
+
+/// Omschrijving van een lijn. `None`: hoort niet in een legenda.
+fn lijn_tekst(laag: &LayerName, legenda: &[String]) -> Option<String> {
+    let kleur = |wat: &str| kleur_uit(legenda, wat).unwrap_or_else(|| "kleur: ###".into());
+    let object = laag.object.as_str();
+    let tekst = match (laag.hoofdgroep.as_str(), object) {
+        ("OG", _) if laag.status == "B" => return Some(BESTAAND.into()),
+        (_, "GRENS_PERCEEL") => return Some("perceelsgrens".into()),
+        (_, "GRENS_PROJECT") => return Some("projectgrens".into()),
+        ("AL" | "ZZ", _) => return None,
+        // De voorkant hoort bij de band zelf.
+        ("VH", "KANTOPSLUITING_VOORKANTBAND") => return None,
+        ("VH", "KANTVERHARDING" | "MATERIAALGRENS") => "materiaalgrens".into(),
+        ("VH", "PARKEERSCHEIDING") => "parkeermarkering".into(),
+        ("AM", "AS") => "as van de weg".into(),
+        ("KL", "STROOK") => "nutstrac\u{e9}".into(),
+        ("VH", _) if object.starts_with("KANTOPSLUITING_") => match band(object) {
+            Some(band) => format!("{}, {}", band.naam, kleur(&band.naam)),
+            None => gewoon(object.trim_start_matches("KANTOPSLUITING_")),
+        },
+        ("VH", _) if object.starts_with("GOOT") => {
+            let goot = gewoon(object);
+            format!("{goot}, {}", kleur(&goot))
+        }
+        ("RI", _) => match object.split_once("_TRANSPORTLEIDING_") {
+            Some((stelsel, buis)) => {
+                let stelsel = match stelsel {
+                    "DWA" => "vuilwaterriool".to_string(),
+                    "HWA" => "hemelwaterriool".to_string(),
+                    "GEMENGD" => "gemengd riool".to_string(),
+                    anders => format!("riool {}", gewoon(anders)),
+                };
+                match buis.rsplit_once('_') {
+                    Some((materiaal, maat)) if maat.parse::<u32>().is_ok() => {
+                        let materiaal = match materiaal {
+                            kort if kort.len() <= 4 && kort != "GRES" => kort.to_string(),
+                            lang => gewoon(lang),
+                        };
+                        format!("{stelsel} {materiaal} %%c{maat}")
+                    }
+                    _ => format!("{stelsel} {}", gewoon(buis)),
+                }
+            }
+            None => gewoon(object),
+        },
+        _ => gewoon(object),
+    };
+    Some(met_status(tekst, &laag.status))
+}
+
+/// Omschrijving van een arcering of vulling.
+fn vlak_tekst(laag: &LayerName, patroon: &str, legenda: &[String]) -> Option<String> {
+    if matches!(laag.hoofdgroep.as_str(), "AL" | "ZZ")
+        || (laag.hoofdgroep == "OG" && laag.status == "B")
+    {
+        return None;
+    }
+    let kleur = |k: Option<String>| format!("kleur: {}", k.unwrap_or_else(|| "###".into()));
+    let tekst = match stenen(patroon) {
+        Some(tegel) if tegel.starts_with("btt") => match tegel_uit(legenda, &tegel) {
+            Some((dikte, k)) => format!("{tegel}x{dikte}, {}", kleur(k)),
+            None => format!("{tegel}x##, {}", kleur(None)),
+        },
+        Some(steen) => format!("{steen}, {}", kleur(kleur_uit(legenda, &steen))),
+        None => gewoon(&laag.object),
+    };
+    Some(met_status(tekst, &laag.status))
+}
+
+/// Omschrijving van een symbool uit de naam van zijn blok: `SVH-KOLK_STRAAT-SO`
+/// wordt "kolk straat".
+fn symbool_tekst(laag: &LayerName, blok: &str) -> Option<String> {
+    if matches!(laag.hoofdgroep.as_str(), "AL" | "ZZ")
+        || (laag.hoofdgroep == "OG" && laag.status == "B")
+    {
+        return None;
+    }
+    let naam = symboolstam(symboolnaam_van_blok(blok));
+    let hoort_bij = format!("S{}-", laag.hoofdgroep);
+    let naam = match naam.strip_prefix(&hoort_bij) {
+        Some(rest) => {
+            let zonder = rest.rsplit_once('-').filter(|(_, optie)| {
+                matches!(
+                    *optie,
+                    "SO" | "SOD" | "SOMM" | "SODMM" | "MM" | "DMM" | "D" | "S"
+                )
+            });
+            match gewoon(zonder.map_or(rest, |(stam, _)| stam)).as_str() {
+                "bob" => "binnenonderkant buis (b.o.b.)".to_string(),
+                naam => match naam.strip_prefix("put ") {
+                    // "put inspectie" is een inspectieput.
+                    Some(soort) if !soort.contains(' ') => format!("{soort}put"),
+                    _ => naam.to_string(),
+                },
+            }
+        }
+        // Geen blok uit de NLCS: het object van de laag zegt meer.
+        None => gewoon(&laag.object),
+    };
+    Some(met_status(naam, &laag.status))
+}
+
+/// Of een tekst een hoogtemaat is, en of die bij de bestaande situatie hoort.
+fn hoogtemaat(tekst: &Text) -> Option<bool> {
+    let laag = tekst.common.layer.to_uppercase();
+    let getal = tekst.value.trim().replace(',', ".").parse::<f64>().is_ok();
+    (getal && laag.contains("HOOGTE")).then(|| laag.starts_with("B-"))
+}
+
+/// Wat er links van de tekst staat.
+#[derive(Debug, Clone)]
+enum Voorbeeld {
+    Lijn(EntityCommon, f64),
+    /// De achterkant van een band of goot, met de breedte in meters en de laag
+    /// van de lijn aan de andere kant.
+    Dubbel(EntityCommon, f64, String),
+    Vak(Box<Hatch>),
+    /// Met de uiterste punten: links, onder, rechts, boven.
+    Symbool(Box<Insert>, [f64; 4]),
+    Hoogte(Text),
+    /// De lagen van de kruin, de lange en de korte taludlijnen.
+    Talud([String; 3]),
+}
+
+#[derive(Debug, Clone)]
+struct Regel {
+    /// Eerst op groep, dan lijnen, symbolen en vlakken, dan op tekst.
+    volgorde: (usize, String, usize),
+    tekst: String,
+    voorbeeld: Voorbeeld,
+}
+
+impl Regel {
+    /// Breedte en hoogte van het voorbeeld in mm op papier.
+    fn maat(&self, schaal: f64, stijl: &Legendastijl) -> (f64, f64) {
+        match &self.voorbeeld {
+            Voorbeeld::Symbool(_, [x1, y1, x2, y2]) => ((x2 - x1) / schaal, (y2 - y1) / schaal),
+            Voorbeeld::Dubbel(_, breed, _) => (stijl.voorbeeld_breed, breed / schaal),
+            _ => (stijl.voorbeeld_breed, stijl.vak_hoog),
+        }
+    }
+}
+
+/// De algemene lijnen, in de volgorde van het voorbeeld.
+fn algemeen(tekst: &str) -> Option<usize> {
+    [
+        BESTAAND,
+        "perceelsgrens",
+        "projectgrens",
+        "bestaande hoogte",
+        "toekomstige hoogte",
+        "materiaalgrens",
+    ]
+    .iter()
+    .position(|t| *t == tekst)
+}
+
+/// De regels van de legenda, op volgorde. `uitersten` geeft de uiterste punten
+/// van een blok. Ook: hoeveel objecten niet op een NLCS-laag liggen.
+fn regels(
+    objecten: &[EntityType],
+    legenda: &[String],
+    stijl: &Legendastijl,
+    heeft_laag: &dyn Fn(&str) -> bool,
+    uitersten: &dyn Fn(&Insert) -> Option<[f64; 4]>,
+) -> (Vec<Regel>, usize) {
+    let mut gevonden: Vec<Regel> = Vec::new();
+    let mut onbekend = 0;
+    for e in objecten {
+        let gemeen = e.common();
+        if let EntityType::Text(t) = e {
+            if let Some(bestaand) = hoogtemaat(t) {
+                let tekst = if bestaand {
+                    "bestaande hoogte"
+                } else {
+                    "toekomstige hoogte"
+                };
+                gevonden.push(Regel {
+                    volgorde: (0, String::new(), 0),
+                    tekst: tekst.into(),
+                    voorbeeld: Voorbeeld::Hoogte(t.clone()),
+                });
+            }
+            continue;
+        }
+        if matches!(
+            e,
+            EntityType::MText(_) | EntityType::Dimension(_) | EntityType::MultiLeader(_)
+        ) {
+            continue;
+        }
+        let Ok(laag) = LayerName::parse(&gemeen.layer) else {
+            onbekend += 1;
+            continue;
+        };
+        let andere = |object: &str, element: &str| {
+            LayerName {
+                object: object.into(),
+                variant: Some(element.into()),
+                schaal: None,
+                ..laag.clone()
+            }
+            .to_layer_string()
+        };
+        let (soort, tekst, voorbeeld) = match e {
+            EntityType::Hatch(h) => {
+                let Some(tekst) = vlak_tekst(&laag, &h.pattern.name, legenda) else {
+                    continue;
+                };
+                (2, tekst, Voorbeeld::Vak(h.clone()))
+            }
+            EntityType::Insert(i) if talud::is_talud(i) => {
+                let lagen = [
+                    andere("TALUD_KRUIN", "G"),
+                    andere("TALUDARCERING_LANG", "G"),
+                    andere("TALUDARCERING_KORT", "G"),
+                ];
+                (
+                    0,
+                    met_status("talud".into(), &laag.status),
+                    Voorbeeld::Talud(lagen),
+                )
+            }
+            EntityType::Insert(i) => {
+                let Some(tekst) = symbool_tekst(&laag, &i.block_name) else {
+                    continue;
+                };
+                let mut blok = i.clone();
+                recht(&mut blok);
+                let Some(maat) = uitersten(&blok) else {
+                    continue;
+                };
+                (1, tekst, Voorbeeld::Symbool(Box::new(blok), maat))
+            }
+            EntityType::Line(_)
+            | EntityType::LwPolyline(_)
+            | EntityType::Polyline(_)
+            | EntityType::Polyline2D(_)
+            | EntityType::Polyline3D(_)
+            | EntityType::Arc(_)
+            | EntityType::Circle(_)
+            | EntityType::Ellipse(_)
+            | EntityType::Spline(_) => {
+                let Some(tekst) = lijn_tekst(&laag, legenda) else {
+                    continue;
+                };
+                let voorkant = andere("KANTOPSLUITING_VOORKANTBAND", "G");
+                let voorbeeld = match (band(&laag.object), e) {
+                    (Some(band), _) => Voorbeeld::Dubbel(gemeen.clone(), band.breedte, voorkant),
+                    // Een goot van zes streks; de breedte staat niet in de laag.
+                    _ if laag.hoofdgroep == "VH" && laag.object.starts_with("GOOT") => {
+                        Voorbeeld::Dubbel(gemeen.clone(), 0.42, andere("KANTVERHARDING", "G"))
+                    }
+                    (_, EntityType::LwPolyline(l)) => {
+                        let begin = l.vertices.first().map_or(0.0, |v| v.start_width);
+                        Voorbeeld::Lijn(gemeen.clone(), l.constant_width.max(begin))
+                    }
+                    _ => Voorbeeld::Lijn(gemeen.clone(), 0.0),
+                };
+                (0, tekst, voorbeeld)
+            }
+            _ => continue,
+        };
+        // Een band zonder voorkant in de tekening is maar een lijn.
+        let voorbeeld = match voorbeeld {
+            Voorbeeld::Dubbel(gemeen, _, ander) if !heeft_laag(&ander) => {
+                Voorbeeld::Lijn(gemeen, 0.0)
+            }
+            anders => anders,
+        };
+        let (plek, groep) = (stijl.plek(&laag.hoofdgroep), laag.hoofdgroep.clone());
+        gevonden.push(Regel {
+            volgorde: (plek, groep, soort),
+            tekst,
+            voorbeeld,
+        });
+    }
+    for regel in &mut gevonden {
+        if let Some(plek) = algemeen(&regel.tekst) {
+            regel.volgorde = (0, String::new(), plek);
+        }
+    }
+    gevonden.sort_by(|a, b| (&a.volgorde, &a.tekst).cmp(&(&b.volgorde, &b.tekst)));
+    // Twee soorten kunnen dezelfde eigen omschrijving hebben.
+    let mut gehad = HashSet::new();
+    gevonden.retain_mut(|regel| {
+        let weg = stijl.laat_weg(&regel.tekst);
+        regel.tekst = stijl.schrijf(&regel.tekst);
+        !weg && gehad.insert(regel.tekst.clone())
+    });
+    (gevonden, onbekend)
+}
+
+/// De lijn van de bestaande situatie, als die uit de tekening moet komen: van de
+/// laag `TOPOGRAFIE_BGT` als die er is, anders alleen als er niets van de
+/// ondergrond geselecteerd is (`geselecteerd`).
+fn bestaande_lijn<'a>(
+    lagen: impl Iterator<Item = &'a str>,
+    geselecteerd: bool,
+) -> Option<EntityType> {
+    let mut ondergrond: Vec<LayerName> = lagen
+        .filter_map(|naam| LayerName::parse(naam).ok())
+        .filter(|l| l.hoofdgroep == "OG" && l.status == "B" && l.variant.as_deref() == Some("G"))
+        .collect();
+    ondergrond.sort_by_key(|l| (l.object != "TOPOGRAFIE_BGT", l.to_layer_string()));
+    let mut lijn = LwPolyline::new();
+    match ondergrond.first() {
+        Some(laag) if laag.object == "TOPOGRAFIE_BGT" || !geselecteerd => {
+            lijn.common.layer = laag.to_layer_string();
+        }
+        _ if geselecteerd => return None,
+        _ => {
+            lijn.common.layer = "B-WE-OG-TOPOGRAFIE-G".to_string();
+            lijn.common.color = Color::from_index(i16::from(GRIJS));
+        }
+    }
+    Some(EntityType::LwPolyline(lijn))
+}
+
+/// Zet een symbool recht: een tekst erin wordt horizontaal, en zonder tekst
+/// staat het zoals het in de bibliotheek is getekend. Een stroomrichting wijst
+/// dan naar rechts.
+fn recht(blok: &mut Insert) {
+    let hoek = blok
+        .attributes
+        .iter()
+        .find(|a| !a.get_value().trim().is_empty())
+        .map_or(blok.rotation, |a| a.rotation);
+    let om = blok.insert_point;
+    let (sin, cos) = (-hoek).sin_cos();
+    let draai = |p: &mut Vector3| {
+        let (x, y) = (p.x - om.x, p.y - om.y);
+        p.x = om.x + x * cos - y * sin;
+        p.y = om.y + x * sin + y * cos;
+    };
+    blok.rotation -= hoek;
+    for a in &mut blok.attributes {
+        a.rotation -= hoek;
+        draai(&mut a.insertion_point);
+        draai(&mut a.alignment_point);
+    }
+}
+
+/// Verschuift een blok met zijn attributen.
+pub(super) fn verschuif(blok: &mut Insert, dx: f64, dy: f64) {
+    let weg = Vector3::new(dx, dy, 0.0);
+    blok.common.handle = Handle::NULL;
+    blok.common.owner_handle = Handle::NULL;
+    blok.insert_point = blok.insert_point + weg;
+    blok.seqend_handle = None;
+    blok.seqend_data = None;
+    for a in &mut blok.attributes {
+        a.common.handle = Handle::NULL;
+        a.common.owner_handle = Handle::NULL;
+        a.common.raw_record = None;
+        a.insertion_point = a.insertion_point + weg;
+        a.alignment_point = a.alignment_point + weg;
+    }
+}
+
+/// Een kopie die een nieuw object wordt, met alleen het uiterlijk van het oude.
+fn uiterlijk(van: &EntityCommon) -> EntityCommon {
+    EntityCommon {
+        layer: van.layer.clone(),
+        color: van.color,
+        linetype: van.linetype.clone(),
+        linetype_scale: van.linetype_scale,
+        line_weight: van.line_weight,
+        transparency: van.transparency,
+        ..EntityCommon::default()
+    }
+}
+
+/// Een regel zoals hij onder elkaar komt.
+enum Rij<'a> {
+    Kopje(String),
+    Regel(&'a Regel),
+}
+
+/// De regels met hun kopjes. Wat niet in de vaste afstand past, staat onderaan;
+/// met kopjes is dat onderaan zijn eigen groep.
+fn rijen<'a>(regels: &'a [Regel], schaal: f64, stijl: &Legendastijl) -> Vec<Rij<'a>> {
+    let groot = |r: &&Regel| {
+        let (breed, hoog) = r.maat(schaal, stijl);
+        hoog > stijl.stap - 1.0 || breed > stijl.voorbeeld_breed
+    };
+    let mut uit = Vec::new();
+    for deel in regels.chunk_by(|a, b| !stijl.kopjes || a.volgorde.1 == b.volgorde.1) {
+        if stijl.kopjes {
+            uit.push(Rij::Kopje(stijl.kopje(&deel[0].volgorde.1)));
+        }
+        uit.extend(deel.iter().filter(|r| !groot(r)).map(Rij::Regel));
+        uit.extend(deel.iter().filter(groot).map(Rij::Regel));
+    }
+    uit
+}
+
+/// Tekent de legenda met de linkerbovenhoek op (`x`, `y`). `namen` zijn de
+/// tekststijlen van de tekst en van de titel.
+fn teken(
+    regels: &[Regel],
+    (x, y): (f64, f64),
+    schaal: f64,
+    stijl: &Legendastijl,
+    namen: [&str; 2],
+) -> Tekening {
+    let mut t = Tekening {
+        schaal,
+        tekststijl: namen[0].to_string(),
+        objecten: Vec::new(),
+    };
+    let tekst =
+        |t: &mut Tekening, waarde: String, x: f64, y: f64, mm: f64, naam: &str, code: &str| {
+            let tekst = Text {
+                value: waarde,
+                insertion_point: Vector3::new(x, y, 0.0),
+                height: mm * schaal,
+                style: naam.to_string(),
+                ..Text::default()
+            };
+            t.voeg_toe(EntityType::Text(tekst), &tekstlaag(code));
+        };
+    let kop = |waarde: &str| {
+        let streep = if stijl.onderstreept { "%%U" } else { "" };
+        format!("{streep}{waarde}")
+    };
+    let mut midden = y - stijl.vak_hoog / 2.0 * schaal;
+    if !stijl.titel.trim().is_empty() {
+        let mm = stijl.titel_mm();
+        let onder = y - mm * schaal;
+        let waarde = kop(stijl.titel.trim());
+        tekst(&mut t, waarde, x, onder, mm, namen[1], &stijl.titelhoogte);
+        midden = onder - stijl.stap * schaal;
+    }
+
+    let stap = stijl.stap;
+    let mm = stijl.tekst_mm();
+    let mut vorige: Option<f64> = None;
+    for rij in rijen(regels, schaal, stijl) {
+        let (breed, hoog) = match &rij {
+            Rij::Kopje(_) => (0.0, stijl.vak_hoog),
+            Rij::Regel(regel) => regel.maat(schaal, stijl),
+        };
+        // Wat in de vaste afstand past, krijgt die ook.
+        let ruimte = |hoog: f64| hoog.max(stap - TUSSEN);
+        midden -= match vorige {
+            None => (hoog - stap).max(0.0) / 2.0,
+            Some(vorige) if hoog <= stap - 1.0 && vorige <= stap - 1.0 => stap,
+            Some(vorige) => (ruimte(vorige) + ruimte(hoog)) / 2.0 + TUSSEN,
+        } * schaal;
+        vorige = Some(hoog);
+        let onder = midden - mm / 2.0 * schaal;
+        match rij {
+            Rij::Kopje(naam) => {
+                let waarde = kop(&naam);
+                tekst(&mut t, waarde, x, onder, mm, namen[0], &stijl.teksthoogte);
+            }
+            Rij::Regel(regel) => {
+                teken_voorbeeld(&mut t, &regel.voorbeeld, x, midden, stijl);
+                let naast = breed.max(stijl.voorbeeld_breed) + stijl.tussenruimte;
+                let (waarde, x) = (regel.tekst.clone(), x + naast * schaal);
+                tekst(&mut t, waarde, x, onder, mm, namen[0], &stijl.teksthoogte);
+            }
+        }
+    }
+    t
+}
+
+/// Een legenda met een paar vaste regels, in mm op papier.
+pub(super) fn voorbeeldtekening(stijl: &Legendastijl) -> Tekening {
+    let op = |laag: &str| EntityCommon {
+        layer: laag.to_string(),
+        ..EntityCommon::default()
+    };
+    let mut steen = Hatch::with_pattern(HatchPattern::new("ANSI31"));
+    steen.common = op("N-WE-VH-OPENVERHARDING_BETONSTRAATSTEEN-A");
+    let mut hoogte = Text {
+        value: "+1.25".into(),
+        height: 2.5,
+        ..Text::default()
+    };
+    hoogte.common = op("N-WE-ZZ-HOOGTELABEL-T25");
+    let mut put = Insert::new("PUT", Vector3::ZERO);
+    put.common = op("N-WE-RI-DWA_PUT_INSPECTIE-S");
+    let voorkant = "N-WE-VH-KANTOPSLUITING_VOORKANTBAND-G".to_string();
+    let kleuren: Vec<String> = stijl.kleurregels().collect();
+    let kleur = |wat: &str, anders: &str| kleur_uit(&kleuren, wat).unwrap_or(anders.into());
+    let band = "trottoirband 130/150x250";
+    let steensoort = "bss, kf, kv";
+    let mut ondergrond = op("B-WE-OG-TOPOGRAFIE-G");
+    ondergrond.color = Color::from_index(i16::from(GRIJS));
+    let regels = [
+        (
+            "",
+            0,
+            BESTAAND.to_string(),
+            Voorbeeld::Lijn(ondergrond, 0.0),
+        ),
+        (
+            "",
+            1,
+            "projectgrens".to_string(),
+            Voorbeeld::Lijn(op("N-WE-KG-GRENS_PROJECT-G"), 0.0),
+        ),
+        (
+            "",
+            4,
+            "toekomstige hoogte".to_string(),
+            Voorbeeld::Hoogte(hoogte),
+        ),
+        (
+            "VH",
+            0,
+            format!("{band}, {}", kleur(band, "grijs")),
+            Voorbeeld::Dubbel(op("N-WE-VH-KANTOPSLUITING_TROTTOIRBAND-G"), 0.75, voorkant),
+        ),
+        (
+            "VH",
+            2,
+            format!("{steensoort}, kleur: {}", kleur(steensoort, "rood")),
+            Voorbeeld::Vak(Box::new(steen)),
+        ),
+        (
+            "RI",
+            0,
+            "vuilwaterriool PVC %%c250".to_string(),
+            Voorbeeld::Lijn(op("N-WE-RI-DWA_TRANSPORTLEIDING_PVC_250-G"), 0.0),
+        ),
+        (
+            "RI",
+            1,
+            "inspectieput".to_string(),
+            Voorbeeld::Symbool(Box::new(put), [-1.5, -1.5, 1.5, 1.5]),
+        ),
+    ];
+    let mut regels: Vec<Regel> = regels
+        .into_iter()
+        .filter(|(_, _, tekst, _)| !stijl.laat_weg(tekst))
+        .map(|(groep, soort, tekst, voorbeeld)| {
+            let plek = if groep.is_empty() {
+                0
+            } else {
+                stijl.plek(groep)
+            };
+            Regel {
+                volgorde: (plek, groep.to_string(), soort),
+                tekst: stijl.schrijf(&tekst),
+                voorbeeld,
+            }
+        })
+        .collect();
+    regels.sort_by(|a, b| a.volgorde.cmp(&b.volgorde));
+    teken(&regels, (0.0, 0.0), 1.0, stijl, ["", ""])
+}
+
+/// De tekening als plaatje van `maat` pixels: lijnen, teksten, een vakje met
+/// schuine strepen voor een arcering en een rondje voor een symbool.
+pub(super) fn als_schets(t: &Tekening, maat: [f32; 2]) -> Vec<SketchItem> {
+    const RAND: f64 = 10.0;
+    let mut hoek = (1.0_f64, -1.0_f64);
+    for e in &t.objecten {
+        match e {
+            EntityType::Text(t) => {
+                let breed = tekstbreedte(t.value.trim_start_matches("%%U"), t.height);
+                hoek.0 = hoek.0.max(t.insertion_point.x + breed);
+                hoek.1 = hoek.1.min(t.insertion_point.y);
+            }
+            EntityType::LwPolyline(l) => {
+                for v in &l.vertices {
+                    hoek = (hoek.0.max(v.location.x), hoek.1.min(v.location.y));
+                }
+            }
+            _ => {}
+        }
+    }
+    let per_mm = ((f64::from(maat[0]) - 2.0 * RAND) / hoek.0)
+        .min((f64::from(maat[1]) - 2.0 * RAND) / -hoek.1)
+        .min(5.0);
+    let punt = |x: f64, y: f64| [(RAND + x * per_mm) as f32, (RAND - y * per_mm) as f32];
+    let mut items = Vec::new();
+    for e in &t.objecten {
+        let laag = &e.common().layer;
+        let eigen = match e.common().color {
+            Color::Index(kleur) => Some(NlcsOpentoolPlugin::vulkleur_rgb(Vulkleur::Aci(kleur))),
+            _ => None,
+        };
+        let van_laag = LayerName::parse(laag)
+            .ok()
+            .and_then(|l| status::spec_voor(&l, &l.status))
+            .and_then(|spec| match laag_standaard(&spec)?.geldt.kleur {
+                // Wit en zwart wisselen met de achtergrond.
+                7 => None,
+                kleur => Some(NlcsOpentoolPlugin::vulkleur_rgb(Vulkleur::Aci(
+                    u8::try_from(kleur).ok()?,
+                ))),
+            });
+        let color = eigen.or(van_laag);
+        match e {
+            EntityType::Text(t) => {
+                let streep = t.value.strip_prefix("%%U");
+                let text = streep.unwrap_or(&t.value).replace("%%c", "\u{d8}");
+                let (x, y) = (t.insertion_point.x, t.insertion_point.y);
+                if streep.is_some() {
+                    let onder = y - t.height * 0.25;
+                    items.push(SketchItem::Line {
+                        from: punt(x, onder),
+                        to: punt(x + tekstbreedte(&text, t.height), onder),
+                        color,
+                    });
+                }
+                items.push(SketchItem::Text {
+                    at: punt(x, y + t.height * 1.15),
+                    text,
+                    size: (t.height * 1.3 * per_mm) as f32,
+                    color,
+                });
+            }
+            EntityType::LwPolyline(l) => items.push(SketchItem::Polyline {
+                points: l
+                    .vertices
+                    .iter()
+                    .map(|v| punt(v.location.x, v.location.y))
+                    .collect(),
+                closed: false,
+                color,
+            }),
+            EntityType::Hatch(h) => {
+                for rand in tekening::randen(h) {
+                    let (x1, y1) = rand[0];
+                    let (x2, y2) = rand[2];
+                    let hoog = y2 - y1;
+                    let mut x = x1;
+                    while x + hoog <= x2 {
+                        items.push(SketchItem::Line {
+                            from: punt(x, y1),
+                            to: punt(x + hoog, y2),
+                            color,
+                        });
+                        x += 1.5;
+                    }
+                }
+            }
+            EntityType::Insert(i) => items.push(SketchItem::Arc {
+                center: punt(i.insert_point.x, i.insert_point.y),
+                radius: (1.5 * per_mm) as f32,
+                start: 0.0,
+                end: 360.0,
+                color,
+            }),
+            _ => {}
+        }
+    }
+    items
+}
+
+fn teken_voorbeeld(t: &mut Tekening, voorbeeld: &Voorbeeld, x: f64, y: f64, stijl: &Legendastijl) {
+    let (breedte, hoogte) = (stijl.voorbeeld_breed * t.schaal, stijl.vak_hoog * t.schaal);
+    let rechts = x + breedte;
+    let mut lijn = |gemeen: &EntityCommon, y: f64, breed: f64| {
+        t.lijn(&gemeen.layer, &[(x, y), (rechts, y)]);
+        if let Some(EntityType::LwPolyline(l)) = t.objecten.last_mut() {
+            l.common = uiterlijk(gemeen);
+            l.constant_width = breed.min(hoogte);
+            for v in &mut l.vertices {
+                v.start_width = l.constant_width;
+                v.end_width = l.constant_width;
+            }
+        }
+    };
+    match voorbeeld {
+        Voorbeeld::Lijn(gemeen, breed) => lijn(gemeen, y, *breed),
+        Voorbeeld::Dubbel(gemeen, breed, ander) => {
+            lijn(gemeen, y - breed / 2.0, 0.0);
+            t.lijn(ander, &[(x, y + breed / 2.0), (rechts, y + breed / 2.0)]);
+        }
+        Voorbeeld::Vak(oud) => {
+            let h = hoogte / 2.0;
+            let vak = [(x, y - h), (rechts, y - h), (rechts, y + h), (x, y + h)];
+            let mut nieuw = Hatch {
+                pattern: if oud.is_solid {
+                    HatchPattern::solid()
+                } else {
+                    oud.pattern.clone()
+                },
+                ..(**oud).clone()
+            };
+            nieuw.common = uiterlijk(&oud.common);
+            nieuw.is_associative = false;
+            nieuw.elevation = 0.0;
+            nieuw.paths = vec![randpad(&vak, true)];
+            nieuw.seed_points.clear();
+            t.voeg_toe(EntityType::Hatch(Box::new(nieuw)), &oud.common.layer);
+            if stijl.vakrand {
+                t.lijn(LAAG_VAK, &[vak[0], vak[1], vak[2], vak[3], vak[0]]);
+            }
+        }
+        Voorbeeld::Symbool(blok, [x1, y1, x2, y2]) => {
+            let mut nieuw = (**blok).clone();
+            nieuw.common = uiterlijk(&blok.common);
+            let midden = x + breedte.max(x2 - x1) / 2.0;
+            verschuif(&mut nieuw, midden - (x1 + x2) / 2.0, y - (y1 + y2) / 2.0);
+            t.voeg_toe(EntityType::Insert(nieuw), &blok.common.layer);
+        }
+        Voorbeeld::Hoogte(oud) => {
+            let mut nieuw = Text {
+                rotation: 0.0,
+                ..oud.clone()
+            };
+            nieuw.common = uiterlijk(&oud.common);
+            nieuw.alignment_point = None;
+            nieuw.horizontal_alignment = acadrust::entities::TextHorizontalAlignment::Left;
+            nieuw.vertical_alignment = acadrust::entities::TextVerticalAlignment::Baseline;
+            let breed = tekstbreedte(&oud.value, oud.height);
+            nieuw.insertion_point =
+                Vector3::new((x + rechts - breed) / 2.0, y - oud.height / 2.0, 0.0);
+            t.voeg_toe(EntityType::Text(nieuw), &oud.common.layer);
+        }
+        Voorbeeld::Talud([kruin, lang, kort]) => {
+            let boven = y + hoogte / 2.0;
+            t.lijn(kruin, &[(x, boven), (rechts, boven)]);
+            for i in 0..10 {
+                let xi = x + (f64::from(i) + 0.5) * breedte / 10.0;
+                let (laag, lengte) = if i % 2 == 0 {
+                    (lang, hoogte)
+                } else {
+                    (kort, hoogte / 2.0)
+                };
+                t.lijn(laag, &[(xi, boven), (xi, boven - lengte)]);
+            }
+        }
+    }
+}
+
+/// Vraagt de plek van de legenda.
+struct PlekKiezer {
+    handles: Vec<Handle>,
+    keuze: Arc<Mutex<Option<Aangewezen>>>,
+}
+
+impl InteractiveCommand for PlekKiezer {
+    fn prompt(&self) -> String {
+        "NLCS legenda: klik de linkerbovenhoek van de legenda".to_string()
+    }
+
+    fn on_point(&mut self, plek: [f64; 3]) -> CommandStep {
+        let handles = std::mem::take(&mut self.handles);
+        *self.keuze.lock().unwrap() = Some(Aangewezen::Legenda(handles, plek));
+        CommandStep::Done
+    }
+}
+
+impl NlcsOpentoolPlugin {
+    /// Vraagt welke objecten in de legenda komen. Staat er al iets geselecteerd,
+    /// dan volgt meteen de plek.
+    pub(super) fn start_legenda(state: &mut PluginState, host: &mut dyn HostApi) {
+        *state.wizard.aangewezen.lock().unwrap() = None;
+        let handles = host.selection();
+        if !handles.is_empty() {
+            return Self::vraag_plek_legenda(state, host, handles);
+        }
+        host.start_interactive(Box::new(SelectieKiezer {
+            vraag: "NLCS legenda: selecteer het stuk situatie en druk op Enter".to_string(),
+            klaar: Box::new(Aangewezen::LegendaKeuze),
+            direct: false,
+            gekozen: Vec::new(),
+            keuze: Arc::clone(&state.wizard.aangewezen),
+        }));
+    }
+
+    pub(super) fn vraag_plek_legenda(
+        state: &mut PluginState,
+        host: &mut dyn HostApi,
+        handles: Vec<Handle>,
+    ) {
+        let _ = host.set_selection(&[]);
+        host.start_interactive(Box::new(PlekKiezer {
+            handles,
+            keuze: Arc::clone(&state.wizard.aangewezen),
+        }));
+    }
+
+    /// De uiterste punten van een geplaatst blok: links, onder, rechts, boven.
+    fn uitersten(host: &dyn HostApi, blok: &Insert, diepte: usize) -> Option<[f64; 4]> {
+        let doc = host.document();
+        let record = doc.block_records.get(&blok.block_name)?;
+        let basis = record.base_point;
+        let inhoud = host.entities_batch(&record.entity_handles).ok()?;
+        let mut punten: Vec<(f64, f64)> = Vec::new();
+        for e in inhoud.into_iter().flatten() {
+            match &e {
+                EntityType::Insert(i) if diepte < 4 => {
+                    if let Some([x1, y1, x2, y2]) = Self::uitersten(host, i, diepte + 1) {
+                        punten.extend([(x1, y1), (x2, y1), (x2, y2), (x1, y2)]);
+                    }
+                }
+                EntityType::Hatch(h) => punten.extend(tekening::randen(h).into_iter().flatten()),
+                EntityType::AttributeDefinition(_) | EntityType::Text(_) | EntityType::MText(_) => {
+                }
+                _ => {
+                    if let Ok(lijn) = talud::als_lijn(&e, 0.1) {
+                        punten.extend(lijn.punten.iter().map(|p| (p[0], p[1])));
+                    }
+                }
+            }
+        }
+        let (sin, cos) = blok.rotation.sin_cos();
+        let mut hoeken: Vec<(f64, f64)> = punten
+            .into_iter()
+            .map(|(x, y)| {
+                let (x, y) = (
+                    (x - basis.x) * blok.x_scale(),
+                    (y - basis.y) * blok.y_scale(),
+                );
+                (
+                    blok.insert_point.x + x * cos - y * sin,
+                    blok.insert_point.y + x * sin + y * cos,
+                )
+            })
+            .collect();
+        // Een bob-maat heeft alleen tekst. Attributen staan al op hun plek.
+        for a in &blok.attributes {
+            let breed = tekstbreedte(a.get_value(), a.height);
+            let links = a.horizontal_alignment == acadrust::entities::HorizontalAlignment::Left;
+            let (plek, begin) = if links {
+                (a.insertion_point, 0.0)
+            } else {
+                (a.alignment_point, -breed / 2.0)
+            };
+            let (sin, cos) = a.rotation.sin_cos();
+            for (x, y) in [
+                (begin, 0.0),
+                (begin + breed, 0.0),
+                (begin + breed, a.height),
+                (begin, a.height),
+            ] {
+                hoeken.push((plek.x + x * cos - y * sin, plek.y + x * sin + y * cos));
+            }
+        }
+        let mut grens: Option<[f64; 4]> = None;
+        for (x, y) in hoeken {
+            let g = grens.get_or_insert([x, y, x, y]);
+            *g = [g[0].min(x), g[1].min(y), g[2].max(x), g[3].max(y)];
+        }
+        grens
+    }
+
+    pub(super) fn maak_legenda(
+        state: &mut PluginState,
+        host: &mut dyn HostApi,
+        handles: &[Handle],
+        plek: [f64; 3],
+    ) {
+        match Self::probeer_legenda(state, host, handles, plek) {
+            Ok(melding) => Self::info(
+                state,
+                host,
+                &format!("NLCS legenda (experimenteel): {melding} Controleer de uitkomst."),
+            ),
+            Err(fout) => Self::error(state, host, &format!("NLCS legenda: {fout}")),
+        }
+    }
+
+    fn probeer_legenda(
+        state: &mut PluginState,
+        host: &mut dyn HostApi,
+        handles: &[Handle],
+        plek: [f64; 3],
+    ) -> Result<String, String> {
+        let mut objecten: Vec<EntityType> = host
+            .entities_batch(handles)?
+            .into_iter()
+            .flatten()
+            .collect();
+        let stijl = legendastijl::huidig();
+        let legenda = lees_legenda(host.document(), &stijl);
+        let ondergrond = objecten.iter().any(|e| {
+            LayerName::parse(&e.common().layer)
+                .is_ok_and(|laag| lijn_tekst(&laag, &[]).as_deref() == Some(BESTAAND))
+        });
+        let lagen = host.document().layers.iter().map(|l| l.name.as_str());
+        // Vooraan: van twee gelijke regels blijft de eerste staan.
+        objecten.splice(0..0, bestaande_lijn(lagen, ondergrond));
+        let (regels, onbekend) = {
+            let host = &*host;
+            regels(
+                &objecten,
+                &legenda,
+                &stijl,
+                &|laag| host.document().layers.contains(laag),
+                &|blok| Self::uitersten(host, blok, 0),
+            )
+        };
+        let alleen_bestaand = |r: &Regel| r.volgorde.1.is_empty() && r.volgorde.2 == 0;
+        if !ondergrond && regels.iter().all(alleen_bestaand) {
+            return Err(
+                "in de selectie staat niets op een NLCS-laag dat in een legenda hoort.".to_string(),
+            );
+        }
+        let units = Self::insert_units(state, host);
+        let schaal_index = Self::ondergrond_schaal(state);
+        let noemer = SCHAAL_UI[schaal_index]
+            .1
+            .and_then(|n| n.parse::<f64>().ok())
+            .unwrap_or(200.0);
+        let schaal = noemer * if units == 4 { 1.0 } else { 0.001 };
+        let tekststijl = |code: &str| {
+            let hoogte = TEKST_HOOGTE_OPTIES.iter().position(|o| o.code == code)?;
+            tekst_stijl_voor(units, schaal_index, hoogte, false)
+        };
+        let (Some(letter), Some(titelletter)) = (
+            tekststijl(&stijl.teksthoogte),
+            tekststijl(&stijl.titelhoogte),
+        ) else {
+            return Err("bij deze schaal is er geen tekststijl.".to_string());
+        };
+        let namen = [letter.name.as_str(), titelletter.name.as_str()];
+        let tekening = teken(&regels, (plek[0], plek[1]), schaal, &stijl, namen);
+        host.begin_undo_group("NLCS legenda");
+        let gelukt = Self::tekststijl_erbij(host, &letter)
+            .and_then(|()| Self::tekststijl_erbij(host, &titelletter))
+            .and_then(|()| Self::plaats_tekening(state, host, tekening));
+        host.end_undo_group();
+        gelukt?;
+        let mut melding = match regels.len() {
+            1 => format!("1 regel getekend, stijl {}, schaal 1:{noemer}.", stijl.naam),
+            n => format!(
+                "{n} regels getekend, stijl {}, schaal 1:{noemer}.",
+                stijl.naam
+            ),
+        };
+        if regels.iter().any(|r| r.tekst.contains("##")) {
+            melding.push_str(" Vul de kleur en dikte op de plek van de ## zelf in.");
+        }
+        if onbekend > 0 {
+            melding.push_str(&format!(
+                " {onbekend} objecten overgeslagen: die liggen niet op een NLCS-laag."
+            ));
+        }
+        Ok(melding)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lijn(laag: &str) -> EntityType {
+        let mut l = LwPolyline::from_points(vec![
+            acadrust::types::Vector2::new(0.0, 0.0),
+            acadrust::types::Vector2::new(5.0, 0.0),
+        ]);
+        l.common.layer = laag.into();
+        EntityType::LwPolyline(l)
+    }
+
+    fn vak(laag: &str, patroon: &str) -> EntityType {
+        let mut h = Hatch::with_pattern(HatchPattern::new(patroon));
+        h.common.layer = laag.into();
+        EntityType::Hatch(Box::new(h))
+    }
+
+    fn symbool(laag: &str, blok: &str) -> EntityType {
+        let mut i = Insert::new(blok, Vector3::ZERO);
+        i.common.layer = laag.into();
+        EntityType::Insert(i)
+    }
+
+    fn voorbeeld() -> Vec<EntityType> {
+        vec![
+            symbool("N-WE-GR-BOOM-S", "NLCS_SYM_SGR-BOOM_LOOF-S"),
+            vak("N-WE-VH-OPENVERHARDING_TEGEL-A", "AVH-TEGEL_300X300_HALFST"),
+            vak(
+                "N-WE-VH-OPENVERHARDING_BETONSTRAATSTEEN-A",
+                "AVH-BSS_KEIFORMAAT_KEPER",
+            ),
+            symbool("N-WE-RI-KOLK-S", "NLCS_SYM_SRI-KOLK-S"),
+            lijn("N-WE-RI-DWA_TRANSPORTLEIDING_PVC_250-G"),
+            lijn("N-WE-VH-KANTOPSLUITING_TROTTOIRBAND_130X150-G"),
+            lijn("N-WE-VH-KANTOPSLUITING_VOORKANTBAND-G"),
+            lijn("N-WE-VH-KANTOPSLUITING_TROTTOIRBAND_130X150-G"),
+            lijn("N-WE-VH-KANTVERHARDING-G"),
+            lijn("B-WE-OG-GEBOUW-G"),
+            lijn("B-WE-OG-WEG-G"),
+            lijn("X-XX-AL-VERWIJZING_DOORSNEDE-G"),
+            lijn("0"),
+        ]
+    }
+
+    fn gemaakt(legenda: &[&str]) -> (Vec<Regel>, usize) {
+        met_stijl(legenda, &Legendastijl::default())
+    }
+
+    fn met_stijl(legenda: &[&str], stijl: &Legendastijl) -> (Vec<Regel>, usize) {
+        let legenda: Vec<String> = legenda.iter().map(|r| r.to_string()).collect();
+        regels(&voorbeeld(), &legenda, stijl, &|_| true, &|blok| {
+            // De boom is 8 meter breed, de kolk 40 centimeter.
+            let r = if blok.block_name.contains("BOOM") {
+                4.0
+            } else {
+                0.2
+            };
+            Some([-r, -r, r, r])
+        })
+    }
+
+    #[test]
+    fn elke_soort_een_keer_en_op_volgorde() {
+        let (regels, onbekend) = gemaakt(&[
+            "trottoirband 130/150x250, grijs",
+            "btt 300x300x50, kleur: grijs",
+        ]);
+        let teksten: Vec<&str> = regels.iter().map(|r| r.tekst.as_str()).collect();
+        assert_eq!(
+            teksten,
+            [
+                "bestaande situatie",
+                "materiaalgrens",
+                "trottoirband 130/150x250, grijs",
+                "bss, kf, kv, kleur: ###",
+                "btt 300x300x50, kleur: grijs",
+                "boom loof",
+                "vuilwaterriool PVC %%c250",
+                "kolk",
+            ]
+        );
+        assert_eq!(onbekend, 1);
+    }
+
+    #[test]
+    fn bestaande_situatie_komt_uit_de_tekening() {
+        let laag = |lagen: &[&str], geselecteerd| {
+            bestaande_lijn(lagen.iter().copied(), geselecteerd).map(|e| e.common().layer.clone())
+        };
+        let bgt = "B-WE-OG-TOPOGRAFIE_BGT-G";
+        let lagen = ["0", "N-WE-OG-TOPOGRAFIE_BGT-G", "B-WE-OG-BEBOUWING-G", bgt];
+        assert_eq!(laag(&lagen, true).as_deref(), Some(bgt));
+        assert_eq!(laag(&lagen, false).as_deref(), Some(bgt));
+        assert_eq!(laag(&lagen[..3], true), None);
+        assert_eq!(laag(&lagen[..3], false).as_deref(), Some(lagen[2]));
+        let nieuw = bestaande_lijn(["0"].into_iter(), false).unwrap();
+        assert_eq!(nieuw.common().layer, "B-WE-OG-TOPOGRAFIE-G");
+        assert_eq!(nieuw.common().color, Color::Index(GRIJS));
+    }
+
+    #[test]
+    fn symbolen_staan_recht() {
+        let kwart = std::f64::consts::FRAC_PI_2;
+        let mut pijl = Insert::new(
+            "NLCS_SYM_SRI-STROOMRICHTING-SO",
+            Vector3::new(5.0, 5.0, 0.0),
+        );
+        pijl.rotation = kwart;
+        recht(&mut pijl);
+        assert_eq!(pijl.rotation, 0.0);
+
+        // Een tekst die in het blok zelf al 30 graden staat.
+        let mut hoogte = Insert::new("NLCS_SYM_SRI-PUTDEKSELHOOGTE-SO", pijl.insert_point);
+        hoogte.rotation = kwart;
+        let mut tekst = acadrust::entities::AttributeEntity::new("PUTHGT".into(), "-1.02".into());
+        tekst.rotation = kwart + 0.5;
+        tekst.insertion_point = Vector3::new(5.0, 7.0, 0.0);
+        hoogte.attributes.push(tekst);
+        recht(&mut hoogte);
+        let tekst = &hoogte.attributes[0];
+        assert!(tekst.rotation.abs() < 1e-9 && (hoogte.rotation + 0.5).abs() < 1e-9);
+        let plek = tekst.insertion_point;
+        assert!((plek.x - 5.0 - 2.0 * 0.5_f64.cos()).abs() < 1e-9);
+        assert!((plek.y - 5.0 + 2.0 * 0.5_f64.sin()).abs() < 1e-9);
+    }
+
+    #[test]
+    fn vaste_afstand_en_grote_symbolen_onderaan() {
+        let (regels, _) = gemaakt(&[]);
+        let t = teken(
+            &regels,
+            (100.0, 50.0),
+            0.2,
+            &Legendastijl::default(),
+            ["S", "T"],
+        );
+        let teksten: Vec<(String, f64, f64)> = t
+            .objecten
+            .iter()
+            .filter_map(|e| match e {
+                EntityType::Text(t) => {
+                    Some((t.value.clone(), t.insertion_point.x, t.insertion_point.y))
+                }
+                _ => None,
+            })
+            .collect();
+        // Titel, zeven gewone regels en de boom.
+        assert_eq!(teksten.len(), 9);
+        for w in teksten[1..8].windows(2) {
+            assert!((w[0].2 - w[1].2 - 1.5).abs() < 1e-9, "{w:?}");
+        }
+        let boom = teksten.last().unwrap();
+        assert_eq!(boom.0, "boom loof");
+        assert!(teksten[7].2 - boom.2 > 4.0);
+        // De tekst staat rechts van de brede boom.
+        assert!(boom.1 > 108.0 && (teksten[1].1 - 106.45).abs() < 1e-9);
+        // Geen enkel object ligt buiten de kolom.
+        for e in &t.objecten {
+            if let EntityType::LwPolyline(l) = e {
+                assert!(l
+                    .vertices
+                    .iter()
+                    .all(|v| (100.0..=105.3 + 1e-9).contains(&v.location.x)));
+            }
+        }
+    }
+
+    #[test]
+    fn stijl_met_kopjes_eigen_woorden_en_volgorde() {
+        let stijl = Legendastijl {
+            titel: String::new(),
+            kopjes: true,
+            volgorde: vec!["RI".into(), "GR".into()],
+            omschrijvingen: [
+                ("kolk", "straatkolk"),
+                ("materiaalgrens", "-"),
+                ("riolering", "Riool"),
+            ]
+            .map(|(a, b)| (a.to_string(), b.to_string()))
+            .to_vec(),
+            ..Default::default()
+        };
+        let (regels, _) = met_stijl(&[], &stijl);
+        let t = teken(&regels, (0.0, 0.0), 0.2, &stijl, ["S", "T"]);
+        let teksten: Vec<&str> = t
+            .objecten
+            .iter()
+            .filter_map(|e| match e {
+                EntityType::Text(t) => Some(t.value.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            teksten,
+            [
+                "%%UAlgemeen",
+                "bestaande situatie",
+                "%%URiool",
+                "vuilwaterriool PVC %%c250",
+                "straatkolk",
+                "%%UGroen",
+                "boom loof",
+                "%%UVerhardingen",
+                "trottoirband 130/150x250, kleur: ###",
+                "bss, kf, kv, kleur: ###",
+                "btt 300x300x##, kleur: ###",
+            ]
+        );
+    }
+
+    #[test]
+    fn voorbeeld_past_in_het_plaatje() {
+        let breed = Legendastijl {
+            voorbeeld_breed: 100.0,
+            stap: 40.0,
+            kopjes: true,
+            ..Default::default()
+        };
+        for stijl in [Legendastijl::default(), breed] {
+            let items = als_schets(&voorbeeldtekening(&stijl), [400.0, 440.0]);
+            let binnen =
+                |p: &[f32; 2]| p[0] >= 0.0 && p[0] <= 400.0 && p[1] >= 0.0 && p[1] <= 440.0;
+            let mut teksten = 0;
+            for item in &items {
+                match item {
+                    SketchItem::Line { from, to, .. } => assert!(binnen(from) && binnen(to)),
+                    SketchItem::Polyline { points, .. } => assert!(points.iter().all(binnen)),
+                    SketchItem::Text { at, .. } => {
+                        teksten += 1;
+                        assert!(binnen(at));
+                    }
+                    SketchItem::Arc { center, .. } => assert!(binnen(center)),
+                }
+            }
+            assert!(teksten >= 7);
+        }
+    }
+
+    #[test]
+    fn banden_uit_de_naam_van_het_object() {
+        let tb = band("KANTOPSLUITING_TROTTOIRBAND_130X150").unwrap();
+        assert_eq!(
+            (tb.naam.as_str(), tb.kort.as_str()),
+            ("trottoirband 130/150x250", "tb 130/150x250")
+        );
+        assert_eq!((tb.breedte, tb.hoogte), (0.15, 0.25));
+        assert_eq!(
+            band("KANTOPSLUITING_TROTTOIRBAND_130X150_160")
+                .unwrap()
+                .kort,
+            "tb 130/150x160"
+        );
+        let ob = band("KANTOPSLUITING_OPSLUITBAND_100X200").unwrap();
+        assert_eq!(
+            (ob.kort.as_str(), ob.breedte, ob.hoogte),
+            ("ob 100x200", 0.1, 0.2)
+        );
+        assert_eq!(band("KANTOPSLUITING_VOORKANTBAND"), None);
+    }
+
+    #[test]
+    fn kleur_en_dikte_uit_een_bestaande_legenda() {
+        let legenda = [
+            "bss, kf, grijs, 5-streks in bocht",
+            "bss, kf, kv, kleur: rood",
+            "btt 300x300x50, kleur: grijs",
+            "opsluitband 100x200, grijs",
+            "sbs, df, kv, kleur: ###",
+        ]
+        .map(String::from);
+        assert_eq!(kleur_uit(&legenda, "bss, kf, kv").as_deref(), Some("rood"));
+        assert_eq!(kleur_uit(&legenda, "ob 100x200").as_deref(), Some("grijs"));
+        assert_eq!(kleur_uit(&legenda, "sbs, df, kv"), None);
+        assert_eq!(
+            tegel_uit(&legenda, "btt 300x300"),
+            Some((50, Some("grijs".into())))
+        );
+        assert_eq!(tegel_uit(&legenda, "btt 500x500"), None);
+        let los = ["btt, 300x300x60, hv, rood".to_string()];
+        assert_eq!(
+            tegel_uit(&los, "btt 300x300"),
+            Some((60, Some("rood".into())))
+        );
+    }
+}

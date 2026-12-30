@@ -1,0 +1,111 @@
+# Dwarsprofiel — regels (experimenteel)
+
+Bron: uitleg van de gebruiker, 2026-12-30, en een voorbeeldtekening.
+De tool staat in `crates/nlcs_ocs_plugin/src/dwarsprofiel.rs`.
+
+## Wat we uit de situatie lezen
+1. De doorsnede loopt langs de lijn A–A'. Links is links, rechts is rechts.
+2. Aan de lagen van de lijnen zie je wat het is: as, kant verharding, band.
+3. Elke hoogtemaat hoort bij de dichtstbijzijnde lijn.
+4. De arcering geeft het type verharding.
+
+## Hoe we tekenen
+5. Hoogte en breedte hebben dezelfde schaal.
+6. Een band is 250 mm hoog als de laagnaam geen hoogte noemt.
+7. Het zicht van de band volgt uit de hoogtematen (band min kant verharding).
+8. Betonstraatstenen en straatbakstenen zijn 8 cm dik.
+9. De verkanting volgt uit de hoogtematen, afgerond op een half procent.
+   Gebruikelijk: elementen 2,5% (soms 3 of 3,5), asfalt 2% (soms 2,5),
+   vliegvelden 1%. De vorm kan bol, hol of op één oor zijn.
+10. De N.A.P.-lijn ligt altijd vlak boven de weg, op een hele meter
+    (0,5 tot 1,5 m erboven), met de hoogte erbij: `N.A.P. +13.00 m`.
+11. De balk bovenaan is een schematisch stukje bovenaanzicht: hij laat zien
+    welke verharding waar ligt.
+
+## Opbouw onder elementenverharding (rijbaan en parkeervak)
+12. Straatlaag: 5 cm. De onderkant van de stenen, 5 cm naar beneden gekopieerd.
+13. Fundering: 250 mm menggranulaat.
+14. Zandbed: de onderkant is altijd vlak; de bovenkant wordt in het profiel van
+    de fundering gebracht. De dikte is nergens minder dan 450 mm en gemiddeld
+    nooit minder dan 500 mm (gemeten over de hele breedte van het zandbed).
+15. Fundering en zandbed zijn breder dan de weg. Vanaf de onderste buitenhoek
+    van de band loopt een denkbeeldige lijn onder 45 graden naar beneden. Een
+    laag stopt, met een rechte zijkant, waar zijn onderkant die lijn kruist.
+16. Buiten de band ligt de bovenkant van de fundering op de onderkant van de band.
+17. De band staat in specie: 5 cm eronder, en achter de band 9 cm omhoog met een
+    schuine kant onder 45 graden. De NLCS heeft geen eigen patroon voor specie;
+    we gebruiken zandcement, fijner getekend. Dit geldt voor banden op menggranulaat.
+    Banden op een zandfundering staan gewoon in zand; dat vermelden we niet.
+
+## Omschrijving
+18. De opbouw staat als tekst tussen de N.A.P.-lijn en de balk, met een staande
+    lijn naar de verharding en een streep onder de eerste regel. Een regel per
+    laag: stenen, straatlaag, menggranulaat, zandbed.
+19. Steen, formaat en verband volgen uit de arcering (`bss, kf, kv`), de band
+    uit de laagnaam (`tb 130/150x250`). De kleur komt uit de legenda of
+    verklaring in de tekening. Staat die er niet, dan schrijven we `kleur: ###`.
+    De tekst is een tekstvak (multiline). Het vak is hooguit zo breed als de
+    ruimte die er is; past een regel niet, dan breekt hij af. De streep is zo
+    breed als de langste van de eerste twee regels.
+20. Dezelfde opbouw of band wordt maar een keer omschreven.
+21. Bij het zandbed noemen we de gemiddelde dikte: `dik 500`.
+22. Omschrijvingen van vlakken staan altijd hoger dan die van smalle onderdelen
+    (banden, goten), zodat teksten niet door elkaar komen.
+23. Is er te weinig ruimte, dan gaat de balk omhoog, of het onderschrift omlaag.
+24. Alle dwarsprofielen in een tekening zijn even hoog: balk en onderschrift
+    liggen overal op dezelfde afstand van de N.A.P.-lijn. Het profiel dat de
+    meeste ruimte nodig heeft, bepaalt de maat. (De tool tekent er nog maar een per keer.)
+
+## Riool
+25. De bob bij de doorsnede volgt uit de putten aan weerszijden, in een rechte
+    lijn: `bob1 + (bob2 - bob1) x afstand1 / (afstand1 + afstand2)`.
+26. T/m rond 400 is de buis PVC, daarboven meestal beton.
+27. De buis is een zwarte lijn van 0,35 mm (aanname: op papier).
+28. Sleuf: 10 cm zand onder de buis, 20 cm aan beide zijden, en dan 2:1 (twee
+    omhoog, een opzij) tot het maaiveld of de onderkant van het zandbed.
+29. Naast de buis staan naam, diameter en bob op een streep.
+
+## Nutstrace
+30. Grijs, doorschijnend vlak met streeplijn. Plaats en breedte volgen uit de
+    strook in de situatie. De hoogte is 0,80 m en de bovenkant ligt 0,20 m onder
+    het maaiveld, de onderkant dus op ongeveer 1 m.
+
+## Uit de situatie
+31. Riool: de leiding die de doorsnedelijn kruist. Diameter en materiaal staan
+    in de laagnaam, de bob in de bob-maat die het dichtst bij de put staat.
+32. Hoogtematen tellen alleen mee langs de doorsnedelijn zelf, en komen ook in de
+    doorsnede te staan.
+33. Een opsluitband zonder hoogtemaat ligt gelijk met de verharding ernaast.
+    Andersom ook: staat de maat alleen bij de band, dan geldt die voor beide.
+
+## Trottoir
+34. De dikte van betontegels komt uit de legenda (`btt 300x300x50`), anders 5 cm, met 5 cm straatlaag en daaronder standaard 300 mm
+    zand, zonder menggranulaat. Het zand loopt tot de buitenkant van de
+    opsluitband en sluit aan op het zandbed van de rijbaan.
+35. Een trottoir watert meestal af richting de rijbaan. Loopt het andersom, dan
+    tekenen we wat de hoogtematen zeggen, met een waarschuwing.
+36. De opbouw van de rijbaan gaat voor. Komen de funderingen van rijbaan en
+    trottoir bij elkaar, dan loopt die van de rijbaan door en stopt het zand van
+    het trottoir ertegenaan. Bij een smal trottoir ligt het zand dus helemaal op
+    de opbouw van de rijbaan.
+
+## Lagen
+Altijd uit de NLCS-tabellen, niet uit oudere profielen: die zijn niet netjes
+volgens de NLCS getekend. Een `-AD`-laag mag alleen als de tabel bij het object
+een A noemt; het programma controleert dat. Lijnen worden zwart geplot (kleur 1 t/m 8).
+
+| Onderdeel | Laag | Arcering |
+|---|---|---|
+| Straatlaag | `N-WE-GW-GROND_ZAND-GD` (NLCS kent geen straatlaag) | geen |
+| Menggranulaat | `N-WE-VH-FUNDERING_GRANULAAT_MENG-GD` / `-AD` | `AVH-FUNDERING_GRAN-SOD` |
+| Zandbed | `N-WE-GW-GROND_ZAND_CUNETZAND-GD` / `-AD` | `AGW-GROND_ZAND_CUNETZAND-SOD` |
+| Specie | `N-WE-VH-FUNDERING_STELSPECIE-GD` / `-AD` | `AVH-FUNDERING_ZANDCEMENTSTA-SOD` |
+| Rioolsleuf | `N-WE-GW-SLEUF-GD`; het zand op `N-WE-GW-GROND_ZAND_CUNETZAND-AD`, want een sleuf kent geen arcering | `AGW-GROND_ZAND_CUNETZAND-SOD` |
+| Rioolbuis | `N-WE-RI-DWA-GD` (NLCS kent geen VWA) | geen |
+| Naam en bob | `N-WE-RI-DWA_BOB-T25`, lijn `-GD` | |
+| Nutstrace | de laag uit de situatie, met `-GD` / `-V` / `-T25` | geen; vulkleur 252 |
+| Omschrijving | `N-WE-ZZ-AANPIJLING-T25`, lijnen `-GD` | |
+
+## Later
+Betonbuizen, asfaltlagen, tegels in de rijbaan, een parkeervak naast de rijbaan, tekeningen in
+millimeters, en wat er achter de band ligt. De tool meldt het als hij iets nog niet kan.

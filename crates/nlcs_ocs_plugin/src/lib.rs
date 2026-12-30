@@ -126,7 +126,11 @@ mod ahn;
 mod bedrijf;
 mod bgt;
 mod bron;
+mod dwarsprofiel;
 mod kantopsluiting;
+mod klic;
+mod legenda;
+mod legendastijl;
 mod lijntype;
 mod luchtfoto;
 mod ondergrond;
@@ -134,6 +138,7 @@ mod status;
 mod stijl;
 mod strengen;
 mod talud;
+mod tekening;
 mod tools;
 mod vliegdata;
 
@@ -177,7 +182,7 @@ static MANIFEST: PluginManifest = PluginManifest {
     api_version: ApiVersion::CURRENT,
     ribbon_order: 70,
     xdata_apps: &["OPEN_NLCS_STUDIO"],
-    command_prefixes: &["NLCS_"],
+    command_prefixes: &["NLCS_", "LEGENDA", "DWARSPROFIEL", "KLIC"],
 };
 
 const PANEL_ID: &str = "nlcs_laag";
@@ -327,7 +332,7 @@ const CMD_MATCH: &str = "NLCS_MATCH";
 /// eerstvolgende treffer ná de huidige focus (cyclisch). Zie het
 /// commentaar bij de dispatch-arm.
 const CMD_ZOEK_VOLGENDE: &str = "NLCS_ZOEK_VOLGENDE";
-/// Een eigen subobject onder het gekozen object toevoegen.
+/// Een eigen object onder het gekozen object of de gekozen hoofdgroep toevoegen.
 /// Staat overal waar een lijndikte te kiezen is. Formele Beschrijving 5.0 §3.5.2c.
 const DIKTE_REGEL: &str = "Lijndikte: de NLCS staat hooguit 1 stapje dunner of dikker toe.";
 const CMD_EIGEN_OBJECT: &str = "NLCS_EIGEN_OBJECT";
@@ -4147,6 +4152,8 @@ struct WizardState {
     /// altijd maar één boom tegelijk in beeld).
     tree_node_ids: Vec<String>,
     tree_index: usize,
+    /// De rij waar de gebruiker het laatst op klikte, ook als dat geen keuze gaf.
+    tree_klik: Option<String>,
     /// De tab die het paneel nu toont.
     paneel_tab: usize,
     /// Active drawing mode above the object tree (v0.18.0). None means
@@ -4230,6 +4237,7 @@ impl Default for WizardState {
             tree_expanded: HashSet::new(),
             tree_node_ids: Vec::new(),
             tree_index: 0,
+            tree_klik: None,
             paneel_tab: TAB_TEKENEN,
             // Er is altijd een modus actief: uitzetten kan niet, dus een start
             // zonder modus zou een stand zijn waar je nooit meer in terugkomt.
@@ -4291,10 +4299,9 @@ enum LayerPlan {
 enum Aangewezen {
     Pipet(Handle),
     Match(Vec<Handle>),
-    /// Uit `EigenObjectDialoog`: het id van het object erboven en het nieuwe deel.
+    /// Uit `EigenObjectDialoog`: het nieuwe object, of waarom het niet kan.
     EigenObject {
-        onder: String,
-        deel: String,
+        nieuw: Result<EigenObject, String>,
         bedrijf: bool,
     },
     VerwijderEigen(String),
@@ -4321,6 +4328,9 @@ enum Aangewezen {
     StijlObject(Handle),
     /// "Kantopsluitingen tekenen" in `StijlDialoog`.
     StijlKanten(Box<stijl::Concept>),
+    /// Uit `KlicDialoog`: een gelezen melding, of waarom het niet kan.
+    Klic(Box<klic::KlicOpdracht>),
+    KlicMislukt(String),
     /// Uit `BgtDialoog`: het gebied, en wat er onder de kaart gekozen is.
     BgtGebied(bgt::Gebied, bron::Keuzes),
     /// Uit `BgtDialoog`: wijs het gebied aan in de tekening, met wat er al gekozen was.
@@ -4336,6 +4346,12 @@ enum Aangewezen {
     DownloadMislukt(String),
     /// Uit `TaludCommando`.
     Talud(talud::TaludOpdracht),
+    /// De objecten voor de legenda, en daarna ook de plek.
+    LegendaKeuze(Vec<Handle>),
+    Legenda(Vec<Handle>, [f64; 3]),
+    LegendaStijl(Box<legendastijl::StijlOpdracht>),
+    /// De doorsnedelijn en de plek van het profiel.
+    Dwarsprofiel(Handle, [f64; 3]),
     /// Uit `LaagDialoog`: de laag en de nieuwe afspraak (`None`: geen afspraak),
     /// of waarom de keuze niet kan.
     Laagafspraak {
@@ -4519,17 +4535,96 @@ impl InteractiveCommand for SymboolWegDialoog {
     }
 }
 
-/// Vraagt de naam van een eigen subobject. Een commando met een dialoog, want
+/// Waar een eigen object onder komt.
+#[derive(Clone, Copy)]
+enum EigenPlek {
+    Object(&'static nlcs_core::object::NlcsObject),
+    Hoofdgroep(&'static str),
+}
+
+/// De eigenschappen van een eigen object zonder object erboven. Als in de tabel:
+/// overal dezelfde kleur, bestaand dun, en vervallen met het `V-`-lijntype.
+fn eigen_eigenschappen(
+    kleur: u8,
+    lijndikte: f64,
+    lijntype: &str,
+) -> nlcs_core::properties::StatusEigenschappen {
+    let nieuw = nlcs_core::properties::Eigenschappen {
+        kleur: u16::from(kleur),
+        lijndikte,
+        lijntype: lijntype.to_string(),
+        vulkleur: Some(Vulkleur::Aci(kleur)),
+    };
+    let vervallen = [format!("V-{lijntype}"), format!("V-{lijntype}-SO")]
+        .into_iter()
+        .find(|naam| lijntype_namen().contains(naam));
+    nlcs_core::properties::StatusEigenschappen {
+        bestaand: nlcs_core::properties::Eigenschappen {
+            lijndikte: lijndikte.min(BESTAAND_DIKTE),
+            ..nieuw.clone()
+        },
+        tijdelijk: nieuw.clone(),
+        vervallen: nlcs_core::properties::Eigenschappen {
+            lijntype: vervallen.unwrap_or_else(|| lijntype.to_string()),
+            ..nieuw.clone()
+        },
+        nieuw,
+    }
+}
+
+/// Zo dik is bestaand werk in bijna de hele objectentabel (3900 van de 4600).
+const BESTAAND_DIKTE: f64 = 0.18;
+
+/// Vraagt de naam van een eigen object. Een commando met een dialoog, want
 /// alleen zo krijgt de plugin het antwoord van OK binnen.
 struct EigenObjectDialoog {
-    onder: &'static nlcs_core::object::NlcsObject,
+    plek: EigenPlek,
     beheer: bool,
     keuze: Arc<Mutex<Option<Aangewezen>>>,
 }
 
+impl EigenObjectDialoog {
+    /// Doorgetrokken bovenaan, dan de lijntypen van de hoofdgroep.
+    fn lijntypen(hoofdgroep: &str) -> Vec<String> {
+        lijntype_keuzes("CONTINUOUS", "CONTINUOUS", hoofdgroep).waarden
+    }
+
+    fn nieuw_object(&self, velden: &HashMap<String, DialogValue>) -> Result<EigenObject, String> {
+        let deel = match velden.get("eigen_deel") {
+            Some(DialogValue::Text(deel)) => deel.as_str(),
+            _ => "",
+        };
+        let hoofdgroep = match self.plek {
+            EigenPlek::Object(onder) => return EigenObject::onder(onder, deel),
+            EigenPlek::Hoofdgroep(code) => code,
+        };
+        let index = |id: &str| match velden.get(id) {
+            Some(DialogValue::Choice { index, .. }) => Some(*index),
+            _ => None,
+        };
+        let kleur = match velden.get("eigen_kleur") {
+            None => 7,
+            Some(DialogValue::CadColor(CadColor::Index(kleur))) if *kleur > 0 => *kleur,
+            _ => return Err("kies een kleur met een nummer (1 t/m 255).".to_string()),
+        };
+        let dikte = index("eigen_dikte").and_then(|i| LIJNDIKTEN.get(i));
+        let lijntype =
+            index("eigen_lijntype").and_then(|i| Self::lijntypen(hoofdgroep).get(i).cloned());
+        EigenObject::in_hoofdgroep(
+            hoofdgroep,
+            deel,
+            eigen_eigenschappen(
+                kleur,
+                dikte.copied().unwrap_or(0.25),
+                lijntype.as_deref().unwrap_or("CONTINUOUS"),
+            ),
+        )
+    }
+}
+
 impl InteractiveCommand for EigenObjectDialoog {
     fn prompt(&self) -> String {
-        "NLCS: vul de naam van het eigen subobject in".to_string()
+        "NLCS: vul de naam van het eigen object in".to_string()
     }
 
     fn modal_dialog(&self) -> Option<DialogDef> {
@@ -4538,26 +4633,63 @@ impl InteractiveCommand for EigenObjectDialoog {
             text,
             align_h: None,
         };
-        let naam = &self.onder.omschrijving;
-        let dialoog = DialogDef::new("Eigen subobject")
+        let (titel, onder, voorbeeld) = match self.plek {
+            EigenPlek::Object(onder) => ("Eigen subobject", onder.omschrijving.clone(), "250"),
+            EigenPlek::Hoofdgroep(code) => ("Eigen object", hoofdgroep_label_for(code), "BGT"),
+        };
+        let mut dialoog = DialogDef::new(titel)
             .submit_label("OK")
             .cancel_label("Annuleren")
-            .with_control(label("eigen_onder", format!("Toevoegen onder {naam}")))
+            .with_control(label("eigen_onder", format!("Toevoegen onder {onder}")))
             .with_control(DialogControl::Text {
                 id: "eigen_deel".to_string(),
                 label: "Naam".to_string(),
                 default: String::new(),
             })
-            .placeholder("eigen_deel", "bijvoorbeeld 250")
-            .with_control(label(
+            .placeholder("eigen_deel", format!("bijvoorbeeld {voorbeeld}"));
+        dialoog = match self.plek {
+            EigenPlek::Object(_) => dialoog.with_control(label(
                 "eigen_uitleg",
                 "Kleur, lijndikte en lijntype komen van het object erboven.".to_string(),
-            ))
-            .with_control(label(
-                "eigen_uitleg_nlcs",
-                "NLCS staat eigen objecten toe; een controle kan ze als onbekend melden."
-                    .to_string(),
-            ));
+            )),
+            EigenPlek::Hoofdgroep(code) => {
+                let keuze = |id: &str, label: &str, options, default_index| DialogControl::Choice {
+                    id: id.to_string(),
+                    label: label.to_string(),
+                    options,
+                    default_index,
+                };
+                let typen = Self::lijntypen(code);
+                let mut dialoog = dialoog
+                    .with_control(DialogControl::CadColorPicker {
+                        id: "eigen_kleur".to_string(),
+                        label: "Kleur".to_string(),
+                        default: CadColor::Index(7),
+                    })
+                    .with_control(keuze(
+                        "eigen_dikte",
+                        "Lijndikte",
+                        LIJNDIKTEN.iter().map(dikte_tekst).collect(),
+                        LIJNDIKTEN.iter().position(|d| *d == 0.25).unwrap_or(0),
+                    ))
+                    .with_control(keuze(
+                        "eigen_lijntype",
+                        "Lijntype",
+                        typen.iter().map(|naam| lijntype_tekst(naam)).collect(),
+                        0,
+                    ))
+                    .with_control(label(
+                        "eigen_uitleg",
+                        "Bestaand wordt hoogstens 0.18 mm dik, zoals in de NLCS.".to_string(),
+                    ));
+                dialoog.searchable.push("eigen_lijntype".to_string());
+                dialoog
+            }
+        };
+        let dialoog = dialoog.with_control(label(
+            "eigen_uitleg_nlcs",
+            "NLCS staat eigen objecten toe; een controle kan ze als onbekend melden.".to_string(),
+        ));
         Some(met_bedrijfskeuze(dialoog, self.beheer))
     }
 
@@ -4565,14 +4697,8 @@ impl InteractiveCommand for EigenObjectDialoog {
         let DialogResponse::Submitted(velden) = antwoord else {
             return CommandStep::Cancel;
         };
-        let deel = match velden.get("eigen_deel") {
-            Some(DialogValue::Text(deel)) => deel.clone(),
-            _ => String::new(),
-        };
-        let onder = self.onder.id.clone();
         *self.keuze.lock().unwrap() = Some(Aangewezen::EigenObject {
-            onder,
-            deel,
+            nieuw: self.nieuw_object(&velden),
             bedrijf: voor_bedrijf(&velden),
         });
         CommandStep::Done
@@ -7060,13 +7186,26 @@ impl NlcsOpentoolPlugin {
                 DialogControl::Fields {
                     id: "instellingen_groep".to_string(),
                     title: Some("Tekenen".to_string()),
-                    controls: vec![DialogControl::Button {
-                        id: "instellingen_open".to_string(),
-                        label: "Vakdisciplines en eenheden...".to_string(),
-                        action: Some(CMD_INSTELLINGEN.to_string()),
+                    controls: [
+                        (
+                            "instellingen_open",
+                            "Vakdisciplines en eenheden...",
+                            CMD_INSTELLINGEN,
+                        ),
+                        (
+                            "legendastijl_open",
+                            "Stijl van de legenda...",
+                            legendastijl::CMD_LEGENDA_STIJL,
+                        ),
+                    ]
+                    .map(|(id, label, commando)| DialogControl::Button {
+                        id: id.to_string(),
+                        label: label.to_string(),
+                        action: Some(commando.to_string()),
                         align_h: None,
                         width: None,
-                    }],
+                    })
+                    .to_vec(),
                     collapsed: false,
                 },
             ],
@@ -7889,6 +8028,10 @@ impl NlcsOpentoolPlugin {
             "Per vakdiscipline aanvinken welke hoofdgroepen zichtbaar zijn, en meters of millimeters kiezen.",
         )
         .with_tooltip(
+            "legendastijl_open",
+            "Titel, maten, volgorde, eigen omschrijvingen en vaste kleuren van de legenda.",
+        )
+        .with_tooltip(
             "bedrijf_laag",
             "Vastleggen voor het bedrijf: kleur, lijndikte en lijntype van deze laag gelden dan voor iedereen.",
         )
@@ -7938,8 +8081,8 @@ impl NlcsOpentoolPlugin {
         )
         .with_tooltip(
             "eigen_object",
-            "Voegt een eigen subobject toe onder het gekozen object, bijvoorbeeld 250 onder \
-             TROTTOIRBAND_130X150.",
+            "Voegt een eigen object toe onder de aangeklikte regel: een hoofdgroep, zoals OG, of \
+             een object, bijvoorbeeld 250 onder TROTTOIRBAND_130X150.",
         )
         .with_tooltip(
             "symbool_erbij",
@@ -8509,7 +8652,8 @@ impl NlcsOpentoolPlugin {
             // Een klik op het driehoekje ("toggle") kiest het object niet.
             ("boom", "change" | "toggle", Some(DialogValue::Choice { index, .. })) => {
                 state.wizard.tree_index = index;
-                if let Some(id) = state.wizard.tree_node_ids.get(index).cloned() {
+                state.wizard.tree_klik = state.wizard.tree_node_ids.get(index).cloned();
+                if let Some(id) = state.wizard.tree_klik.clone() {
                     if !Self::tree_children_ids(&id).is_empty()
                         && !state.wizard.tree_expanded.remove(&id)
                     {
@@ -8540,6 +8684,23 @@ impl NlcsOpentoolPlugin {
     fn selected_object(state: &PluginState) -> Option<&'static nlcs_core::object::NlcsObject> {
         let id = state.wizard.object_ids.get(state.wizard.object_index)?;
         object_tree().get(id)
+    }
+
+    /// Waar "+ Eigen" een object onder zet: de aangeklikte rij als die nog
+    /// gemarkeerd is, anders het gekozen object. Een kop kiest geen object, dus
+    /// zonder dit kwam het bij het vorige object terecht.
+    fn eigen_plek(state: &PluginState) -> Option<EigenPlek> {
+        let rij = state.wizard.tree_node_ids.get(state.wizard.tree_index);
+        if let Some(id) = rij.filter(|id| state.wizard.tree_klik.as_ref() == Some(*id)) {
+            let code = id.strip_prefix(ALGEMENE_TAK).unwrap_or(id);
+            if let Some(code) = hoofdgroep_codes().iter().find(|c| *c == code) {
+                return Some(EigenPlek::Hoofdgroep(code));
+            }
+            if let Some(obj) = object_tree().get(id) {
+                return Some(EigenPlek::Object(obj));
+            }
+        }
+        Self::selected_object(state).map(EigenPlek::Object)
     }
 
     /// Recomputes `variant_codes`/`variant_index` from whichever object is
@@ -9833,25 +9994,28 @@ impl NlcsOpentoolPlugin {
     fn voeg_eigen_object_toe(
         state: &mut PluginState,
         host: &mut dyn HostApi,
-        onder: &str,
-        deel: &str,
+        nieuw: Result<EigenObject, String>,
         bedrijf: bool,
     ) {
         let beheer = Self::beheerde_map(state).filter(|_| bedrijf);
-        let uitkomst = object_tree()
-            .get(onder)
-            .ok_or_else(|| "het object erboven bestaat niet meer.".to_string())
-            .and_then(|ouder| {
+        let uitkomst = nieuw
+            .and_then(|nieuw| {
                 if bedrijf && beheer.is_none() {
                     return Err("u kunt de bedrijfsmap niet wijzigen.".to_string());
                 }
-                if bedrijf && ouder.is_eigen() && !is_van_bedrijf(ouder) {
-                    return Err(format!(
-                        "{} is alleen van u. Zet dat eerst bij het bedrijf.",
-                        ouder.omschrijving
-                    ));
+                let ouder = nieuw
+                    .object
+                    .rsplit_once('_')
+                    .and_then(|(ouder, _)| object_tree().op_naam(&nieuw.hoofdgroep, ouder));
+                match ouder {
+                    Some(ouder) if bedrijf && ouder.is_eigen() && !is_van_bedrijf(ouder) => {
+                        Err(format!(
+                            "{} is alleen van u. Zet dat eerst bij het bedrijf.",
+                            ouder.omschrijving
+                        ))
+                    }
+                    _ => Ok(nieuw),
                 }
-                EigenObject::onder(ouder, deel)
             })
             .and_then(|nieuw| {
                 if object_tree()
@@ -9880,10 +10044,10 @@ impl NlcsOpentoolPlugin {
                 Self::info(
                     state,
                     host,
-                    &format!("NLCS eigen subobject: {} toegevoegd.", nieuw.object),
+                    &format!("NLCS eigen object: {} toegevoegd.", nieuw.object),
                 );
             }
-            Err(msg) => Self::error(state, host, &format!("NLCS eigen subobject: {msg}")),
+            Err(msg) => Self::error(state, host, &format!("NLCS eigen object: {msg}")),
         }
     }
 
@@ -10020,7 +10184,7 @@ impl NlcsOpentoolPlugin {
             wijzig_eigen_objecten(|lijst| lijst.retain(|e| !weg(e)))
         };
         if let Err(msg) = uitkomst {
-            Self::error(state, host, &format!("NLCS eigen subobject: {msg}"));
+            Self::error(state, host, &format!("NLCS eigen object: {msg}"));
             return;
         }
         for laatste in &mut state.wizard.last_object_by_mode {
@@ -10035,7 +10199,9 @@ impl NlcsOpentoolPlugin {
             Self::pick_tree_row(state, host, ouder);
         }
         let blijft = Self::verwijder_lege_lagen(host, obj);
-        Self::render_tree_op_keuze(state, host);
+        // Direct onder een hoofdgroep is er geen object erboven om te kiezen.
+        let focus = obj.kind_van.as_ref().unwrap_or(&obj.hoofdgroep);
+        Self::render_tree(state, host, Some(focus));
         Self::update_panel_preview(state, host);
         let lagen = if blijft.is_empty() {
             String::new()
@@ -12860,12 +13026,12 @@ impl NlcsOpentoolPlugin {
                 snapshot().hoofdgroepen.len(),
                 snapshot().objecten.len()
             ),
-            "Laatste meldingen:".to_string(),
+            "Laatste meldingen, de nieuwste bovenaan:".to_string(),
         ];
         if state.recent_messages.is_empty() {
             lines.push("  (nog geen meldingen deze sessie)".to_string());
         } else {
-            for m in &state.recent_messages {
+            for m in state.recent_messages.iter().rev() {
                 lines.push(format!("  {m}"));
             }
         }
@@ -13074,16 +13240,16 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
             CMD_EIGEN_OBJECT => {
                 let mut state = self.state.lock().unwrap();
                 *state.wizard.aangewezen.lock().unwrap() = None;
-                let Some(onder) = Self::selected_object(&state) else {
+                let Some(plek) = Self::eigen_plek(&state) else {
                     Self::error(
                         &mut state,
                         host,
-                        "NLCS eigen subobject: kies eerst in de boom het object waar het onder komt.",
+                        "NLCS eigen object: kies eerst in de boom het object of de hoofdgroep waar het onder komt.",
                     );
                     return true;
                 };
                 host.start_interactive(Box::new(EigenObjectDialoog {
-                    onder,
+                    plek,
                     beheer: state.wizard.bedrijf_beheer,
                     keuze: Arc::clone(&state.wizard.aangewezen),
                 }));
@@ -13122,6 +13288,22 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
             }
             stijl::CMD_STIJL => {
                 Self::start_stijl(&mut self.state.lock().unwrap(), host);
+                true
+            }
+            klic::CMD_KLIC | "KLIC" => {
+                Self::start_klic(&self.state.lock().unwrap(), host);
+                true
+            }
+            legenda::CMD_LEGENDA | "LEGENDA" => {
+                Self::start_legenda(&mut self.state.lock().unwrap(), host);
+                true
+            }
+            legendastijl::CMD_LEGENDA_STIJL => {
+                Self::start_legendastijl(&mut self.state.lock().unwrap(), host);
+                true
+            }
+            dwarsprofiel::CMD_DWARSPROFIEL | "DWARSPROFIEL" => {
+                Self::start_dwarsprofiel(&self.state.lock().unwrap(), host);
                 true
             }
             CMD_TALUD => {
@@ -13901,6 +14083,8 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 Some(Aangewezen::BgtGebied(gebied, keuzes)) => {
                     Self::download_bgt(state, host, gebied, keuzes)
                 }
+                Some(Aangewezen::Klic(opdracht)) => Self::teken_klic(state, host, *opdracht),
+                Some(Aangewezen::KlicMislukt(reden)) => Self::klic_mislukt(state, host, &reden),
                 Some(Aangewezen::Bgt(opdracht)) => Self::teken_bgt(state, host, *opdracht),
                 Some(Aangewezen::Bron(opdracht)) => Self::teken_bron(state, host, *opdracht),
                 Some(Aangewezen::Ahn(opdracht)) => Self::teken_ahn(state, host, *opdracht),
@@ -13912,12 +14096,20 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                     Self::download_mislukt(state, host, reden)
                 }
                 Some(Aangewezen::Talud(opdracht)) => Self::maak_talud(state, host, opdracht),
-                Some(Aangewezen::EigenObject {
-                    onder,
-                    deel,
-                    bedrijf,
-                }) => {
-                    Self::voeg_eigen_object_toe(state, host, &onder, &deel, bedrijf);
+                Some(Aangewezen::LegendaKeuze(handles)) => {
+                    Self::vraag_plek_legenda(state, host, handles)
+                }
+                Some(Aangewezen::Legenda(handles, plek)) => {
+                    Self::maak_legenda(state, host, &handles, plek)
+                }
+                Some(Aangewezen::LegendaStijl(opdracht)) => {
+                    Self::neem_legendastijl_over(state, host, &opdracht)
+                }
+                Some(Aangewezen::Dwarsprofiel(lijn, plek)) => {
+                    Self::maak_dwarsprofiel(state, host, lijn, plek)
+                }
+                Some(Aangewezen::EigenObject { nieuw, bedrijf }) => {
+                    Self::voeg_eigen_object_toe(state, host, nieuw, bedrijf);
                 }
                 Some(Aangewezen::Laagafspraak { laag, afspraak }) => {
                     Self::leg_laag_vast(state, host, &laag, afspraak);
@@ -21213,6 +21405,114 @@ mod tests {
         assert_eq!(host.error_messages.len(), 1);
     }
 
+    /// Een klik op de kop van een hoofdgroep kiest geen object; het eigen object
+    /// hoort dan onder die kop en niet onder het vorige object.
+    #[test]
+    fn eigen_object_direct_onder_een_hoofdgroep() {
+        let _ = std::fs::remove_dir_all(settings_dir());
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        let vorige = id_van("VH", "KANTOPSLUITING_TROTTOIRBAND_130X150");
+        kies(&plugin, &vorige);
+        klik_modusknop(&mut plugin, &mut host, DrawMode::Geometrie);
+        let klik_rij = |plugin: &mut NlcsOpentoolPlugin, host: &mut RecordingHost, id: &str| {
+            let index = {
+                let state = plugin.state.lock().unwrap();
+                let rij = state.wizard.tree_node_ids.iter().position(|x| x == id);
+                rij.unwrap_or_else(|| panic!("{id}: {:?}", state.wizard.tree_node_ids))
+            };
+            plugin.on_notification_with_host(
+                host,
+                None,
+                HostNotification::PanelAction {
+                    panel_id: PANEL_ID.to_string(),
+                    control_id: BOOM_ID.to_string(),
+                    action: "change".to_string(),
+                    value: Some(DialogValue::Choice {
+                        index,
+                        text: String::new(),
+                    }),
+                },
+            );
+        };
+        let antwoord = |plugin: &mut NlcsOpentoolPlugin,
+                        host: &mut RecordingHost,
+                        commando: &str,
+                        velden: Vec<(&str, DialogValue)>| {
+            assert!(plugin.dispatch(host, commando));
+            let mut dialoog = host.interactive.take().unwrap();
+            assert!(dialoog.modal_dialog().is_some());
+            let velden = velden
+                .into_iter()
+                .map(|(id, waarde)| (id.to_string(), waarde))
+                .collect();
+            dialoog.on_dialog_response(DialogResponse::Submitted(velden));
+            plugin.on_notification_with_host(
+                host,
+                None,
+                HostNotification::CommandStateChanged {
+                    tab_id: 1,
+                    command: None,
+                },
+            );
+        };
+        let state = plugin.state.get_mut().unwrap();
+        // OG staat bij Wegenbouw standaard uit.
+        toggle_visibility_override(&mut state.vakdiscipline_overrides, "WE", "OG", true);
+        NlcsOpentoolPlugin::render_tree_op_keuze(state, &mut host);
+        klik_rij(&mut plugin, &mut host, "OG");
+        let hidden = EigenObjectDialoog::lijntypen("OG")
+            .iter()
+            .position(|naam| naam == "ZZ-HIDDEN-SO")
+            .unwrap();
+        let keuze = |index| DialogValue::Choice {
+            index,
+            text: String::new(),
+        };
+        let bgt = || {
+            vec![
+                ("eigen_deel", DialogValue::Text("bgt".to_string())),
+                ("eigen_kleur", DialogValue::CadColor(CadColor::Index(30))),
+                ("eigen_dikte", keuze(3)),
+                ("eigen_lijntype", keuze(hidden)),
+            ]
+        };
+        antwoord(&mut plugin, &mut host, CMD_EIGEN_OBJECT, bgt());
+        assert!(host.error_messages.is_empty(), "{:?}", host.error_messages);
+        assert_eq!(laag_nu(&plugin), "N-WE-OG-BGT-G");
+        let (rijen, gekozen) = host.last_options(BOOM_ID).unwrap();
+        assert!(rijen[gekozen].ends_with("BGT [eigen]"), "{}", rijen[gekozen]);
+        let id = id_van("OG", "BGT");
+        let e = &object_tree().get(&id).unwrap().eigenschappen;
+        assert_eq!((e.nieuw.kleur, e.nieuw.lijndikte), (30, 0.35));
+        assert_eq!((e.bestaand.kleur, e.bestaand.lijndikte), (30, 0.18));
+        assert_eq!(e.nieuw.lijntype, "ZZ-HIDDEN-SO");
+        // Net als in de tabel: een ZZ-lijntype heeft geen `V-` ervoor.
+        assert_eq!(e.vervallen.lijntype, "ZZ-HIDDEN-SO");
+        assert_eq!(
+            eigen_eigenschappen(7, 0.25, "CONTINUOUS").vervallen.lijntype,
+            "V-CONTINUOUS-SO"
+        );
+
+        // Nu is BGT gekozen: het volgende komt daar weer onder.
+        let deel = vec![("eigen_deel", DialogValue::Text("WEG".to_string()))];
+        antwoord(&mut plugin, &mut host, CMD_EIGEN_OBJECT, deel);
+        assert_eq!(laag_nu(&plugin), "N-WE-OG-BGT_WEG-G");
+
+        // Nog een keer dezelfde naam kan niet.
+        klik_rij(&mut plugin, &mut host, "OG");
+        antwoord(&mut plugin, &mut host, CMD_EIGEN_OBJECT, bgt());
+        assert_eq!(host.error_messages.len(), 1);
+
+        NlcsOpentoolPlugin::pick_tree_row(plugin.state.get_mut().unwrap(), &mut host, &id);
+        antwoord(&mut plugin, &mut host, CMD_EIGEN_WEG, Vec::new());
+        assert!(object_tree().get(&id).is_none());
+        assert_eq!(host.last_visible("eigen_weg"), Some(false));
+        let (rijen, gekozen) = host.last_options(BOOM_ID).unwrap();
+        assert!(rijen[gekozen].contains("OG"), "{}", rijen[gekozen]);
+        let _ = std::fs::remove_dir_all(settings_dir());
+    }
+
     #[test]
     fn eigen_subobject_heeft_de_symbolen_van_het_object_erboven() {
         let ouder = object_tree()
@@ -21467,6 +21767,78 @@ mod tests {
         klik(&mut plugin, &mut host, "bedrijf_gebruiken", "click", None);
         assert!(eigen_boom(None).boom.is_none() && bedrijfsmap().is_none());
         assert!(!bedrijfskopie_dir().exists());
+        let _ = std::fs::remove_dir_all(settings_dir());
+    }
+
+    /// De beheerder bewaart een legendastijl voor het bedrijf en legt hem vast.
+    #[test]
+    fn legendastijl_voor_het_hele_bedrijf() {
+        let _ = std::fs::remove_dir_all(settings_dir());
+        let map = settings_dir().join("proefbedrijf");
+        std::fs::create_dir_all(&map).unwrap();
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        let paneel = |plugin: &mut NlcsOpentoolPlugin, host: &mut RecordingHost, id: &str, value: Option<DialogValue>| {
+            plugin.on_notification_with_host(
+                host,
+                None,
+                HostNotification::PanelAction {
+                    panel_id: PANEL_ID.to_string(),
+                    control_id: id.to_string(),
+                    action: if value.is_some() { "file_picked" } else { "click" }.to_string(),
+                    value,
+                },
+            );
+        };
+        let pad = DialogValue::FilePath(map.display().to_string());
+        paneel(&mut plugin, &mut host, "bedrijfsmap", Some(pad));
+        paneel(&mut plugin, &mut host, "bedrijf_inrichten", None);
+
+        let mut in_venster = |acties: Vec<(&str, DialogValue)>| {
+            assert!(plugin.dispatch(&mut host, legendastijl::CMD_LEGENDA_STIJL));
+            let mut dialoog = host.interactive.take().unwrap();
+            assert!(dialoog.modal_dialog().is_some());
+            for (id, value) in acties {
+                dialoog.on_dialog_action(ocs_plugin_api::dialog::DialogEvent {
+                    control_id: id.to_string(),
+                    action: "change".to_string(),
+                    value: Some(value),
+                    current_values: HashMap::new(),
+                });
+            }
+            dialoog.on_dialog_response(DialogResponse::Submitted(HashMap::new()));
+            plugin.on_notification_with_host(
+                &mut host,
+                None,
+                HostNotification::CommandStateChanged {
+                    tab_id: 1,
+                    command: None,
+                },
+            );
+            assert!(host.error_messages.is_empty(), "{:?}", host.error_messages);
+        };
+        let keuze = |index| DialogValue::Choice {
+            index,
+            text: String::new(),
+        };
+        in_venster(vec![
+            ("legenda_stap", DialogValue::Number(9.0)),
+            ("legenda_bewaren", keuze(1)),
+            ("legenda_naam", DialogValue::Text("Gemeente".to_string())),
+            ("legenda_standaard", DialogValue::Bool(true)),
+            ("legenda_alleen_bedrijf", DialogValue::Bool(true)),
+        ]);
+        let bestand = map.join("legenda/stijlen/Gemeente.json");
+        assert!(bestand.exists());
+        let nu = legendastijl::huidig();
+        assert_eq!((nu.naam.as_str(), nu.stap), ("Gemeente", 9.0));
+        // Een eigen stijl telt niet meer; de beheerder wijzigt die van het bedrijf.
+        in_venster(vec![("legenda_stap", DialogValue::Number(8.0))]);
+        assert_eq!(legendastijl::huidig().stap, 8.0);
+        // Verwijderd: weer de stijl van de plugin.
+        in_venster(vec![("legenda_verwijderen", DialogValue::Bool(true))]);
+        assert!(!bestand.exists());
+        assert_eq!(legendastijl::huidig().naam, "Standaard");
         let _ = std::fs::remove_dir_all(settings_dir());
     }
 

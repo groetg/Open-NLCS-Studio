@@ -4346,3 +4346,60 @@ Kleine punten uit het tekenen van een echt dwarsprofiel (v2026.53.3).
   (`entity_pick_includes_fills` staat voor plugins uit). `SelectieKiezer` met `direct` wel.
 - **Oude maatwaarden**: `StyleSetCurrent` laat de maatvariabelen in de kop staan; na heropenen
   leest de host het verschil als afwijkingen van de stijl. Zie `wis_maatafwijkingen`.
+
+## Legenda en dwarsprofiel — 2026-12-30
+
+- **Eerst rekenen, dan tekenen**: beide tools vullen een `Tekening` (`tekening.rs`). Die gaat in één
+  undo-stap naar de host, en de lagen die nog ontbreken komen uit de NLCS-tabellen.
+- **Legenda** (`legenda.rs`): de maten komen uit een legenda van de gebruiker op 1:200: regels om
+  de 7,5 mm, voorbeeld 26,5 mm breed, tekst op 32,25 mm. Algemene lijnen eerst, dan per
+  hoofdgroep (`VOLGORDE`). Kleuren en tegeldikte staan niet in de lagen; ze komen uit een legenda
+  die er al is, anders `###`. De maat van een symbool komt uit de inhoud van zijn blok en, voor een
+  bob-maat, uit zijn attributen.
+- **Dwarsprofiel** (`dwarsprofiel.rs`): regels in `docs/dwarsdoorsnede.md`. Wat nog niet kan, geeft een
+  melding in plaats van een half profiel; daarom rekent de tool het profiel eerst helemaal uit
+  voordat hij stijlen of blokken in de tekening zet.
+- **Commando's zonder NLCS_**: `LEGENDA` en `DWARSPROFIEL` staan los in `command_prefixes`.
+
+## Stijl van de legenda — 2026-12-30
+
+- Een legenda is per bedrijf anders. `legendastijl.rs` bevat wat instelbaar is; de lagen niet, die
+  zijn van de NLCS. Dit is stap 1; het dwarsprofiel volgt (eerst diktes en materialen, dan uiterlijk).
+- **Volgorde**: de keuze van de gebruiker (`legendastijl.txt`), anders de standaard van het bedrijf,
+  anders Standaard. Staat `vast` aan, dan bestaan er alleen bedrijfsstijlen.
+- **Eigen woorden heen en terug**: `schrijf` vervangt hele woorden, `herken` draait het om. Zo kan
+  het dwarsprofiel een legenda met "betontegel" nog lezen als `btt`.
+- **Voorbeeld in het venster**: `voorbeeldtekening` loopt door hetzelfde tekenwerk als de legenda.
+
+## Actualiteit van de BGT — 2026-12-30
+
+`tijdstip_registratie` per object, gezien in de OGC API van PDOK. `creation_date` is het begin van het
+object zelf en zegt niets over latere wijzigingen; `lv_publicatiedatum` begint pas in 2016.
+
+## Eigen object onder een hoofdgroep, en de legenda — 2026-12-30
+
+- Een klik op een kop in de boom kiest geen object, dus "+ Eigen" gebruikte het vorige. `eigen_plek`
+  kijkt nu eerst naar de aangeklikte rij (`tree_klik`).
+- Zonder object erboven heeft een eigen object eigen eigenschappen (`EigenObject::eigenschappen`).
+  Bestaand is hoogstens 0.18 mm en vervallen krijgt het `V-`-lijntype als dat bestaat; geteld in
+  `all-objects-5-2.csv`. Een oudere versie van de plugin slaat zo'n object over.
+- Legenda: "bestaande situatie" staat altijd bovenaan, van de laag `TOPOGRAFIE_BGT` als de tekening
+  die heeft. Symbolen staan recht (`recht`): tekst horizontaal, stroomrichting naar rechts.
+
+## Kantopsluitingen uit de BGT staan uit — 2026-12-30
+
+Op verzoek van Guido: het werkte nog niet zoals gehoopt, later weer oppakken. Alleen de knop is weg
+(`stijl::KANTEN_AAN`). De regels, de tests en de herkomst (XDATA) op BGT-lijnen blijven, zodat een BGT
+van nu later niet opnieuw gedownload hoeft te worden. Eerst vragen wat er misging.
+
+## KLIC importeren (2026-12-30, v2026.53.4)
+
+- `nlcs_core/src/klic.rs` leest de GML (IMKL) met een eigen kleine XML-lezer, zonder extra
+  afhankelijkheid; de plugin leest de zip met `zip`, alleen met `deflate-flate2`.
+- Discipline altijd `OI`, niet die uit het paneel: `disciplines-5-2.csv` noemt OI "kabels en
+  leidingen, bestaande situatie inclusief te verwijderen".
+- Niet status `V` voor buiten gebruik: `V` is "vervalt tijdens het project". Het object
+  `LOZE LEIDING` zegt wat het is.
+- Draaihoeken in de melding lopen met de klok mee; in de tekening is de hoek dus negatief.
+- Nagemeten op een echte melding (62 MB XML, ruim 40.000 objecten): ongeveer 15 seconden, en alle lagen
+  in de opgeslagen DWG vergeleken met de objectentabellen. Echte meldingen horen niet in de repo.

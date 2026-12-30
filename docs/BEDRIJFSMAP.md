@@ -5,6 +5,7 @@ Met een bedrijfsmap maak je tekenafspraken voor het hele bedrijf:
 - **Objecten en symbolen** staan bij alle tekenaars in de lijst, met `[bedrijf]`
   erachter.
 - **Kleur, lijndikte en lijntype** van een laag gelden voor iedereen.
+- **De stijl van de legenda** is voor iedereen gelijk.
 
 Alleen de beheerders kunnen er iets aan veranderen.
 
@@ -75,7 +76,7 @@ Controleer dit bij minstens één gebruiker voordat je de map breed inzet.
 Dit kan alleen als beheerder.
 
 - **Een object:** kies in de boom het object waar het onder komt en klik op
-  **+ Eigen**.
+  **+ Eigen**. Klikt u op een hoofdgroep, zoals OG, dan komt het object daar direct onder.
 - **Een symbool:** kies de modus Symbolen en een object, en klik op **+ Eigen**
   naast **Invoegen**.
 
@@ -109,6 +110,22 @@ Bij een laag met een afspraak staat onder Eigenschappen **Bedrijfsafspraak**.
 
 **Lagen die al in een tekening staan, veranderen niet vanzelf.** Wijkt zo'n laag af,
 dan staat er **AANGEPAST**. Met **Terug naar standaard** krijgt hij de afspraak.
+
+## Een stijl voor de legenda
+
+Ook dit kan alleen als beheerder.
+
+1. Klik in de tab **Instellingen** op **Stijl van de legenda...**
+2. Kies een stijl, pas hem aan en geef hem een naam.
+3. Kies bij **Bewaren** voor **Voor het hele bedrijf**. Daarna kun je ook aanvinken:
+
+| Vinkje | Wat het doet |
+|---|---|
+| **Iedereen in het bedrijf begint met deze stijl** | Wie zelf niets kiest, krijgt deze stijl. |
+| **Alleen stijlen van het bedrijf toestaan** | Gebruikers kunnen alleen nog uit de bedrijfsstijlen kiezen en ze niet aanpassen. |
+
+Je kunt meer stijlen bewaren, bijvoorbeeld een per opdrachtgever. Legenda's die al in een tekening
+staan, veranderen niet.
 
 ## Wanneer zien anderen een wijziging?
 
@@ -147,6 +164,7 @@ open-nlcs-bedrijf.json     kenmerk; laat dit bestand staan
 objecten/                  één bestand per object
 symbolen/                  één DWG per symbool, in een map per object
 lagen/                     één bestand per laag met een afspraak
+legenda/                   de stijlen van de legenda en de afspraak daarover
 verwijderd/                verwijderde symbolen
 ```
 

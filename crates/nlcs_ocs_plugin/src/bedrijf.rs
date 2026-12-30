@@ -27,11 +27,12 @@ use std::sync::Mutex;
 /// gekoppeld is, is vaak een lege map; zonder deze controle zou de kopie dan
 /// leeggemaakt worden.
 const KENMERK: &str = "open-nlcs-bedrijf.json";
-const SOORTEN: [(&str, &str); 4] = [
+const SOORTEN: [(&str, &str); 5] = [
     ("objecten", "json"),
     ("symbolen", "dwg"),
     ("lagen", "json"),
     ("ondergrond", "json"),
+    ("legenda", "json"),
 ];
 
 /// Hoe een laag er bij het bedrijf uitziet.
@@ -307,6 +308,7 @@ mod tests {
         EigenObject {
             hoofdgroep: "VH".to_string(),
             object: naam.to_string(),
+            eigenschappen: None,
         }
     }
 

@@ -2,6 +2,39 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## v2026.53.4 — KLIC importeren, legenda en dwarsprofiel
+
+- **KLIC importeren** (tab Tools en lint, of typ `KLIC`): kies de zip van het Kadaster en de melding
+  staat in de tekening. Uitpakken hoeft niet; een melding die al is uitgepakt, kan ook. Kabels en
+  leidingen komen op bestaande NLCS-lagen, riool bij RI, en maatvoering en teksten elk op een eigen
+  laag. Weesleidingen en leidingen buiten gebruik zijn herkenbaar, en een eis voorzorgsmaatregel is
+  een doorzichtig vlak. U kiest zelf of de naam van de netbeheerder in de laagnaam komt en of u de
+  kleuren van de NLCS of van de KLIC wilt. Na afloop ziet u per netbeheerder wat er getekend is.
+- **Legenda maken (experimenteel)** (tab Tools en lint, of typ `LEGENDA`): selecteer een stuk situatie, klik een plek,
+  en de verklaring wordt getekend. Elke soort komt er een keer in: lijnen als lijn, arceringen in
+  een vakje, symbolen los. De algemene lijnen staan bovenaan, daarna per vakgebied. De afstand
+  tussen de teksten is vast; wat daar te groot voor is, staat onderaan. Staat er al een legenda in
+  de tekening, dan neemt de tool de kleuren daaruit over. Anders vult u ze in op de plek van `###`.
+- **Stijl van de legenda** (tab Instellingen): kies een kant-en-klaar uiterlijk of maak er zelf een,
+  met een voorbeeld dat meteen meeverandert. Instelbaar zijn de titel, teksthoogtes, maten,
+  kopjes, de volgorde van de disciplines, eigen omschrijvingen (`btt = betontegel`) en vaste
+  kleuren. Een beheerder kan een stijl voor het hele bedrijf bewaren, als standaard instellen en
+  andere stijlen uitsluiten.
+- **Eigen object direct onder een hoofdgroep**: klik in de boom op bijvoorbeeld OG en dan op
+  **+ Eigen**. U kiest zelf de kleur, lijndikte en het lijntype. Voorheen kwam het object onder het
+  vorige gekozen object terecht.
+- **Hoe actueel is de BGT?** Na het downloaden staat in de melding wanneer de BGT in dat gebied voor
+  het laatst is bijgewerkt, ook apart voor de wegen.
+- **Dwarsprofiel (experimenteel)** (tab Tools en lint, of typ `DWARSPROFIEL`): klik op de doorsnedelijn
+  of de letter A in de situatie en daarna op een lege plek, en het profiel komt daar recht onder op 1:50, met banden, opbouw, hoogtes,
+  verkanting, maten, riool en nutstracé. Dit is een eerste versie: een weg van
+  betonstraatstenen met trottoirbanden, eventueel met een trottoir van tegels, in een tekening in
+  meters. Controleer de uitkomst altijd zelf. Kan de tool iets nog niet, dan zegt hij wat.
+- **Diagnose** toont de hele tekst, met een schuifbalk als het venster te klein is. De nieuwste
+  melding staat bovenaan.
+- **Vervallen: Kantopsluitingen tekenen** bij Stijl van de BGT. Het resultaat was nog niet goed
+  genoeg. Lijnen die al getekend zijn, blijven staan.
+
 ## v2026.53.3 — doorsneden, maatvoering en pipet verbeterd
 
 - **Maatvoering houdt de nullen achteraan**: in een tekening in meters staat er nu 2.50 in plaats

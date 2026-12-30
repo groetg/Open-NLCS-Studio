@@ -191,6 +191,9 @@ bruikbaar voor NLCS-werk. Dit project is open source en blijft dat.
 - **Kadaster, GWSW en AHN downloaden** (tab Tools): perceelgrenzen en -nummers, riolering in
   2D of 3D en maaiveldhoogtes, op dezelfde manier als de BGT. Verplaatst u een put, dan gaan de
   aangesloten buizen mee.
+- **KLIC importeren** (tab Tools): kies de zip van het Kadaster, of een melding die al is uitgepakt,
+  en de kabels en leidingen staan op bestaande NLCS-lagen, met symbolen, maatvoering en teksten.
+  Zie [docs/klic.md](docs/klic.md).
 - **Luchtfoto downloaden** (tab Tools): de luchtfoto van PDOK, van 2016 tot nu, op
   RD-coördinaten onder de tekening, met de datum erbij. Met de pijlen ernaast ziet u dezelfde
   plek in een ander jaar. Het bestand komt in een map naast de tekening.
@@ -205,6 +208,11 @@ bruikbaar voor NLCS-werk. Dit project is open source en blijft dat.
 - **Taluds** (tab Tools): taludlijnen tussen een kruin en een teen, in 2D of 3D, op de
   NLCS-lagen. Na een wijziging van de kruin of teen werkt u het talud bij met een
   dubbelklik.
+- **Legenda (experimenteel)** (tab Tools): selecteer een stuk situatie en de plugin tekent de verklaring, met
+  lijnen, arceringen en symbolen op een vaste afstand onder elkaar. Het uiterlijk en de
+  omschrijvingen stelt u zelf in, of voor het hele bedrijf. Controleer de uitkomst zelf.
+- **Dwarsprofiel (experimenteel)** (tab Tools): klik een doorsnedelijn en de plugin tekent het profiel op
+  1:50 uit de hoogtematen, banden en verharding in de situatie. Controleer de uitkomst zelf.
 - **Bedrijfsmap** (tab Instellingen): objecten, symbolen, kleuren, lijndikten en
   lijntypen die voor het hele bedrijf gelden, uit een netwerkmap of een gesynchroniseerde map van SharePoint,
   OneDrive of Nextcloud. **Kies een map die gebruikers alleen kunnen lezen en

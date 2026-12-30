@@ -22,7 +22,7 @@ struct Tool {
     commando: &'static str,
 }
 
-const GROEPEN: [(&str, &str, &[Tool]); 3] = [
+const GROEPEN: [(&str, &str, &[Tool]); 4] = [
     (
         "ondergrond_groep",
         "Ondergrond",
@@ -47,6 +47,13 @@ const GROEPEN: [(&str, &str, &[Tool]); 3] = [
                 uitleg: "Riolering met putten en strengen",
                 icoon: bron::ICOON_RIOOL,
                 commando: bron::CMD_RIOOL,
+            },
+            Tool {
+                id: "klic_importeren",
+                naam: "KLIC",
+                uitleg: "Kabels en leidingen uit een melding",
+                icoon: klic::ICOON_KLIC,
+                commando: klic::CMD_KLIC,
             },
             Tool {
                 id: "ahn_downloaden",
@@ -99,8 +106,28 @@ const GROEPEN: [(&str, &str, &[Tool]); 3] = [
         ],
     ),
     (
+        "maken_groep",
+        "Maken",
+        &[
+            Tool {
+                id: "legenda_maken",
+                naam: "Legenda (experimenteel)",
+                uitleg: "Van een stuk situatie dat u selecteert",
+                icoon: legenda::ICOON_LEGENDA,
+                commando: legenda::CMD_LEGENDA,
+            },
+            Tool {
+                id: "dwarsprofiel_maken",
+                naam: "Dwarsprofiel (experimenteel)",
+                uitleg: "Uit een doorsnedelijn in de situatie",
+                icoon: dwarsprofiel::ICOON_DWARSPROFIEL,
+                commando: dwarsprofiel::CMD_DWARSPROFIEL,
+            },
+        ],
+    ),
+    (
         "controleren_groep",
-        "Controleren",
+        "Hulp",
         &[Tool {
             id: "diagnose",
             naam: "Diagnose",
@@ -254,9 +281,9 @@ mod tests {
     fn lint_en_tabblad_hebben_dezelfde_tools() {
         let groepen = lintgroepen();
         let titels: Vec<_> = groepen.iter().map(|g| g.title).collect();
-        assert_eq!(titels, ["Laag", "Ondergrond", "Bewerken", "Controleren"]);
+        assert_eq!(titels, ["Laag", "Ondergrond", "Bewerken", "Maken", "Hulp"]);
         let aantal: usize = GROEPEN.iter().map(|(_, _, tools)| tools.len()).sum();
-        assert_eq!(aantal, 10);
+        assert_eq!(aantal, 13);
         for (groep, (_, _, tools)) in groepen[1..].iter().zip(&GROEPEN) {
             assert_eq!(groep.tools.len(), tools.len());
             for (item, tool) in groep.tools.iter().zip(*tools) {

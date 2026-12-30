@@ -17,6 +17,7 @@ pub mod eigen_object;
 pub mod error;
 pub mod hatch;
 pub mod kantopsluiting;
+pub mod klic;
 pub mod kolk;
 pub mod layer_name;
 pub mod object;

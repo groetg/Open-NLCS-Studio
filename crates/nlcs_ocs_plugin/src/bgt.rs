@@ -260,7 +260,40 @@ pub(super) struct Topografie {
     /// In graden, linksom.
     hoek: f64,
     tekst: String,
+    /// De dag waarop de bronhouder het object voor het laatst wijzigde, als
+    /// jjjj-mm-dd; leeg als de BGT het niet zegt.
+    gewijzigd: String,
     vorm: Vorm,
+}
+
+/// Hoe actueel de BGT in dit gebied is. Een oude datum kan ook betekenen dat er
+/// buiten niets veranderd is; daarom staat de laatste wijziging voorop.
+fn actualiteit(objecten: &[Topografie]) -> Option<String> {
+    let datum = |iso: &str| {
+        let delen: Vec<&str> = iso.split('-').rev().collect();
+        delen.join("-")
+    };
+    let mut dagen: Vec<&str> = objecten
+        .iter()
+        .map(|o| o.gewijzigd.as_str())
+        .filter(|dag| !dag.is_empty())
+        .collect();
+    dagen.sort_unstable();
+    let laatste = datum(dagen.last()?);
+    let wegen = objecten
+        .iter()
+        .filter(|o| matches!(o.collectie, "wegdeel" | "ondersteunendwegdeel"))
+        .map(|o| o.gewijzigd.as_str())
+        .max()
+        .filter(|dag| !dag.is_empty())
+        .map_or(String::new(), |dag| {
+            format!(", bij de wegen op {}", datum(dag))
+        });
+    let helft = &dagen[(dagen.len() - 1) / 2][..4];
+    Some(format!(
+        "laatst bijgewerkt in dit gebied op {laatste}{wegen}. De helft van de objecten is na \
+         {helft} niet meer gewijzigd"
+    ))
 }
 
 pub(super) fn lees_vorm(geometrie: &Value) -> Option<Vorm> {
@@ -319,6 +352,10 @@ fn lees_topografie(collectie: &'static str, feature: &Value) -> Option<Topografi
             .unwrap_or(0),
         hoek: velden.get("hoek").and_then(Value::as_f64).unwrap_or(0.0),
         tekst: eerste(&["openbareruimtenaam", "tekst"]),
+        gewijzigd: eerste(&["tijdstip_registratie"])
+            .get(..10)
+            .unwrap_or_default()
+            .to_string(),
         vorm: lees_vorm(feature.get("geometry")?)?,
     })
 }
@@ -1703,6 +1740,9 @@ impl NlcsOpentoolPlugin {
                 objecten.len() - zonder_laag - zonder_symbool
             ),
         );
+        if let Some(actueel) = actualiteit(&objecten) {
+            Self::info(state, host, &format!("NLCS BGT: {actueel}."));
+        }
         if zonder_symbool > 0 {
             Self::info(
                 state,
@@ -1768,6 +1808,7 @@ pub(super) fn proefopdracht(vlakken: bool) -> BgtOpdracht {
         hoogteligging: 0,
         hoek: 0.0,
         tekst: String::new(),
+        gewijzigd: String::new(),
         vorm,
     };
     let [x, y] = [121_000.0, 487_000.0];
@@ -1790,6 +1831,29 @@ pub(super) fn proefopdracht(vlakken: bool) -> BgtOpdracht {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn actualiteit_uit_de_registratie() {
+        let object = |collectie: &'static str, dag: &str| {
+            let feature = serde_json::json!({
+                "properties": {"tijdstip_registratie": format!("{dag}T07:25:02Z")},
+                "geometry": {"type": "Point", "coordinates": [1.0, 2.0]},
+            });
+            lees_topografie(collectie, &feature).unwrap()
+        };
+        let objecten = [
+            object("wegdeel", "2021-01-21"),
+            object("pand", "2026-12-22"),
+            object("wegdeel", "2026-08-06"),
+            object("put", "2016-05-05"),
+        ];
+        assert_eq!(
+            actualiteit(&objecten).unwrap(),
+            "laatst bijgewerkt in dit gebied op 22-12-2026, bij de wegen op 06-08-2026. De helft \
+             van de objecten is na 2021 niet meer gewijzigd"
+        );
+        assert_eq!(actualiteit(&[]), None);
+    }
 
     #[test]
     fn tijdstip_in_utc() {

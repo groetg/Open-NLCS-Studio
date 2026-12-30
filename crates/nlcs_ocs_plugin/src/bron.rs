@@ -1524,6 +1524,21 @@ pub(super) struct Melding {
     pub kopieerbaar: bool,
 }
 
+impl Melding {
+    /// Zo hoog als de hele tekst: een tekstvak van de host heeft geen
+    /// schuifbalk, het venster eromheen wel.
+    fn regels(&self) -> u16 {
+        /// Ruim gerekend; er passen er ongeveer honderd op een regel.
+        const TEKENS: usize = 85;
+        let regels = self
+            .tekst
+            .lines()
+            .map(|regel| regel.chars().count().div_ceil(TEKENS).max(1))
+            .sum::<usize>();
+        u16::try_from(regels + 1).unwrap_or(u16::MAX)
+    }
+}
+
 impl InteractiveCommand for Melding {
     fn prompt(&self) -> String {
         format!("NLCS: {}", self.titel)
@@ -1540,7 +1555,7 @@ impl InteractiveCommand for Melding {
                         id: "melding_tekst".to_string(),
                         label: String::new(),
                         default: self.tekst.clone(),
-                        lines: 14,
+                        lines: self.regels(),
                     }
                 } else {
                     DialogControl::InfoText {

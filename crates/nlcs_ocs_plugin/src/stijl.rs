@@ -32,6 +32,8 @@ const AFWIJKING: &str = "stijl_afwijking";
 const TERUG: &str = "stijl_terug";
 const VLAKKEN: &str = "stijl_vlakken";
 const KANTEN: &str = "stijl_kanten";
+/// Staat uit (Guido, 2026-12-30): het resultaat is nog niet goed genoeg.
+const KANTEN_AAN: bool = false;
 const WIJS_AAN: &str = "stijl_wijs_aan";
 const TITEL: &str = "Stijl van de BGT";
 const ALLES_TERUG: &str = "stijl_alles_terug";
@@ -387,7 +389,7 @@ struct StijlDialoog {
     keuze: Arc<Mutex<Option<Aangewezen>>>,
 }
 
-fn keuze(id: &str, label: &str, options: Vec<String>, default_index: usize) -> DialogControl {
+pub(super) fn keuze(id: &str, label: &str, options: Vec<String>, default_index: usize) -> DialogControl {
     DialogControl::Choice {
         id: id.to_string(),
         label: label.to_string(),
@@ -396,7 +398,7 @@ fn keuze(id: &str, label: &str, options: Vec<String>, default_index: usize) -> D
     }
 }
 
-fn vink(id: &str, label: &str, default: bool) -> DialogControl {
+pub(super) fn vink(id: &str, label: &str, default: bool) -> DialogControl {
     DialogControl::Checkbox {
         id: id.to_string(),
         label: label.to_string(),
@@ -404,7 +406,7 @@ fn vink(id: &str, label: &str, default: bool) -> DialogControl {
     }
 }
 
-fn label(id: &str, tekst: String) -> DialogControl {
+pub(super) fn label(id: &str, tekst: String) -> DialogControl {
     DialogControl::Label {
         id: id.to_string(),
         text: tekst,
@@ -412,7 +414,7 @@ fn label(id: &str, tekst: String) -> DialogControl {
     }
 }
 
-fn knop(id: &str, tekst: &str) -> DialogControl {
+pub(super) fn knop(id: &str, tekst: &str) -> DialogControl {
     DialogControl::Button {
         id: id.to_string(),
         label: tekst.to_string(),
@@ -1105,14 +1107,13 @@ impl StijlDialoog {
                 align_v: Some(VerticalAlign::Top),
             })
             .with_control(DialogControl::Row {
-                controls: vec![
-                    vink(
-                        VLAKKEN,
-                        "Gevulde vlakken tonen in deze tekening",
-                        self.vlakken.tonen,
-                    ),
-                    knop(KANTEN, "Kantopsluitingen tekenen"),
-                ],
+                controls: std::iter::once(vink(
+                    VLAKKEN,
+                    "Gevulde vlakken tonen in deze tekening",
+                    self.vlakken.tonen,
+                ))
+                .chain(KANTEN_AAN.then(|| knop(KANTEN, "Kantopsluitingen tekenen")))
+                .collect(),
                 align_h: None,
                 align_v: Some(VerticalAlign::Middle),
             })
