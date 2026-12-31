@@ -2,7 +2,7 @@
 
 In gewone taal, nieuwste bovenaan.
 
-## Nog niet uitgebracht
+## v2026.53.6 — nog niet uitgebracht
 
 - **Nieuw tabblad Ondergrond**: BGT, Kadaster, GWSW, KLIC, AHN, Luchtfoto en Stijl BGT staan nu op een
   eigen tabblad. Op **Tools** blijft staan wat u met uw tekening doet: Bewerken, Maken en Controleren.
@@ -33,8 +33,10 @@ In gewone taal, nieuwste bovenaan.
   - teksthoogte, ook als de schaal niet in de naam van de stijl staat, en de teksthoogte in maatstijlen;
   - lijntype en lijndikte van eigen lagen, waar de NLCS die per element vastlegt;
   - objecten met een vaste kleur of lijntype die nu nog gelijk is aan de laag;
-  - symbolen op een laag die niet op -S eindigt, of op de laag van een ander object;
+  - symbolen op een laag die niet op -S eindigt, ook als ze niet in de NLCS-bibliotheek staan, of op de laag van een ander object;
   - een woord na het streepje dat geen bewerking is: gebruik voor een subobject een underscore.
+- **NLCS-controle: duidelijker over lijndikte.** Bij een dikte die geen NLCS-pen is, staat er nu bijvoorbeeld
+  "0.15 is geen NLCS-pendikte; kies 0.13, 0.18 of 0.25".
 - **NLCS-controle zegt wat hij niet kon bekijken**, met aantallen, in het paneel en in het rapport. Het rapport
   noemt ook de uitgave van de NLCS-gegevens: 5.2.2-acceptance. "Mag wel" heet nu "toegestaan, wel gemeld".
 - **Taluds**: het blok heet nu volgens de NLCS, zoals `SGW-TALUD_1`. Een ouder talud krijgt de nieuwe naam

@@ -337,6 +337,24 @@ impl Inhoud {
         ))
     }
 
+    /// Een symbool met een NLCS-naam dat niet in de bibliotheek van deze versie
+    /// staat. Zonder geïnstalleerde bibliotheek is er niets te zeggen.
+    fn symbool_onbekend(&self, blok: &str) -> Option<(Soort, String)> {
+        let symbool = naam_van_blok(blok).to_uppercase();
+        let stam = symboolstam(zonder_nieuw(&symbool));
+        hoofdgroep_in(stam, 'S')?;
+        let bekend = self
+            .symbolen
+            .iter()
+            .any(|entry| symboolstam(&entry.name).eq_ignore_ascii_case(stam));
+        (!bekend && !self.symbolen.is_empty()).then(|| {
+            (
+                Soort::Afwijking,
+                format!("symbool {symbool} staat niet in de NLCS-bibliotheek"),
+            )
+        })
+    }
+
     /// De teksten waarvan de stijl geen schaal noemt. De schaal komt van de andere
     /// stijlen in de tekening. Past de hoogte bij een daarvan, dan is het goed; is
     /// er precies een schaal en past hij niet, dan is het fout. Anders is het niet
@@ -516,6 +534,9 @@ impl Inhoud {
                     self.symbool_fout(&blok.block_name, naam)
                 }
                 EntityType::Insert(blok) => {
+                    if let Some((soort, tekst)) = self.symbool_onbekend(&blok.block_name) {
+                        meld(soort, Punt::Symbool, tekst);
+                    }
                     self.symbool_op_andere_laag(&blok.block_name, &naam.element)
                 }
                 EntityType::Hatch(hatch) if naam.element.starts_with('A') => {
@@ -761,6 +782,36 @@ mod tests {
         };
         assert_eq!(op("N-SVW-MARKERING_PIJL_RD_2.5"), Some(Soort::Afwijking));
         assert_eq!(op("KADER_A1"), None);
+    }
+
+    /// Deze noordpijl staat in 5.0.2 niet in de tabel (en in 5.2 ook niet).
+    #[test]
+    fn onbekend_symbool_op_een_laag_zonder_s() {
+        let meldingen = |blok: &str| -> Vec<String> {
+            versie::met_versie(0, || {
+                let naam = controle::beoordeel_naam("X-XX-AL-ORIENTATIE-G")
+                    .ok()
+                    .unwrap();
+                let blok = EntityType::Insert(Insert::new(blok, Vector3::ZERO));
+                Inhoud::nieuw(&acadrust::CadDocument::new())
+                    .laag(&naam, &[&blok])
+                    .into_iter()
+                    .map(|b| {
+                        assert_eq!((b.soort, b.punt), (Soort::Afwijking, Punt::Symbool));
+                        b.tekst
+                    })
+                    .collect()
+            })
+        };
+        let uit = meldingen("SAL-ORIENTATIE_NOORDPIJL_HOORN-SO");
+        assert_eq!(uit.len(), 2, "{uit:?}");
+        assert!(uit.iter().any(|t| t.contains("beter op -S")));
+        assert!(uit
+            .iter()
+            .any(|t| t.contains("staat niet in de NLCS-bibliotheek")));
+        // Wel in 5.0.2: alleen de laag. En een gewoon blok is geen symbool.
+        assert_eq!(meldingen("V-SRI-AFSCHEIDER_IBA-SO").len(), 1);
+        assert!(meldingen("KADER_A1").is_empty());
     }
 
     #[test]

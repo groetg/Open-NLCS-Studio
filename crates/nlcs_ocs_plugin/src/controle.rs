@@ -484,6 +484,20 @@ fn dikte_oordeel(nlcs: f64, element: &str, dikte: LineWeight) -> Option<(Soort, 
             format!("lijndikte {dikte:.2}, standaard {nlcs:.2}"),
         ));
     }
+    // Zonder deze uitleg zou er staan dat 0.15 tussen 0.13 en 0.25 niet mag.
+    if !LIJNDIKTEN.iter().any(|d| (d - dikte).abs() < 0.001) {
+        let pennen: Vec<_> = mag.iter().map(|d| format!("{d:.2}")).collect();
+        let kies = match pennen.split_last() {
+            Some((laatste, rest)) if !rest.is_empty() => {
+                format!("{} of {laatste}", rest.join(", "))
+            }
+            _ => pennen.concat(),
+        };
+        return Some((
+            Soort::Fout,
+            format!("{dikte:.2} is geen NLCS-pendikte; kies {kies}"),
+        ));
+    }
     Some((
         Soort::Fout,
         format!(
@@ -1132,6 +1146,23 @@ mod tests {
         assert_eq!(
             dikte_oordeel(0.35, "G", LineWeight::Value(70)).unwrap().1,
             "lijndikte 0.70, hoort 0.35 (mag 0.25 t/m 0.50 zijn)"
+        );
+        let geen_pen = |nlcs, element, dikte| {
+            let (soort, tekst) = dikte_oordeel(nlcs, element, LineWeight::Value(dikte)).unwrap();
+            assert_eq!(soort, Soort::Fout);
+            tekst
+        };
+        assert_eq!(
+            geen_pen(0.18, "A", 15),
+            "0.15 is geen NLCS-pendikte; kies 0.13, 0.18 of 0.25"
+        );
+        assert_eq!(
+            geen_pen(0.35, "GD", 40),
+            "0.40 is geen NLCS-pendikte; kies 0.18, 0.25, 0.35 of 0.50"
+        );
+        assert_eq!(
+            geen_pen(0.13, "G", 15),
+            "0.15 is geen NLCS-pendikte; kies 0.13 of 0.18"
         );
         let vast = dikte_oordeel(0.35, "G", LineWeight::Default).unwrap();
         assert_eq!(vast.0, Soort::Fout);

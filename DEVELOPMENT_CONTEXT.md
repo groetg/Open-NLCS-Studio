@@ -4534,3 +4534,5 @@ van nu later niet opnieuw gedownload hoeft te worden. Eerst vragen wat er misgin
   ons eigen commando sluit daar het paneel. Beide gezien in de host v2026.53. Daarom eerst controleren, dan bewaren.
 - De WH-tabel van 5.0.2 heeft puntkomma's, met komma's in de velden (`255,0`). `parse_row` telt nu welke er meer zijn.
 - HC (houtconstructies) heeft in 5.0.2 geen objecttabel.
+- Versienummer op 2026.53.6 gezet voor de release, op verzoek van Guido: rapporten van voor en na deze
+  wijzigingen zijn zo uit elkaar te houden. De website volgt pas bij de release.
