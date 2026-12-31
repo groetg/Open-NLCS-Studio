@@ -131,6 +131,7 @@ mod controle;
 mod controle_inhoud;
 mod controle_rapport;
 mod dwarsprofiel;
+mod instellingen;
 mod kantopsluiting;
 mod klic;
 mod legenda;
@@ -352,6 +353,8 @@ const CMD_SYMBOOL_WEG: &str = "NLCS_SYMBOOL_VERWIJDEREN";
 const CMD_BEDRIJF_GEBRUIKEN: &str = "NLCS_BEDRIJF_GEBRUIKEN";
 const CMD_BEDRIJF_BIJWERKEN: &str = "NLCS_BEDRIJF_BIJWERKEN";
 const CMD_BEDRIJF_INRICHTEN: &str = "NLCS_BEDRIJF_INRICHTEN";
+/// Opent de PDF met uitleg over de bedrijfsmap.
+const CMD_BEDRIJF_UITLEG: &str = "NLCS_BEDRIJF_UITLEG";
 /// Opent `LaagDialoog`: de afspraak van het bedrijf over de gekozen laag.
 const CMD_BEDRIJF_LAAG: &str = "NLCS_BEDRIJF_LAAG";
 /// Knoppen die alleen iets instellen, met hun commando. Ze hebben zelf geen
@@ -359,10 +362,11 @@ const CMD_BEDRIJF_LAAG: &str = "NLCS_BEDRIJF_LAAG";
 /// herhaalt dat bij een lege Enter. Na "u" met spatie en Enter kwam een net
 /// ongedaan gemaakte wijziging zo meteen weer terug, want U wordt niet
 /// onthouden (OCS v2026.52, `remember_command` in commands/mod.rs).
-const INSTELKNOPPEN: [(&str, &str); 9] = [
+const INSTELKNOPPEN: [(&str, &str); 10] = [
     ("bedrijf_gebruiken", CMD_BEDRIJF_GEBRUIKEN),
     ("bedrijf_bijwerken", CMD_BEDRIJF_BIJWERKEN),
     ("bedrijf_inrichten", CMD_BEDRIJF_INRICHTEN),
+    ("bedrijf_uitleg", CMD_BEDRIJF_UITLEG),
     ("eigenschap_kleur_reset", CMD_EIGENSCHAP_KLEUR_RESET),
     ("eigenschap_plot_aan", CMD_NIET_PLOTTEN),
     ("eigenschap_plot_uit", CMD_NIET_PLOTTEN),
@@ -1020,6 +1024,8 @@ fn wijzig_eigen_objecten(wijzig: impl FnOnce(&mut Vec<EigenObject>)) -> Result<(
 }
 
 const GEEN_BEDRIJFSMAP: &str = "Er is geen bedrijfsmap in gebruik.";
+const BEDRIJF_BEZIG: &str = "Bezig met bijwerken...";
+const BEDRIJF_IN_GEBRUIK: &str = "In gebruik: ";
 const ALLEEN_BEHEER: &str =
     "NLCS: dit is een afspraak van het bedrijf. Alleen een beheerder kan die verwijderen.";
 
@@ -5785,7 +5791,7 @@ impl NlcsOpentoolPlugin {
         if state.wizard.bedrijf_veld.is_empty() {
             state.wizard.bedrijf_melding = GEEN_BEDRIJFSMAP.to_string();
         } else {
-            state.wizard.bedrijf_melding = "Bezig met bijwerken...".to_string();
+            state.wizard.bedrijf_melding = BEDRIJF_BEZIG.to_string();
             Self::werk_bedrijf_later_bij(state);
         }
         Self::toon_bedrijf(state, host);
@@ -7321,84 +7327,9 @@ impl NlcsOpentoolPlugin {
                 Self::hoofdkolom(),
                 tools::tabblad_ondergrond(),
                 tools::tabblad_tools(),
-                Self::instellingen_tab(),
+                instellingen::tab(),
             ],
             default_index: 0,
-        }
-    }
-
-    fn instellingen_tab() -> DialogControl {
-        let knop = |id: &str, label: &str| DialogControl::Button {
-            id: id.to_string(),
-            label: label.to_string(),
-            action: None,
-            align_h: None,
-            width: None,
-        };
-        DialogControl::Column {
-            controls: vec![
-                versie::groep(),
-                DialogControl::Fields {
-                    id: "bedrijf_groep".to_string(),
-                    title: Some("Bedrijfsmap".to_string()),
-                    controls: vec![
-                        DialogControl::InfoText {
-                            text: "Objecten, symbolen en lagen die voor het hele bedrijf gelden. \
-                                   Een netwerkmap, of een map van SharePoint, OneDrive of \
-                                   Nextcloud op deze computer."
-                                .to_string(),
-                            align_h: None,
-                        },
-                        DialogControl::FolderPicker {
-                            id: "bedrijfsmap".to_string(),
-                            label: "Map".to_string(),
-                            default_path: String::new(),
-                        },
-                        DialogControl::Row {
-                            controls: vec![
-                                knop("bedrijf_gebruiken", "Gebruiken"),
-                                knop("bedrijf_bijwerken", "Bijwerken"),
-                                knop("bedrijf_inrichten", "Inrichten"),
-                            ],
-                            align_h: None,
-                            align_v: None,
-                        },
-                        DialogControl::Label {
-                            id: "bedrijf_melding".to_string(),
-                            text: GEEN_BEDRIJFSMAP.to_string(),
-                            align_h: None,
-                        },
-                    ],
-                    collapsed: false,
-                },
-                DialogControl::Fields {
-                    id: "instellingen_groep".to_string(),
-                    title: Some("Tekenen".to_string()),
-                    controls: [
-                        (
-                            "instellingen_open",
-                            "Vakdisciplines en eenheden...",
-                            CMD_INSTELLINGEN,
-                        ),
-                        (
-                            "legendastijl_open",
-                            "Stijl van de legenda...",
-                            legendastijl::CMD_LEGENDA_STIJL,
-                        ),
-                    ]
-                    .map(|(id, label, commando)| DialogControl::Button {
-                        id: id.to_string(),
-                        label: label.to_string(),
-                        action: Some(commando.to_string()),
-                        align_h: None,
-                        width: None,
-                    })
-                    .to_vec(),
-                    collapsed: false,
-                },
-            ],
-            align_h: None,
-            align_v: None,
         }
     }
 
@@ -8125,7 +8056,7 @@ impl NlcsOpentoolPlugin {
         // DEVELOPMENT_CONTEXT.md, v0.5.2) showed the user has no way to
         // tell which version is actually running without typing a command.
         // De versie van de NLCS hoort bij de tekening en staat dus in de tab
-        // Instellingen, zie `versie::groep`.
+        // Instellingen, zie `versie::kaart`.
         let mut panel = PanelDef::new(
             PANEL_ID,
             format!("NLCS laag kiezen — v{}", MANIFEST.version),
@@ -8225,6 +8156,10 @@ impl NlcsOpentoolPlugin {
         .with_tooltip(
             "bedrijf_bijwerken",
             "Haalt de laatste afspraken op. Dat gebeurt ook vanzelf bij het starten.",
+        )
+        .with_tooltip(
+            "bedrijf_uitleg",
+            "Opent een PDF met uitleg voor de beheerder, de tekenaar en ICT. Werkt ook zonder internet.",
         )
         .with_tooltip(
             "bedrijf_inrichten",
@@ -10083,15 +10018,23 @@ impl NlcsOpentoolPlugin {
     fn verwerk_bedrijf(state: &mut PluginState, host: &mut dyn HostApi, uitkomst: BedrijfUitkomst) {
         state.wizard.bedrijf_beheer = uitkomst.beheer;
         let kopie = bedrijfskopie_dir();
+        let tel = |n: usize, een: &str, meer: &str| match n {
+            1 => format!("1 {een}"),
+            _ => format!("{n} {meer}"),
+        };
         let inhoud = format!(
-            "{} objecten, {} symbolen en {} lagen",
-            bedrijf::objecten(&kopie).len(),
-            bedrijf::aantal_symbolen(&kopie),
-            bedrijf::aantal_lagen(&kopie)
+            "{}, {} en {}",
+            tel(bedrijf::objecten(&kopie).len(), "object", "objecten"),
+            tel(bedrijf::aantal_symbolen(&kopie), "symbool", "symbolen"),
+            tel(bedrijf::aantal_lagen(&kopie), "laag", "lagen")
         );
         state.wizard.bedrijf_melding = match &uitkomst.veranderd {
-            Ok(_) if uitkomst.beheer => format!("In gebruik: {inhoud}. U kunt deze map beheren."),
-            Ok(_) => format!("In gebruik: {inhoud}. Alleen een beheerder kan ze wijzigen."),
+            Ok(_) if uitkomst.beheer => {
+                format!("{BEDRIJF_IN_GEBRUIK}{inhoud}. U kunt deze map beheren.")
+            }
+            Ok(_) => {
+                format!("{BEDRIJF_IN_GEBRUIK}{inhoud}. Alleen een beheerder kan ze wijzigen.")
+            }
             Err(e) => format!("Niet bijgewerkt ({e}). De laatste kopie geldt: {inhoud}."),
         };
         if uitkomst.veranderd.is_err() {
@@ -10200,6 +10143,7 @@ impl NlcsOpentoolPlugin {
             ),
         ]);
         values.insert("bedrijf_gebruiken".to_string(), DialogValue::Enabled(!vast));
+        values.extend(instellingen::tekens(&wizard.bedrijf_melding));
         host.update_panel(PANEL_ID, values);
     }
 
@@ -13519,6 +13463,17 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                     beheer: state.wizard.bedrijf_beheer,
                     keuze: Arc::clone(&state.wizard.aangewezen),
                 }));
+                true
+            }
+            CMD_BEDRIJF_UITLEG => {
+                let mut state = self.state.lock().unwrap();
+                match instellingen::open_uitleg() {
+                    Ok(pad) => {
+                        let melding = format!("NLCS: de uitleg wordt geopend: {}", pad.display());
+                        Self::info(&mut state, host, &melding);
+                    }
+                    Err(e) => Self::error(&mut state, host, &format!("NLCS: {e}")),
+                }
                 true
             }
             CMD_BEDRIJF_GEBRUIKEN | CMD_BEDRIJF_BIJWERKEN | CMD_BEDRIJF_INRICHTEN => {
@@ -22507,6 +22462,7 @@ mod tests {
                     find_control(&panel.controls, id),
                     Some(
                         DialogControl::Button { action: None, .. }
+                            | DialogControl::StyledButton { action: None, .. }
                             | DialogControl::ImageButton { action: None, .. }
                     )
                 ),

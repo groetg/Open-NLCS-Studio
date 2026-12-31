@@ -223,7 +223,8 @@ bruikbaar voor NLCS-werk. Dit project is open source en blijft dat.
   lijntypen die voor het hele bedrijf gelden, uit een netwerkmap of een gesynchroniseerde map van SharePoint,
   OneDrive of Nextcloud. **Kies een map die gebruikers alleen kunnen lezen en
   beheerders kunnen bewerken**; die rechten bepalen wie de afspraken kan wijzigen.
-  Lees de [uitleg over de bedrijfsmap](docs/BEDRIJFSMAP.md).
+  Lees de [uitleg over de bedrijfsmap](docs/BEDRIJFSMAP.md),
+  ook als [PDF met plaatjes](crates/nlcs_ocs_plugin/assets/uitleg/bedrijfsmap.pdf).
 - **Eigen afwijkingen**: een kleur/lijndikte/lijntype bewust laten afwijken
   van de NLCS-standaard, opgeslagen en herkenbaar gelabeld als "AANGEPAST" —
   precies zoals NLCS dat toestaat.

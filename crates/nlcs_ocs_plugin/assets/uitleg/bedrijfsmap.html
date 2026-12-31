@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="nl"><head><meta charset="utf-8"><title>De bedrijfsmap inrichten - Open NLCS Studio</title>
+<style>
+@page{size:A4;margin:17mm 18mm 18mm;@bottom-left{content:"Open NLCS Studio - De bedrijfsmap inrichten";font:8.5pt Inter;color:#5b6b6c}@bottom-right{content:counter(page) " / " counter(pages);font:8.5pt Inter;color:#5b6b6c}}
+*{box-sizing:border-box}body{margin:0;font:10.3pt/1.5 Inter,sans-serif;color:#1d2829;-webkit-print-color-adjust:exact}
+.top{background:#15393b;color:#fff;border-radius:4mm;padding:8mm 9mm;display:flex;gap:7mm;align-items:center;margin-bottom:6mm}
+.top svg{width:22mm;height:22mm;flex:none}.top h1{margin:0;font-size:23pt;line-height:1.15}.top p{margin:1.5mm 0 0;color:#d5e4e4;font-size:11pt}
+h2{font-size:15.5pt;color:#15393b;margin:9mm 0 2.5mm;display:flex;align-items:center;gap:3mm;break-after:avoid}
+h2 b{background:#ffd23f;color:#15393b;border-radius:50%;width:9mm;height:9mm;display:inline-flex;align-items:center;justify-content:center;font-size:12.5pt;flex:none}
+.pagina{break-before:page;margin-top:0}
+h3{font-size:11.5pt;margin:5mm 0 1.2mm;color:#15393b;break-after:avoid}
+p{margin:0 0 2.5mm}ul,ol{margin:0 0 3mm;padding-left:6mm}li{margin-bottom:1.1mm}
+table{width:100%;border-collapse:collapse;margin:2mm 0 4mm;break-inside:avoid}th{background:#15393b;color:#fff;text-align:left;font-weight:600}
+th,td{padding:2mm 3mm;border:.3mm solid #c6d3d3;vertical-align:top}tr:nth-child(odd) td{background:#f4f8f8}
+.let{background:#fff6d6;border-left:1.6mm solid #ffd23f;padding:3mm 4mm;margin:3mm 0 4mm;break-inside:avoid}.let p:last-child{margin:0}
+.wie{display:inline-block;background:#e3eeee;color:#15393b;border-radius:3mm;padding:.6mm 3mm;font-size:9pt;font-weight:600;margin-bottom:2mm}
+.beeld{display:flex;gap:7mm;align-items:flex-start;break-inside:avoid;margin:2mm 0 4mm}.beeld>div{flex:1}.beeld figure{margin:0;width:82mm;flex:none}.beeld img{width:100%;border-radius:1.5mm;display:block}
+figcaption{font-size:8.8pt;color:#4d5d5e;margin-top:1mm}
+code{font:9.3pt "DejaVu Sans Mono",monospace;background:#eaf0f0;padding:.3mm 1.2mm;border-radius:1mm}pre{font:9.3pt/1.55 "DejaVu Sans Mono",monospace;background:#eaf0f0;padding:3mm 4mm;border-radius:1.5mm;margin:2mm 0 4mm;break-inside:avoid}
+.kort{display:grid;grid-template-columns:repeat(4,1fr);gap:3mm;margin:3mm 0 5mm}.kort div{border:.4mm solid #3f7f80;border-radius:2.5mm;padding:3.5mm}.kort b{display:block;color:#15393b;font-size:11pt;margin-bottom:.8mm}.kort span{font-size:9.3pt;line-height:1.4;display:block}
+</style></head><body>
+<div class="top"><svg viewBox="0 0 96 96" aria-hidden="true"><rect x="2" y="2" width="92" height="92" rx="20" fill="#15393b" stroke="#3f7f80" stroke-width="3"/><path d="M26 70V26L70 70V26" fill="none" stroke="#ffd23f" stroke-width="8" stroke-linejoin="round" stroke-linecap="round"/><g fill="#fefefe"><rect x="20" y="64" width="12" height="12"/><rect x="20" y="20" width="12" height="12"/><rect x="64" y="64" width="12" height="12"/><rect x="64" y="20" width="12" height="12"/></g></svg>
+<div><h1>De bedrijfsmap inrichten</h1><p>Stap voor stap: één set tekenafspraken voor het hele bedrijf</p></div></div>
+
+<p>Een bedrijfsmap is een gewone map op uw netwerk of in de cloud. Daarin staan de tekenafspraken van uw bedrijf. Open NLCS Studio leest die map bij elke tekenaar, zodat iedereen hetzelfde tekent.</p>
+<p><strong>Dit legt u ermee vast:</strong></p>
+<ul><li>eigen objecten en symbolen, die bij alle tekenaars in de lijst staan met <code>[bedrijf]</code> erachter;</li><li>kleur, lijndikte en lijntype van een laag;</li><li>de stijl van de legenda en van de BGT-ondergrond.</li></ul>
+<h3>In het kort</h3>
+<div class="kort"><div><b>1. Map maken</b><span>Een lege map die elke tekenaar kan openen.</span></div><div><b>2. Rechten</b><span>Tekenaars lezen, een paar beheerders wijzigen.</span></div><div><b>3. Inrichten</b><span>De beheerder klikt één keer op Inrichten.</span></div><div><b>4. Aansluiten</b><span>Elke tekenaar kiest dezelfde map.</span></div></div>
+<table><tr><th style="width:30%">Wie</th><th>Doet wat</th><th style="width:24%">Stappen</th></tr>
+<tr><td><strong>ICT</strong></td><td>Maakt de map en zet de rechten goed</td><td>1 en 2</td></tr>
+<tr><td><strong>Beheerder</strong> (een paar mensen)</td><td>Richt de map in en maakt de afspraken</td><td>3 en 5</td></tr>
+<tr><td><strong>Tekenaar</strong></td><td>Kiest de map en tekent</td><td>4</td></tr></table>
+<p>Heeft u geen ICT-afdeling? Dan doet de beheerder ook stap 1 en 2.</p>
+
+<h2 class="pagina"><b>1</b>Maak de map</h2><span class="wie">ICT of beheerder</span>
+<p>Maak een nieuwe, lege map. Gebruik hem alleen voor dit doel. Hij moet te openen zijn op de computer van elke tekenaar.</p>
+<table><tr><th style="width:32%">Waar</th><th>Zo doet u het</th></tr>
+<tr><td><strong>Netwerkmap</strong></td><td>Bijvoorbeeld <code>N:\CAD\NLCS-bedrijf</code> of <code>\\server\cad\NLCS-bedrijf</code>. Dit is het eenvoudigst als iedereen op hetzelfde netwerk werkt.</td></tr>
+<tr><td><strong>SharePoint of OneDrive</strong></td><td>Laat OneDrive de map naar elke computer synchroniseren. Kies daarna in de plugin die map op de computer.</td></tr>
+<tr><td><strong>Nextcloud</strong></td><td>Laat het Nextcloud-programma de map synchroniseren. Kies daarna de map op de computer.</td></tr></table>
+<div class="let"><p><strong>Een webadres werkt niet.</strong> Begint het met <code>https://</code>, dan is het geen map op de computer. Synchroniseer de map eerst.</p></div>
+
+<h2><b>2</b>Zet de rechten goed</h2><span class="wie">ICT of beheerder</span>
+<p>Dit is de belangrijkste stap. De plugin heeft geen eigen accounts of wachtwoorden: <strong>wie in de map mag schrijven, is beheerder.</strong></p>
+<table><tr><th style="width:32%">Waar staat de map?</th><th>Tekenaars</th><th>Beheerders</th></tr>
+<tr><td>Windows-netwerkmap</td><td>Lezen</td><td>Wijzigen</td></tr><tr><td>SharePoint of OneDrive</td><td>Kan weergeven</td><td>Kan bewerken</td></tr><tr><td>Nextcloud</td><td>Delen zonder bewerkrechten</td><td>Delen met rechten voor maken, bewerken en verwijderen</td></tr></table>
+<ul><li>De rechten gelden voor de map en alles wat erin staat.</li><li>Maak een groep, bijvoorbeeld <em>NLCS-beheer</em>. Een beheerder erbij is dan alleen een wijziging in die groep.</li><li>Op een Windows-netwerkmap tellen de rechten van de share en van de map samen: de strengste geldt.</li></ul>
+<p>De namen van de rechten kunnen per versie iets verschillen.</p>
+
+<h2 class="pagina"><b>3</b>Richt de map in</h2><span class="wie">Beheerder, één keer</span>
+<div class="beeld"><div><ol><li>Open in het NLCS-paneel de tab <strong>Instellingen</strong>.</li><li>Klik bij <strong>Bedrijfsmap</strong> op <strong>Bladeren...</strong> en kies de map.</li><li>Er staat nu: "Dit is nog geen bedrijfsmap." Klik op <strong>Inrichten</strong>.</li></ol><p>De plugin zet een kenmerkbestand en vijf submappen in de map. U hoeft zelf niets in de map te zetten.</p></div><figure><img src="inrichten.png" alt="De kaart Bedrijfsmap met de knop Inrichten"><figcaption>De knop Inrichten verschijnt alleen als het nodig is.</figcaption></figure></div>
+<div class="beeld"><div><p><strong>Gelukt?</strong> Dan staat er een groen vinkje met "In gebruik" en "U kunt deze map beheren."</p><p>De aantallen staan nog op nul. Dat klopt: u heeft nog geen afspraken gemaakt.</p></div><figure><img src="beheerder.png" alt="Melding bij een beheerder"><figcaption>Zo ziet het eruit bij een beheerder.</figcaption></figure></div>
+
+<h2><b>4</b>Sluit de tekenaars aan</h2><span class="wie">Elke tekenaar, één keer</span>
+<div class="beeld"><div><ol><li>Open de tab <strong>Instellingen</strong>.</li><li>Klik op <strong>Bladeren...</strong> en kies dezelfde map.</li><li>Controleer de melding: "Alleen een beheerder kan ze wijzigen."</li></ol><p>Daarna gaat het vanzelf. De plugin haalt de afspraken op bij het starten van Open CAD Studio.</p></div><figure><img src="gebruiker.png" alt="Melding bij een tekenaar"><figcaption>Zo hoort het eruit te zien bij een tekenaar.</figcaption></figure></div>
+<div class="let"><p><strong>Controleer dit bij minstens één tekenaar voordat u verder gaat.</strong> Staat daar "U kunt deze map beheren", dan heeft de tekenaar te veel rechten. Ga terug naar stap 2.</p></div>
+<p>Heeft u veel computers? Dan kan ICT de map voor iedereen tegelijk vastleggen, zie <em>Voor ICT</em>.</p>
+
+<h2 class="pagina"><b>5</b>Maak de afspraken</h2><span class="wie">Beheerder</span>
+<h3>Een object of symbool toevoegen</h3>
+<div class="beeld"><div><ol><li>Kies op de tab <strong>Tekenen</strong> het object waar het onder komt. Klik op een hoofdgroep, zoals OG, om het daar direct onder te zetten.</li><li>Klik op <strong>+ Eigen</strong> en vul de naam in.</li><li>Zet het vinkje bij <strong>Voor het hele bedrijf</strong>.</li></ol><p>Een symbool gaat net zo: kies eerst de modus Symbolen en een object, en klik op <strong>+ Eigen</strong> naast <strong>Invoegen</strong>.</p></div><figure><img src="object.png" alt="Venster om een eigen object toe te voegen"><figcaption>Zonder vinkje is het object alleen voor uzelf.</figcaption></figure></div>
+<h3>Kleur, lijndikte en lijntype van een laag</h3>
+<div class="beeld"><div><ol><li>Kies het object, de status en de modus. Onder <strong>Eigenschappen</strong> staat de laagnaam.</li><li>Klik achter de laagnaam op het <strong>gebouw</strong>, de laatste knop.</li><li>Stel de laag in, kies de soort afspraak en klik op <strong>Opslaan</strong>.</li></ol></div><figure><img src="laagbalk.png" alt="Laagnaam met de knop van het gebouw"><img src="laag.png" style="margin-top:2mm" alt="Venster voor de bedrijfsafspraak van een laag"></figure></div>
+<table><tr><th style="width:27%">Afspraak</th><th>Wat de tekenaar kan</th></tr><tr><td><strong>Vast</strong></td><td>Niets wijzigen aan deze laag in het paneel.</td></tr><tr><td><strong>Standaard</strong></td><td>Begint met de waarden van het bedrijf en mag ervan afwijken.</td></tr><tr><td><strong>Geen afspraak</strong></td><td>De laag volgt weer de NLCS. Deze keuze staat er alleen als er al een afspraak is.</td></tr></table>
+<p>Een afspraak geldt voor precies één laagnaam. Voor Nieuw en Bestaand maakt u dus twee afspraken. Lagen die al in een tekening staan, veranderen niet vanzelf; daar zorgt <strong>Terug naar standaard</strong> voor.</p>
+<h3 class="pagina">De stijl van de legenda en van de BGT</h3>
+<ul><li><strong>Legenda:</strong> tab Instellingen, <strong>Stijl van de legenda...</strong></li><li><strong>BGT:</strong> tab Ondergrond, <strong>Stijl BGT</strong>.</li></ul>
+<p>Pas de stijl aan en kies bij het bewaren <strong>Voor het hele bedrijf</strong>. Bij de legenda kunt u ook aanvinken dat iedereen met deze stijl begint, of dat alleen bedrijfsstijlen zijn toegestaan.</p>
+<h3>Iets verwijderen</h3>
+<p>Een object verwijdert u met <strong>− Eigen</strong>, een symbool met <strong>−</strong>. Wat al in een tekening staat, blijft staan. Een verwijderd symbool komt in de submap <code>verwijderd</code>.</p>
+<h3>Wanneer zien anderen een wijziging?</h3>
+<p>Als zij Open CAD Studio starten, of in de tab Instellingen op <strong>Bijwerken</strong> klikken. Bij SharePoint, OneDrive en Nextcloud moet de wijziging eerst gesynchroniseerd zijn. Is de map niet bereikbaar, bijvoorbeeld onderweg, dan geldt de laatste kopie op de computer.</p>
+
+<h2>Problemen oplossen</h2>
+<table><tr><th style="width:40%">Melding of probleem</th><th>Oplossing</th></tr>
+<tr><td>"Dit is nog geen bedrijfsmap."</td><td>De beheerder klikt eerst op <strong>Inrichten</strong>. Of u koos een submap: kies de map waar <code>open-nlcs-bedrijf.json</code> in staat.</td></tr>
+<tr><td>"Deze map is niet te vinden."</td><td>Kijk of de netwerkmap gekoppeld is, of het synchronisatieprogramma draait.</td></tr>
+<tr><td>"Niet bijgewerkt (...)"</td><td>De map is niet bereikbaar. De laatste kopie blijft gelden. Klik later op <strong>Bijwerken</strong>.</td></tr>
+<tr><td>Het vinkje "Voor het hele bedrijf" ontbreekt</td><td>U heeft geen schrijfrechten op de map, of er is geen bedrijfsmap in gebruik.</td></tr>
+<tr><td>"ICT heeft de bedrijfsmap voor deze computer vastgelegd."</td><td>Alleen ICT kan de map op deze computer wijzigen.</td></tr></table>
+<div class="let"><p><strong>Goed om te weten:</strong> de plugin houdt niemand tegen die in Open CAD Studio zelf een laag aanpast. Het paneel laat wel zien dat de laag afwijkt.</p></div>
+
+<h2 class="pagina">Voor ICT: de map vastleggen</h2>
+<p>U kunt de map per computer vastleggen. Tekenaars hoeven dan niets te kiezen en kunnen ook geen andere map kiezen. Zet het pad op één regel in dit bestand:</p>
+<table><tr><th style="width:27%">Systeem</th><th>Bestand</th></tr><tr><td>Windows</td><td><code>%ProgramData%\Open-NLCS-Studio\bedrijfsmap.txt</code></td></tr><tr><td>Linux en macOS</td><td><code>/etc/open-nlcs-studio/bedrijfsmap.txt</code></td></tr></table>
+<p>Een gesynchroniseerde map staat bij elke gebruiker ergens anders. Gebruik dan een omgevingsvariabele of <code>~</code>:</p>
+<pre>%USERPROFILE%\Bedrijfsnaam\CAD - NLCS-bedrijf</pre>
+<ul><li>Zorg dat alleen een systeembeheerder dit bestand kan wijzigen.</li><li>Laat de beheerder de map eerst inrichten (stap 3). Na het vastleggen kan dat op die computer niet meer.</li></ul>
+<h2>Wat staat er in de map?</h2>
+<pre>open-nlcs-bedrijf.json   kenmerk; laat dit bestand staan
+objecten                 één bestand per object
+symbolen                 één DWG per symbool, in een map per object
+lagen                    één bestand per laag met een afspraak
+ondergrond               de stijl van de BGT
+legenda                  de stijlen van de legenda
+verwijderd               verwijderde symbolen</pre>
+<p>Zonder het kenmerkbestand werkt de plugin niets bij. Zo raakt niemand afspraken kwijt als een netwerkmap even niet gekoppeld is.</p>
+</body></html>

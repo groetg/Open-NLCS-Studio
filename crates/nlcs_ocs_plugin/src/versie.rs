@@ -305,29 +305,30 @@ fn namen() -> Vec<String> {
     VERSIES.iter().map(|v| v.naam.to_string()).collect()
 }
 
-/// De groep in de tab Instellingen.
-pub(super) fn groep() -> DialogControl {
+/// De kaart in de tab Instellingen.
+pub(super) fn kaart() -> DialogControl {
     let keuze = |id: &str, label: &str| DialogControl::Choice {
         id: id.to_string(),
         label: label.to_string(),
         options: namen(),
         default_index: standaard(),
     };
-    DialogControl::Fields {
-        id: "nlcs_versie_groep".to_string(),
-        title: Some("Versie van de NLCS".to_string()),
-        controls: vec![
+    instellingen::kaart(
+        "nlcs_versie_groep",
+        "Versie van de NLCS",
+        "5.0.2 is geldend, 5.2 is een acceptatieversie",
+        r##"<path d="M12 5l7 3.5-7 3.5-7-3.5zM5 12.2l7 3.5 7-3.5M5 15.9l7 3.5 7-3.5"/>"##,
+        vec![
             keuze(KEUZE_TEKENING, "Deze tekening"),
             keuze(KEUZE_NIEUW, "Nieuwe tekeningen"),
             DialogControl::InfoText {
                 text: "De keuze wordt in de tekening bewaard. Wat er al getekend is, verandert \
-                       niet mee. NLCS 5.0.2 is de geldende versie; 5.2 is een acceptatieversie."
+                       niet mee."
                     .to_string(),
                 align_h: None,
             },
         ],
-        collapsed: false,
-    }
+    )
 }
 
 /// Vraagt eenmalig naar de versie van een tekening waar al NLCS-lagen in staan.

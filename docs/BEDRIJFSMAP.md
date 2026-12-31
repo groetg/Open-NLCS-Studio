@@ -9,6 +9,9 @@ Met een bedrijfsmap maak je tekenafspraken voor het hele bedrijf:
 
 Alleen de beheerders kunnen er iets aan veranderen.
 
+Dezelfde uitleg met plaatjes staat in de plugin: tab **Instellingen**, knop
+**Uitleg: zo richt u de bedrijfsmap in (PDF)**.
+
 > De bedrijfsmap werkt vanaf v0.33.0.
 
 ## Welke map kies je?
@@ -54,7 +57,7 @@ rechten van de share en van de map samen: de strengste van de twee telt.
 1. Maak de map en stel de rechten in.
 2. Open in het NLCS-paneel de tab **Instellingen** en kies de map bij
    **Bedrijfsmap**.
-3. Klik op **Inrichten**. De plugin zet er een kenmerkbestand en drie submappen in.
+3. Klik op **Inrichten**. De plugin zet er een kenmerkbestand en vijf submappen in.
 
 **Elke gebruiker daarna:**
 
@@ -93,7 +96,7 @@ Ook dit kan alleen als beheerder.
 
 1. Kies het object, de status en de modus, zodat onder **Eigenschappen** de juiste
    laagnaam staat.
-2. Klik op **Vastleggen voor het bedrijf...**
+2. Klik achter de laagnaam op het **gebouw**, de laatste knop.
 3. Kies kleur, lijndikte en lijntype, en wat voor afspraak het is:
 
 | Keuze | Wat de gebruiker kan |
@@ -164,6 +167,7 @@ open-nlcs-bedrijf.json     kenmerk; laat dit bestand staan
 objecten/                  één bestand per object
 symbolen/                  één DWG per symbool, in een map per object
 lagen/                     één bestand per laag met een afspraak
+ondergrond/                de stijl van de BGT
 legenda/                   de stijlen van de legenda en de afspraak daarover
 verwijderd/                verwijderde symbolen
 ```

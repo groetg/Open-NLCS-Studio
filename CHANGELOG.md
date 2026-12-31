@@ -2,6 +2,14 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## Nog niet uitgebracht
+
+- **De tab Instellingen is overzichtelijker**: elk onderwerp heeft een eigen kaart met een gekleurd icoon.
+  Bij de bedrijfsmap laat een teken meteen zien of alles in orde is (groen vinkje) of dat er iets te doen
+  is (oranje uitroepteken).
+- **Uitleg over de bedrijfsmap als PDF**: de blauwe knop in de tab Instellingen opent een stappenplan met
+  plaatjes voor de beheerder, de tekenaar en ICT. Werkt ook zonder internet.
+
 ## v2026.53.6 — tekenen en controleren volgens NLCS 5.0.2 of 5.2
 
 - **Tekenen volgens NLCS 5.0.2 of 5.2.** U kiest de versie in het paneel, tab **Instellingen**, voor de
