@@ -114,7 +114,7 @@ fn snijpunt(a: Vector2, b: Vector2, p: Vector2, q: Vector2) -> Option<f64> {
     ((0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u)).then(|| t * r.0.hypot(r.1))
 }
 
-fn binnen(punten: &[(f64, f64)], x: f64, y: f64) -> bool {
+pub(crate) fn binnen(punten: &[(f64, f64)], x: f64, y: f64) -> bool {
     let mut in_vlak = false;
     for i in 0..punten.len() {
         let (a, b) = (punten[i], punten[(i + 1) % punten.len()]);

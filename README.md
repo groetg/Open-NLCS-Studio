@@ -183,27 +183,27 @@ bruikbaar voor NLCS-werk. Dit project is open source en blijft dat.
   `%APPDATA%\Open-NLCS-Studio\vakdisciplines.txt`).
 - **NLCS diagnose**: kopieerbare technische info (versie, databron, laatste
   meldingen) voor als er iets misgaat.
-- **Tools in het paneel en in het lint**: beide met dezelfde groepen: Ondergrond, Bewerken en
-  Controleren.
-- **Kadaster, GWSW en AHN downloaden** (tab Tools): perceelgrenzen en -nummers, riolering in
+- **Tools in het paneel en in het lint**: op het tabblad **Ondergrond** staat alles wat u binnenhaalt,
+  op **Tools** wat u met uw tekening doet: Bewerken, Maken en Controleren. Het lint heeft dezelfde groepen.
+- **Kadaster, GWSW en AHN downloaden** (tab Ondergrond): perceelgrenzen en -nummers, riolering in
   2D of 3D en maaiveldhoogtes, op dezelfde manier als de BGT. Verplaatst u een put, dan gaan de
   aangesloten buizen mee.
 - **NLCS-controle** (tab Tools): controleert de tekening aan de checklist van de NLCS 5.2 en zoomt naar
   elke fout. Wat fout is en wat afwijkt maar mag, staat apart. Het rapport komt als PDF naast de tekening, om mee te leveren.
-- **KLIC importeren** (tab Tools): kies de zip van het Kadaster, of een melding die al is uitgepakt,
+- **KLIC importeren** (tab Ondergrond): kies de zip van het Kadaster, of een melding die al is uitgepakt,
   en de kabels en leidingen staan op bestaande NLCS-lagen, met symbolen, maatvoering en teksten.
   Bij Eigenschappen ziet u van elk onderdeel de netbeheerder, en als de melding het geeft het
   materiaal en de diameter. Getoetst aan 46 echte meldingen van 48 netbeheerders.
   Zie [docs/klic.md](docs/klic.md).
-- **Luchtfoto downloaden** (tab Tools): de luchtfoto van PDOK, van 2016 tot nu, op
+- **Luchtfoto downloaden** (tab Ondergrond): de luchtfoto van PDOK, van 2016 tot nu, op
   RD-coördinaten onder de tekening, met de datum erbij. Met de pijlen ernaast ziet u dezelfde
   plek in een ander jaar. Het bestand komt in een map naast de tekening.
 
-  <img src="assets/tools.jpg" alt="Het tabblad Tools en het NLCS-lint met dezelfde tools, en een luchtfoto met de datum erboven in de tekening" width="100%">
+  <img src="assets/tools.jpg" alt="Het tabblad Ondergrond en het NLCS-lint met dezelfde tools, en een luchtfoto met de datum erboven in de tekening" width="100%">
 
   <em>Luchtfoto: Beeldmateriaal Nederland via PDOK, CC BY 4.0.</em>
 
-- **BGT downloaden** (tab Tools): kies een gebied op de kaart of luchtfoto en zet de
+- **BGT downloaden** (tab Ondergrond): kies een gebied op de kaart of luchtfoto en zet de
   bestaande topografie van PDOK op NLCS-lagen, met NLCS-symbolen. De opmaak is per
   gebruiker of bedrijf in te stellen.
 - **Taluds** (tab Tools): taludlijnen tussen een kruin en een teen, in 2D of 3D, op de

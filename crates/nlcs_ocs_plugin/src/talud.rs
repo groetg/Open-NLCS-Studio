@@ -187,7 +187,7 @@ fn boogstukken(straal: f64, hoek: f64, marge: f64) -> usize {
 }
 
 /// De punten van een polylijn met bogen (`bulge`), in het vlak van de polylijn.
-fn met_bogen(hoekpunten: &[(f64, f64, f64)], gesloten: bool, marge: f64) -> Vec<(f64, f64)> {
+pub(crate) fn met_bogen(hoekpunten: &[(f64, f64, f64)], gesloten: bool, marge: f64) -> Vec<(f64, f64)> {
     let mut uit = Vec::new();
     for (i, &(x, y, bulge)) in hoekpunten.iter().enumerate() {
         uit.push((x, y));

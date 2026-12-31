@@ -2,6 +2,18 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## Nog niet uitgebracht
+
+- **Nieuw tabblad Ondergrond**: BGT, Kadaster, GWSW, KLIC, AHN, Luchtfoto en Stijl BGT staan nu op een
+  eigen tabblad. Op **Tools** blijft staan wat u met uw tekening doet: Bewerken, Maken en Controleren.
+  In het lint verandert niets.
+- **Arceringen los per vlak**: bij Arcering en Vlakvulling staat een vinkje **Los per vlak**. Aan: klikt
+  u in meer vlakken, dan wordt elk vlak een eigen arcering. Uit (de standaard): samen zijn ze één object,
+  zoals het was. Een gat hoort altijd bij het vlak eromheen.
+- **Arceringen associatief of niet**: het vinkje **Associatief** ernaast. Aan (de standaard): de arcering
+  past zich aan als u de contour verandert. Uit: hij blijft zoals hij is.
+- De plugin onthoudt beide keuzes, voor alle tekeningen.
+
 ## v2026.53.5 — KLIC-import getoetst aan de praktijk, legenda met netbeheerder
 
 **KLIC importeren, getoetst aan de praktijk.** Netbeheerders vullen een KLIC-melding elk op hun eigen

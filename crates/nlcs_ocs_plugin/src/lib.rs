@@ -123,6 +123,7 @@
 //! DEVELOPMENT_CONTEXT.md voor de volledige motivering.
 
 mod ahn;
+mod arcering;
 mod bedrijf;
 mod bgt;
 mod bron;
@@ -174,6 +175,7 @@ use status::CMD_STATUS_WIJZIGEN;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Instant;
 use talud::{CMD_TALUD, CMD_TALUD_BIJWERKEN, MENU_TALUD_BIJWERKEN};
 
 static MANIFEST: PluginManifest = PluginManifest {
@@ -420,6 +422,8 @@ const ACTIEF_ICON_HOOGTE: f32 = 14.0;
 /// te leiden — bij een data-update moet deze string met de hand meebewegen.
 const NLCS_DATA_VERSIE: &str = "NLCS 5.2";
 const VLAKVULLING_KLEUR_OPTIES: [&str; 2] = ["NLCS-kleur", "Eigen kleur"];
+const ARCERING_ASSOCIATIEF_TOOLTIP: &str = "Aan: een nieuwe arcering past zich aan als u de contour verandert. Uit: de arcering blijft zoals hij is.";
+const ARCERING_LOS_TOOLTIP: &str = "Aan: klikt u in meer vlakken, dan wordt elk vlak een eigen arcering. Uit: samen worden ze één object. Een gat hoort altijd bij het vlak eromheen.";
 const VLAKVULLING_TOOLTIP: &str = "Vlakvulling — effen vulkleur (SOLID) op een eigen -V-laag";
 /// Size of the Sketch preview control (logical pixels) and its inner margin.
 /// Voorbeelden staan naast de keuzelijst en startknop.
@@ -4099,6 +4103,15 @@ struct WizardState {
     /// `hatch_tab` is de tekening waarin die loopt.
     hatch_venster_uit: bool,
     hatch_tab: Option<u64>,
+    /// De tekening waarin een HATCH op een NLCS-laag loopt; alleen wat die
+    /// maakt, wordt gesplitst (niet kopiëren, plakken of opnieuw doen).
+    hatch_los_tab: Option<u64>,
+    /// Wanneer die HATCH klaar was; zie `arcering::NA_AFLOOP`.
+    hatch_los_klaar: Option<Instant>,
+    /// Het eerste vrije handle toen die HATCH begon.
+    hatch_los_vanaf: u64,
+    arcering_associatief: bool,
+    arcering_los: bool,
     /// Het paneel is deze sessie al een keer gevuld en getoond.
     paneel_getoond: bool,
     /// v0.25.0: Vlakvulling colour source (index into VLAKVULLING_KLEUR_OPTIES).
@@ -4228,6 +4241,11 @@ impl Default for WizardState {
             tekst_masker_wacht: None,
             hatch_venster_uit: false,
             hatch_tab: None,
+            hatch_los_tab: None,
+            hatch_los_klaar: None,
+            hatch_los_vanaf: 0,
+            arcering_associatief: true,
+            arcering_los: false,
             paneel_getoond: false,
             vlakvulling_kleur_index: 0,
             vlakvulling_eigen_kleur: None,
@@ -5654,6 +5672,8 @@ impl NlcsOpentoolPlugin {
         // Hoofdgroep one it replaced. See DEVELOPMENT_CONTEXT.md.
         state.vakdiscipline_overrides = load_vakdiscipline_overrides(&vakdiscipline_store_path());
         state.wizard.maatvoering_associatief = laad_maat_associatief();
+        state.wizard.arcering_associatief = arcering::laad_vinkje(arcering::ASSOCIATIEF[0], true);
+        state.wizard.arcering_los = arcering::laad_vinkje(arcering::LOS[0], false);
         let labels = discipline_labels();
         // Default to "WE" (Wegenbouw) the first time ever, per the
         // user's own stated typical practice — only once, via the
@@ -5757,6 +5777,17 @@ impl NlcsOpentoolPlugin {
             Self::render_tree(state, host, focus_id.as_deref());
         }
         Self::update_panel_preview(state, host);
+        let vinkjes = [
+            (arcering::ASSOCIATIEF, state.wizard.arcering_associatief),
+            (arcering::LOS, state.wizard.arcering_los),
+        ];
+        host.update_panel(
+            PANEL_ID,
+            vinkjes
+                .iter()
+                .flat_map(|(ids, aan)| ids.map(|id| (id.to_string(), DialogValue::Bool(*aan))))
+                .collect(),
+        );
         // Als laatste: weigert de host dit, dan kan hij ook waarden erboven
         // geweigerd hebben, en vult de volgende melding het paneel opnieuw.
         state.wizard.paneel_getoond = host.toggle_panel(PANEL_ID, Some(true));
@@ -6597,7 +6628,13 @@ impl NlcsOpentoolPlugin {
             values.insert(knop.id.to_string(), DialogValue::Visible(geometrie_mode));
         }
         let arcering_mode = state.wizard.active_mode == Some(DrawMode::Arcering);
-        for id in ["arcering_groep", "arcering_preview", "arcering_lijst"] {
+        for id in [
+            "arcering_groep",
+            "arcering_preview",
+            "arcering_lijst",
+            arcering::ASSOCIATIEF[0],
+            arcering::LOS[0],
+        ] {
             values.insert(id.to_string(), DialogValue::Visible(arcering_mode));
         }
         values.insert(
@@ -6620,6 +6657,8 @@ impl NlcsOpentoolPlugin {
             "vlakvulling_info",
             "vlakvulling_preview",
             "vlakvulling_kleur",
+            arcering::ASSOCIATIEF[1],
+            arcering::LOS[1],
         ] {
             values.insert(id.to_string(), DialogValue::Visible(vlakvulling_mode));
         }
@@ -7138,12 +7177,13 @@ impl NlcsOpentoolPlugin {
     fn tabbladen() -> DialogControl {
         DialogControl::Tabs {
             id: PANEEL_TABS_ID.to_string(),
-            labels: ["Tekenen", "Tools", "Instellingen"]
+            labels: ["Tekenen", "Ondergrond", "Tools", "Instellingen"]
                 .map(str::to_string)
                 .to_vec(),
             pages: vec![
                 Self::hoofdkolom(),
-                tools::tabblad(),
+                tools::tabblad_ondergrond(),
+                tools::tabblad_tools(),
                 Self::instellingen_tab(),
             ],
             default_index: 0,
@@ -7568,7 +7608,7 @@ impl NlcsOpentoolPlugin {
                     ],
                     align_h: None,
                     align_v: Some(VerticalAlign::Top),
-                }],
+                }, Self::arcering_vinkjes(0)],
                 collapsed: false,
             },
             DialogControl::Fields {
@@ -7616,7 +7656,7 @@ impl NlcsOpentoolPlugin {
                     ],
                     align_h: None,
                     align_v: Some(VerticalAlign::Top),
-                }],
+                }, Self::arcering_vinkjes(1)],
                 collapsed: false,
             },
             // v0.23.0: NLCS dimension styles and explicit start.
@@ -8170,6 +8210,10 @@ impl NlcsOpentoolPlugin {
             "maatvoering_associatief",
             "Aan: een nieuwe maat beweegt mee als u verandert wat hij meet. Uit: de maat blijft staan. Geldt voor nieuwe maten.",
         )
+        .with_tooltip(arcering::ASSOCIATIEF[0], ARCERING_ASSOCIATIEF_TOOLTIP)
+        .with_tooltip(arcering::ASSOCIATIEF[1], ARCERING_ASSOCIATIEF_TOOLTIP)
+        .with_tooltip(arcering::LOS[0], ARCERING_LOS_TOOLTIP)
+        .with_tooltip(arcering::LOS[1], ARCERING_LOS_TOOLTIP)
         .with_tooltip(
             "tekst_start",
             "Maakt de NLCS-tekststijl (bijv. NLCS-ISO-M200-T25) actief en start TEXT op de laag van het gekozen object.",
@@ -8611,6 +8655,12 @@ impl NlcsOpentoolPlugin {
             }
             ("maatvoering_maskeren", "change", Some(DialogValue::Bool(on))) => {
                 state.wizard.maatvoering_maskeren = on;
+            }
+            (id, "change", Some(DialogValue::Bool(on))) if arcering::ASSOCIATIEF.contains(&id) => {
+                state.wizard.arcering_associatief = on;
+            }
+            (id, "change", Some(DialogValue::Bool(on))) if arcering::LOS.contains(&id) => {
+                state.wizard.arcering_los = on;
             }
             ("maatvoering_associatief", "change", Some(DialogValue::Bool(on))) => {
                 state.wizard.maatvoering_associatief = on;
@@ -9737,6 +9787,26 @@ impl NlcsOpentoolPlugin {
             Self::error(state, host, &format!("NLCS maatvoering: {err}"));
         }
         Self::zet_maat_associatief(state, host);
+    }
+
+    /// De vinkjes onder Arcering (0) en Vlakvulling (1).
+    fn arcering_vinkjes(modus: usize) -> DialogControl {
+        DialogControl::Row {
+            controls: vec![
+                DialogControl::Checkbox {
+                    id: arcering::ASSOCIATIEF[modus].to_string(),
+                    label: "Associatief".to_string(),
+                    default: true,
+                },
+                DialogControl::Checkbox {
+                    id: arcering::LOS[modus].to_string(),
+                    label: "Los per vlak".to_string(),
+                    default: false,
+                },
+            ],
+            align_h: None,
+            align_v: None,
+        }
     }
 
     /// Zet DIMASSOC in de tekening naar het vinkje Associatief: 2 is
@@ -11018,6 +11088,16 @@ impl NlcsOpentoolPlugin {
                 "maatvoering_associatief",
                 DialogValue::Bool(wizard.maatvoering_associatief),
             ),
+            (
+                arcering::ASSOCIATIEF[0],
+                DialogValue::Bool(wizard.arcering_associatief),
+            ),
+            (
+                arcering::ASSOCIATIEF[1],
+                DialogValue::Bool(wizard.arcering_associatief),
+            ),
+            (arcering::LOS[0], DialogValue::Bool(wizard.arcering_los)),
+            (arcering::LOS[1], DialogValue::Bool(wizard.arcering_los)),
             (
                 "maatvoering_lengtedecimalen",
                 lijst(cijfers(), wizard.maatvoering_lengtedecimalen as usize),
@@ -12829,6 +12909,8 @@ impl NlcsOpentoolPlugin {
         match command {
             "HATCH" => {
                 host.execute_command("SETVAR HPDLGMODE 0");
+                // Ook als Associatief uitstaat, zie `werk_nieuwe_arcering_af`.
+                host.execute_command("SETVAR HPASSOC 1");
                 state.wizard.hatch_venster_uit = true;
                 state.wizard.hatch_tab = None;
                 let gestart = host.execute_command("-HATCH");
@@ -14383,6 +14465,27 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                         Self::refresh_maatvoering_controls(state, host);
                         Self::apply_selected_maatvoering_style(state, host);
                     }
+                    let associatief = arcering::ASSOCIATIEF.contains(&control_id.as_str());
+                    if action == "change"
+                        && (associatief || arcering::LOS.contains(&control_id.as_str()))
+                    {
+                        let (ids, aan) = if associatief {
+                            (arcering::ASSOCIATIEF, state.wizard.arcering_associatief)
+                        } else {
+                            (arcering::LOS, state.wizard.arcering_los)
+                        };
+                        if let Err(err) = arcering::bewaar_vinkje(ids[0], aan) {
+                            host.push_error(&format!(
+                                "Open NLCS Studio: kon de keuze voor arceringen niet opslaan: {err}"
+                            ));
+                        }
+                        // Arcering en Vlakvulling tonen dezelfde keuze.
+                        host.update_panel(
+                            PANEL_ID,
+                            ids.map(|id| (id.to_string(), DialogValue::Bool(aan)))
+                                .into(),
+                        );
+                    }
                     if control_id == "maatvoering_associatief" && action == "change" {
                         if let Err(err) =
                             bewaar_maat_associatief(state.wizard.maatvoering_associatief)
@@ -14533,6 +14636,13 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                     .as_deref()
                     .is_some_and(|c| c.eq_ignore_ascii_case(&cmd));
                 state.wizard.self_started_command = None;
+                state.wizard.hatch_los_tab = (cmd.eq_ignore_ascii_case("HATCH")
+                    && (is_our_own || state.wizard.auto_layer))
+                    .then_some(tab_id);
+                state.wizard.hatch_los_klaar = None;
+                if state.wizard.hatch_los_tab.is_some() {
+                    state.wizard.hatch_los_vanaf = host.document().header.handle_seed;
+                }
                 if !is_our_own {
                     // Een ander commando: de gemaskeerde tekst komt niet meer.
                     state.wizard.tekst_masker_wacht = None;
@@ -14552,6 +14662,9 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 tab_id,
             } => {
                 let state = self.state.get_mut().unwrap();
+                if state.wizard.hatch_los_klaar.is_none() {
+                    state.wizard.hatch_los_klaar = Some(Instant::now());
+                }
                 if state.wizard.hatch_venster_uit && state.wizard.hatch_tab == Some(tab_id) {
                     Self::herstel_hatch_venster(state, host);
                 }
@@ -14567,6 +14680,7 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 if !added.is_empty() {
                     Self::masker_nieuwe_tekst(state, host, &added);
                 }
+                Self::werk_nieuwe_arcering_af(state, host, (tab_id, version), &added);
                 Self::volg_wijziging(state, host, (tab_id, version), &modified);
             }
             HostNotification::SelectionChangedDigest { .. } => {
@@ -17315,7 +17429,7 @@ mod tests {
         );
         assert_eq!(
             host.executed_commands,
-            vec!["SETVAR HPNAME SOLID", "SETVAR HPDLGMODE 0", "-HATCH"],
+            vec!["SETVAR HPNAME SOLID", "SETVAR HPDLGMODE 0", "SETVAR HPASSOC 1", "-HATCH"],
             "on v2026.51 HPNAME goes through SETVAR, then native HATCH starts"
         );
         assert!(host
@@ -17348,7 +17462,7 @@ mod tests {
             host.hatch_presets,
             vec![("HPNAME".to_string(), "SOLID".to_string())]
         );
-        assert_eq!(host.executed_commands, vec!["SETVAR HPDLGMODE 0", "-HATCH"]);
+        assert_eq!(host.executed_commands, vec!["SETVAR HPDLGMODE 0", "SETVAR HPASSOC 1", "-HATCH"]);
         assert!(host.error_messages.is_empty(), "{:?}", host.error_messages);
     }
 
@@ -18672,6 +18786,7 @@ mod tests {
                 "SETVAR HPNAME AVH-BENTONIET-SO".to_string(),
                 "SETVAR HPSCALE 0.2".to_string(),
                 "SETVAR HPDLGMODE 0".to_string(),
+                "SETVAR HPASSOC 1".to_string(),
                 "-HATCH".to_string()
             ],
             "old host fallback must set HPNAME/HPSCALE through SETVAR before HATCH"
@@ -18711,6 +18826,7 @@ mod tests {
                 "SETVAR HPNAME AVH-BENTONIET-SOD".to_string(),
                 "SETVAR HPSCALE 0.2".to_string(),
                 "SETVAR HPDLGMODE 0".to_string(),
+                "SETVAR HPASSOC 1".to_string(),
                 "-HATCH".to_string()
             ]
         );
@@ -18736,7 +18852,7 @@ mod tests {
                 ("HPSCALE".to_string(), "0.2".to_string())
             ]
         );
-        assert_eq!(host.executed_commands, vec!["SETVAR HPDLGMODE 0", "-HATCH"]);
+        assert_eq!(host.executed_commands, vec!["SETVAR HPDLGMODE 0", "SETVAR HPASSOC 1", "-HATCH"]);
         assert!(
             host.info_messages.last().is_some_and(|m| {
                 m.contains("HATCH gestart met patroon 'AVH-BENTONIET-SOD'")
@@ -20299,7 +20415,7 @@ mod tests {
             &mut host,
             "HATCH"
         ));
-        assert_eq!(host.executed_commands, vec!["SETVAR HPDLGMODE 0", "-HATCH"]);
+        assert_eq!(host.executed_commands, vec!["SETVAR HPDLGMODE 0", "SETVAR HPASSOC 1", "-HATCH"]);
         // Een einde van vóór HATCH of uit een andere tekening telt niet.
         plugin.on_notification_with_host(&mut host, None, melding(1, None));
         plugin.on_notification_with_host(&mut host, None, melding(1, Some("HATCH")));
@@ -20314,6 +20430,69 @@ mod tests {
         assert_eq!(host.run_commands, vec!["SETVAR HPDLGMODE 2"]);
         plugin.on_notification_with_host(&mut host, None, melding(1, None));
         assert_eq!(host.run_commands.len(), 1);
+    }
+
+    /// Los per vlak splitst alleen wat een eigen HATCH maakt, niet wat er na
+    /// afloop bijkomt (plakken, opnieuw doen).
+    #[test]
+    fn alleen_een_nieuwe_hatch_wordt_gesplitst() {
+        use acadrust::entities::{BoundaryEdge, BoundaryPath, Hatch, PolylineEdge};
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        let mut hatch = Hatch::new();
+        hatch.common.handle = Handle::from(7);
+        hatch.is_associative = true;
+        for x in [0.0, 20.0] {
+            let mut pad = BoundaryPath::external();
+            let hoeken = [(x, 0.0), (x + 9.0, 0.0), (x + 9.0, 9.0), (x, 9.0)];
+            pad.add_edge(BoundaryEdge::Polyline(PolylineEdge::new(
+                hoeken.map(|(x, y)| acadrust::types::Vector2::new(x, y)).to_vec(),
+                true,
+            )));
+            hatch.paths.push(pad);
+        }
+        host.batch = vec![EntityType::Hatch(Box::new(hatch))];
+        let status = |naam: Option<&str>| HostNotification::CommandStateChanged {
+            tab_id: 1,
+            command: naam.map(str::to_string),
+        };
+        let erbij = |plugin: &mut NlcsOpentoolPlugin, host: &mut RecordingHost| {
+            let mut state = plugin.state.lock().unwrap();
+            NlcsOpentoolPlugin::werk_nieuwe_arcering_af(
+                &mut state,
+                host,
+                (1, 5),
+                &[Handle::from(7)],
+            );
+            host.added_entities.len()
+        };
+        {
+            let mut state = plugin.state.lock().unwrap();
+            state.wizard.self_started_command = Some("HATCH".to_string());
+        }
+        plugin.on_notification_with_host(&mut host, None, status(Some("HATCH")));
+        assert_eq!(erbij(&mut plugin, &mut host), 0, "vinkje uit");
+        plugin.state.lock().unwrap().wizard.arcering_los = true;
+        assert_eq!(erbij(&mut plugin, &mut host), 1);
+        assert_eq!(host.updated_entities.len(), 1);
+        // De host meldt eerst het einde en dan pas de wijziging.
+        plugin.on_notification_with_host(&mut host, None, status(None));
+        assert_eq!(erbij(&mut plugin, &mut host), 2);
+        assert_eq!(erbij(&mut plugin, &mut host), 2, "commando is klaar");
+
+        // Associatief uit: dezelfde arcering, zonder koppeling met de contour.
+        {
+            let mut state = plugin.state.lock().unwrap();
+            state.wizard.self_started_command = Some("HATCH".to_string());
+            state.wizard.arcering_los = false;
+            state.wizard.arcering_associatief = false;
+        }
+        plugin.on_notification_with_host(&mut host, None, status(Some("HATCH")));
+        assert_eq!(erbij(&mut plugin, &mut host), 2);
+        assert!(matches!(
+            host.updated_entities.last(),
+            Some(EntityType::Hatch(h)) if !h.is_associative && h.paths.len() == 2
+        ));
     }
 
     /// v0.9.0 (review point 2 and 5): the panel label previews the layer

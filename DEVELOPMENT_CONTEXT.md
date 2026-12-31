@@ -4478,3 +4478,19 @@ van nu later niet opnieuw gedownload hoeft te worden. Eerst vragen wat er misgin
   van voor deze versie heeft die gegevens niet; opnieuw importeren.
 - Netbeheerders op dezelfde laag staan op een regel, want de lijn ziet er hetzelfde uit.
 - Laagelement `M` en `T..` slaat de legenda over: maat- en aanhaallijnen hebben dezelfde objectnaam als het net.
+
+## Arcering: Associatief en Los per vlak (2026-12-31)
+
+- `arcering.rs`. HPSEPARATE bestaat niet in OCS v2026.53; `separate` zit alleen in het Hatch-venster en
+  `HATCHEDIT` (optie H). Die laatste legt de delen boven op de lijnen, dus splitst de plugin zelf en zet
+  de nieuwe delen met `set_draw_order` onder het origineel.
+- De host meldt eerst het einde van HATCH en dan pas `DocumentChangedDelta`. Die delta is leeg met
+  `full_refresh_required`, gezien in de host. Daarom onthouden we `handle_seed` bij de start en lezen we
+  de handles daarna met `entities_batch`.
+- Associatief uit gaat niet met HPASSOC 0: zonder contour werkt "achter de contour" niet en bedekt een
+  vlakvulling de lijnen. We starten altijd met HPASSOC 1 en maken de koppeling daarna los.
+- `update_entity` weigert een contour met minder dan drie punten, en een cirkel heeft er twee
+  (`halveer_bogen`). `add_entities` weigert dat niet.
+- `begin_undo_group_joining`: een keer ongedaan maken haalt alles weg. Getest in de host: alle standen
+  van de vinkjes, met een gat, ongedaan maken en opnieuw.
+- Alleen voor HATCH op een NLCS-laag. Met de tool uit doet de plugin niets.

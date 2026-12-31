@@ -1,5 +1,5 @@
-//! De tools op het tabblad Tools en in het lint. Beide komen uit `GROEPEN`, dus
-//! ze staan op dezelfde plek. Een nieuwe tool sluit achteraan in zijn groep aan.
+//! De tools op de tabbladen Ondergrond en Tools en in het lint. Alles komt uit
+//! `GROEPEN`: de eerste groep is het tabblad Ondergrond, de rest staat onder Tools. Een nieuwe tool sluit achteraan in zijn groep aan.
 
 use super::*;
 use ocs_plugin_api::dialog::{HorizontalAlign, ListTreeRow, TextStyle, VerticalAlign};
@@ -238,13 +238,23 @@ fn regel(tool: &Tool) -> DialogControl {
     }
 }
 
-pub(super) fn tabblad() -> DialogControl {
+/// Alles wat u binnenhaalt. Zonder kop, want die staat al op het tabblad.
+pub(super) fn tabblad_ondergrond() -> DialogControl {
+    tabblad(&GROEPEN[..1], false)
+}
+
+/// Alles waarmee u iets met de eigen tekening doet.
+pub(super) fn tabblad_tools() -> DialogControl {
+    tabblad(&GROEPEN[1..], true)
+}
+
+fn tabblad(groepen: &[(&str, &str, &[Tool])], met_kop: bool) -> DialogControl {
     DialogControl::Column {
-        controls: GROEPEN
+        controls: groepen
             .iter()
             .map(|(id, titel, tools)| DialogControl::Fields {
                 id: id.to_string(),
-                title: Some(titel.to_string()),
+                title: met_kop.then(|| titel.to_string()),
                 controls: tools.iter().map(regel).collect(),
                 collapsed: false,
             })
@@ -307,5 +317,6 @@ mod tests {
             }
         }
         assert_eq!(commando_van("boom"), None);
+        assert_eq!(GROEPEN[0].0, "ondergrond_groep");
     }
 }
