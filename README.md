@@ -30,14 +30,14 @@
 
 ## Minder zoeken, meer tekenen
 
-Open NLCS Studio werkt met de officiële **NLCS 5.2**-publicatie van
-[digiGO](https://www.digigo.nu/standaarden/nlcs/). Je kiest wat je wilt
-tekenen; de plugin zet de juiste laag klaar en heeft de NLCS-symbolen bij de
-hand.
+Open NLCS Studio werkt met de officiële **NLCS**-publicaties van
+[digiGO](https://www.digigo.nu/standaarden/nlcs/), en je kiest per tekening
+de versie: **5.0.2 of 5.2**. Je kiest wat je wilt tekenen; de plugin zet de
+juiste laag klaar en heeft de NLCS-symbolen bij de hand.
 
-> **Let op:** NLCS 5.2 is nog een acceptatieversie. Tot digiGO 5.2 actueel maakt (verwacht op
-> 2 maart 2027) geldt NLCS 5.0.2. Controleer welke versie uw opdrachtgever vraagt.
-> Vanaf v2026.53.6 kiest u per tekening of u volgens 5.0.2 of 5.2 tekent (tab Instellingen).
+> **Let op:** NLCS 5.0.2 is de geldende versie, en daarmee beginnen nieuwe tekeningen. NLCS 5.2 is nog een
+> acceptatieversie, tot digiGO hem actueel maakt (verwacht op 2 maart 2027). Controleer welke versie je
+> opdrachtgever vraagt. Kiezen doe je in de tab Instellingen.
 
 <p align="center">
   <img src="assets/plugin.jpg" alt="Open CAD Studio met het NLCS-lint, het paneel NLCS laag kiezen van Open NLCS Studio en een wegontwerp met bovenaanzicht en dwarsprofiel" width="100%">
@@ -151,7 +151,7 @@ bruikbaar voor NLCS-werk. Dit project is open source en blijft dat.
   automatisch meesturen" kun je dat uitzetten.
 - **Vlakvulling**: kies de modus **Vlakvulling** en een object; dat krijgt
   een eigen vulkleurlaag met element `V`, bijvoorbeeld `B-WE-OG-WEG-V`. De
-  laagkleur komt letterlijk uit de NLCS 5.2-objecttabel (`kl_b_v`, `kl_n_v`,
+  laagkleur komt letterlijk uit de NLCS-objecttabel (`kl_b_v`, `kl_n_v`,
   `kl_t_v` of `kl_v_v`, per status): RGB zoals `254,254,254` of ACI-index
   zoals `253`. Je kunt daarnaast **Eigen kleur** kiezen; alleen dan verschijnt
   een kleurenpalet. Het palette noemt de laag en de gekozen vulkleur. **Start

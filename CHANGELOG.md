@@ -2,7 +2,7 @@
 
 In gewone taal, nieuwste bovenaan.
 
-## v2026.53.6 — nog niet uitgebracht
+## v2026.53.6 — tekenen en controleren volgens NLCS 5.0.2 of 5.2
 
 - **Tekenen volgens NLCS 5.0.2 of 5.2.** U kiest de versie in het paneel, tab **Instellingen**, voor de
   tekening die open staat en voor nieuwe tekeningen. De keuze wordt in de tekening bewaard. Boom, symbolen,
@@ -21,7 +21,6 @@ In gewone taal, nieuwste bovenaan.
 - **Arceringen associatief of niet**: het vinkje **Associatief** ernaast. Aan (de standaard): de arcering
   past zich aan als u de contour verandert. Uit: hij blijft zoals hij is.
 - De plugin onthoudt beide keuzes, voor alle tekeningen.
-
 - **Voor alle hoofdgroepen valt op**: de map en de objecten eronder hebben in de boom een paars streepje.
   Ze staan bij elke hoofdgroep, want volgens de NLCS horen ze op de laag van de hoofdgroep die u kiest.
 - **Tekeningen uit andere programma's**: Status wijzigen, de pipet en de legenda herkennen symbolen met `N-`
