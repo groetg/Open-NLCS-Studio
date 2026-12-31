@@ -35,6 +35,9 @@ Open NLCS Studio werkt met de officiële **NLCS 5.2**-publicatie van
 tekenen; de plugin zet de juiste laag klaar en heeft de NLCS-symbolen bij de
 hand.
 
+> **Let op:** NLCS 5.2 is nog een acceptatieversie. Tot digiGO 5.2 actueel maakt (verwacht op
+> 2 maart 2027) geldt NLCS 5.0.2. Controleer welke versie uw opdrachtgever vraagt.
+
 <p align="center">
   <img src="assets/plugin.jpg" alt="Open CAD Studio met het NLCS-lint, het paneel NLCS laag kiezen van Open NLCS Studio en een wegontwerp met bovenaanzicht en dwarsprofiel" width="100%">
 </p>
