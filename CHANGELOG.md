@@ -2,6 +2,13 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## Volgende versie
+
+- De map "Algemene objecten" in de boom heet nu **Voor alle hoofdgroepen**, zoals in de NLCS. De map is
+  een kopje en komt niet in de laagnaam ([#2](https://github.com/groetg/Open-NLCS-Studio/issues/2)).
+- Achter vakdiscipline `XX` staat nu "Onafhankelijk van discipline"; dat was leeg
+  ([#3](https://github.com/groetg/Open-NLCS-Studio/issues/3)).
+
 ## v2026.53.4 — KLIC importeren, NLCS-controle, legenda en dwarsprofiel
 
 - **NLCS-controle** (tab Tools en lint, of typ `NLCSCONTROLE`): controleert de tekening aan de

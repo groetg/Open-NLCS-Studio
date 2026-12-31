@@ -1053,7 +1053,7 @@ fn nlcs_boom() -> &'static ObjectTree {
     })
 }
 
-/// Begin van het id van de tak "Algemene objecten": `ZZ@VH` onder VH.
+/// Begin van het id van de tak "Voor alle hoofdgroepen": `ZZ@VH` onder VH.
 const ALGEMENE_TAK: &str = "ZZ@";
 
 /// De ZZ-objecten (HULPLIJN, PEIL, ...) als kopie onder elke hoofdgroep. NLCS
@@ -1433,7 +1433,11 @@ fn discipline_name_map() -> &'static HashMap<String, String> {
             // `verklaring` is the short name (e.g. "wegen"); `omschrijving`
             // is the long descriptive sentence — short is what belongs in a
             // dropdown label, matching hoofdgroep_name_map's own `naam` use.
-            .map(|d| (d.code.clone(), d.verklaring.clone()))
+            // XX heeft in de NLCS-tabel alleen een omschrijving.
+            .map(|d| match d.verklaring.trim() {
+                "" => (d.code.clone(), d.omschrijving.clone()),
+                _ => (d.code.clone(), d.verklaring.clone()),
+            })
             .collect()
     })
 }
@@ -8773,7 +8777,7 @@ impl NlcsOpentoolPlugin {
             return hoofdgroep_label_for(id).to_uppercase();
         }
         if id.starts_with(ALGEMENE_TAK) {
-            return "ALGEMENE OBJECTEN".to_string();
+            return "VOOR ALLE HOOFDGROEPEN".to_string();
         }
         let Some(obj) = object_tree().get(id) else {
             return id.to_string().to_uppercase();
@@ -9068,7 +9072,7 @@ impl NlcsOpentoolPlugin {
                 .iter()
                 .any(|child| Self::tree_subtree_supported(child, mode, weergave_index));
         }
-        // De tak "Algemene objecten" is zelf geen object, alleen een kop.
+        // De tak "Voor alle hoofdgroepen" is zelf geen object, alleen een kop.
         if object_tree()
             .get(id)
             .is_some_and(|obj| object_supports_mode(obj, mode, weergave_index))
@@ -16592,6 +16596,18 @@ mod tests {
     /// van de actieve modus — daarom opent deze test eerst de
     /// Geometrie-popup (zonder object start de one-shot niets en blijft
     /// de modus actief).
+    /// Issue #3: achter XX stond niets.
+    #[test]
+    fn elke_vakdiscipline_heeft_een_omschrijving() {
+        assert_eq!(
+            discipline_label_for("XX"),
+            "XX — Onafhankelijk van discipline"
+        );
+        for label in discipline_labels() {
+            assert!(!label.trim_end().ends_with('—'), "{label}");
+        }
+    }
+
     #[test]
     fn discipline_filter_limits_tree_and_search() {
         let we_allowed: Vec<String> = discipline_hoofdgroepen("WE")
@@ -22338,7 +22354,7 @@ mod tests {
         assert!(!id_van("KG", "GRENS").contains('@'));
         assert_eq!(
             NlcsOpentoolPlugin::tree_node_label("ZZ@VH", Some("VH")),
-            "ALGEMENE OBJECTEN"
+            "VOOR ALLE HOOFDGROEPEN"
         );
         // De kop is geen object: grijs waar niets kan, open waar wel iets kan.
         let kan = |mode| NlcsOpentoolPlugin::tree_row_supported("ZZ@VH", Some(mode), 0);
@@ -23273,7 +23289,7 @@ mod tests {
             let Some(parent_id) = &obj.kind_van else {
                 continue;
             };
-            // De tak "Algemene objecten" is een kop zonder eigen objectnaam.
+            // De tak "Voor alle hoofdgroepen" is een kop zonder eigen objectnaam.
             if parent_id.starts_with(ALGEMENE_TAK) {
                 continue;
             }
