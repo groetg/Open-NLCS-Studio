@@ -4,6 +4,11 @@ In gewone taal, nieuwste bovenaan.
 
 ## Nog niet uitgebracht
 
+- **Hoofdgroepen inklappen tijdens het zoeken**: zoek je op "goot", dan klap je met een klik RI — RIOLERING
+  dicht en zie je alleen de andere treffers. Hij blijft dicht tot je het zoekveld leegmaakt.
+- **Nieuw venster voor de kleur van een laag**: bij **Andere kleur...** staan alle 255 kleuren direct in
+  beeld, met een knop **Toepassen**. Voorheen bleef een kleurenlijst over het venster heen staan en viel
+  de knop OK buiten beeld.
 - **Vraag naar de bedrijfsmap bij de eerste start**: open je voor het eerst een tekening, dan vraagt de
   plugin één keer of je bedrijf een bedrijfsmap heeft. Je kiest de map, richt hem in als beheerder, of
   werkt zonder. Bij **Later** blijft er een melding boven in de tab Tekenen staan. Is er al een map

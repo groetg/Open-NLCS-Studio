@@ -134,6 +134,7 @@ mod dwarsprofiel;
 mod eerste_start;
 mod instellingen;
 mod kantopsluiting;
+mod kleurvenster;
 mod klic;
 mod legenda;
 mod legendastijl;
@@ -325,7 +326,7 @@ const CMD_VLAKVULLING_START: &str = "NLCS_VLAKVULLING_START";
 /// `GlobalOverrideStore` en is buiten scope van deze stap.
 const CMD_NIET_PLOTTEN: &str = "NLCS_NIET_PLOTTEN";
 const CMD_EIGENSCHAP_KLEUR_RESET: &str = "NLCS_EIGENSCHAP_KLEUR_RESET";
-/// Opent `KleurDialoog`, vanuit het palet.
+/// Opent `kleurvenster::KleurDialoog`, vanuit het palet.
 const CMD_EIGENSCHAP_KLEUR_ANDER: &str = "NLCS_EIGENSCHAP_KLEUR_ANDER";
 /// Toont de kleurkiezer voor een laag die nog volgens de standaard is.
 /// Zet de tool op de laag, modus en instellingen van een object in de tekening.
@@ -4344,6 +4345,9 @@ struct WizardState {
     /// boom, dus één veld). Een lege string betekent "niet filteren";
     /// `render_tree` trimt en lowercase't het woord vóór gebruik.
     tree_search: String,
+    /// De takken die de gebruiker tijdens het zoeken heeft dichtgeklapt. Los van
+    /// `tree_expanded`: leeg zoekveld, dan staat de boom weer zoals hij stond.
+    zoek_dicht: HashSet<String>,
     /// v0.19.0: the last object chosen in each mode, indexed by
     /// `DrawMode::index()` (None = not chosen yet in this plugin session).
     /// Clicking a mode when the current selection cannot use it restores
@@ -4424,6 +4428,7 @@ impl Default for WizardState {
             // zonder modus zou een stand zijn waar je nooit meer in terugkomt.
             active_mode: Some(DrawMode::Geometrie),
             tree_search: String::new(),
+            zoek_dicht: HashSet::new(),
             last_object_by_mode: vec![None; DrawMode::ALL.len()],
             visibility_discipline_index: 0,
         }
@@ -4501,7 +4506,7 @@ enum Aangewezen {
         bedrijf: bool,
     },
     SymboolWeg(PathBuf),
-    /// Uit `KleurDialoog`.
+    /// Uit `kleurvenster::KleurDialoog`.
     Kleur(CadColor),
     /// Uit `StatusDialoog`: van en naar; daarna volgt de selectie.
     StatusKeuze(&'static str, &'static str),
@@ -5056,60 +5061,6 @@ impl InteractiveCommand for EigenWegDialoog {
             return CommandStep::Cancel;
         }
         *self.keuze.lock().unwrap() = Some(Aangewezen::VerwijderEigen(self.object.id.clone()));
-        CommandStep::Done
-    }
-
-    fn on_point(&mut self, _pt: [f64; 3]) -> CommandStep {
-        CommandStep::NeedPoint
-    }
-}
-
-/// Een kleur die niet in het palet staat. De kleurlijst van de host klapt niet
-/// open binnen een `Popup` (gezien in OCS v2026.53), vandaar een venster.
-struct KleurDialoog {
-    nu: CadColor,
-    keuze: Arc<Mutex<Option<Aangewezen>>>,
-}
-
-impl InteractiveCommand for KleurDialoog {
-    fn prompt(&self) -> String {
-        "NLCS: kies de kleur van de laag".to_string()
-    }
-
-    fn modal_dialog(&self) -> Option<DialogDef> {
-        Some(
-            DialogDef::new("Kleur van deze laag")
-                .submit_label("Kiezen")
-                .cancel_label("Annuleren")
-                .with_control(DialogControl::CadColorPicker {
-                    id: "laag_kleur".to_string(),
-                    label: "Kleur".to_string(),
-                    default: self.nu,
-                })
-                // Ruimte voor de lijst: die valt binnen het venster, en het
-                // venster is zo hoog als zijn inhoud.
-                .with_control(DialogControl::Sketch {
-                    id: "ruimte".to_string(),
-                    width: 1.0,
-                    height: 170.0,
-                    items: Vec::new(),
-                })
-                .with_control(DialogControl::InfoText {
-                    text: "Alle 255 kleuren: kies onderaan de lijst voor Kleur kiezen..."
-                        .to_string(),
-                    align_h: None,
-                }),
-        )
-    }
-
-    fn on_dialog_response(&mut self, antwoord: DialogResponse) -> CommandStep {
-        let DialogResponse::Submitted(velden) = antwoord else {
-            return CommandStep::Cancel;
-        };
-        let Some(DialogValue::CadColor(kleur)) = velden.get("laag_kleur") else {
-            return CommandStep::Cancel;
-        };
-        *self.keuze.lock().unwrap() = Some(Aangewezen::Kleur(*kleur));
         CommandStep::Done
     }
 
@@ -5688,6 +5639,8 @@ fn lijntype_keuzes(standaard: &str, huidig: &str, hoofdgroep: &str) -> Keuzes<St
 /// (getrimd; `None` = niet filteren).
 struct TreeRenderCtx<'a> {
     expanded: &'a HashSet<String>,
+    /// Zie `WizardState::zoek_dicht`; telt alleen met een zoekwoord.
+    zoek_dicht: &'a HashSet<String>,
     needle: Option<&'a str>,
     mode: Option<DrawMode>,
     weergave_index: usize,
@@ -8713,6 +8666,9 @@ impl NlcsOpentoolPlugin {
             // boom er direct mee (live filteren).
             ("zoek_object", "change", Some(DialogValue::Text(text))) => {
                 state.wizard.tree_search = text;
+                if state.wizard.tree_search.trim().is_empty() {
+                    state.wizard.zoek_dicht.clear();
+                }
             }
             ("arcering_lijst", "change", Some(DialogValue::Choice { index, .. })) => {
                 state.wizard.arcering_index = index;
@@ -8806,7 +8762,9 @@ impl NlcsOpentoolPlugin {
                 state.wizard.tree_index = index;
                 state.wizard.tree_klik = state.wizard.tree_node_ids.get(index).cloned();
                 if let Some(id) = state.wizard.tree_klik.clone() {
-                    if !Self::tree_children_ids(&id).is_empty()
+                    if !state.wizard.tree_search.trim().is_empty() {
+                        Self::klap_om_bij_zoeken(state, id, action == "toggle");
+                    } else if !Self::tree_children_ids(&id).is_empty()
                         && !state.wizard.tree_expanded.remove(&id)
                     {
                         state.wizard.tree_expanded.insert(id);
@@ -9008,7 +8966,7 @@ impl NlcsOpentoolPlugin {
         expanded: &HashSet<String>,
         allowed: Option<&[String]>,
     ) -> Vec<(String, String, usize)> {
-        Self::flatten_tree_filtered(expanded, allowed, None, None, 0)
+        Self::flatten_tree_filtered(expanded, &HashSet::new(), allowed, None, None, 0)
     }
 
     /// Zevende ronde (2026-12-24): de flatten-stap filtert alléén nog op
@@ -9033,6 +8991,7 @@ impl NlcsOpentoolPlugin {
     /// hem een bruikbare match zit.
     fn flatten_tree_filtered(
         expanded: &HashSet<String>,
+        zoek_dicht: &HashSet<String>,
         allowed: Option<&[String]>,
         needle: Option<&str>,
         mode: Option<DrawMode>,
@@ -9040,6 +8999,7 @@ impl NlcsOpentoolPlugin {
     ) -> Vec<(String, String, usize)> {
         let ctx = TreeRenderCtx {
             expanded,
+            zoek_dicht,
             needle,
             mode,
             weergave_index,
@@ -9056,6 +9016,20 @@ impl NlcsOpentoolPlugin {
         rows
     }
 
+    /// Tijdens het zoeken staat elke tak met treffers open. Een klik op een kop
+    /// of op het driehoekje klapt hem dicht of weer open. Een klik op een object
+    /// kiest het en laat de tak open: de treffers eronder blijven in beeld.
+    fn klap_om_bij_zoeken(state: &mut PluginState, id: String, driehoekje: bool) {
+        let dicht = &mut state.wizard.zoek_dicht;
+        let alleen_kop = object_tree().get(&id).is_none();
+        if !dicht.remove(&id)
+            && (driehoekje || alleen_kop)
+            && !Self::tree_children_ids(&id).is_empty()
+        {
+            dicht.insert(id);
+        }
+    }
+
     /// De rijen die de boom nu toont. Een zoekwoord als "hulplijn" past onder
     /// elke hoofdgroep; is er al een object gekozen, dan blijven de algemene
     /// objecten alleen staan bij de hoofdgroep daarvan en bij AL.
@@ -9066,6 +9040,7 @@ impl NlcsOpentoolPlugin {
         let needle = (!needle.is_empty()).then_some(needle);
         let mut rows = Self::flatten_tree_filtered(
             &state.wizard.tree_expanded,
+            &state.wizard.zoek_dicht,
             allowed.as_deref(),
             needle.as_deref(),
             mode,
@@ -9079,12 +9054,19 @@ impl NlcsOpentoolPlugin {
                 id.split_once('@')
                     .is_none_or(|(_, code)| code == bij || code == "AL")
             });
-            // Een hoofdgroep waar nu niets meer onder staat, valt ook weg.
+            // Een hoofdgroep waar nu niets meer onder staat, valt ook weg,
+            // behalve als de gebruiker hem zelf heeft dichtgeklapt.
+            let dicht: Vec<bool> = rows
+                .iter()
+                .map(|(id, _, _)| state.wizard.zoek_dicht.contains(id))
+                .collect();
             let dieptes: Vec<usize> = rows.iter().map(|(_, _, diepte)| *diepte).collect();
             let mut i = 0;
             rows.retain(|_| {
                 i += 1;
-                dieptes[i - 1] > 0 || dieptes.get(i).is_some_and(|volgende| *volgende > 0)
+                dieptes[i - 1] > 0
+                    || dicht[i - 1]
+                    || dieptes.get(i).is_some_and(|volgende| *volgende > 0)
             });
         }
         rows
@@ -9253,7 +9235,8 @@ impl NlcsOpentoolPlugin {
                 Self::tree_subtree_matches_and_supported(c, needle, ctx.mode, ctx.weergave_index)
             })
         });
-        let is_expanded = ctx.expanded.contains(id) || needle_opens_children;
+        let dichtgeklapt = ctx.needle.is_some() && ctx.zoek_dicht.contains(id);
+        let is_expanded = !dichtgeklapt && (ctx.expanded.contains(id) || needle_opens_children);
         let marker = if children.is_empty() {
             "  "
         } else if is_expanded {
@@ -10888,6 +10871,7 @@ impl NlcsOpentoolPlugin {
         state.wizard.active_mode = Some(mode);
         state.wizard.weergave_index = weergave;
         state.wizard.tree_search.clear();
+        state.wizard.zoek_dicht.clear();
 
         // AL ligt vast op X-XX, zie `compose_layer`; de eigen keuze blijft staan.
         if laag.hoofdgroep != "AL" {
@@ -13979,10 +13963,10 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 };
                 let beeld = Self::laag_beeld(host, &spec, &override_store_path());
                 let aci = Self::eigenschap_kleur_stand(&spec, &beeld.store).aci;
-                host.start_interactive(Box::new(KleurDialoog {
-                    nu: CadColor::Index(u8::try_from(aci).unwrap_or(7)),
-                    keuze: Arc::clone(&state.wizard.aangewezen),
-                }));
+                host.start_interactive(Box::new(kleurvenster::KleurDialoog::new(
+                    u8::try_from(aci).ok().filter(|aci| *aci > 0).unwrap_or(7),
+                    Arc::clone(&state.wizard.aangewezen),
+                )));
                 true
             }
             CMD_EIGENSCHAP_KLEUR_RESET => {
@@ -22915,6 +22899,66 @@ mod tests {
     }
 
     #[test]
+    fn een_hoofdgroep_is_dicht_te_klappen_tijdens_het_zoeken() {
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+        let zoek = |plugin: &mut NlcsOpentoolPlugin, host: &mut RecordingHost, tekst: &str| {
+            plugin.on_notification_with_host(
+                host,
+                None,
+                HostNotification::PanelAction {
+                    panel_id: PANEL_ID.to_string(),
+                    control_id: "zoek_object".to_string(),
+                    action: "change".to_string(),
+                    value: Some(DialogValue::Text(tekst.to_string())),
+                },
+            );
+        };
+        let rijen = |plugin: &NlcsOpentoolPlugin, code: &str| -> usize {
+            let state = plugin.state.lock().unwrap();
+            let ids = &state.wizard.tree_node_ids;
+            ids.iter()
+                .filter(|id| object_tree().get(id).is_some_and(|o| o.hoofdgroep == code))
+                .count()
+        };
+        zoek(&mut plugin, &mut host, "goot");
+        let vh = rijen(&plugin, "VH");
+        assert!(rijen(&plugin, "RI") > 0 && vh > 0);
+
+        select_tree_row(&mut plugin, &mut host, "RI");
+        assert_eq!((rijen(&plugin, "RI"), rijen(&plugin, "VH")), (0, vh));
+        // Verder typen houdt hem dicht, en Volgende slaat hem over.
+        zoek(&mut plugin, &mut host, "goo");
+        assert_eq!(rijen(&plugin, "RI"), 0);
+        assert!(plugin.dispatch(&mut host, CMD_ZOEK_VOLGENDE));
+        // De kop zelf blijft staan, en gaat met een klik weer open.
+        select_tree_row(&mut plugin, &mut host, "RI");
+        assert!(rijen(&plugin, "RI") > 0);
+
+        // Een object kiezen laat zijn tak open.
+        let goot = id_van("VH", "GOOT");
+        zoek(&mut plugin, &mut host, "goot");
+        select_tree_row(&mut plugin, &mut host, &goot);
+        assert_eq!(rijen(&plugin, "VH"), vh);
+
+        // Ook met een gekozen object blijft een dichte kop staan. Een leeg
+        // zoekveld vergeet wat dicht was.
+        select_tree_row(&mut plugin, &mut host, "RI");
+        assert_eq!(rijen(&plugin, "RI"), 0);
+        let staat = |p: &NlcsOpentoolPlugin| {
+            let state = p.state.lock().unwrap();
+            let ids = &state.wizard.tree_node_ids;
+            ids.iter().any(|id| id == "RI")
+        };
+        assert!(staat(&plugin));
+        zoek(&mut plugin, &mut host, "");
+        assert!(plugin.state.lock().unwrap().wizard.zoek_dicht.is_empty());
+        zoek(&mut plugin, &mut host, "goot");
+        assert!(rijen(&plugin, "RI") > 0);
+    }
+
+    #[test]
     fn zoeken_toont_algemene_objecten_bij_de_gekozen_hoofdgroep() {
         let plugin = NlcsOpentoolPlugin::default();
         kies(&plugin, "bestaat niet");
@@ -23192,10 +23236,9 @@ mod tests {
         selecteer_trottoirband_op_de_kop(&plugin);
         let mut host = RecordingHost::default();
         assert!(plugin.dispatch(&mut host, CMD_EIGENSCHAP_KLEUR_ANDER));
-        let mut dialoog = host.interactive.take().expect("kleurvenster");
-        let rgb = DialogValue::CadColor(CadColor::Rgb([10, 20, 30]));
-        let velden = HashMap::from([("laag_kleur".to_string(), rgb)]);
-        dialoog.on_dialog_response(DialogResponse::Submitted(velden));
+        host.interactive.take().expect("kleurvenster");
+        *plugin.state.lock().unwrap().wizard.aangewezen.lock().unwrap() =
+            Some(Aangewezen::Kleur(CadColor::Rgb([10, 20, 30])));
         plugin.on_notification_with_host(
             &mut host,
             None,
