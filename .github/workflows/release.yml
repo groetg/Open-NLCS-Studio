@@ -78,7 +78,8 @@ jobs:
           find data/nlcs/font -maxdepth 1 -type f \( -iname '*.ttf' -o -iname '*.shx' \) \
             -exec cp {} stage/font/ \;
           tar -czf dist/open-nlcs-studio-library.tar.gz -C stage symbolen arceringen font
-          ls -lh dist/open-nlcs-studio-library.tar.gz
+          tar -czf dist/open-nlcs-studio-library-5.0.2.tar.gz -C data/nlcs-5.0.2 symbolen arceringen
+          ls -lh dist/
       - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
-          files: dist/open-nlcs-studio-library.tar.gz
+          files: dist/open-nlcs-studio-library*.tar.gz

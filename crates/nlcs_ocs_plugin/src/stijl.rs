@@ -260,7 +260,11 @@ struct Basis {
 }
 
 fn basis(laag: &LayerName) -> Option<Basis> {
-    let spec = status::spec_voor(laag, "B")?;
+    let laag = LayerName {
+        object: versie::objectnaam(&laag.hoofdgroep, &laag.object),
+        ..laag.clone()
+    };
+    let spec = status::spec_voor(&laag, "B")?;
     let standaard = laag_standaard(&spec)?;
     let store = eigen_keuzes(&spec, &override_store_path());
     let geldt = effective_properties(&standaard.geldt, store.get(&spec.layer_name), None);
@@ -363,7 +367,10 @@ fn nlcs_symbool(
     nlcs.iter()
         .filter(vervangen)
         .find(op_laag)
-        .or_else(|| nlcs.iter().find(|(_, s)| s.eq_ignore_ascii_case(naam)))
+        .or_else(|| {
+            nlcs.iter()
+                .find(|(_, s)| versie::symboolnaam(s).eq_ignore_ascii_case(naam))
+        })
         .or_else(|| nlcs.iter().find(vervangen))
         .map(|(_, symbool)| *symbool)
 }
@@ -876,7 +883,7 @@ impl StijlDialoog {
             symbool = Some(nieuw.map_or(nlcs, String::as_str));
         }
         let beeld = symbool
-            .and_then(|naam| symbool_voor_status(naam, "B", &self.symbolen))
+            .and_then(|naam| symbool_voor_status(versie::symboolnaam(naam), "B", &self.symbolen))
             .and_then(|entry| render_symbol_preview(&entry.path).ok());
         let afwijkend = eigen_kleur.is_some() || lijntype.is_some();
         for (id, zien) in [
@@ -1687,6 +1694,7 @@ impl NlcsOpentoolPlugin {
                 let naam = symboolstam(symboolnaam_van_blok(&blok.block_name));
                 let nlcs = nlcs_symbool(&nlcs, oud, naam, &laag)?;
                 let doel = stijl.symbolen.get(nlcs).map_or(nlcs, String::as_str);
+                let doel = versie::symboolnaam(doel);
                 (!doel.eq_ignore_ascii_case(naam)).then(|| (blok.clone(), doel.to_string()))
             })
             .collect();

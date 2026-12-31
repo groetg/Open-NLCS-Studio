@@ -151,6 +151,13 @@ if (Test-Path $SymbolSource) {
     New-Item -ItemType Directory -Force -Path $NlcsTarget | Out-Null
     New-Item -ItemType Directory -Force -Path (Join-Path $SymbolRoot "eigen") | Out-Null
     Copy-Item -Recurse -Force (Join-Path $SymbolSource "*") $NlcsTarget
+    # Wat in NLCS 5.0.2 anders is, zie data/nlcs-5.0.2/README.md.
+    $OudTarget = Join-Path $SymbolRoot "nlcs-5.0.2"
+    if (Test-Path $OudTarget) {
+        Remove-Item -Recurse -Force $OudTarget
+    }
+    New-Item -ItemType Directory -Force -Path $OudTarget | Out-Null
+    Copy-Item -Recurse -Force "data\nlcs-5.0.2\symbolen\*" $OudTarget
     $Leesmij = Join-Path $SymbolRoot "eigen\LEESMIJ.txt"
     if (-not (Test-Path $Leesmij)) {
         @"
@@ -181,6 +188,7 @@ if (Test-Path $PatternSource) {
     Write-Host "NLCS-arceringen installeren naar $PatternDir ..."
     New-Item -ItemType Directory -Force -Path $PatternDir | Out-Null
     Copy-Item -Recurse -Force (Join-Path $PatternSource "*") $PatternDir
+    Copy-Item -Recurse -Force "data\nlcs-5.0.2\arceringen\*" $PatternDir
     $PatroonAantal = @(Get-ChildItem -Path $PatternDir -Filter *.pat -File).Count
     Write-Host "Arceringen beschikbaar: $PatroonAantal patronen in $PatternDir."
 } else {

@@ -260,7 +260,7 @@ fn veld_svg(naam: &str, patroon: &str) -> String {
 
 /// Elk NLCS-lijntype met zijn patroon, in de volgorde van `lijntype_namen`.
 fn patronen() -> &'static [(String, String)] {
-    static PATRONEN: OnceLock<Vec<(String, String)>> = OnceLock::new();
+    static PATRONEN: PerVersie<Vec<(String, String)>> = PerVersie::new();
     PATRONEN.get_or_init(|| {
         let bron = NlcsOpentoolPlugin::nlcs_linetype_source();
         let blokken: HashMap<String, String> = NlcsOpentoolPlugin::split_linetype_blocks(bron)

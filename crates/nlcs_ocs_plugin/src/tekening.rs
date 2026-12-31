@@ -218,8 +218,12 @@ impl NlcsOpentoolPlugin {
     pub(super) fn plaats_tekening(
         state: &mut PluginState,
         host: &mut dyn HostApi,
-        tekening: Tekening,
+        mut tekening: Tekening,
     ) -> Result<Vec<Handle>, String> {
+        for entiteit in &mut tekening.objecten {
+            let gemeen = entiteit.common_mut();
+            gemeen.layer = versie::laagnaam(&gemeen.layer);
+        }
         let mut lagen: Vec<&str> = tekening
             .objecten
             .iter()

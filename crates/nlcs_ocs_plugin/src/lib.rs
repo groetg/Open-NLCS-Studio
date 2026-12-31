@@ -417,12 +417,6 @@ const BALK_ICON_HOOGTE: f32 = ACTIEF_ICON_HOOGTE + 4.0 + 11.0 * 1.3;
 const PLOT_ICON_HOOGTE: f32 = 18.0;
 /// Met het label eronder even hoog als het Status-veld ernaast.
 const ACTIEF_ICON_HOOGTE: f32 = 14.0;
-/// NLCS-publicatieversie van de ingebedde data: de `*-5-2.csv`-tabellen en
-/// `NLCS-concept-5-2_linetypes.lin` uit de `data/nlcs`-submodule. Vaste
-/// tekenreeks, bewust: `NlcsSnapshot` draagt géén versieveld (gecontroleerd
-/// tegen `crates/nlcs_core/src/snapshot.rs`), dus er is niets programmatisch
-/// te leiden — bij een data-update moet deze string met de hand meebewegen.
-const NLCS_DATA_VERSIE: &str = "NLCS 5.2";
 const VLAKVULLING_KLEUR_OPTIES: [&str; 2] = ["NLCS-kleur", "Eigen kleur"];
 const ARCERING_ASSOCIATIEF_TOOLTIP: &str = "Aan: een nieuwe arcering past zich aan als u de contour verandert. Uit: de arcering blijft zoals hij is.";
 const ARCERING_LOS_TOOLTIP: &str = "Aan: klikt u in meer vlakken, dan wordt elk vlak een eigen arcering. Uit: samen worden ze één object. Een gat hoort altijd bij het vlak eromheen.";
@@ -906,7 +900,7 @@ fn boom_met_eigen(eigen: &[EigenObject]) -> EigenBoom {
     let bedrijf: &'static [EigenObject] = Box::leak(alles.clone().into_boxed_slice());
     alles.extend_from_slice(eigen);
     let alles: &'static [EigenObject] = Box::leak(alles.into_boxed_slice());
-    let boom = || versie::met_versie(versie::TEKENVERSIE, nlcs_boom).met_eigen(alles);
+    let boom = || versie::met_versie(versie::BIBLIOTHEEK, nlcs_boom).met_eigen(alles);
     EigenBoom {
         boom: (!alles.is_empty()).then(|| &*Box::leak(Box::new(boom()))),
         alles,
@@ -1054,7 +1048,7 @@ fn object_tree() -> &'static ObjectTree {
     let eigen = eigen_boom(None);
     match eigen.boom {
         None => nlcs_boom(),
-        Some(boom) if versie::actief() == versie::TEKENVERSIE => boom,
+        Some(boom) if versie::actief() == versie::BIBLIOTHEEK => boom,
         Some(_) => boom_andere_versie(eigen.alles),
     }
 }
@@ -1579,7 +1573,11 @@ fn save_vakdiscipline_overrides(
 /// Where the installer puts the standard NLCS symbol DWGs, preserving the
 /// library subfolders from `data/nlcs/symbolen/autocad` (`SVH`, `SRI`, …).
 fn nlcs_symbols_dir() -> PathBuf {
-    config_dir().join("symbolen").join("nlcs")
+    symbolen_dir().join("nlcs")
+}
+
+fn symbolen_dir() -> PathBuf {
+    config_dir().join("symbolen")
 }
 
 /// The user's own symbol folder: drop `.dwg` files (flat or in subfolders)
@@ -1680,31 +1678,44 @@ fn eigen_symbool_geldt(naam: &str, status_code: &str, weergave_index: usize) -> 
 }
 
 /// Alle symbolen: van het bedrijf, van de gebruiker en van de NLCS.
-///
-/// Van een andere versie van de NLCS staan de bestanden er niet; dan komen de
-/// namen uit de tabel en is het pad leeg.
 fn alle_symbolen() -> Vec<SymbolEntry> {
     let map = bedrijf::symbolen(&bedrijfskopie_dir());
     let mut entries = collect_symbol_entries(Path::new(""), &map);
     for entry in &mut entries {
         entry.bedrijf = true;
     }
-    entries.extend(collect_symbol_entries(
-        &match versie::actief() {
-            versie::TEKENVERSIE => nlcs_symbols_dir(),
-            _ => PathBuf::new(),
-        },
-        &eigen_symbols_dir(),
-    ));
-    if versie::actief() != versie::TEKENVERSIE {
-        entries.extend(snapshot().symbolen.iter().map(|naam| SymbolEntry {
-            name: naam.clone(),
-            path: PathBuf::new(),
-            eigen: false,
-            bedrijf: false,
-            object: None,
-        }));
+    entries.extend(collect_symbol_entries(Path::new(""), &eigen_symbols_dir()));
+    entries.extend(nlcs_symbolen());
+    entries
+}
+
+/// De symbolen van de actieve versie van de NLCS. In de grote bibliotheek
+/// staan die van 5.2; een andere versie gebruikt daarvan alleen wat gelijk is.
+fn nlcs_symbolen() -> Vec<SymbolEntry> {
+    let mut entries = collect_symbol_entries(&nlcs_symbols_dir(), Path::new(""));
+    let Some(map) = versie::VERSIES[versie::actief()].eigen_symbolen else {
+        return entries;
+    };
+    let anders = collect_symbol_entries(&symbolen_dir().join(map), Path::new(""));
+    let mut namen: HashMap<String, &String> = snapshot()
+        .symbolen
+        .iter()
+        .map(|naam| (naam.to_uppercase(), naam))
+        .collect();
+    for entry in &anders {
+        namen.remove(&entry.name.to_uppercase());
     }
+    entries.retain(|entry| namen.remove(&entry.name.to_uppercase()).is_some());
+    entries.extend(anders);
+    // Zonder bestand toch noemen: de controle hoeft alleen de naam te kennen.
+    entries.extend(namen.into_values().map(|naam| SymbolEntry {
+        name: naam.clone(),
+        path: PathBuf::new(),
+        eigen: false,
+        bedrijf: false,
+        object: None,
+    }));
+    entries.sort_by_key(|entry| entry.name.to_lowercase());
     entries
 }
 
@@ -2086,17 +2097,18 @@ fn symbol_token_score(a: &str, b: &str) -> f32 {
     0.0
 }
 
-/// Official object → symbol relation from the NLCS 5.0.2 linked-data
+/// Official object → symbol relation, per NLCS version, from the linked-data
 /// publication (SPARQL `query objects`, also discussed in issue #584).
 /// `data/object_symbolen.tsv` has one row per object/symbol pair; symbol
 /// groups are expanded to their leaf DWG symbols. Keyed by hoofdgroep and
 /// object name so a lookup needs no allocation.
-static OFFICIAL_SYMBOLS: OnceLock<HashMap<String, HashMap<String, Vec<String>>>> = OnceLock::new();
+static OFFICIAL_SYMBOLS: PerVersie<HashMap<String, HashMap<String, Vec<String>>>> =
+    PerVersie::new();
 
 fn official_symbol_map() -> &'static HashMap<String, HashMap<String, Vec<String>>> {
     OFFICIAL_SYMBOLS.get_or_init(|| {
         let mut map: HashMap<String, HashMap<String, Vec<String>>> = HashMap::new();
-        for line in include_str!("../data/object_symbolen.tsv").lines().skip(1) {
+        for line in versie::VERSIES[versie::actief()].koppelingen.lines().skip(1) {
             let mut fields = line.split('\t');
             let (Some(hoofdgroep), Some(object), Some(symbol)) =
                 (fields.next(), fields.next(), fields.next())
@@ -2488,10 +2500,24 @@ fn arcering_label(a: &Arcering) -> String {
     }
 }
 
+/// De groep arceringen van een object. De tabellen van 5.0.2 noemen die niet;
+/// dan geldt die van hetzelfde object in 5.2 (155 van de 166 objecten met een
+/// arcering hebben zo een patroon dat ook in 5.0.2 bestaat).
+fn aobject_van(obj: &nlcs_core::object::NlcsObject) -> &str {
+    if !obj.aobject.is_empty() || versie::actief() == versie::BIBLIOTHEEK {
+        return &obj.aobject;
+    }
+    versie::met_versie(versie::BIBLIOTHEEK, nlcs_boom)
+        .get(&obj.id)
+        .map_or("", |obj| &obj.aobject)
+}
+
 /// NLCS patterns belonging to an object's `aobject` group. Exact matches
 /// on `searchterm`, full pattern name or short name win; otherwise the
 /// group is a family such as `ACO` or `AGW-GROND` and every pattern whose
 /// name starts with `GROUP-` or `GROUP_` is offered (v0.21.0).
+///
+/// Zie `aobject_van` voor de groep van een object.
 fn arcering_candidates_for_aobject(aobject: &str, rows: &[Arcering]) -> Vec<Arcering> {
     let key = aobject.trim().to_uppercase();
     if key.is_empty() {
@@ -2609,6 +2635,11 @@ fn opencadstudio_config_dir() -> PathBuf {
 /// one compressed archive; the plugin downloads and installs it once in the
 /// background after installation through Open CAD Studio's Plugin Manager.
 const LIBRARY_ASSET: &str = "open-nlcs-studio-library.tar.gz";
+/// De 829 symbolen die in NLCS 5.0.2 anders zijn dan in 5.2 of daar niet meer
+/// bestaan (17 MB), en de 86 arceringen die alleen in 5.0.2 staan. Zie
+/// `data/nlcs-5.0.2` en `nlcs_symbolen`.
+const LIBRARY_ASSET_502: &str = "open-nlcs-studio-library-5.0.2.tar.gz";
+const SYMBOLEN_502: usize = 829;
 const LIBRARY_MARKER: &str = "bibliotheek-versie.txt";
 /// The official library contains 5910 symbols. A manual/test installation
 /// older than this marker mechanism is accepted when it has at least this
@@ -2621,9 +2652,17 @@ fn library_marker_path() -> PathBuf {
     config_dir().join(LIBRARY_MARKER)
 }
 
-fn library_archive_url() -> String {
+fn symbolen_502_dir() -> PathBuf {
+    symbolen_dir().join("nlcs-5.0.2")
+}
+
+fn library_502_ready() -> bool {
+    count_files_with_extension(&symbolen_502_dir(), "dwg") >= SYMBOLEN_502
+}
+
+fn library_archive_url(asset: &str) -> String {
     format!(
-        "https://github.com/groetg/Open-NLCS-Studio/releases/download/v{}/{LIBRARY_ASSET}",
+        "https://github.com/groetg/Open-NLCS-Studio/releases/download/v{}/{asset}",
         MANIFEST.version
     )
 }
@@ -2885,43 +2924,56 @@ fn extract_library_archive(archive: &Path, destination: &Path) -> Result<(), Str
     Ok(())
 }
 
-fn install_library_blocking() -> Result<usize, String> {
+/// Haalt een archief op, pakt het uit en geeft de map aan `plaats`.
+fn install_archive(
+    asset: &str,
+    plaats: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<(), String> {
     let root = config_dir();
-    std::fs::create_dir_all(&root)
-        .map_err(|e| format!("kon {} niet aanmaken: {e}", root.display()))?;
-    let _lock = acquire_library_lock()?;
-    let archive = root.join(LIBRARY_ASSET);
+    let archive = root.join(asset);
     let temporary = root.join("bibliotheek-tmp");
     let _ = std::fs::remove_file(&archive);
     let _ = std::fs::remove_dir_all(&temporary);
-
-    if let Err(err) = download_library_archive(&library_archive_url(), &archive) {
-        let _ = std::fs::remove_file(&archive);
-        return Err(err);
-    }
-    if let Err(err) = extract_library_archive(&archive, &temporary) {
-        let _ = std::fs::remove_file(&archive);
-        let _ = std::fs::remove_dir_all(&temporary);
-        return Err(err);
-    }
-    if let Err(err) = copy_tree_merge(&temporary.join("symbolen"), &nlcs_symbols_dir())
-        .and_then(|_| copy_tree_merge(&temporary.join("arceringen"), &patterns_dir()))
-        .and_then(|_| copy_font_files(&temporary.join("font"), &fonts_dir()))
-    {
-        let _ = std::fs::remove_file(&archive);
-        let _ = std::fs::remove_dir_all(&temporary);
-        return Err(err);
-    }
-
-    let count = count_files_with_extension(&nlcs_symbols_dir(), "dwg");
+    let uitkomst = download_library_archive(&library_archive_url(asset), &archive)
+        .and_then(|()| extract_library_archive(&archive, &temporary))
+        .and_then(|()| plaats(&temporary));
     let _ = std::fs::remove_file(&archive);
     let _ = std::fs::remove_dir_all(&temporary);
-    if count < MIN_LIBRARY_SYMBOLS {
-        return Err(format!(
-            "er zijn maar {count} NLCS-symbolen uitgepakt; verwacht minstens {MIN_LIBRARY_SYMBOLS}"
-        ));
+    uitkomst
+}
+
+/// Installeert wat er ontbreekt en geeft het aantal nieuwe symbolen.
+fn install_library_blocking() -> Result<usize, String> {
+    let _lock = acquire_library_lock()?;
+    let mut count = 0;
+    if !library_ready() {
+        install_archive(LIBRARY_ASSET, |map| {
+            copy_tree_merge(&map.join("symbolen"), &nlcs_symbols_dir())?;
+            copy_tree_merge(&map.join("arceringen"), &patterns_dir())?;
+            copy_font_files(&map.join("font"), &fonts_dir())
+        })?;
+        count = count_files_with_extension(&nlcs_symbols_dir(), "dwg");
+        if count < MIN_LIBRARY_SYMBOLS {
+            return Err(format!(
+                "er zijn maar {count} NLCS-symbolen uitgepakt; verwacht minstens {MIN_LIBRARY_SYMBOLS}"
+            ));
+        }
+        write_library_marker()
+            .map_err(|e| format!("kon de bibliotheekversie niet vastleggen: {e}"))?;
     }
-    write_library_marker().map_err(|e| format!("kon de bibliotheekversie niet vastleggen: {e}"))?;
+    if !library_502_ready() {
+        install_archive(LIBRARY_ASSET_502, |map| {
+            copy_tree_merge(&map.join("symbolen"), &symbolen_502_dir())?;
+            copy_tree_merge(&map.join("arceringen"), &patterns_dir())
+        })?;
+        let nieuw = count_files_with_extension(&symbolen_502_dir(), "dwg");
+        if nieuw < SYMBOLEN_502 {
+            return Err(format!(
+                "er zijn maar {nieuw} symbolen van NLCS 5.0.2 uitgepakt; verwacht {SYMBOLEN_502}"
+            ));
+        }
+        count += nieuw;
+    }
     Ok(count)
 }
 
@@ -2956,7 +3008,7 @@ fn open_paneel_later(host: &dyn HostApi) {
 /// far too large for the plugin package. Running this in a worker thread
 /// keeps Open CAD Studio responsive while roughly 560 MB is extracted.
 fn ensure_library_available(host: &mut dyn HostApi) {
-    if library_ready() {
+    if library_ready() && library_502_ready() {
         return;
     }
     let Some(sender) = host.plugin_request_sender() else {
@@ -2966,14 +3018,14 @@ fn ensure_library_available(host: &mut dyn HostApi) {
         return;
     }
     let _ = sender.post(ocs_plugin_api::ipc::protocol::PluginRequest::PushInfo(
-        "Open NLCS Studio: NLCS-bibliotheek ontbreekt; wordt eenmalig op de achtergrond gedownload en geïnstalleerd.".to_string(),
+        "Open NLCS Studio: de NLCS-bibliotheek is niet compleet; wat ontbreekt wordt eenmalig op de achtergrond gedownload en geïnstalleerd.".to_string(),
     ));
     let spawned = std::thread::Builder::new()
         .name("nlcs-bibliotheek".to_string())
         .spawn(move || match install_library_blocking() {
             Ok(count) => {
                 let _ = sender.post(ocs_plugin_api::ipc::protocol::PluginRequest::PushInfo(
-                    format!("Open NLCS Studio: NLCS-bibliotheek geïnstalleerd ({count} symbolen)."),
+                    format!("Open NLCS Studio: NLCS-bibliotheek geïnstalleerd ({count} symbolen erbij)."),
                 ));
             }
             Err(err) => {
@@ -4402,6 +4454,8 @@ enum LayerPlan {
 
 /// Wat de gebruiker in de tekening heeft aangewezen, en waarvoor.
 enum Aangewezen {
+    /// Uit `versie::VersieDialoog`: de versie, en het commando dat daarop wacht.
+    Versie(usize, String),
     Pipet(Handle),
     Match(Vec<Handle>),
     /// Uit `EigenObjectDialoog`: het nieuwe object, of waarom het niet kan.
@@ -5435,7 +5489,7 @@ const VOORBEELD_TEKENS: usize = 7;
 /// alleen tekst tonen. Vereenvoudigd: lengtes in twee stappen, en een NLCS-vorm
 /// zonder gangbaar teken wordt een ruitje.
 fn lijntype_voorbeeld(naam: &str) -> Option<String> {
-    static VOORBEELDEN: OnceLock<HashMap<String, String>> = OnceLock::new();
+    static VOORBEELDEN: PerVersie<HashMap<String, String>> = PerVersie::new();
     if naam.eq_ignore_ascii_case("CONTINUOUS") {
         return Some("─".repeat(VOORBEELD_TEKENS));
     }
@@ -5540,7 +5594,7 @@ fn render_waarschuwing(tekst: String) -> Vec<SketchItem> {
 
 /// Alle NLCS-lijntypen op alfabet, met CONTINUOUS voorop.
 fn lijntype_namen() -> &'static [String] {
-    static NAMEN: OnceLock<Vec<String>> = OnceLock::new();
+    static NAMEN: PerVersie<Vec<String>> = PerVersie::new();
     NAMEN.get_or_init(|| {
         let bron = NlcsOpentoolPlugin::nlcs_linetype_source();
         let mut namen: Vec<String> = NlcsOpentoolPlugin::split_linetype_blocks(bron)
@@ -5661,7 +5715,7 @@ impl NlcsOpentoolPlugin {
     /// third of these linetypes instead of the current honest "file
     /// missing" warning, so we deliberately do not.
     fn nlcs_linetype_source() -> &'static str {
-        include_str!("../../../data/nlcs/lijntypes/NLCS-concept-5-2_linetypes.lin")
+        versie::VERSIES[versie::actief()].lijntypes
     }
 
     /// The `*NAME,description` blocks of a `.lin` source, split so a caller
@@ -5751,6 +5805,7 @@ impl NlcsOpentoolPlugin {
         state.wizard.maatvoering_associatief = laad_maat_associatief();
         state.wizard.arcering_associatief = arcering::laad_vinkje(arcering::ASSOCIATIEF[0], true);
         state.wizard.arcering_los = arcering::laad_vinkje(arcering::LOS[0], false);
+        Self::toon_versie(host);
         let labels = discipline_labels();
         // Default to "WE" (Wegenbouw) the first time ever, per the
         // user's own stated typical practice — only once, via the
@@ -5798,6 +5853,28 @@ impl NlcsOpentoolPlugin {
             },
         );
         host.update_panel(PANEL_ID, values);
+        Self::toon_keuzes(state, host);
+        let vinkjes = [
+            (arcering::ASSOCIATIEF, state.wizard.arcering_associatief),
+            (arcering::LOS, state.wizard.arcering_los),
+        ];
+        host.update_panel(
+            PANEL_ID,
+            vinkjes
+                .iter()
+                .flat_map(|(ids, aan)| ids.map(|id| (id.to_string(), DialogValue::Bool(*aan))))
+                .collect(),
+        );
+        // Als laatste: weigert de host dit, dan kan hij ook waarden erboven
+        // geweigerd hebben, en vult de volgende melding het paneel opnieuw.
+        state.wizard.paneel_getoond = host.toggle_panel(PANEL_ID, Some(true));
+        if !state.wizard.paneel_getoond {
+            open_paneel_later(host);
+        }
+    }
+
+    /// Vult de boom en wat er bij het gekozen object en de modus hoort.
+    fn toon_keuzes(state: &mut PluginState, host: &mut dyn HostApi) {
         // Zesde ronde (2026-12-22): de vaste
         // vakdiscipline-waarden-update richting het
         // instellingenpaneel is weg — dat paneel bestaat niet
@@ -5854,23 +5931,6 @@ impl NlcsOpentoolPlugin {
             Self::render_tree(state, host, focus_id.as_deref());
         }
         Self::update_panel_preview(state, host);
-        let vinkjes = [
-            (arcering::ASSOCIATIEF, state.wizard.arcering_associatief),
-            (arcering::LOS, state.wizard.arcering_los),
-        ];
-        host.update_panel(
-            PANEL_ID,
-            vinkjes
-                .iter()
-                .flat_map(|(ids, aan)| ids.map(|id| (id.to_string(), DialogValue::Bool(*aan))))
-                .collect(),
-        );
-        // Als laatste: weigert de host dit, dan kan hij ook waarden erboven
-        // geweigerd hebben, en vult de volgende melding het paneel opnieuw.
-        state.wizard.paneel_getoond = host.toggle_panel(PANEL_ID, Some(true));
-        if !state.wizard.paneel_getoond {
-            open_paneel_later(host);
-        }
     }
 
     /// Make the drawing's INSUNITS match the "Drawing units" choice. Uses the
@@ -7277,6 +7337,7 @@ impl NlcsOpentoolPlugin {
         };
         DialogControl::Column {
             controls: vec![
+                versie::groep(),
                 DialogControl::Fields {
                     id: "bedrijf_groep".to_string(),
                     title: Some("Bedrijfsmap".to_string()),
@@ -8063,17 +8124,11 @@ impl NlcsOpentoolPlugin {
         // only via NLCS_DIAG - a stale-plugin-process incident (see
         // DEVELOPMENT_CONTEXT.md, v0.5.2) showed the user has no way to
         // tell which version is actually running without typing a command.
-        // Vijfde ronde (2026-12-22): ook de NLCS-publicatieversie van de
-        // ingebedde data (`NLCS_DATA_VERSIE`) staat nu in de titel, naast
-        // het pluginversienummer — daarvoor stond hij als prefix in het
-        // `modus_compact`-statuslabel, wat met de nieuwe lege
-        // geen-modus-tekst dubbelop zou zijn.
+        // De versie van de NLCS hoort bij de tekening en staat dus in de tab
+        // Instellingen, zie `versie::groep`.
         let mut panel = PanelDef::new(
             PANEL_ID,
-            format!(
-                "NLCS laag kiezen — v{} ({NLCS_DATA_VERSIE})",
-                MANIFEST.version
-            ),
+            format!("NLCS laag kiezen — v{}", MANIFEST.version),
         )
         .with_style(PanelStyle::Form)
         .with_width(460.0)
@@ -9311,7 +9366,7 @@ impl NlcsOpentoolPlugin {
     fn refresh_arcering_candidates_for_selected(state: &mut PluginState, host: &mut dyn HostApi) {
         if let Some(obj) = Self::selected_object(state) {
             state.wizard.arcering_candidates =
-                arcering_candidates_for_aobject(&obj.aobject, &snapshot().arceringen);
+                arcering_candidates_for_aobject(aobject_van(obj), &snapshot().arceringen);
             state.wizard.arcering_index = 0;
         } else {
             state.wizard.arcering_candidates.clear();
@@ -9348,7 +9403,7 @@ impl NlcsOpentoolPlugin {
                     format!(
                         "Geen NLCS-arcering gevonden voor '{}' (aobject '{}').",
                         obj.omschrijving,
-                        obj.aobject.trim()
+                        aobject_van(obj).trim()
                     )
                 } else {
                     "Kies een object in de boom.".to_string()
@@ -12568,7 +12623,7 @@ impl NlcsOpentoolPlugin {
                         state,
                         host,
                         &format!(
-                            "NLCS laag kiezen: linetype '{}' kon niet uit NLCS-concept-5-2_linetypes.lin geladen worden: {e}",
+                            "NLCS laag kiezen: linetype '{}' kon niet uit de lijntypes van de NLCS geladen worden: {e}",
                             linetype_value
                         ),
                     );
@@ -12583,7 +12638,7 @@ impl NlcsOpentoolPlugin {
                     state,
                     host,
                     &format!(
-                        "NLCS laag kiezen: linetype '{}' is niet geladen in deze tekening en staat niet in NLCS-concept-5-2_linetypes.lin; laag '{layer_name}' is niet aangemaakt.",
+                        "NLCS laag kiezen: linetype '{}' is niet geladen in deze tekening en staat niet bij de lijntypes van de NLCS; laag '{layer_name}' is niet aangemaakt.",
                         effective.lijntype.value
                     ),
                 );
@@ -13273,6 +13328,7 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
 
     // De host zet om deze twee al een undo-stap.
     fn on_double_click(&mut self, host: &mut dyn HostApi, handle: Handle, _: [f64; 3]) -> bool {
+        Self::volg_versie(self.state.get_mut().unwrap(), host);
         // Al het andere, zoals een tekst uit de KLIC, opent gewoon.
         if !Self::is_talud(host, handle) {
             return false;
@@ -13285,6 +13341,7 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
         if id != MENU_TALUD_BIJWERKEN {
             return false;
         }
+        Self::volg_versie(self.state.get_mut().unwrap(), host);
         Self::werk_taluds_bij(self.state.get_mut().unwrap(), host, Some(handles));
         true
     }
@@ -13304,6 +13361,15 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
     }
 
     fn dispatch(&self, host: &mut dyn HostApi, cmd: &str) -> bool {
+        Self::volg_versie(&mut self.state.lock().unwrap(), host);
+        if versie::TEKENT.contains(&cmd)
+            || GEOMETRIE_KNOPPEN.iter().any(|knop| knop.command_id == cmd)
+        {
+            let mut state = self.state.lock().unwrap();
+            if !Self::versie_staat_vast(&mut state, host, cmd) {
+                return true;
+            }
+        }
         // Een tekening zonder meters of millimeters krijgt de gekozen eenheid
         // zodra er iets in getekend wordt.
         let tekent = [
@@ -14161,6 +14227,18 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                     );
                     return true;
                 };
+                if entry.path.as_os_str().is_empty() {
+                    Self::error(
+                        &mut state,
+                        host,
+                        &format!(
+                            "NLCS symbolen: {} is nog niet gedownload. De plugin haalt de symbolen \
+                             bij het opstarten op de achtergrond op.",
+                            entry.name
+                        ),
+                    );
+                    return true;
+                }
                 if !entry.path.is_file() {
                     Self::error(
                         &mut state,
@@ -14233,6 +14311,15 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 return;
             }
         }
+        if matches!(
+            notification,
+            HostNotification::PanelAction { .. }
+                | HostNotification::TabActivated { .. }
+                | HostNotification::DocumentOpened { .. }
+                | HostNotification::CommandStateChanged { .. }
+        ) {
+            Self::volg_versie(self.state.get_mut().unwrap(), host);
+        }
         {
             let state = self.state.get_mut().unwrap();
             let uitkomst = state.wizard.bedrijf_uitkomst.lock().unwrap().take();
@@ -14250,6 +14337,14 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 state.wizard.bgt_wacht = false;
             }
             let keuze = state.wizard.aangewezen.lock().unwrap().take();
+            if let Some(Aangewezen::Versie(versie, commando)) = keuze {
+                // `execute_command` doet hier niets: het venster is voor de host
+                // nog bezig (gezien in v2026.53).
+                if Self::kies_tekenversie(state, host, versie) {
+                    self.dispatch(host, &commando);
+                }
+                return;
+            }
             match keuze {
                 Some(Aangewezen::Pipet(handle)) => {
                     // Anders neemt de volgende pipet dit object weer.
@@ -14333,7 +14428,7 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 Some(Aangewezen::SymboolWeg(path)) => {
                     Self::haal_symbool_weg(state, host, &path);
                 }
-                None => {}
+                Some(Aangewezen::Versie(..)) | None => {}
             }
             // Ongedaan maken of wissen verandert de foto ook.
             if command.is_none() && state.wizard.foto_strook {
@@ -14497,6 +14592,13 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                         (control_id.as_str(), &value)
                     {
                         Self::toon_tab(state, host, *index);
+                    }
+                    if let (id, Some(DialogValue::Choice { index, .. })) =
+                        (control_id.as_str(), &value)
+                    {
+                        if Self::versie_ingesteld(state, host, id, *index) {
+                            return;
+                        }
                     }
                     Self::handle_panel_change(state, &control_id, &action, value);
                     if let Some((welke, index)) = lijn_keuze {
@@ -14833,8 +14935,8 @@ mod tests {
         }
     }
 
-    struct RecordingHost {
-        doc: ocs_plugin_api::host::Document,
+    pub(super) struct RecordingHost {
+        pub(super) doc: ocs_plugin_api::host::Document,
         /// Elke `LayerModify`, op volgorde.
         gewijzigde_lagen: Vec<LayerConfig>,
         /// Every `update_panel` call, in order: (panel_id, values).
@@ -14850,10 +14952,10 @@ mod tests {
         /// instellingenscherm zo (spiegel van de echte host, die de
         /// dialoog opent en meteen `Cancelled` teruggeeft).
         shown_dialogs: Vec<DialogDef>,
-        error_messages: Vec<String>,
+        pub(super) error_messages: Vec<String>,
         info_messages: Vec<String>,
         /// Every `execute_command` call, in order (v0.9.0).
-        executed_commands: Vec<String>,
+        pub(super) executed_commands: Vec<String>,
         /// What `system_variable("CLAYER")` answers, if set.
         current_layer: Option<String>,
         /// Linetype names a `LinetypeLoad` request added (v0.9.5).
@@ -14874,7 +14976,7 @@ mod tests {
         geannuleerd: usize,
         geselecteerd: Vec<Handle>,
         /// Objecten, blokken en XDATA komen echt in `doc`, zoals in de host.
-        echt: bool,
+        pub(super) echt: bool,
         /// Wat er in de woordenboeken van de tekening staat, op naam.
         records: HashMap<String, Vec<XRecordEntry>>,
         paneel: Option<PanelDef>,
@@ -14883,7 +14985,7 @@ mod tests {
         /// Recorded `BlockCreate` operations.
         created_blocks: Vec<BlockCreateCall>,
         /// The interactive command started by a direct symbol insert.
-        interactive: Option<Box<dyn InteractiveCommand>>,
+        pub(super) interactive: Option<Box<dyn InteractiveCommand>>,
         /// Undo group calls, in order (`begin:label` / `end`).
         undo_groups: Vec<String>,
         /// Handles passed to `remove_entity` (rollback/cleanup).
@@ -16412,10 +16514,7 @@ mod tests {
         let panel = NlcsOpentoolPlugin::panel_def();
         assert_eq!(
             panel.title,
-            format!(
-                "NLCS laag kiezen — v{} ({NLCS_DATA_VERSIE})",
-                MANIFEST.version
-            ),
+            format!("NLCS laag kiezen — v{}", MANIFEST.version),
             "vijfde ronde: the title also names the NLCS data version"
         );
     }
@@ -25973,11 +26072,18 @@ mod tests {
     /// De stijl verandert lagen en symbolen, en gaat ook weer helemaal terug.
     #[test]
     fn stijl_van_de_ondergrond_heen_en_terug() {
+        for (v, boom, schaal) in [(0, "SGR-BOOM_01", 1.0), (1, "SGR-BOOM-SO", 0.2)] {
+            versie::met_versie(v, || stijl_heen_en_terug(v, boom, schaal));
+        }
+    }
+
+    fn stijl_heen_en_terug(versie: usize, boom: &str, schaal: f64) {
         let mut plugin = NlcsOpentoolPlugin::default();
         let mut host = RecordingHost {
             echt: true,
             ..RecordingHost::default()
         };
+        versie::bewaar_in_tekening(&mut host, versie).unwrap();
         let state = plugin.state.get_mut().unwrap();
         NlcsOpentoolPlugin::teken_bgt(state, &mut host, bgt::proefopdracht(false));
         let beeld = |host: &RecordingHost| {
@@ -26004,7 +26110,7 @@ mod tests {
             )
         };
         let eerst = beeld(&host);
-        assert_eq!((eerst.3.as_str(), eerst.4), ("SGR-BOOM-SO", 0.2));
+        assert_eq!((eerst.3.as_str(), eerst.4), (boom, schaal));
 
         let leeg = stijl::Stijl::default();
         let stijl = stijl::proefstijl(
@@ -26495,7 +26601,7 @@ mod tests {
 
     #[test]
     fn library_archive_url_targets_the_release_asset() {
-        let url = library_archive_url();
+        let url = library_archive_url(LIBRARY_ASSET);
         assert!(url.starts_with("https://github.com/groetg/Open-NLCS-Studio/releases/download/v"));
         assert!(url.ends_with("/open-nlcs-studio-library.tar.gz"));
         assert!(url.contains(&format!("/v{}/", MANIFEST.version)));

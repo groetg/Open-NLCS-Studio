@@ -34,10 +34,14 @@ pub(super) fn vlakken_bij_download() -> bool {
     std::fs::read_to_string(vlakken_pad()).is_ok_and(|keuze| keuze.trim() == "ja")
 }
 
-/// Een laag van de bestaande ondergrond.
+/// Een laag van de bestaande ondergrond, met de objectnaam uit 5.2.
 pub(super) fn ondergrondlaag(naam: &str) -> Option<LayerName> {
     LayerName::parse(naam)
         .ok()
+        .map(|mut laag| {
+            laag.object = versie::bgt_objectnaam(&laag.hoofdgroep, laag.object);
+            laag
+        })
         .filter(|laag| laag.status == "B" && bgt::is_ondergrond(&laag.hoofdgroep, &laag.object))
 }
 

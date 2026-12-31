@@ -1,6 +1,6 @@
 # Meer versies van de NLCS
 
-Status: stap 1 is klaar (2026-12-31), stap 2 is een voorstel.
+Status: stap 1 en 2 zijn klaar (2026-12-31).
 
 NLCS 5.0.2 is de geldende versie. 5.2 is een acceptatieversie; digiGO verwacht die op 2 maart 2027 actueel te
 maken (release `5-2-acceptance` van nl-digigo/NLCS). Er komen vaker nieuwe versies, dus de plugin moet er
@@ -21,17 +21,16 @@ die in 5.2 goed is, kan in 5.0.2 fout zijn.
   in het woordenboek `OPEN_NLCS_STUDIO`).
 - De symbolen en arceringen van een andere versie komen op naam uit de tabel, niet uit bestanden.
 
-## Stap 2: ook tekenen volgens de gekozen versie
+## Stap 2: klaar
 
-1. Boom, zoeken, eigenschappen, pipet en status wijzigen onder de versie van de tekening laten draaien.
-2. Symbolen (ongeveer 170 MB), arceringen en lijntypes van 5.0.2 los te downloaden.
-3. BGT, KLIC, GWSW en dwarsprofiel: per object nagaan of het in 5.0.2 bestaat, anders een vervanger.
-4. Een nieuwe tekening krijgt 5.0.2, en 5.2 vanaf de dag dat digiGO die actueel maakt.
-5. De tests van de eigen tools voor beide versies draaien.
+De gebruiker kiest per tekening, in de tab Instellingen. De tabel van de verschillen en de keuzes staan in
+`DEVELOPMENT_CONTEXT.md`, "Tekenen volgens de gekozen versie". Zodra digiGO 5.2 actueel maakt, wordt `standaard()`
+in `versie.rs` 1, en gaan de teksten over de geldende versie mee (paneel, controle, README, website).
 
-Een tekening omzetten van 5.0.2 naar 5.2 hoort hier niet bij.
+Een tekening omzetten van 5.0.2 naar 5.2 zit er niet in.
 
 ## Een versie erbij
 
-Zet de tabellen in `data/`, en voeg een regel toe in `build.rs` en in `VERSIES`. Hebben de tabellen een andere
+Zet de tabellen, lijntypes en afwijkende symbolen in `data/`, en voeg een regel toe in `build.rs` en in
+`VERSIES`. Wordt een nieuwe versie de submodule, pas dan ook `BIBLIOTHEEK` aan. Hebben de tabellen een andere
 opzet, pas dan `NlcsDatabase::load` aan.

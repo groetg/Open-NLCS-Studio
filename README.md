@@ -14,7 +14,7 @@
   <a href="https://matrix.to/#/%23opennlcs-studio:matrix.groet-infra.nl"><img alt="Matrix" src="https://img.shields.io/badge/Matrix-%23opennlcs--studio%3Amatrix.groet--infra.nl-15393b?logo=matrix&logoColor=white&style=flat-square"></a>
   <a href="https://github.com/groetg/Open-NLCS-Studio/releases"><img alt="Release" src="https://img.shields.io/github/v/release/groetg/Open-NLCS-Studio?style=flat-square&color=15393b&label=release"></a>
   <a href="https://github.com/groetg/Open-NLCS-Studio/issues"><img alt="Issues" src="https://img.shields.io/github/issues/groetg/Open-NLCS-Studio?style=flat-square&color=15393b"></a>
-  <img alt="NLCS 5.2" src="https://img.shields.io/badge/NLCS-5.2-15393b?style=flat-square">
+  <img alt="NLCS 5.0.2 en 5.2" src="https://img.shields.io/badge/NLCS-5.0.2%20%7C%205.2-15393b?style=flat-square">
   <a href="https://ko-fi.com/opennlcs"><img alt="Support us on Ko-fi" src="https://img.shields.io/badge/Support%20us%20on%20Ko--fi-72A4F2?logo=kofi&logoColor=white&style=flat-square"></a>
 </p>
 
@@ -37,6 +37,7 @@ hand.
 
 > **Let op:** NLCS 5.2 is nog een acceptatieversie. Tot digiGO 5.2 actueel maakt (verwacht op
 > 2 maart 2027) geldt NLCS 5.0.2. Controleer welke versie uw opdrachtgever vraagt.
+> Vanaf v2026.53.6 kiest u per tekening of u volgens 5.0.2 of 5.2 tekent (tab Instellingen).
 
 <p align="center">
   <img src="assets/plugin.jpg" alt="Open CAD Studio met het NLCS-lint, het paneel NLCS laag kiezen van Open NLCS Studio en een wegontwerp met bovenaanzicht en dwarsprofiel" width="100%">
@@ -308,7 +309,7 @@ nix develop -c cargo build --release --workspace
   omdat hij `ocs_plugin_api` linkt).
 - `tools/nlcs_zoek` — het command-line hulpmiddel.
 - `tools/nlcs_build_data` — bouwhulpmiddel voor de ingebedde NLCS-snapshot.
-- `data/nlcs-5.0.2` — de tabellen van NLCS 5.0.2, voor de NLCS-controle
+- `data/nlcs-5.0.2` — de tabellen, lijntypes en afwijkende symbolen van NLCS 5.0.2
 - `data/nlcs` — git-submodule naar de officiële NLCS-publicatiedata
   ([`nl-digigo/NLCS`](https://github.com/nl-digigo/NLCS)).
 

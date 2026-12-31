@@ -149,6 +149,10 @@ if [ -d "data/nlcs/symbolen/autocad" ]; then
   rm -rf "$SYMBOL_ROOT/nlcs"
   mkdir -p "$SYMBOL_ROOT/nlcs" "$SYMBOL_ROOT/eigen"
   cp -R "data/nlcs/symbolen/autocad/." "$SYMBOL_ROOT/nlcs/"
+  # Wat in NLCS 5.0.2 anders is, zie data/nlcs-5.0.2/README.md.
+  rm -rf "$SYMBOL_ROOT/nlcs-5.0.2"
+  mkdir -p "$SYMBOL_ROOT/nlcs-5.0.2"
+  cp -R "data/nlcs-5.0.2/symbolen/." "$SYMBOL_ROOT/nlcs-5.0.2/"
   if [ ! -f "$SYMBOL_ROOT/eigen/LEESMIJ.txt" ]; then
     cat > "$SYMBOL_ROOT/eigen/LEESMIJ.txt" <<'LEESMIJ_EOF'
 Eigen symbolen voor Open NLCS Studio
@@ -178,6 +182,7 @@ if [ -d "data/nlcs/arceringen" ]; then
   echo "NLCS-arceringen installeren naar $PATTERN_DIR ..."
   mkdir -p "$PATTERN_DIR"
   cp -R "data/nlcs/arceringen/." "$PATTERN_DIR/"
+  cp -R "data/nlcs-5.0.2/arceringen/." "$PATTERN_DIR/"
   PATROON_AANTAL="$(find "$PATTERN_DIR" -maxdepth 1 -type f -name '*.pat' | wc -l | tr -d ' ')"
   echo "Arceringen beschikbaar: $PATROON_AANTAL patronen in $PATTERN_DIR."
 else

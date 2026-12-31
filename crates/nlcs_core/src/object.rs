@@ -146,8 +146,10 @@ pub fn parse_object_table(contents: &str) -> Result<Vec<NlcsObject>, crate::Nlcs
                     vulkleur: Vulkleur::parse(&get(i_kl_v_v)),
                 },
             },
+            // In 5.0.2 is dit bij 103 objecten leeg, met wel een kleur en een
+            // lijntype. In 5.2 staat bij elk object een element, bijna altijd G.
             elementen: if element.is_empty() {
-                Vec::new()
+                vec!["G".to_string()]
             } else {
                 element.split('/').map(str::to_string).collect()
             },

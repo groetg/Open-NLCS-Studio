@@ -358,7 +358,11 @@ impl Lagen<'_> {
                 None,
             )
         };
-        let mut object = plek.object.clone();
+        let nlcs = versie::objectnaam(
+            plek.hoofdgroep,
+            plek.ouder.as_ref().unwrap_or(&plek.object),
+        );
+        let mut object = plek.ouder.as_ref().map_or(&nlcs, |_| &plek.object).clone();
         if plek.ouder.is_some() {
             self.eigen.insert(object.clone());
         }
@@ -367,7 +371,7 @@ impl Lagen<'_> {
             object = format!("{object}_{deel}");
         }
         let naam = laagnaam(&object).to_layer_string();
-        let bekend = laagnaam(plek.ouder.as_ref().unwrap_or(&plek.object));
+        let bekend = laagnaam(&nlcs);
         let bestond = host.document().layers.contains(&naam);
         let gelukt = status::spec_voor(&bekend, "B").is_some_and(|spec| {
             let spec = LayerSpec {
@@ -865,11 +869,15 @@ mod tests {
             ("RI", "PERSLEIDING"),
             ("RI", "DWA_RIOOLLEIDING"),
         ] {
-            let laag = LayerName::build("B", None, DISCIPLINE, hoofdgroep, object, Some("G"), None);
-            assert!(
-                status::spec_voor(&laag, "B").is_some(),
-                "{hoofdgroep} {object}"
-            );
+            for versie in 0..versie::VERSIES.len() {
+                versie::met_versie(versie, || {
+                    let naam = versie::objectnaam(hoofdgroep, object);
+                    let laag =
+                        LayerName::build("B", None, DISCIPLINE, hoofdgroep, &naam, Some("G"), None);
+                    let bekend = status::spec_voor(&laag, "B").is_some();
+                    assert!(bekend, "{hoofdgroep} {object} in versie {versie}");
+                });
+            }
         }
     }
 

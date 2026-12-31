@@ -4536,3 +4536,31 @@ van nu later niet opnieuw gedownload hoeft te worden. Eerst vragen wat er misgin
 - HC (houtconstructies) heeft in 5.0.2 geen objecttabel.
 - Versienummer op 2026.53.6 gezet voor de release, op verzoek van Guido: rapporten van voor en na deze
   wijzigingen zijn zo uit elkaar te houden. De website volgt pas bij de release.
+
+### Tekenen volgens de gekozen versie (stap 2, 2026-12-31)
+
+- `versie::actief()` is nu de versie van de tekening die voor staat. `volg_versie` leest die bij elke
+  `dispatch` en bij paneel-, tab- en commandomeldingen, en ververst het paneel als hij verandert.
+- Zonder versie in de tekening: een lege krijgt bij het eerste tekencommando de versie voor nieuwe tekeningen
+  (`nlcs-versie.txt`, standaard 5.0.2). Staan er al NLCS-lagen in, dan vraagt `VersieDialoog` het een keer.
+  `execute_command` doet niets vlak nadat dat venster sluit (host v2026.53), dus het wachtende commando gaat
+  direct naar `dispatch`.
+- Object-id's zijn stabiel: van de 3588 gedeelde id's zijn er 3564 hetzelfde object en 24 hernoemd. Zo vindt
+  `objectnaam` een object uit onze eigen tools terug. Vakdisciplines staan als index in de lijst en 5.2 heeft
+  er een meer (BH); bij wisselen gaat de keuze dus op code.
+- 103 objecten hebben in 5.0.2 een leeg element, in 5.2 geen een. Leeg lezen we als G.
+- 5.0.2 kent geen `aobject`. `aobject_van` neemt die van hetzelfde object in 5.2; 155 van de 166 objecten met
+  een -A-laag krijgen zo een arcering.
+- FUNDERING_STELSPECIE bestaat niet in 5.0.2; het dwarsprofiel gebruikt dan FUNDERING_ZANDCEMENTSTABILISATIE.
+- Symbolen: 829 van de 3570 zijn anders dan in 5.2 of bestaan daar niet; alleen die staan in `data/nlcs-5.0.2`
+  en in een eigen release-bestand (`open-nlcs-studio-library-5.0.2.tar.gz`, 17 MB).
+- Welk symbool bij welk object hoort, verschilt per versie. `data/object_symbolen_5.0.2.tsv` is de tabel uit
+  commit e136e15 (v0.14.0), gemaakt uit de linked data van 5.0.2: elke naam erin staat in de symbolentabel van
+  5.0.2. Met de tabel van 5.2 bleven 81 van de 684 objecten met -S zonder symbool (waaronder DWA_RIOOLPUT), nu 8.
+- Onze tools noemen symbolen en objecten bij hun naam in 5.2. `SYMBOLEN_502` en `objectnaam` vertalen wat in
+  5.0.2 anders heet: BGT-bomen (`SGR-BOOM_01`, kroon van 5 m op ware grootte), kolken, hekken en muren
+  (TERREINAFSCHEIDING). `ondergrondlaag` vertaalt terug voor Stijl BGT. Zonder dit vielen ze stil weg. De test
+  `symbolen_van_de_tools_kloppen_in_elke_versie` loopt alle combinaties na. Alleen voor een geleideconstructie
+  als punt heeft 5.0.2 geen symbool.
+- Alle tests met een andere versie: `NLCS_VERSIE=5.0.2 cargo test -p nlcs_ocs_plugin`. Tests die een waarde uit
+  5.2 noemen, vallen dan af; de rest wijst op echte verschillen.

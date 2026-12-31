@@ -133,3 +133,8 @@ python3 tools/nlcs_object_symbolen.py --version 5_2 \
 
 Daarna de tellingen in de test `official_linked_data_maps_symbols_the_name_matcher_cannot_find`
 en in dit document controleren, en de plugin bouwen en testen op de FW13.
+
+## Per versie (2026-12-31)
+
+`object_symbolen.tsv` hoort bij NLCS 5.2, `object_symbolen_5.0.2.tsv` bij 5.0.2 (de tabel uit v0.14.0).
+De plugin kiest de tabel van de versie van de tekening.

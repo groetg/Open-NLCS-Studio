@@ -1315,7 +1315,7 @@ impl Lagen {
             self.substatus,
             &self.discipline,
             hoofdgroep,
-            object,
+            &versie::objectnaam(hoofdgroep, object),
             Some(element),
             None,
         );
@@ -1786,7 +1786,7 @@ impl NlcsOpentoolPlugin {
         units: i16,
         schaal_index: usize,
     ) -> Option<(&'a SymbolEntry, f64, DirectSymbolPlan)> {
-        let entry = symbool_voor_status(symbool, "B", symbolen)?;
+        let entry = symbool_voor_status(versie::symboolnaam(symbool), "B", symbolen)?;
         let plan = Self::prepare_direct_symbol(&entry.path, 1.0)?;
         let bestand = acadrust::DwgReader::from_file(&entry.path)
             .ok()

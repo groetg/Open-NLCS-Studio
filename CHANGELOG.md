@@ -4,6 +4,14 @@ In gewone taal, nieuwste bovenaan.
 
 ## v2026.53.6 — nog niet uitgebracht
 
+- **Tekenen volgens NLCS 5.0.2 of 5.2.** U kiest de versie in het paneel, tab **Instellingen**, voor de
+  tekening die open staat en voor nieuwe tekeningen. De keuze wordt in de tekening bewaard. Boom, symbolen,
+  arceringen, lijntypes, eigenschappen en de tools volgen die versie; ook als u van tekening wisselt.
+  - **Let op:** nieuwe tekeningen beginnen nu met NLCS 5.0.2, want dat is de geldende versie. 5.2 is nog een
+    acceptatieversie.
+  - Staan er al NLCS-lagen in een tekening zonder versie, dan vraagt de plugin een keer welke het is.
+  - Wat er al getekend is, verandert niet mee als u wisselt.
+  - De symbolen die in 5.0.2 anders zijn (17 MB), worden een keer op de achtergrond gedownload.
 - **Nieuw tabblad Ondergrond**: BGT, Kadaster, GWSW, KLIC, AHN, Luchtfoto en Stijl BGT staan nu op een
   eigen tabblad. Op **Tools** blijft staan wat u met uw tekening doet: Bewerken, Maken en Controleren.
   In het lint verandert niets.
@@ -28,7 +36,6 @@ In gewone taal, nieuwste bovenaan.
   geen fout. De NLCS verbiedt het niet.
 - **NLCS-controle volgens 5.0.2 of 5.2**: de controle vraagt een keer volgens welke NLCS de tekening is
   gemaakt en bewaart dat in de tekening. Bovenaan het paneel kunt u wisselen, en het rapport noemt de versie.
-  Tekenen gaat nog volgens 5.2.
 - **NLCS-controle kijkt naar meer**:
   - teksthoogte, ook als de schaal niet in de naam van de stijl staat, en de teksthoogte in maatstijlen;
   - lijntype en lijndikte van eigen lagen, waar de NLCS die per element vastlegt;

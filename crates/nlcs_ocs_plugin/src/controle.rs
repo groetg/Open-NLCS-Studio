@@ -830,9 +830,7 @@ fn versievraag() -> PanelDef {
             TextStyle::Heading,
         ))
         .with_control(tekst(
-            format!(
-                "NLCS 5.0.2 geldt tot digiGO 5.2 actueel maakt, verwacht op 2 maart 2027. Open NLCS Studio tekent volgens {NLCS_DATA_VERSIE}."
-            ),
+            "NLCS 5.0.2 geldt tot digiGO 5.2 actueel maakt, verwacht op 2 maart 2027.".to_string(),
             TextStyle::Muted,
         ));
     for (i, versie) in versie::VERSIES.iter().enumerate() {
@@ -845,7 +843,7 @@ fn versievraag() -> PanelDef {
         });
     }
     paneel.with_control(tekst(
-        "De keuze wordt in de tekening bewaard. U kunt hem later in dit paneel wijzigen."
+        "De keuze wordt in de tekening bewaard, en u tekent er ook mee verder. Wijzigen kan in dit paneel."
             .to_string(),
         TextStyle::Muted,
     ))
@@ -1187,7 +1185,7 @@ mod tests {
                 .read()
                 .unwrap(),
         };
-        let versie = std::env::var("NLCS_VERSIE").map_or(versie::TEKENVERSIE, |sleutel| {
+        let versie = std::env::var("NLCS_VERSIE").map_or(versie::BIBLIOTHEEK, |sleutel| {
             let mut versies = versie::VERSIES.iter();
             versies.position(|v| v.sleutel == sleutel).unwrap()
         });

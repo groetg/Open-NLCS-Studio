@@ -215,20 +215,11 @@ impl Inhoud {
             .filter(|blok| !blok.is_model_space() && (blok.is_layout() || blok.is_paper_space()))
             .map(|blok| blok.handle)
             .collect();
-        let arceringen = match versie::actief() {
-            versie::TEKENVERSIE => std::fs::read_dir(patterns_dir())
-                .into_iter()
-                .flatten()
-                .flatten()
-                .filter_map(|bestand| Some(bestand.path().file_stem()?.to_str()?.to_uppercase()))
-                .collect(),
-            // De bestanden van een andere versie staan niet op deze computer.
-            _ => snapshot()
-                .arceringen
-                .iter()
-                .map(|arcering| arcering.arcering.to_uppercase())
-                .collect(),
-        };
+        let arceringen = snapshot()
+            .arceringen
+            .iter()
+            .map(|arcering| arcering.arcering.to_uppercase())
+            .collect();
         Self {
             symbolen: alle_symbolen(),
             arceringen,
@@ -782,6 +773,105 @@ mod tests {
         };
         assert_eq!(op("N-SVW-MARKERING_PIJL_RD_2.5"), Some(Soort::Afwijking));
         assert_eq!(op("KADER_A1"), None);
+    }
+
+    /// Elk symbool dat BGT, GWSW en KLIC plaatsen bestaat in elke versie, op een
+    /// laag die bestaat en die de controle goed vindt.
+    #[test]
+    fn symbolen_van_de_tools_kloppen_in_elke_versie() {
+        use nlcs_core::riool::{self, Stelsel};
+        let mut paren: Vec<(&str, Vec<String>, &str)> = nlcs_core::bgt::symbolen()
+            .into_iter()
+            .map(|(plek, symbool)| (plek.hoofdgroep, vec![plek.object.to_string()], symbool))
+            .collect();
+        for soort in [
+            "Kolk",
+            "Straatkolk",
+            "Trottoirkolk",
+            "Uitlaatconstructie",
+            "Gemaal",
+            "Pompput",
+            "BlindePut",
+            "Kruisingsput",
+            "Stuwput",
+            "Valput",
+            "ExterneOverstortput",
+            "Inspectieput",
+        ] {
+            for stelsel in [Stelsel::Gwa, Stelsel::Dwa, Stelsel::Hwa, Stelsel::Itr] {
+                let (objecten, symbool) = riool::punt(soort, stelsel);
+                paren.push(("RI", objecten, symbool));
+            }
+        }
+        let klic = include_str!("../../nlcs_core/src/klic.rs");
+        let klic = klic.split("#[cfg(test)]").next().unwrap();
+        let klic: Vec<&str> = klic
+            .split('"')
+            .filter(|deel| deel.ends_with("-SO") && deel.starts_with('S'))
+            .collect();
+        assert!(klic.len() > 15);
+        let mut fout = Vec::new();
+        for v in 0..versie::VERSIES.len() {
+            versie::met_versie(v, || {
+                let inhoud = Inhoud::nieuw(&acadrust::CadDocument::new());
+                let bestaat = |symbool: &str| {
+                    symbool_voor_status(versie::symboolnaam(symbool), "B", &inhoud.symbolen)
+                };
+                for symbool in &klic {
+                    if bestaat(symbool).is_none() {
+                        fout.push(format!("{v} klic {symbool}"));
+                    }
+                }
+                for plek in nlcs_core::bgt::onderdelen() {
+                    let naam = versie::objectnaam(plek.hoofdgroep, plek.object);
+                    // Onze eigen lagen staan in geen enkele versie.
+                    let eigen = nlcs_core::bgt::EIGEN.iter().any(|(o, _)| *o == plek.object);
+                    if !eigen && nlcs_boom().op_naam(plek.hoofdgroep, &naam).is_none() {
+                        fout.push(format!("{v} bgt {plek:?}"));
+                    }
+                }
+                for (groep, objecten, symbool) in &paren {
+                    let Some(entry) = bestaat(symbool) else {
+                        fout.push(format!("{v} {symbool}"));
+                        continue;
+                    };
+                    let Some(object) = objecten
+                        .iter()
+                        .map(|o| versie::objectnaam(groep, o))
+                        .find(|o| nlcs_boom().op_naam(groep, o).is_some())
+                    else {
+                        fout.push(format!("{v} geen object {groep} {objecten:?}"));
+                        continue;
+                    };
+                    let laag = format!("B-WE-{groep}-{object}-S");
+                    let naam = controle::beoordeel_naam(&laag).ok().unwrap();
+                    if let Some((_, tekst)) = inhoud.symbool_fout(&entry.name, &naam) {
+                        fout.push(format!("{v} {laag}: {tekst}"));
+                    }
+                }
+            });
+        }
+        fout.sort();
+        fout.dedup();
+        // De mapping van de BGT zelf zet een boomspiegel op de laag van een
+        // boomkrans; dat is een toegestane afwijking.
+        fout.retain(|tekst| !tekst.contains("SVH-BOOMKRANSBAND_1200X1200"));
+        // NLCS 5.0.2 heeft hier geen symbool voor. De BGT-tool meldt dat.
+        assert_eq!(fout, ["0 SIE-MEUBILAIR_GELEIDECONSTRUCTIE-SO"]);
+        // De stijl herkent de lagen van de BGT terug.
+        versie::met_versie(0, || {
+            for (oud, nieuw) in [
+                (
+                    "TERREINAFSCHEIDING_KUNSTMATIG_MUUR",
+                    "CONSTRUCTIEVE AFSCHEIDING_MUUR",
+                ),
+                ("FIETSENKLUIS", "MEUBILAIR_FIETSKLUIS"),
+                ("MEUBILAIR", "MEUBILAIR"),
+            ] {
+                let laag = ondergrond::ondergrondlaag(&format!("B-WE-IE-{oud}-G"));
+                assert_eq!(laag.unwrap().object, nieuw);
+            }
+        });
     }
 
     /// Deze noordpijl staat in 5.0.2 niet in de tabel (en in 5.2 ook niet).
