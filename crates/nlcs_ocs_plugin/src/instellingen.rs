@@ -5,12 +5,8 @@ use super::*;
 use ocs_plugin_api::dialog::TextStyle;
 
 const ICOON_MAAT: f32 = 36.0;
-const TEKEN_MAAT: f32 = 18.0;
-/// De tekens voor de melding bij de bedrijfsmap. Een tekst kan niet van kleur
-/// wisselen, een plaatje wel verdwijnen (OCS v2026.53).
-const BEDRIJF_GOED: &str = "bedrijf_goed";
-const BEDRIJF_LET_OP: &str = "bedrijf_let_op";
-const BEDRIJF_NEUTRAAL: &str = "bedrijf_neutraal";
+pub(super) const TEKEN_MAAT: f32 = 18.0;
+pub(super) const ICOON_BEDRIJF: &str = r##"<path d="M5.5 19V5.5h7.5V19M13 10h5.5v9M4 19h16M8 9h2.5M8 12.5h2.5M8 16h2.5M15.8 13v0M15.8 16v0"/>"##;
 const UITLEG: &[u8] = include_bytes!("../assets/uitleg/bedrijfsmap.pdf");
 const UITLEG_NAAM: &str = "Bedrijfsmap inrichten.pdf";
 
@@ -66,7 +62,7 @@ fn plaatje(id: &str, svg: String, maat: f32) -> DialogControl {
     }
 }
 
-fn knop(id: &str, label: &str, commando: Option<&str>) -> DialogControl {
+pub(super) fn knop(id: &str, label: &str, commando: Option<&str>) -> DialogControl {
     DialogControl::Button {
         id: id.to_string(),
         label: label.to_string(),
@@ -84,19 +80,70 @@ pub(super) fn tab() -> DialogControl {
     }
 }
 
-fn bedrijfskaart() -> DialogControl {
-    let teken = |id: &str, kleur: &str, lijn: &str| DialogControl::Svg {
+/// Het teken voor een melding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Teken {
+    Goed,
+    LetOp,
+    Neutraal,
+}
+
+const SOORTEN: [(&str, Teken); 3] = [
+    ("goed", Teken::Goed),
+    ("let_op", Teken::LetOp),
+    ("neutraal", Teken::Neutraal),
+];
+
+pub(super) fn teken(id: &str, teken: Teken) -> DialogControl {
+    let (kleur, lijn) = match teken {
+        Teken::Goed => ("#2e8b57", "M7 12.5l3.5 3.5L17 8.5"),
+        Teken::LetOp => ("#c25e00", "M12 6.5v6.5M12 17v0"),
+        Teken::Neutraal => ("#6b7280", "M12 7v0M12 11v6.5"),
+    };
+    DialogControl::Svg {
         id: id.to_string(),
         height: Some(TEKEN_MAAT),
         svg: format!(
             r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24"><circle cx="12" cy="12" r="10.5" fill="{kleur}"/><path d="{lijn}" fill="none" stroke="{HUISSTIJL_WIT}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>"##
         ),
-    };
+    }
+}
+
+/// Een melding (`{id}_melding`) met een gekleurd teken ervoor. Een tekst kan niet
+/// van kleur wisselen, een plaatje wel verdwijnen (OCS v2026.53); daarom staan er
+/// drie op een plek, waarvan `teken_aan` er een laat zien.
+pub(super) fn meldingregel(id: &str, tekst: &str) -> DialogControl {
+    let tekens = SOORTEN.map(|(soort, welk)| teken(&format!("{id}_{soort}"), welk));
+    DialogControl::Row {
+        controls: vec![
+            DialogControl::Sized {
+                controls: tekens.to_vec(),
+                width: ControlWidth::Fixed(TEKEN_MAAT),
+            },
+            DialogControl::Sized {
+                controls: vec![DialogControl::Label {
+                    id: format!("{id}_melding"),
+                    text: tekst.to_string(),
+                    align_h: None,
+                }],
+                width: ControlWidth::Fill(1),
+            },
+        ],
+        align_h: None,
+        align_v: Some(VerticalAlign::Middle),
+    }
+}
+
+pub(super) fn teken_aan(id: &str, aan: Teken) -> [(String, DialogValue); 3] {
+    SOORTEN.map(|(soort, teken)| (format!("{id}_{soort}"), DialogValue::Visible(teken == aan)))
+}
+
+fn bedrijfskaart() -> DialogControl {
     kaart(
         "bedrijf_groep",
         "Bedrijfsmap",
         "Afspraken die voor iedereen in het bedrijf gelden",
-        r##"<path d="M5.5 19V5.5h7.5V19M13 10h5.5v9M4 19h16M8 9h2.5M8 12.5h2.5M8 16h2.5M15.8 13v0M15.8 16v0"/>"##,
+        ICOON_BEDRIJF,
         vec![
             DialogControl::FolderPicker {
                 id: "bedrijfsmap".to_string(),
@@ -112,29 +159,7 @@ fn bedrijfskaart() -> DialogControl {
                 align_h: None,
                 align_v: None,
             },
-            DialogControl::Row {
-                controls: vec![
-                    // Samen op een plek; `tekens` laat er een zien.
-                    DialogControl::Sized {
-                        controls: vec![
-                            teken(BEDRIJF_GOED, "#2e8b57", "M7 12.5l3.5 3.5L17 8.5"),
-                            teken(BEDRIJF_LET_OP, "#c25e00", "M12 6.5v6.5M12 17v0"),
-                            teken(BEDRIJF_NEUTRAAL, "#6b7280", "M12 7v0M12 11v6.5"),
-                        ],
-                        width: ControlWidth::Fixed(TEKEN_MAAT),
-                    },
-                    DialogControl::Sized {
-                        controls: vec![DialogControl::Label {
-                            id: "bedrijf_melding".to_string(),
-                            text: GEEN_BEDRIJFSMAP.to_string(),
-                            align_h: None,
-                        }],
-                        width: ControlWidth::Fill(1),
-                    },
-                ],
-                align_h: None,
-                align_v: Some(VerticalAlign::Middle),
-            },
+            meldingregel("bedrijf", GEEN_BEDRIJFSMAP),
             DialogControl::StyledButton {
                 id: "bedrijf_uitleg".to_string(),
                 label: "Uitleg: zo richt u de bedrijfsmap in (PDF)".to_string(),
@@ -171,14 +196,14 @@ fn tekenkaart() -> DialogControl {
 /// Welk teken er naast de melding staat: een vinkje als de map in gebruik is,
 /// een uitroepteken als er iets te doen is, en anders een i.
 pub(super) fn tekens(melding: &str) -> [(String, DialogValue); 3] {
-    let goed = melding.starts_with(BEDRIJF_IN_GEBRUIK);
-    let let_op = !goed && ![GEEN_BEDRIJFSMAP, BEDRIJF_BEZIG].contains(&melding);
-    [
-        (BEDRIJF_GOED, goed),
-        (BEDRIJF_LET_OP, let_op),
-        (BEDRIJF_NEUTRAAL, !goed && !let_op),
-    ]
-    .map(|(id, aan)| (id.to_string(), DialogValue::Visible(aan)))
+    let teken = if melding.starts_with(BEDRIJF_IN_GEBRUIK) {
+        Teken::Goed
+    } else if [GEEN_BEDRIJFSMAP, BEDRIJF_BEZIG].contains(&melding) {
+        Teken::Neutraal
+    } else {
+        Teken::LetOp
+    };
+    teken_aan("bedrijf", teken)
 }
 
 /// Zet de uitleg in de map met instellingen en opent hem in het programma dat

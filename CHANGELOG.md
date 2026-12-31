@@ -4,6 +4,10 @@ In gewone taal, nieuwste bovenaan.
 
 ## Nog niet uitgebracht
 
+- **Vraag naar de bedrijfsmap bij de eerste start**: open je voor het eerst een tekening, dan vraagt de
+  plugin één keer of je bedrijf een bedrijfsmap heeft. Je kiest de map, richt hem in als beheerder, of
+  werkt zonder. Bij **Later** blijft er een melding boven in de tab Tekenen staan. Is er al een map
+  gekozen of door ICT vastgelegd, dan komt de vraag niet.
 - **De tab Instellingen is overzichtelijker**: elk onderwerp heeft een eigen kaart met een gekleurd icoon.
   Bij de bedrijfsmap laat een teken meteen zien of alles in orde is (groen vinkje) of dat er iets te doen
   is (oranje uitroepteken).

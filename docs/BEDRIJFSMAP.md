@@ -52,6 +52,9 @@ rechten van de share en van de map samen: de strengste van de twee telt.
 
 ## In gebruik nemen
 
+Bij de eerste tekening die je opent vraagt de plugin zelf naar de bedrijfsmap. Heb je
+dat overgeslagen, dan gaat het zo:
+
 **De beheerder doet dit één keer:**
 
 1. Maak de map en stel de rechten in.

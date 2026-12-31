@@ -49,10 +49,12 @@ code{font:9.3pt "DejaVu Sans Mono",monospace;background:#eaf0f0;padding:.3mm 1.2
 <p>De namen van de rechten kunnen per versie iets verschillen.</p>
 
 <h2 class="pagina"><b>3</b>Richt de map in</h2><span class="wie">Beheerder, één keer</span>
+<p>Bij de eerste tekening die u opent, vraagt de plugin zelf naar de bedrijfsmap. Kies dan <strong>Nog niet, ik ga hem inrichten</strong>. Het kan ook altijd zo:</p>
 <div class="beeld"><div><ol><li>Open in het NLCS-paneel de tab <strong>Instellingen</strong>.</li><li>Klik bij <strong>Bedrijfsmap</strong> op <strong>Bladeren...</strong> en kies de map.</li><li>Er staat nu: "Dit is nog geen bedrijfsmap." Klik op <strong>Inrichten</strong>.</li></ol><p>De plugin zet een kenmerkbestand en vijf submappen in de map. U hoeft zelf niets in de map te zetten.</p></div><figure><img src="inrichten.png" alt="De kaart Bedrijfsmap met de knop Inrichten"><figcaption>De knop Inrichten verschijnt alleen als het nodig is.</figcaption></figure></div>
 <div class="beeld"><div><p><strong>Gelukt?</strong> Dan staat er een groen vinkje met "In gebruik" en "U kunt deze map beheren."</p><p>De aantallen staan nog op nul. Dat klopt: u heeft nog geen afspraken gemaakt.</p></div><figure><img src="beheerder.png" alt="Melding bij een beheerder"><figcaption>Zo ziet het eruit bij een beheerder.</figcaption></figure></div>
 
 <h2><b>4</b>Sluit de tekenaars aan</h2><span class="wie">Elke tekenaar, één keer</span>
+<p>Ook hier vraagt de plugin er bij de eerste tekening zelf naar. Kies dan <strong>Ja, die map is er al</strong>. Het kan ook altijd zo:</p>
 <div class="beeld"><div><ol><li>Open de tab <strong>Instellingen</strong>.</li><li>Klik op <strong>Bladeren...</strong> en kies dezelfde map.</li><li>Controleer de melding: "Alleen een beheerder kan ze wijzigen."</li></ol><p>Daarna gaat het vanzelf. De plugin haalt de afspraken op bij het starten van Open CAD Studio.</p></div><figure><img src="gebruiker.png" alt="Melding bij een tekenaar"><figcaption>Zo hoort het eruit te zien bij een tekenaar.</figcaption></figure></div>
 <div class="let"><p><strong>Controleer dit bij minstens één tekenaar voordat u verder gaat.</strong> Staat daar "U kunt deze map beheren", dan heeft de tekenaar te veel rechten. Ga terug naar stap 2.</p></div>
 <p>Heeft u veel computers? Dan kan ICT de map voor iedereen tegelijk vastleggen, zie <em>Voor ICT</em>.</p>
@@ -82,7 +84,7 @@ code{font:9.3pt "DejaVu Sans Mono",monospace;background:#eaf0f0;padding:.3mm 1.2
 <div class="let"><p><strong>Goed om te weten:</strong> de plugin houdt niemand tegen die in Open CAD Studio zelf een laag aanpast. Het paneel laat wel zien dat de laag afwijkt.</p></div>
 
 <h2 class="pagina">Voor ICT: de map vastleggen</h2>
-<p>U kunt de map per computer vastleggen. Tekenaars hoeven dan niets te kiezen en kunnen ook geen andere map kiezen. Zet het pad op één regel in dit bestand:</p>
+<p>U kunt de map per computer vastleggen. Tekenaars krijgen dan geen vraag bij de eerste start en kunnen ook geen andere map kiezen. Zet het pad op één regel in dit bestand:</p>
 <table><tr><th style="width:27%">Systeem</th><th>Bestand</th></tr><tr><td>Windows</td><td><code>%ProgramData%\Open-NLCS-Studio\bedrijfsmap.txt</code></td></tr><tr><td>Linux en macOS</td><td><code>/etc/open-nlcs-studio/bedrijfsmap.txt</code></td></tr></table>
 <p>Een gesynchroniseerde map staat bij elke gebruiker ergens anders. Gebruik dan een omgevingsvariabele of <code>~</code>:</p>
 <pre>%USERPROFILE%\Bedrijfsnaam\CAD - NLCS-bedrijf</pre>

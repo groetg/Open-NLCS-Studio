@@ -131,6 +131,7 @@ mod controle;
 mod controle_inhoud;
 mod controle_rapport;
 mod dwarsprofiel;
+mod eerste_start;
 mod instellingen;
 mod kantopsluiting;
 mod klic;
@@ -362,11 +363,12 @@ const CMD_BEDRIJF_LAAG: &str = "NLCS_BEDRIJF_LAAG";
 /// herhaalt dat bij een lege Enter. Na "u" met spatie en Enter kwam een net
 /// ongedaan gemaakte wijziging zo meteen weer terug, want U wordt niet
 /// onthouden (OCS v2026.52, `remember_command` in commands/mod.rs).
-const INSTELKNOPPEN: [(&str, &str); 10] = [
+const INSTELKNOPPEN: [(&str, &str); 11] = [
     ("bedrijf_gebruiken", CMD_BEDRIJF_GEBRUIKEN),
     ("bedrijf_bijwerken", CMD_BEDRIJF_BIJWERKEN),
     ("bedrijf_inrichten", CMD_BEDRIJF_INRICHTEN),
     ("bedrijf_uitleg", CMD_BEDRIJF_UITLEG),
+    (eerste_start::ZONDER, eerste_start::CMD_ZONDER),
     ("eigenschap_kleur_reset", CMD_EIGENSCHAP_KLEUR_RESET),
     ("eigenschap_plot_aan", CMD_NIET_PLOTTEN),
     ("eigenschap_plot_uit", CMD_NIET_PLOTTEN),
@@ -1006,6 +1008,20 @@ fn werk_bedrijf_bij(map: &Path, kopie: &Path) -> BedrijfUitkomst {
         beheer: veranderd.is_ok() && bedrijf::mag_beheren(map),
         veranderd,
     }
+}
+
+/// Hoeveel afspraken er in een bedrijfsmap of de kopie daarvan staan.
+fn bedrijfsinhoud(map: &Path) -> String {
+    let tel = |n: usize, een: &str, meer: &str| match n {
+        1 => format!("1 {een}"),
+        _ => format!("{n} {meer}"),
+    };
+    format!(
+        "{}, {} en {}",
+        tel(bedrijf::objecten(map).len(), "object", "objecten"),
+        tel(bedrijf::aantal_symbolen(map), "symbool", "symbolen"),
+        tel(bedrijf::aantal_lagen(map), "laag", "lagen")
+    )
 }
 
 fn eigen_objecten_path() -> PathBuf {
@@ -4157,6 +4173,8 @@ struct WizardState {
     foto_strook: bool,
     /// Welke gegevens het kaartvenster downloadt.
     bron: bron::Bron,
+    /// De vraag naar de bedrijfsmap is in deze sessie al gesteld.
+    bedrijf_gevraagd: bool,
     /// De gebruiker mag de bedrijfsmap wijzigen.
     bedrijf_beheer: bool,
     /// Wat er in het veld Bedrijfsmap staat, en de regel eronder.
@@ -4350,6 +4368,7 @@ impl Default for WizardState {
             foto_strook: false,
             bron: bron::Bron::Bgt,
             bedrijf_beheer: false,
+            bedrijf_gevraagd: false,
             bedrijf_veld: String::new(),
             bedrijf_melding: String::new(),
             bedrijf_inrichten: false,
@@ -4462,6 +4481,8 @@ enum LayerPlan {
 enum Aangewezen {
     /// Uit `versie::VersieDialoog`: de versie, en het commando dat daarop wacht.
     Versie(usize, String),
+    /// Uit `eerste_start::StartVraag`.
+    Bedrijfsmap(eerste_start::Antwoord),
     Pipet(Handle),
     Match(Vec<Handle>),
     /// Uit `EigenObjectDialoog`: het nieuwe object, of waarom het niet kan.
@@ -7324,7 +7345,11 @@ impl NlcsOpentoolPlugin {
                 .map(str::to_string)
                 .to_vec(),
             pages: vec![
-                Self::hoofdkolom(),
+                DialogControl::Column {
+                    controls: vec![eerste_start::paneelmelding(), Self::hoofdkolom()],
+                    align_h: None,
+                    align_v: None,
+                },
                 tools::tabblad_ondergrond(),
                 tools::tabblad_tools(),
                 instellingen::tab(),
@@ -10018,16 +10043,7 @@ impl NlcsOpentoolPlugin {
     fn verwerk_bedrijf(state: &mut PluginState, host: &mut dyn HostApi, uitkomst: BedrijfUitkomst) {
         state.wizard.bedrijf_beheer = uitkomst.beheer;
         let kopie = bedrijfskopie_dir();
-        let tel = |n: usize, een: &str, meer: &str| match n {
-            1 => format!("1 {een}"),
-            _ => format!("{n} {meer}"),
-        };
-        let inhoud = format!(
-            "{}, {} en {}",
-            tel(bedrijf::objecten(&kopie).len(), "object", "objecten"),
-            tel(bedrijf::aantal_symbolen(&kopie), "symbool", "symbolen"),
-            tel(bedrijf::aantal_lagen(&kopie), "laag", "lagen")
-        );
+        let inhoud = bedrijfsinhoud(&kopie);
         state.wizard.bedrijf_melding = match &uitkomst.veranderd {
             Ok(_) if uitkomst.beheer => {
                 format!("{BEDRIJF_IN_GEBRUIK}{inhoud}. U kunt deze map beheren.")
@@ -10114,6 +10130,8 @@ impl NlcsOpentoolPlugin {
                 _ => {}
             }
         }
+        // Wie de map zelf loskoppelt, hoeft daar niet meer aan herinnerd te worden.
+        let _ = eerste_start::onthoud_zonder();
         state.wizard.bedrijf_beheer = false;
         state.wizard.bedrijf_melding = GEEN_BEDRIJFSMAP.to_string();
         Self::herlaad_eigen(state, host);
@@ -10144,6 +10162,7 @@ impl NlcsOpentoolPlugin {
         ]);
         values.insert("bedrijf_gebruiken".to_string(), DialogValue::Enabled(!vast));
         values.extend(instellingen::tekens(&wizard.bedrijf_melding));
+        values.extend([eerste_start::melding_zichtbaar()]);
         host.update_panel(PANEL_ID, values);
     }
 
@@ -13465,6 +13484,22 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 }));
                 true
             }
+            eerste_start::CMD_VRAAG => {
+                let mut state = self.state.lock().unwrap();
+                if bedrijfsmap().is_some_and(|(_, vast)| vast) {
+                    let melding = "NLCS: ICT heeft de bedrijfsmap voor deze computer vastgelegd.";
+                    Self::info(&mut state, host, melding);
+                } else {
+                    Self::open_bedrijfsvraag(&mut state, host);
+                }
+                true
+            }
+            eerste_start::CMD_ZONDER => {
+                let mut state = self.state.lock().unwrap();
+                let antwoord = eerste_start::Antwoord::Zonder;
+                Self::bedrijfsmap_beantwoord(&mut state, host, antwoord);
+                true
+            }
             CMD_BEDRIJF_UITLEG => {
                 let mut state = self.state.lock().unwrap();
                 match instellingen::open_uitleg() {
@@ -14301,6 +14336,9 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 return;
             }
             match keuze {
+                Some(Aangewezen::Bedrijfsmap(antwoord)) => {
+                    Self::bedrijfsmap_beantwoord(state, host, antwoord)
+                }
                 Some(Aangewezen::Pipet(handle)) => {
                     // Anders neemt de volgende pipet dit object weer.
                     let _ = host.set_selection(&[]);
@@ -14390,6 +14428,11 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 Self::toon_foto(state, host);
             }
         }
+        let paneel_in_beeld = matches!(
+            &notification,
+            HostNotification::PanelAction { panel_id, action, .. }
+                if panel_id == PANEL_ID && action == "shown"
+        );
         match notification {
             // De host meldt na het starten altijd welk tabblad voor staat (API
             // v65, `notify_plugins_tab_activated`), ook het startscherm. In
@@ -14852,6 +14895,9 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 Self::volg_na_selectie(self.state.get_mut().unwrap(), host);
             }
             _ => {}
+        }
+        if paneel_in_beeld {
+            Self::vraag_bedrijfsmap(self.state.get_mut().unwrap(), host);
         }
     }
 }
@@ -16549,6 +16595,13 @@ mod tests {
         let DialogControl::Column { controls, .. } = &pages[0] else {
             panic!("de tab Tekenen moet een Column zijn");
         };
+        // Boven de hoofdkolom staat de melding over de bedrijfsmap.
+        let [DialogControl::Fields { id, .. }, DialogControl::Column { controls, .. }] =
+            controls.as_slice()
+        else {
+            panic!("de melding en daaronder de hoofdkolom");
+        };
+        assert_eq!(id, "bedrijf_vraag");
         controls
     }
 
@@ -22449,6 +22502,61 @@ mod tests {
         assert!(gekozen(&plugin).is_none_or(|entry| !entry.eigen));
         assert_eq!(host.last_visible("symbool_weg"), Some(false));
         assert_eq!(host.error_messages.len(), 2);
+        let _ = std::fs::remove_dir_all(settings_dir());
+    }
+
+    /// De vraag naar de bedrijfsmap komt een keer; na Later blijft er een melding
+    /// staan tot er een map is of de gebruiker zonder wil werken.
+    #[test]
+    fn eerste_start_vraagt_een_keer_naar_de_bedrijfsmap() {
+        let meld = |plugin: &mut NlcsOpentoolPlugin, host: &mut RecordingHost, id: &str, actie: &str| {
+            plugin.on_notification_with_host(
+                host,
+                None,
+                HostNotification::PanelAction {
+                    panel_id: PANEL_ID.to_string(),
+                    control_id: id.to_string(),
+                    action: actie.to_string(),
+                    value: None,
+                },
+            );
+        };
+        let klaar = |plugin: &mut NlcsOpentoolPlugin, host: &mut RecordingHost| {
+            plugin.on_notification_with_host(
+                host,
+                None,
+                HostNotification::CommandStateChanged {
+                    tab_id: 1,
+                    command: None,
+                },
+            );
+        };
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        // Het startscherm: het paneel is niet in beeld.
+        let start = HostNotification::TabActivated { tab_id: 0 };
+        plugin.on_notification_with_host(&mut host, None, start);
+        assert!(host.interactive.is_none());
+        assert_eq!(host.last_visible("bedrijf_vraag"), Some(false));
+
+        meld(&mut plugin, &mut host, "", "shown");
+        let mut vraag = host.interactive.take().unwrap();
+        assert!(vraag.modal_dialog().is_some());
+        vraag.on_dialog_response(DialogResponse::Cancelled);
+        klaar(&mut plugin, &mut host);
+        assert_eq!(host.last_visible("bedrijf_vraag"), Some(true));
+
+        // Niet nog eens, ook niet na opnieuw starten.
+        meld(&mut plugin, &mut host, "", "shown");
+        let mut opnieuw = NlcsOpentoolPlugin::default();
+        meld(&mut opnieuw, &mut host, "", "shown");
+        assert!(host.interactive.is_none());
+        assert_eq!(host.last_visible("bedrijf_vraag"), Some(true));
+
+        assert!(opnieuw.dispatch(&mut host, eerste_start::CMD_VRAAG));
+        assert!(host.interactive.take().is_some());
+        meld(&mut opnieuw, &mut host, eerste_start::ZONDER, "click");
+        assert_eq!(host.last_visible("bedrijf_vraag"), Some(false));
         let _ = std::fs::remove_dir_all(settings_dir());
     }
 
