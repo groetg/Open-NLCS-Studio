@@ -26,6 +26,9 @@ In gewone taal, nieuwste bovenaan.
   een maatstijl mogen streepjes en underscores door elkaar staan, zoals in de NLCS zelf.
 - **NLCS-controle: vlakvulling op een laag met -A** is nu een afwijking met het advies om -V te gebruiken,
   geen fout. De NLCS verbiedt het niet.
+- **NLCS-controle volgens 5.0.2 of 5.2**: de controle vraagt een keer volgens welke NLCS de tekening is
+  gemaakt en bewaart dat in de tekening. Bovenaan het paneel kunt u wisselen, en het rapport noemt de versie.
+  Tekenen gaat nog volgens 5.2.
 - **NLCS-controle kijkt naar meer**:
   - teksthoogte, ook als de schaal niet in de naam van de stijl staat, en de teksthoogte in maatstijlen;
   - lijntype en lijndikte van eigen lagen, waar de NLCS die per element vastlegt;

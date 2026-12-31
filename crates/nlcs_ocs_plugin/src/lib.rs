@@ -144,6 +144,7 @@ mod strengen;
 mod talud;
 mod tekening;
 mod tools;
+mod versie;
 mod vliegdata;
 
 use acadrust::entities::{AttributeEntity, EntityCommon, Insert};
@@ -177,6 +178,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 use talud::{CMD_TALUD, CMD_TALUD_BIJWERKEN, MENU_TALUD_BIJWERKEN};
+use versie::PerVersie;
 
 static MANIFEST: PluginManifest = PluginManifest {
     id: "nl.groet.open_nlcs_studio",
@@ -421,8 +423,6 @@ const ACTIEF_ICON_HOOGTE: f32 = 14.0;
 /// tegen `crates/nlcs_core/src/snapshot.rs`), dus er is niets programmatisch
 /// te leiden — bij een data-update moet deze string met de hand meebewegen.
 const NLCS_DATA_VERSIE: &str = "NLCS 5.2";
-/// De tag van nl-digigo/NLCS waar `data/nlcs` op staat.
-const NLCS_DATA_UITGAVE: &str = "5.2.2-acceptance";
 const VLAKVULLING_KLEUR_OPTIES: [&str; 2] = ["NLCS-kleur", "Eigen kleur"];
 const ARCERING_ASSOCIATIEF_TOOLTIP: &str = "Aan: een nieuwe arcering past zich aan als u de contour verandert. Uit: de arcering blijft zoals hij is.";
 const ARCERING_LOS_TOOLTIP: &str = "Aan: klikt u in meer vlakken, dan wordt elk vlak een eigen arcering. Uit: samen worden ze één object. Een gat hoort altijd bij het vlak eromheen.";
@@ -844,15 +844,14 @@ const DEFAULT_SCHAAL_INDEX: usize = 8;
 const UNITS_UI: [(&str, i16); 2] = [("Meters", 6), ("Millimeters", 4)];
 const DEFAULT_UNITS_INDEX: usize = 0;
 
-static SNAPSHOT: OnceLock<NlcsSnapshot> = OnceLock::new();
-static OBJECT_TREE: OnceLock<ObjectTree> = OnceLock::new();
-static HOOFDGROEP_CODES: OnceLock<Vec<String>> = OnceLock::new();
-static DISCIPLINE_CODES: OnceLock<Vec<String>> = OnceLock::new();
+static SNAPSHOT: PerVersie<NlcsSnapshot> = PerVersie::new();
+static OBJECT_TREE: PerVersie<ObjectTree> = PerVersie::new();
+static HOOFDGROEP_CODES: PerVersie<Vec<String>> = PerVersie::new();
+static DISCIPLINE_CODES: PerVersie<Vec<String>> = PerVersie::new();
 
 fn snapshot() -> &'static NlcsSnapshot {
     SNAPSHOT.get_or_init(|| {
-        let json = include_str!(concat!(env!("OUT_DIR"), "/nlcs_snapshot.json"));
-        NlcsSnapshot::from_json(json).expect("embedded NLCS snapshot must parse")
+        NlcsSnapshot::from_json(versie::VERSIES[versie::actief()].json).expect("embedded NLCS snapshot must parse")
     })
 }
 
@@ -864,6 +863,8 @@ struct EigenBoom {
     /// want overal in de plugin wijzen `&'static`-verwijzingen erheen. Dat
     /// gebeurt alleen als er een eigen object bij komt of weg gaat.
     boom: Option<&'static ObjectTree>,
+    /// Die eigen objecten, voor de boom van een andere versie van de NLCS.
+    alles: &'static [EigenObject],
     /// Welke daarvan van het bedrijf zijn.
     bedrijf: &'static [EigenObject],
 }
@@ -904,8 +905,11 @@ fn boom_met_eigen(eigen: &[EigenObject]) -> EigenBoom {
     let mut alles = bedrijf::objecten(&bedrijfskopie_dir());
     let bedrijf: &'static [EigenObject] = Box::leak(alles.clone().into_boxed_slice());
     alles.extend_from_slice(eigen);
+    let alles: &'static [EigenObject] = Box::leak(alles.into_boxed_slice());
+    let boom = || versie::met_versie(versie::TEKENVERSIE, nlcs_boom).met_eigen(alles);
     EigenBoom {
-        boom: (!alles.is_empty()).then(|| &*Box::leak(Box::new(nlcs_boom().met_eigen(&alles)))),
+        boom: (!alles.is_empty()).then(|| &*Box::leak(Box::new(boom()))),
+        alles,
         bedrijf,
     }
 }
@@ -1047,7 +1051,30 @@ fn officieel_object(obj: &nlcs_core::object::NlcsObject) -> &nlcs_core::object::
 }
 
 fn object_tree() -> &'static ObjectTree {
-    eigen_boom(None).boom.unwrap_or_else(nlcs_boom)
+    let eigen = eigen_boom(None);
+    match eigen.boom {
+        None => nlcs_boom(),
+        Some(boom) if versie::actief() == versie::TEKENVERSIE => boom,
+        Some(_) => boom_andere_versie(eigen.alles),
+    }
+}
+
+/// De boom van een andere versie met de eigen objecten erin. Net als bij
+/// `EigenBoom` blijft de oude staan als de eigen objecten veranderen.
+fn boom_andere_versie(alles: &'static [EigenObject]) -> &'static ObjectTree {
+    type Bomen = Vec<(usize, &'static [EigenObject], &'static ObjectTree)>;
+    static BOMEN: Mutex<Bomen> = Mutex::new(Vec::new());
+    let versie = versie::actief();
+    let mut bomen = BOMEN.lock().unwrap();
+    let bekend = bomen
+        .iter()
+        .find(|(v, eigen, _)| *v == versie && std::ptr::eq(*eigen, alles));
+    if let Some((_, _, boom)) = bekend {
+        return boom;
+    }
+    let boom: &'static ObjectTree = Box::leak(Box::new(nlcs_boom().met_eigen(alles)));
+    bomen.push((versie, alles, boom));
+    boom
 }
 
 /// Alleen de officiële objecten.
@@ -1121,7 +1148,7 @@ fn status_by_code(code: &str) -> Option<&'static Status> {
 }
 
 fn hoofdgroep_name_map() -> &'static HashMap<String, String> {
-    static MAP: OnceLock<HashMap<String, String>> = OnceLock::new();
+    static MAP: PerVersie<HashMap<String, String>> = PerVersie::new();
     MAP.get_or_init(|| {
         snapshot()
             .hoofdgroepen
@@ -1431,7 +1458,7 @@ fn format_vakdiscipline_overrides(overrides: &HashMap<String, Vec<String>>) -> S
 }
 
 fn discipline_name_map() -> &'static HashMap<String, String> {
-    static MAP: OnceLock<HashMap<String, String>> = OnceLock::new();
+    static MAP: PerVersie<HashMap<String, String>> = PerVersie::new();
     MAP.get_or_init(|| {
         snapshot()
             .disciplines
@@ -1653,6 +1680,9 @@ fn eigen_symbool_geldt(naam: &str, status_code: &str, weergave_index: usize) -> 
 }
 
 /// Alle symbolen: van het bedrijf, van de gebruiker en van de NLCS.
+///
+/// Van een andere versie van de NLCS staan de bestanden er niet; dan komen de
+/// namen uit de tabel en is het pad leeg.
 fn alle_symbolen() -> Vec<SymbolEntry> {
     let map = bedrijf::symbolen(&bedrijfskopie_dir());
     let mut entries = collect_symbol_entries(Path::new(""), &map);
@@ -1660,9 +1690,21 @@ fn alle_symbolen() -> Vec<SymbolEntry> {
         entry.bedrijf = true;
     }
     entries.extend(collect_symbol_entries(
-        &nlcs_symbols_dir(),
+        &match versie::actief() {
+            versie::TEKENVERSIE => nlcs_symbols_dir(),
+            _ => PathBuf::new(),
+        },
         &eigen_symbols_dir(),
     ));
+    if versie::actief() != versie::TEKENVERSIE {
+        entries.extend(snapshot().symbolen.iter().map(|naam| SymbolEntry {
+            name: naam.clone(),
+            path: PathBuf::new(),
+            eigen: false,
+            bedrijf: false,
+            object: None,
+        }));
+    }
     entries
 }
 
@@ -2100,7 +2142,7 @@ fn symboolnaam_bevat(naam: &str, needle: &str) -> bool {
 /// letters, een per regel: `[zonder doorsnede-symbolen, alles]`. Eenmalig
 /// opgebouwd, want de boom vraagt dit bij elke toetsaanslag voor elke rij.
 fn symbool_zoekteksten() -> &'static HashMap<String, [String; 2]> {
-    static TEKSTEN: OnceLock<HashMap<String, [String; 2]>> = OnceLock::new();
+    static TEKSTEN: PerVersie<HashMap<String, [String; 2]>> = PerVersie::new();
     TEKSTEN.get_or_init(|| {
         nlcs_boom()
             .iter()
@@ -14332,10 +14374,15 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 panel_id,
                 control_id,
                 action,
-                ..
+                value,
             } if panel_id == controle::PANEEL => {
+                let state = self.state.get_mut().unwrap();
                 if matches!(action.as_str(), "click" | "button") {
-                    Self::toon_bevinding(self.state.get_mut().unwrap(), host, &control_id);
+                    Self::toon_bevinding(state, host, &control_id);
+                } else if let (controle::KEUZE, Some(DialogValue::Choice { index, .. })) =
+                    (control_id.as_str(), &value)
+                {
+                    Self::kies_controleversie(state, host, *index);
                 }
             }
             HostNotification::PanelAction {
@@ -14755,6 +14802,7 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ocs_plugin_api::host::XRecordEntry;
     use nlcs_core::overrides::PropertyOverride;
     use ocs_plugin_api::dialog::DialogRow;
     use ocs_plugin_api::host::{
@@ -14827,6 +14875,9 @@ mod tests {
         geselecteerd: Vec<Handle>,
         /// Objecten, blokken en XDATA komen echt in `doc`, zoals in de host.
         echt: bool,
+        /// Wat er in de woordenboeken van de tekening staat, op naam.
+        records: HashMap<String, Vec<XRecordEntry>>,
+        paneel: Option<PanelDef>,
         /// Synthetic handles returned by `add_entities`.
         next_handle: u64,
         /// Recorded `BlockCreate` operations.
@@ -14882,6 +14933,8 @@ mod tests {
                 weiger_run_command: false,
                 geannuleerd: 0,
                 echt: false,
+                records: HashMap::new(),
+                paneel: None,
                 next_handle: 1,
                 created_blocks: Vec::new(),
                 interactive: None,
@@ -14974,6 +15027,34 @@ mod tests {
         }
         fn document_mut(&mut self) -> &mut ocs_plugin_api::host::Document {
             &mut self.doc
+        }
+        fn register_panel(&mut self, paneel: PanelDef) -> bool {
+            self.paneel = Some(paneel);
+            true
+        }
+        fn read_xrecord(&self, _: &[&str], naam: &str) -> Result<Vec<XRecordEntry>, String> {
+            self.records.get(naam).cloned().ok_or("missing".to_string())
+        }
+        fn create_xrecord(
+            &mut self,
+            _: &[&str],
+            naam: &str,
+            record: Vec<XRecordEntry>,
+        ) -> Result<Handle, String> {
+            if self.records.contains_key(naam) {
+                return Err("name in use".to_string());
+            }
+            self.records.insert(naam.to_string(), record);
+            Ok(Handle::NULL)
+        }
+        fn update_xrecord(
+            &mut self,
+            _: &[&str],
+            naam: &str,
+            record: Vec<XRecordEntry>,
+        ) -> Result<Handle, String> {
+            *self.records.get_mut(naam).ok_or("missing")? = record;
+            Ok(Handle::NULL)
         }
         fn system_variable(&self, name: &str) -> Option<HostSettingValue> {
             if name.eq_ignore_ascii_case("CLAYER") {
@@ -25486,6 +25567,34 @@ mod tests {
 
     /// De put krijgt het stelsel van de leiding en de maten uit de lijst met
     /// putten. In 3D blijft een leiding zonder hoogte een lijn.
+    /// Een tekening zonder versie: eerst de vraag, daarna onthoudt hij de keuze.
+    #[test]
+    fn controle_vraagt_een_keer_naar_de_versie() {
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        let state = plugin.state.get_mut().unwrap();
+        let keuze = |host: &RecordingHost| {
+            let paneel = host.paneel.as_ref().unwrap();
+            paneel.controls.iter().find_map(|control| match control {
+                DialogControl::Choice { default_index, .. } => Some(*default_index),
+                _ => None,
+            })
+        };
+        assert_eq!(NlcsOpentoolPlugin::start_controle(state, &mut host), None);
+        assert_eq!(keuze(&host), None);
+
+        NlcsOpentoolPlugin::toon_bevinding(state, &mut host, "controle_met_0");
+        assert_eq!(keuze(&host), Some(0));
+        assert_eq!(versie::van_tekening(&host), Some(0));
+
+        NlcsOpentoolPlugin::kies_controleversie(state, &mut host, 1);
+        assert_eq!(keuze(&host), Some(1));
+        host.paneel = None;
+        assert_eq!(NlcsOpentoolPlugin::start_controle(state, &mut host), Some(0));
+        assert_eq!(keuze(&host), Some(1));
+        assert!(host.error_messages.is_empty(), "{:?}", host.error_messages);
+    }
+
     #[test]
     fn riool_in_2d_en_3d() {
         for drie_d in [false, true] {

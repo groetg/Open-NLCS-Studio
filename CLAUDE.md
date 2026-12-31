@@ -72,6 +72,9 @@ tools/nlcs_lock_update/  # writes plugin.lock.json's trusted hash so
                           # test-install.* doesn't need two restarts.
 data/nlcs/               # git submodule: official nl-digigo/NLCS publication
                           # data (CC BY 4.0). Never edit — read-only upstream.
+data/nlcs-5.0.2/          # tables of the older version, for the check only.
+                          # Copied from tag v5.02def-clean; never edit. The
+                          # list of versions is in src/versie.rs.
 data/eigen/               # sibling dir for personal/project data additions
                           # that are NOT part of the official NLCS submodule.
                           # Always tagged as a distinct SymbolSource::Eigen,

@@ -191,7 +191,7 @@ bruikbaar voor NLCS-werk. Dit project is open source en blijft dat.
 - **Kadaster, GWSW en AHN downloaden** (tab Ondergrond): perceelgrenzen en -nummers, riolering in
   2D of 3D en maaiveldhoogtes, op dezelfde manier als de BGT. Verplaatst u een put, dan gaan de
   aangesloten buizen mee.
-- **NLCS-controle** (tab Tools): controleert de tekening aan de checklist van de NLCS 5.2 en zoomt naar
+- **NLCS-controle** (tab Tools): controleert de tekening aan de tabellen van NLCS 5.0.2 of 5.2 (u kiest per tekening) en zoomt naar
   elke fout. Fouten en toegestane afwijkingen staan apart, en ook wat de
   controle niet kon bekijken staat erbij. Het rapport komt als PDF naast de tekening, om mee te leveren.
 - **KLIC importeren** (tab Ondergrond): kies de zip van het Kadaster, of een melding die al is uitgepakt,
@@ -308,6 +308,7 @@ nix develop -c cargo build --release --workspace
   omdat hij `ocs_plugin_api` linkt).
 - `tools/nlcs_zoek` — het command-line hulpmiddel.
 - `tools/nlcs_build_data` — bouwhulpmiddel voor de ingebedde NLCS-snapshot.
+- `data/nlcs-5.0.2` — de tabellen van NLCS 5.0.2, voor de NLCS-controle
 - `data/nlcs` — git-submodule naar de officiële NLCS-publicatiedata
   ([`nl-digigo/NLCS`](https://github.com/nl-digigo/NLCS)).
 

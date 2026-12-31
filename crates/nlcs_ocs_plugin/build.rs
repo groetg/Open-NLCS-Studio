@@ -23,13 +23,21 @@ fn main() {
     // Embed a snapshot of the NLCS data (statuses/hoofdgroepen/objects) in
     // the compiled plugin, since the installed cdylib lives far away from
     // this repo's data/nlcs submodule and cannot parse CSVs at runtime.
-    let db = nlcs_core::NlcsDatabase::load(std::path::Path::new(&nlcs_dir)).unwrap_or_else(|e| {
-        panic!("nlcs_ocs_plugin build.rs: could not load NLCS data from {nlcs_dir}: {e}")
-    });
-    let snapshot = nlcs_core::snapshot::NlcsSnapshot::from_database(&db);
+    // One snapshot per NLCS version; `src/versie.rs` lists the same versions.
     let out_dir = std::env::var("OUT_DIR").unwrap();
-    std::fs::write(format!("{out_dir}/nlcs_snapshot.json"), snapshot.to_json())
+    let old_dir = format!("{manifest_dir}/../../data/nlcs-5.0.2");
+    println!("cargo:rerun-if-changed={old_dir}");
+    for (version, dir) in [("5.0.2", &old_dir), ("5.2", &nlcs_dir)] {
+        let db = nlcs_core::NlcsDatabase::load(std::path::Path::new(dir)).unwrap_or_else(|e| {
+            panic!("nlcs_ocs_plugin build.rs: could not load NLCS data from {dir}: {e}")
+        });
+        let snapshot = nlcs_core::snapshot::NlcsSnapshot::from_database(&db);
+        std::fs::write(
+            format!("{out_dir}/nlcs_snapshot_{version}.json"),
+            snapshot.to_json(),
+        )
         .expect("writing the embedded NLCS snapshot must succeed");
+    }
 
     let legacy = std::path::Path::new(&nlcs_dir)
         .join("tabellen/publicatie")

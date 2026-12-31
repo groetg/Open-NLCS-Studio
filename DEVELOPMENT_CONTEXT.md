@@ -4519,7 +4519,18 @@ van nu later niet opnieuw gedownload hoeft te worden. Eerst vragen wat er misgin
   afwijken (§3.5.2d). Verkeersborden houden hun vaste kleuren (§3.5.6f).
 - Symbool bij een ander object (§5.2.3g): alleen als `object_symbolen.tsv` het symbool in die hoofdgroep bij een
   object noemt. Een algemenere of fijnere laag van hetzelfde object is goed, en ook wat onze eigen boom aanbiedt.
-- `NLCS_DATA_UITGAVE` hoort bij de tag waar de submodule op staat. Pas die samen aan.
+- `uitgave` in `versie::VERSIES` hoort bij de tag waar de submodule op staat; een test vergelijkt ze.
 - `controle::geen_fouten` staat in de tests van talud, riool, AHN, BGT, strengen en kantopsluiting. Dat vond het
   blok `NLCS_TALUD_1` zonder NLCS-naam; het heet nu `SGW-TALUD_1`.
-- Kiezen tussen 5.0.2 en 5.2: alleen een plan, `docs/nlcs-versie-kiezen.md`.
+
+## Meer versies van de NLCS, stap 1 (2026-12-31)
+
+- Waarom: 5.0.2 is de geldende versie, 5.2 nog acceptatie, en er komen er meer. Plan en stap 2:
+  `docs/nlcs-versie-kiezen.md`.
+- Een actieve versie per thread (`versie::met_versie`) in plaats van een database als parameter: 165 plekken vragen
+  de boom of de snapshot op, en die hoeven zo niet te veranderen.
+- De plugin raadt de versie niet. In de tekening staat die niet betrouwbaar.
+- Na `create_xrecord` in een melding van het paneel geeft `document()` een lege tekening. En `execute_command` met
+  ons eigen commando sluit daar het paneel. Beide gezien in de host v2026.53. Daarom eerst controleren, dan bewaren.
+- De WH-tabel van 5.0.2 heeft puntkomma's, met komma's in de velden (`255,0`). `parse_row` telt nu welke er meer zijn.
+- HC (houtconstructies) heeft in 5.0.2 geen objecttabel.

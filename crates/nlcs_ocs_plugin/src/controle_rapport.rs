@@ -337,6 +337,8 @@ pub(super) struct Kop<'a> {
     pub(super) datum: &'a str,
     pub(super) lagen: usize,
     pub(super) objecten: usize,
+    /// De versie van de NLCS, uit `versie::VERSIES`.
+    pub(super) versie: usize,
 }
 
 pub(super) fn rapport(kop: &Kop, bevindingen: &[Bevinding], over: &Overgeslagen) -> Vec<u8> {
@@ -365,7 +367,8 @@ pub(super) fn rapport(kop: &Kop, bevindingen: &[Bevinding], over: &Overgeslagen)
         kop.lagen,
         objecten(kop.objecten)
     );
-    let versie = format!("{NLCS_DATA_VERSIE}, gegevens van uitgave {NLCS_DATA_UITGAVE}");
+    let nlcs = &versie::VERSIES[kop.versie];
+    let versie = format!("{}, gegevens van uitgave {}", nlcs.naam, nlcs.uitgave);
     let met = format!("Open NLCS Studio {}", env!("CARGO_PKG_VERSION"));
     for (wat, waarde) in [
         ("Tekening", kop.tekening),
@@ -514,6 +517,7 @@ impl NlcsOpentoolPlugin {
                 datum: &vandaag(),
                 lagen,
                 objecten: controle::aantal_objecten(host.document()),
+                versie: state.controle.versie(),
             },
             state.controle.bevindingen(),
             state.controle.overgeslagen(),
@@ -573,6 +577,7 @@ mod tests {
             datum: "30-12-2026",
             lagen: 80,
             objecten: 81,
+            versie: 0,
         };
         let over = Overgeslagen {
             naamloos: 7,
@@ -585,7 +590,7 @@ mod tests {
         assert!(tekst.contains("/URI (https://opennlcs.studio/)"));
         assert!(tekst.contains("PROEF79"));
         assert!(tekst.contains("7 blokken zonder eigen naam"));
-        assert!(tekst.contains(NLCS_DATA_UITGAVE));
+        assert!(tekst.contains("NLCS 5.0.2, gegevens van uitgave v5.02def-clean"));
         assert!(tekst.contains("..., 30-12-2026)"));
         assert!(tekst.contains("\\(twee\u{eb}n\\)"));
         assert!(tekst.contains("(Blad 1 van "));

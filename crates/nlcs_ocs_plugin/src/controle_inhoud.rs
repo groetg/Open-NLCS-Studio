@@ -6,7 +6,7 @@ use super::controle::{objecten, Bevinding, Naam, Punt, Soort};
 use super::*;
 use std::collections::BTreeMap;
 
-/// De teksthoogtes in de tabel ZZ van de NLCS 5.2, in mm op papier.
+/// De teksthoogtes in de tabel ZZ van de NLCS (5.0.2 en 5.2), in mm op papier.
 const HOOGTES: [(&str, f64); 6] = [
     ("T18", 1.8),
     ("T25", 2.5),
@@ -215,12 +215,20 @@ impl Inhoud {
             .filter(|blok| !blok.is_model_space() && (blok.is_layout() || blok.is_paper_space()))
             .map(|blok| blok.handle)
             .collect();
-        let arceringen = std::fs::read_dir(patterns_dir())
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter_map(|bestand| Some(bestand.path().file_stem()?.to_str()?.to_uppercase()))
-            .collect();
+        let arceringen = match versie::actief() {
+            versie::TEKENVERSIE => std::fs::read_dir(patterns_dir())
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter_map(|bestand| Some(bestand.path().file_stem()?.to_str()?.to_uppercase()))
+                .collect(),
+            // De bestanden van een andere versie staan niet op deze computer.
+            _ => snapshot()
+                .arceringen
+                .iter()
+                .map(|arcering| arcering.arcering.to_uppercase())
+                .collect(),
+        };
         Self {
             symbolen: alle_symbolen(),
             arceringen,

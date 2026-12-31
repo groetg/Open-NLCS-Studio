@@ -27,6 +27,9 @@ pub struct NlcsSnapshot {
     /// NLCS hatch-pattern metadata for the Arcering picker (v0.21.0).
     #[serde(default)]
     pub arceringen: Vec<Arcering>,
+    /// De namen van alle symbolen in de tabel.
+    #[serde(default)]
+    pub symbolen: Vec<String>,
 }
 
 impl NlcsSnapshot {
@@ -37,6 +40,7 @@ impl NlcsSnapshot {
             hoofdgroepen: db.hoofdgroepen.iter().cloned().collect(),
             objecten: db.objecten.iter().cloned().collect(),
             arceringen: db.arceringen.iter().cloned().collect(),
+            symbolen: db.symbolen.iter().map(|s| s.symbool.clone()).collect(),
         }
     }
 

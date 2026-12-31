@@ -46,7 +46,8 @@ pub fn parse_row(line: &str) -> Vec<String> {
             })
             .collect();
     }
-    if !line.contains(',') && line.contains(';') {
+    // In de WH-tabel staat ook een komma in een veld, zoals `255,0`.
+    if line.matches(';').count() > line.matches(',').count() {
         return line.split(';').map(str::to_string).collect();
     }
     // Standard CSV (NLCS 5.2): fields separated by commas, quoted fields may
@@ -129,6 +130,15 @@ mod tests {
         assert_eq!(fields[1], "2686");
         assert_eq!(fields[2], "WVP_2e");
         assert_eq!(fields[3], "2684");
+    }
+
+    #[test]
+    fn puntkommas_met_een_komma_in_een_veld() {
+        let fields =
+            parse_row("WH;2673;OVERLOOPGEBIED;;*;**;0.18;150;152;150;150;255,0;WH-SO;0.35");
+        assert_eq!(fields.len(), 14);
+        assert_eq!(fields[2], "OVERLOOPGEBIED");
+        assert_eq!(fields[11], "255,0");
     }
 
     #[test]

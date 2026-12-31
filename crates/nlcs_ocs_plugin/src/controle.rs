@@ -14,6 +14,10 @@ pub(super) const ICOON: &str =
     r##"<path d="M5 4H15L19 8V20H5Z"/><path stroke="#5faf5f" d="M8.5 13.5L11 16L15.5 10.5"/>"##;
 
 const RAPPORT: &str = "controle_rapport";
+/// De keuzelijst met versies van de NLCS.
+pub(super) const KEUZE: &str = "controle_versie";
+/// Een knop per versie, als de tekening er nog geen heeft.
+const KNOP: &str = "controle_met_";
 
 /// Zoveel regels toont het paneel; een langere lijst werkt niet prettig.
 const MAX_REGELS: usize = 200;
@@ -235,6 +239,7 @@ fn lagen_tekst(n: usize) -> String {
 #[derive(Default)]
 pub(super) struct Uitslag {
     tab: u64,
+    versie: usize,
     bevindingen: Vec<Bevinding>,
     overgeslagen: Overgeslagen,
 }
@@ -242,6 +247,9 @@ pub(super) struct Uitslag {
 impl Uitslag {
     pub(super) fn bevindingen(&self) -> &[Bevinding] {
         &self.bevindingen
+    }
+    pub(super) fn versie(&self) -> usize {
+        self.versie
     }
     pub(super) fn overgeslagen(&self) -> &Overgeslagen {
         &self.overgeslagen
@@ -261,6 +269,7 @@ fn markering(element: &str) -> Option<String> {
 }
 
 /// Of de NLCS deze bewerking bij de hoofdgroep kent, zoals OPNIEUW STELLEN bij VH.
+/// 5.0.2 heeft geen lijst met bewerkingen; het gaat hier alleen om een advies.
 fn is_bewerking(hoofdgroep: &str, naam: &str) -> bool {
     include_str!("../../../data/nlcs/tabellen/bewerkingen-5-2.csv")
         .lines()
@@ -781,24 +790,64 @@ fn samenvatting(bevindingen: &[Bevinding], lagen: usize) -> (String, TextStyle) 
     (format!("{lagen}, {fout}{mag}"), stijl)
 }
 
-fn paneel(bevindingen: &[Bevinding], lagen: usize, over: &Overgeslagen) -> PanelDef {
-    let tekst = |text: String, style| DialogControl::StyledText {
+fn tekst(text: String, style: TextStyle) -> DialogControl {
+    DialogControl::StyledText {
         text,
         style,
         align_h: None,
-    };
-    let (kop, stijl) = samenvatting(bevindingen, lagen);
-    let mut paneel = PanelDef::new(PANEEL, "NLCS-controle")
+    }
+}
+
+fn leeg_paneel() -> PanelDef {
+    PanelDef::new(PANEEL, "NLCS-controle")
         .with_style(PanelStyle::Form)
         .with_width(460.0)
         .with_icon(IconKind::Svg(include_bytes!(
             "../assets/icons/controle.svg"
         )))
-        .with_control(tekst(kop, stijl))
+}
+
+/// De vraag naar de versie. De plugin raadt niet: in de tekening staat het niet
+/// betrouwbaar.
+fn versievraag() -> PanelDef {
+    let mut paneel = leeg_paneel()
         .with_control(tekst(
-            format!("Gecontroleerd op {NLCS_DATA_VERSIE}"),
+            "Volgens welke NLCS is deze tekening gemaakt?".to_string(),
+            TextStyle::Heading,
+        ))
+        .with_control(tekst(
+            format!(
+                "NLCS 5.0.2 geldt tot digiGO 5.2 actueel maakt, verwacht op 2 maart 2027. Open NLCS Studio tekent volgens {NLCS_DATA_VERSIE}."
+            ),
             TextStyle::Muted,
         ));
+    for (i, versie) in versie::VERSIES.iter().enumerate() {
+        paneel = paneel.with_control(DialogControl::Button {
+            id: format!("{KNOP}{i}"),
+            label: versie.naam.to_string(),
+            action: None,
+            align_h: None,
+            width: None,
+        });
+    }
+    paneel.with_control(tekst(
+        "De keuze wordt in de tekening bewaard. U kunt hem later in dit paneel wijzigen."
+            .to_string(),
+        TextStyle::Muted,
+    ))
+}
+
+fn paneel(bevindingen: &[Bevinding], lagen: usize, over: &Overgeslagen, versie: usize) -> PanelDef {
+    let (kop, stijl) = samenvatting(bevindingen, lagen);
+    let versies = versie::VERSIES.iter().map(|v| v.naam.to_string());
+    let mut paneel = leeg_paneel()
+        .with_control(DialogControl::Choice {
+            id: KEUZE.to_string(),
+            label: "Controleren volgens".to_string(),
+            options: versies.collect(),
+            default_index: versie,
+        })
+        .with_control(tekst(kop, stijl));
     let mut vorige = None;
     for (i, bevinding) in bevindingen.iter().take(MAX_REGELS).enumerate() {
         let (soort, punt) = (bevinding.soort, bevinding.punt);
@@ -865,18 +914,58 @@ fn paneel(bevindingen: &[Bevinding], lagen: usize, over: &Overgeslagen) -> Panel
 }
 
 impl NlcsOpentoolPlugin {
-    /// Het aantal lagen, of `None` als het paneel niet opengaat.
+    /// Controleert volgens de versie van de tekening, of vraagt daar eerst naar.
+    /// Geeft het aantal lagen, of `None` als er niet is gecontroleerd.
     pub(super) fn start_controle(state: &mut PluginState, host: &mut dyn HostApi) -> Option<usize> {
+        if let Some(versie) = versie::van_tekening(host) {
+            return Self::controleer_met(state, host, versie);
+        }
+        if host.register_panel(versievraag()) {
+            host.toggle_panel(PANEEL, Some(true));
+        } else {
+            Self::error(state, host, "NLCS-controle: het paneel gaat niet open.");
+        }
+        None
+    }
+
+    /// Controleert volgens de gekozen versie en bewaart die in de tekening.
+    pub(super) fn kies_controleversie(
+        state: &mut PluginState,
+        host: &mut dyn HostApi,
+        versie: usize,
+    ) {
+        if versie >= versie::VERSIES.len() || versie::van_tekening(host) == Some(versie) {
+            return;
+        }
+        // Eerst controleren: direct na het bewaren geeft de host in deze
+        // aanroep een lege tekening terug (gezien in v2026.53).
+        Self::controleer_met(state, host, versie);
+        if let Err(reden) = versie::bewaar_in_tekening(host, versie) {
+            Self::error(
+                state,
+                host,
+                &format!("NLCS-controle: de versie is niet in de tekening bewaard: {reden}"),
+            );
+        }
+    }
+
+    fn controleer_met(
+        state: &mut PluginState,
+        host: &mut dyn HostApi,
+        versie: usize,
+    ) -> Option<usize> {
         let eigen = GlobalOverrideStore::load(&override_store_path()).unwrap_or_default();
-        let (bevindingen, lagen, overgeslagen) = controleer(host.document(), &eigen);
+        let (bevindingen, lagen, overgeslagen) =
+            versie::met_versie(versie, || controleer(host.document(), &eigen));
         let (kop, _) = samenvatting(&bevindingen, lagen);
-        if !host.register_panel(paneel(&bevindingen, lagen, &overgeslagen)) {
+        if !host.register_panel(paneel(&bevindingen, lagen, &overgeslagen, versie)) {
             Self::error(state, host, "NLCS-controle: het paneel gaat niet open.");
             return None;
         }
         host.toggle_panel(PANEEL, Some(true));
         state.controle = Uitslag {
             tab: host.tab_id(),
+            versie,
             bevindingen,
             overgeslagen,
         };
@@ -888,6 +977,10 @@ impl NlcsOpentoolPlugin {
     pub(super) fn toon_bevinding(state: &mut PluginState, host: &mut dyn HostApi, id: &str) {
         if id == RAPPORT {
             Self::bewaar_controlerapport(state, host);
+            return;
+        }
+        if let Some(versie) = id.strip_prefix(KNOP).and_then(|i| i.parse().ok()) {
+            Self::kies_controleversie(state, host, versie);
             return;
         }
         let uitslag = &state.controle;
@@ -1063,7 +1156,12 @@ mod tests {
                 .read()
                 .unwrap(),
         };
-        let (bevindingen, lagen, over) = controleer(&doc, &GlobalOverrideStore::default());
+        let versie = std::env::var("NLCS_VERSIE").map_or(versie::TEKENVERSIE, |sleutel| {
+            let mut versies = versie::VERSIES.iter();
+            versies.position(|v| v.sleutel == sleutel).unwrap()
+        });
+        let (bevindingen, lagen, over) =
+            versie::met_versie(versie, || controleer(&doc, &GlobalOverrideStore::default()));
         println!("{pad}: {}", samenvatting(&bevindingen, lagen).0);
         for regel in over.regels() {
             println!("Niet gecontroleerd: {regel}");
@@ -1084,6 +1182,7 @@ mod tests {
                 datum: "30-12-2026",
                 lagen,
                 objecten: aantal_objecten(&doc),
+                versie,
             };
             std::fs::write(doel, controle_rapport::rapport(&kop, &bevindingen, &over)).unwrap();
         }
@@ -1267,5 +1366,40 @@ mod tests {
         assert!(regels[1].starts_with("4 lagen"));
         assert!(regels[2].starts_with("2 blokken"));
         assert!(regels[3].contains("1 tekst:"));
+    }
+    /// Een fietspadas is in 5.0.2 kleur 50 en in 5.2 kleur 40.
+    #[test]
+    fn controleert_volgens_de_gekozen_versie() {
+        let mut doc = acadrust::CadDocument::new();
+        let naam = "B-WE-AM-AS_PAD_FIETSPAD_RECHT-G";
+        let mut lijn = EntityType::Line(Line::new());
+        lijn.common_mut().layer = naam.to_string();
+        let as_502 = versie::met_versie(0, || {
+            let hoort = beoordeel_naam(naam).ok().unwrap().object.unwrap();
+            hoort.eigenschappen.bestaand.clone()
+        });
+        doc.layers
+            .add(laag(
+                naam,
+                50,
+                (as_502.lijndikte * 100.0).round() as i16,
+                &as_502.lijntype,
+            ))
+            .unwrap();
+        doc.add_entity(lijn).unwrap();
+        let kleuren = |versie| {
+            let (uit, ..) =
+                versie::met_versie(versie, || controleer(&doc, &GlobalOverrideStore::default()));
+            uit.iter().filter(|b| b.punt == Punt::Kleur).count()
+        };
+        assert_eq!((kleuren(0), kleuren(1)), (0, 1));
+    }
+
+    #[test]
+    fn een_symbool_uit_5_0_2_komt_uit_de_tabel() {
+        versie::met_versie(0, || {
+            let namen: HashSet<String> = alle_symbolen().into_iter().map(|s| s.name).collect();
+            assert!(namen.contains("V-SRI-AFSCHEIDER_IBA-SO"));
+        });
     }
 }
