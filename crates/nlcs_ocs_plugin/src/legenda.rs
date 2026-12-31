@@ -1103,7 +1103,7 @@ impl NlcsOpentoolPlugin {
     }
 
     /// De uiterste punten van een geplaatst blok: links, onder, rechts, boven.
-    fn uitersten(host: &dyn HostApi, blok: &Insert, diepte: usize) -> Option<[f64; 4]> {
+    pub(super) fn uitersten(host: &dyn HostApi, blok: &Insert, diepte: usize) -> Option<[f64; 4]> {
         let doc = host.document();
         let record = doc.block_records.get(&blok.block_name)?;
         let basis = record.base_point;

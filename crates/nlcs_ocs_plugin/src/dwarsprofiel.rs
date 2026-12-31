@@ -26,6 +26,23 @@ const ZICHT: f64 = 0.10;
 const BAND_SCHUIN: f64 = 0.02;
 const STRAATLAAG: f64 = 0.05;
 const FUNDERING: f64 = 0.25;
+/// Een strek van een molgoot: een betonstraatsteen op zijn smalle breedte. De
+/// middelste liggen lager dan de buitenste.
+const STREK: f64 = 0.105;
+const GOOT_DIEP: f64 = 0.01;
+const GOOT_MAX: f64 = 1.0;
+const HAAG_HOOG: f64 = 0.80;
+const HAAG_MAX: f64 = 3.0;
+/// Een "wal" tot deze breedte is een haag op de verkeerde laag.
+const WAL_MAX: f64 = 1.5;
+const TEELGROND: f64 = 0.50;
+/// Dikte van een betonplaat of mammoettegel.
+const PLAAT_DIKTE: f64 = 0.12;
+/// Zo ver naast de doorsnede telt een boom mee om een strook groen te noemen.
+const BOOM_VER: f64 = 10.0;
+/// Aannames voor een leiding zonder maten in de situatie: diameter en dekking.
+const RIOOL_AANNAME: (f64, f64) = (0.250, 1.20);
+const PERS_AANNAME: (f64, f64) = (0.090, 1.00);
 /// Zandbed: gemiddeld minstens dit, en nergens dunner dan het minimum.
 const ZANDBED: f64 = 0.50;
 const ZANDBED_MIN: f64 = 0.45;
@@ -50,6 +67,10 @@ const ZAND_TROTTOIR: f64 = 0.30;
 /// Een bob-maat verder dan dit van een put hoort er niet bij.
 const BOB_VER: f64 = 5.0;
 /// Een band is nooit breder dan dit; een strook wel.
+/// Hoogtematen staan op een rij: zo ver mag een maat verder van de doorsnede staan
+/// dan de dichtstbijzijnde, en zo ver naast zijn eigen lijn.
+const MAAT_RIJ: f64 = 2.0;
+const MAAT_NAAST: f64 = 1.0;
 const BAND_MAX: f64 = 0.30;
 /// De balk ligt minstens zo hoog boven de N.A.P.-lijn.
 const BALK_MINIMAAL: f64 = 1.70;
@@ -68,12 +89,26 @@ const LAAG_RIOOL: &str = "N-WE-RI-DWA";
 /// Niet op ZZ: die mag niet als hoofdgroep (Formele Beschrijving §5.1.3f).
 const LAAG_AANPIJLING: &str = "N-WE-VH-AANPIJLING";
 const LAAG_AANPIJLING_RIOOL: &str = "N-WE-RI-AANPIJLING";
+const LAAG_HWA: &str = "N-WE-RI-HWA";
+const LAAG_PERS: &str = "N-WE-RI-PERSLEIDING";
+const LAAG_HAAG: &str = "N-WE-GR-HAAG";
+const LAAG_GROEN: &str = "N-WE-GR-BEPLANTING";
+const LAAG_TEELGROND: &str = "N-WE-GW-GROND_TEELAARDE";
+const LAAG_MAAIVELD: &str = "N-WE-GW-MAAIVELD";
+const LAAG_BSS: &str = "N-WE-VH-OPENVERHARDING_BETONSTRAATSTEEN";
+const LAAG_TEGEL: &str = "N-WE-VH-OPENVERHARDING_TEGEL";
+/// Een opsluitband die als losse lijnen op KANTVERHARDING staat.
+const LAAG_OPSLUITBAND: &str = "N-WE-VH-KANTOPSLUITING_OPSLUITBAND";
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Soort {
     As,
     KantVerharding,
     AchterkantBand,
+    /// Zijkant van een molgoot.
+    Goot,
+    /// Zijkant van een betonplaat.
+    Plaat,
 }
 
 /// Een lijn uit de situatie die de doorsnedelijn kruist.
@@ -83,6 +118,8 @@ struct Punt {
     s: f64,
     soort: Soort,
     hoogte: Option<f64>,
+    /// De hoogte staat in de situatie en is niet afgeleid.
+    gemeten: bool,
     laag: String,
 }
 
@@ -96,9 +133,120 @@ fn soort_van_laag(laag: &str) -> Option<Soort> {
         && laag.ends_with("-G")
     {
         Some(Soort::AchterkantBand)
+    } else if laag.ends_with("GOOT_MOLGOOT-G") {
+        Some(Soort::Goot)
     } else {
         None
     }
+}
+
+/// Waar een strook voor is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Functie {
+    Rijbaan,
+    Parkeren,
+    Trottoir,
+    Platen,
+    Groen,
+}
+
+impl Functie {
+    fn naam(self) -> &'static str {
+        match self {
+            Functie::Rijbaan => "rijbaan",
+            Functie::Parkeren => "parkeren",
+            Functie::Trottoir => "trottoir",
+            Functie::Platen => "platen",
+            Functie::Groen => "beplanting",
+        }
+    }
+}
+
+/// Wat er tussen twee lijnen ligt.
+struct Strook<'a> {
+    l: &'a Punt,
+    r: &'a Punt,
+    functie: Functie,
+    /// Laag, patroon, schaal en hoek voor de balk; een plaat heeft er geen.
+    arcering: Option<(String, HatchPattern, f64, f64)>,
+    /// De omschrijving, en de dikte van de verharding.
+    tekst: String,
+    dikte: f64,
+}
+
+/// Een betonplaat of mammoettegel in de situatie: zijn hoeken, en de maat.
+#[derive(Debug, Clone)]
+pub(super) struct Plaat {
+    hoeken: [(f64, f64); 4],
+    soort: String,
+    /// De maat in de naam van het blok is niet de maat waarop het getekend is.
+    maat_klopt_niet: bool,
+}
+
+impl Plaat {
+    /// `maten` zijn de uitersten van het blok zonder draaiing, vanaf het invoegpunt.
+    fn geplaatst(maten: [f64; 4], blok: &Insert) -> Option<Self> {
+        let (soort, maat) = plaat_soort(&blok.block_name)?;
+        let [x1, y1, x2, y2] = maten;
+        let mm = |lengte: f64| lengte * 1000.0;
+        let is = |maat: u32, lengte: f64| (f64::from(maat) - mm(lengte)).abs() < 20.0;
+        let (b, h) = (x2 - x1, y2 - y1);
+        let klopt = maat.is_some_and(|(p, q)| (is(p, b) && is(q, h)) || (is(q, b) && is(p, h)));
+        let soort = match maat {
+            Some((p, q)) if klopt => format!("{soort} {p}x{q}"),
+            _ => soort.to_string(),
+        };
+        let (sin, cos) = blok.rotation.sin_cos();
+        let hoeken = [(x1, y1), (x2, y1), (x2, y2), (x1, y2)].map(|(x, y)| {
+            (
+                blok.insert_point.x + x * cos - y * sin,
+                blok.insert_point.y + x * sin + y * cos,
+            )
+        });
+        Some(Plaat {
+            hoeken,
+            soort,
+            maat_klopt_niet: maat.is_some() && !klopt,
+        })
+    }
+}
+
+/// Soort en maat (mm) van een plaat uit de naam van zijn blok: van
+/// `N-SVH-BETON_MAMMOETEGEL_1800X1800` mammoettegels en 1800 bij 1800.
+fn plaat_soort(blok: &str) -> Option<(&'static str, Option<(u32, u32)>)> {
+    let blok = blok.to_uppercase();
+    let soort = if blok.contains("MAMMOE") {
+        "mammoettegels"
+    } else if blok.contains("BETONPLA") {
+        "betonplaten"
+    } else {
+        return None;
+    };
+    let maat = blok.rsplit('_').next().and_then(|m| m.split_once('X'));
+    let maat = maat.and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)));
+    Some((soort, maat))
+}
+
+/// Van waar tot waar langs de doorsnede een plaat ligt; `None` als hij ernaast
+/// ligt. Een doorsnede over de voeg tussen twee platen telt ook.
+fn plaat_langs(plaat: &Plaat, a: Vector2, b: Vector2) -> Option<(f64, f64)> {
+    let langs = plaat.hoeken.map(|p| plek_bij(a, b, p));
+    let uiterst = |v: [f64; 4]| {
+        (
+            v.iter().copied().fold(f64::INFINITY, f64::min),
+            v.iter().copied().fold(f64::NEG_INFINITY, f64::max),
+        )
+    };
+    let dwars = uiterst(langs.map(|p| p.1));
+    (dwars.0 < 0.05 && dwars.1 > -0.05).then(|| uiterst(langs.map(|p| p.0)))
+}
+
+/// Een punt ten opzichte van de lijn a-b: de afstand erlangs, en ernaast.
+fn plek_bij(a: Vector2, b: Vector2, p: (f64, f64)) -> (f64, f64) {
+    let lengte = (b.x - a.x).hypot(b.y - a.y);
+    let (rx, ry) = ((b.x - a.x) / lengte, (b.y - a.y) / lengte);
+    let d = (p.0 - a.x, p.1 - a.y);
+    (d.0 * rx + d.1 * ry, d.0 * ry - d.1 * rx)
 }
 
 /// Snijpunt van lijnstuk a-b met p-q, als afstand vanaf a.
@@ -197,14 +345,18 @@ fn verharding(patroon: &str, legenda: &[String]) -> Option<(String, f64)> {
     ))
 }
 
-/// Riool ter plaatse van de doorsnede. De bob is de binnenonderkant van de buis.
+/// Een leiding ter plaatse van de doorsnede.
 #[derive(Debug, PartialEq)]
-struct Riool {
-    uit_as: f64,
-    /// Buitenmaat.
-    diameter: f64,
-    wand: f64,
-    bob: f64,
+struct Leiding {
+    /// Zoals hij in het profiel heet: HWA, VWA of persleiding.
+    naam: &'static str,
+    laag: &'static str,
+    /// Afstand langs de doorsnedelijn.
+    s: f64,
+    /// Buitenmaat; `None` als de situatie hem niet noemt.
+    diameter: Option<f64>,
+    /// De binnenonderkant van de buis, als die in de situatie staat.
+    bob: Option<f64>,
 }
 
 /// Bob op de plek van de doorsnede: rechte lijn tussen de putten aan weerszijden.
@@ -212,87 +364,141 @@ fn bob_bij_doorsnede(bob: [f64; 2], afstand: [f64; 2]) -> f64 {
     bob[0] + (bob[1] - bob[0]) * afstand[0] / (afstand[0] + afstand[1])
 }
 
-impl Riool {
-    /// Leest de buis die de doorsnedelijn kruist. Diameter en materiaal staan in
-    /// de laagnaam; de bob-maat die het dichtst bij een eind van de buis staat,
-    /// hoort bij de put daar.
-    fn lees(doc: &Document, a: Vector2, b: Vector2, as_s: f64) -> Result<Option<Self>, String> {
-        let kruist = doc.model_space_entities().find_map(|e| {
-            let EntityType::LwPolyline(l) = e else {
-                return None;
-            };
-            let (_, rest) = l.common.layer.split_once("TRANSPORTLEIDING_")?;
-            let (i, s) = l
-                .vertices
-                .windows(2)
-                .enumerate()
-                .find_map(|(i, v)| Some((i, snijpunt(a, b, v[0].location, v[1].location)?)))?;
-            Some((l, rest.split('-').next()?.to_string(), i, s))
-        });
-        let Some((l, buis, i, s)) = kruist else {
-            return Ok(None);
-        };
-        let (materiaal, mm) = buis
-            .split_once('_')
-            .ok_or("de laag van het riool noemt geen diameter.")?;
-        let mm: f64 = mm
-            .parse()
-            .map_err(|_| format!("onbekende rioolbuis: {buis}."))?;
-        if materiaal != "PVC" {
-            return Err(format!(
-                "het riool is van {materiaal}; alleen PVC kan nog getekend worden."
-            ));
+/// Soort, laag, materiaal en diameter (mm) van een leiding, uit de naam van zijn
+/// object: `HWA`, `DWA_TRANSPORTLEIDING_PVC_250`, `PERSLEIDING_160`. Goten,
+/// aansluitingen en putten zijn geen leiding.
+type LeidingSoort = (&'static str, &'static str, Option<String>, Option<f64>);
+
+fn leiding_soort(object: &str) -> Option<LeidingSoort> {
+    let mut delen = object.split('_');
+    let (naam, laag) = match delen.next()? {
+        "HWA" | "RWA" => ("HWA", LAAG_HWA),
+        "DWA" | "VWA" => ("VWA", LAAG_RIOOL),
+        "PERSLEIDING" => ("persleiding", LAAG_PERS),
+        _ => return None,
+    };
+    let (mut materiaal, mut mm) = (None, None);
+    for deel in delen {
+        if let Ok(maat) = deel.parse::<f64>() {
+            mm = Some(maat);
+        } else if ["PVC", "BETON", "PE", "HDPE", "PP", "GRES", "GVK"].contains(&deel) {
+            materiaal = Some(deel.to_string());
+        } else if deel != "TRANSPORTLEIDING" {
+            return None;
         }
+    }
+    Some((naam, laag, materiaal, mm))
+}
+
+impl Leiding {
+    /// Leest de leidingen die de doorsnedelijn kruisen. Diameter en materiaal
+    /// staan in de laagnaam; de bob-maat die het dichtst bij een eind van de buis
+    /// staat, hoort bij de put daar.
+    fn lees(doc: &Document, a: Vector2, b: Vector2) -> Result<Vec<Self>, String> {
         let afstand = |p: Vector2, q: Vector2| (p.x - q.x).hypot(p.y - q.y);
-        let f = s / afstand(a, b);
-        let kruising = Vector2::new(a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f);
         let langs = |punten: &[LwVertex]| -> f64 {
             punten
                 .windows(2)
                 .map(|v| afstand(v[0].location, v[1].location))
                 .sum()
         };
-        let voor = langs(&l.vertices[..=i]) + afstand(l.vertices[i].location, kruising);
-        let na = afstand(kruising, l.vertices[i + 1].location) + langs(&l.vertices[i + 1..]);
         let bob = |put: Vector2| {
             let maten = doc.model_space_entities().filter_map(|e| match e {
                 EntityType::Insert(i) if i.block_name.contains("SRI-BOB") => {
-                    let hoogte = i
-                        .attributes
-                        .first()?
-                        .get_value()
-                        .replace(',', ".")
-                        .parse::<f64>()
-                        .ok()?;
-                    Some((
-                        afstand(put, Vector2::new(i.insert_point.x, i.insert_point.y)),
-                        hoogte,
-                    ))
+                    let hoogte = i.attributes.first()?.get_value().replace(',', ".");
+                    let plek = Vector2::new(i.insert_point.x, i.insert_point.y);
+                    Some((afstand(put, plek), hoogte.parse::<f64>().ok()?))
                 }
                 _ => None,
             });
-            let dichtste = maten
+            maten
                 .min_by(|p, q| p.0.total_cmp(&q.0))
-                .filter(|m| m.0 < BOB_VER);
-            dichtste
+                .filter(|m| m.0 < BOB_VER)
                 .map(|m| m.1)
-                .ok_or("bij een put van het riool staat geen bob-maat.")
         };
-        let bobs = [
-            bob(l.vertices[0].location)?,
-            bob(l.vertices[l.vertices.len() - 1].location)?,
-        ];
-        let diameter = mm / 1000.0;
-        // Wanddikte van PVC: SDR 34.
-        Ok(Some(Riool {
-            uit_as: s - as_s,
-            diameter,
-            wand: diameter / 34.0,
-            bob: bob_bij_doorsnede(bobs, [voor, na]),
-        }))
+        let mut leidingen: Vec<Leiding> = Vec::new();
+        for e in doc.model_space_entities() {
+            let EntityType::LwPolyline(l) = e else {
+                continue;
+            };
+            let Some((naam, laag, materiaal, mm)) = LayerName::parse(&l.common.layer)
+                .ok()
+                .filter(|laag| laag.hoofdgroep == "RI" && laag.variant.as_deref() == Some("G"))
+                .and_then(|laag| leiding_soort(&laag.object))
+            else {
+                continue;
+            };
+            let kruist = l.vertices.windows(2).enumerate();
+            let Some((i, s)) = kruist
+                .filter_map(|(i, v)| Some((i, snijpunt(a, b, v[0].location, v[1].location)?)))
+                .next()
+            else {
+                continue;
+            };
+            if let Some(materiaal) = materiaal.filter(|m| m != "PVC" && naam != "persleiding") {
+                return Err(format!(
+                    "het riool is van {materiaal}; alleen PVC kan nog getekend worden."
+                ));
+            }
+            let f = s / afstand(a, b);
+            let kruising = Vector2::new(a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f);
+            let voor = langs(&l.vertices[..=i]) + afstand(l.vertices[i].location, kruising);
+            let na = afstand(kruising, l.vertices[i + 1].location) + langs(&l.vertices[i + 1..]);
+            let bobs = [
+                bob(l.vertices[0].location),
+                bob(l.vertices[l.vertices.len() - 1].location),
+            ];
+            let bob = match bobs {
+                [Some(p), Some(q)] if naam != "persleiding" => {
+                    Some(bob_bij_doorsnede([p, q], [voor, na]))
+                }
+                _ => None,
+            };
+            let dubbel = |l: &Leiding| l.naam == naam && (l.s - s).abs() < 0.05;
+            if !leidingen.iter().any(dubbel) {
+                leidingen.push(Leiding {
+                    naam,
+                    laag,
+                    s,
+                    diameter: mm.map(|mm| mm / 1000.0),
+                    bob,
+                });
+            }
+        }
+        leidingen.sort_by(|p, q| p.s.total_cmp(&q.s));
+        Ok(leidingen)
     }
-    fn onderkant(&self) -> f64 {
-        self.bob - self.wand
+
+    fn aanname(&self) -> (f64, f64) {
+        if self.laag == LAAG_PERS {
+            PERS_AANNAME
+        } else {
+            RIOOL_AANNAME
+        }
+    }
+
+    fn buitenmaat(&self) -> f64 {
+        self.diameter.unwrap_or(self.aanname().0)
+    }
+
+    /// Buitenonderkant van de buis. Zonder bob volgt die uit de dekking onder het
+    /// `maaiveld`.
+    fn onderkant(&self, maaiveld: f64) -> f64 {
+        match self.bob {
+            // Wanddikte van PVC: SDR 34.
+            Some(bob) => bob - self.buitenmaat() / 34.0,
+            None => maaiveld - self.aanname().1 - self.buitenmaat(),
+        }
+    }
+
+    /// Alleen wat in de situatie staat; een aanname noemen we niet.
+    fn regels(&self) -> Vec<String> {
+        let mut regels = vec![match self.diameter {
+            Some(d) => format!("{} %%c{:.0}", self.naam, d * 1000.0),
+            None => self.naam.to_string(),
+        }];
+        regels.extend(self.bob.map(|bob| format!("{bob:.2}")));
+        regels
     }
 }
 
@@ -335,6 +541,98 @@ fn sleuf(x: f64, onder: f64, diameter: f64, boven: f64) -> [(f64, f64); 4] {
     ]
 }
 
+/// De sleuven van alle buizen samen, tot hoogte `boven`. Buizen die dicht bij
+/// elkaar liggen, delen een sleuf met een getrapte bodem. Per sleuf de rand, van
+/// linksboven via de bodem naar rechtsboven. Elke buis is (hart, onderkant,
+/// diameter); een buis die boven `boven` ligt, heeft geen sleuf nodig.
+fn sleuven(buizen: &[(f64, f64, f64)], boven: f64) -> Vec<Vec<(f64, f64)>> {
+    // Per buis de rand als een lijn van links naar rechts.
+    let randen: Vec<[(f64, f64); 4]> = buizen
+        .iter()
+        .filter(|(_, onder, _)| onder - SLEUF_ONDER < boven - 1e-6)
+        .map(|(x, onder, diameter)| {
+            let [lo, ro, rb, lb] = sleuf(*x, *onder, *diameter, boven);
+            [lb, lo, ro, rb]
+        })
+        .collect();
+    let op = |rand: &[(f64, f64); 4], x: f64| {
+        rand.windows(2)
+            .find(|w| w[0].0 <= x && x <= w[1].0)
+            .map_or(boven, |w| lineair(w[0], w[1], x))
+    };
+    let diepste = |x: f64| randen.iter().map(|r| op(r, x)).fold(boven, f64::min);
+    let mut xs: Vec<f64> = randen.iter().flatten().map(|p| p.0).collect();
+    for (i, p) in randen.iter().enumerate() {
+        for q in &randen[i + 1..] {
+            for v in p.windows(2) {
+                for w in q.windows(2) {
+                    let punt = |p: (f64, f64)| Vector2::new(p.0, p.1);
+                    let van = v[0];
+                    if let Some(l) = snijpunt(punt(v[0]), punt(v[1]), punt(w[0]), punt(w[1])) {
+                        let lengte = (v[1].0 - van.0).hypot(v[1].1 - van.1);
+                        xs.push(van.0 + (v[1].0 - van.0) * l / lengte);
+                    }
+                }
+            }
+        }
+    }
+    xs.sort_by(f64::total_cmp);
+    xs.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+    let mut uit: Vec<Vec<(f64, f64)>> = Vec::new();
+    let mut open = false;
+    for (i, x) in xs.iter().enumerate() {
+        let y = diepste(*x);
+        let hierna_diep = xs
+            .get(i + 1)
+            .is_some_and(|volgende| diepste((x + volgende) / 2.0) < boven - 1e-6);
+        if !open && hierna_diep {
+            uit.push(Vec::new());
+        }
+        if open || hierna_diep {
+            if let Some(rand) = uit.last_mut() {
+                rand.push((*x, y));
+            }
+        }
+        open = hierna_diep;
+    }
+    // Punten midden op een recht stuk zijn niet nodig.
+    for rand in &mut uit {
+        let mut i = 1;
+        while i + 1 < rand.len() {
+            if (lineair(rand[i - 1], rand[i + 1], rand[i].0) - rand[i].1).abs() < 1e-6 {
+                rand.remove(i);
+            } else {
+                i += 1;
+            }
+        }
+    }
+    uit
+}
+
+/// De hoogte op `x` van de lijn door `a` en `b`.
+fn lineair(a: (f64, f64), b: (f64, f64), x: f64) -> f64 {
+    if (b.0 - a.0).abs() < 1e-9 {
+        return a.1.min(b.1);
+    }
+    a.1 + (b.1 - a.1) * (x - a.0) / (b.0 - a.0)
+}
+
+/// Het deel van een vorm boven (`richting` 1) of onder (-1) hoogte `y`.
+fn knip(vorm: &[(f64, f64)], y: f64, richting: f64) -> Vec<(f64, f64)> {
+    let binnen = |p: (f64, f64)| (p.1 - y) * richting >= 0.0;
+    let mut uit = Vec::new();
+    for i in 0..vorm.len() {
+        let (p, q) = (vorm[i], vorm[(i + 1) % vorm.len()]);
+        if binnen(p) {
+            uit.push(p);
+        }
+        if binnen(p) != binnen(q) {
+            uit.push((p.0 + (q.0 - p.0) * (y - p.1) / (q.1 - p.1), y));
+        }
+    }
+    uit
+}
+
 fn nap_tekst(niveau: f64) -> String {
     if niveau == 0.0 {
         "N.A.P.".into()
@@ -364,6 +662,88 @@ fn opsluitband_gelijk(punten: &mut [Punt]) {
     }
 }
 
+/// Vult hoogtes aan die niet in de situatie staan: een opsluitband ligt gelijk met
+/// de verharding ernaast, de kanten van een molgoot liggen even hoog, en verder een
+/// rechte lijn tussen de maten links en rechts. Niet over een trottoirband heen,
+/// want daar zit een sprong.
+fn vul_hoogtes_aan(punten: &mut [Punt]) {
+    opsluitband_gelijk(punten);
+    for i in 1..punten.len() {
+        if is_goot(&punten[i - 1..=i]) {
+            let samen = punten[i - 1].hoogte.or(punten[i].hoogte);
+            punten[i - 1].hoogte = punten[i - 1].hoogte.or(samen);
+            punten[i].hoogte = punten[i].hoogte.or(samen);
+        }
+    }
+    let sprong = |w: &[Punt]| is_band(w) && w.iter().any(|p| p.laag.contains("TROTTOIRBAND"));
+    let mut vak = vec![0; punten.len()];
+    for i in 1..punten.len() {
+        vak[i] = vak[i - 1] + usize::from(sprong(&punten[i - 1..=i]));
+    }
+    let bekend: Vec<(usize, f64, f64)> = (0..punten.len())
+        .filter_map(|i| Some((i, punten[i].s, punten[i].hoogte?)))
+        .collect();
+    for i in 0..punten.len() {
+        if punten[i].hoogte.is_some() || punten[i].laag.contains("OPSLUITBAND") {
+            continue;
+        }
+        let hier = |b: &&(usize, f64, f64)| vak[b.0] == vak[i];
+        let voor = bekend.iter().filter(hier).rfind(|b| b.0 < i);
+        let na = bekend.iter().filter(hier).find(|b| b.0 > i);
+        if let (Some(v), Some(n)) = (voor, na) {
+            punten[i].hoogte = Some(lineair((v.1, v.2), (n.1, n.2), punten[i].s));
+        }
+    }
+    opsluitband_gelijk(punten);
+}
+
+/// Een band: voorkant en achterkant vlak naast elkaar.
+fn is_band(w: &[Punt]) -> bool {
+    w[1].s - w[0].s < BAND_MAX
+        && matches!(
+            [w[0].soort, w[1].soort],
+            [Soort::KantVerharding, Soort::AchterkantBand]
+                | [Soort::AchterkantBand, Soort::KantVerharding]
+        )
+}
+
+fn is_goot(w: &[Punt]) -> bool {
+    w[0].soort == Soort::Goot && w[1].soort == Soort::Goot && w[1].s - w[0].s < GOOT_MAX
+}
+
+/// Een haag, van waar tot waar, en of hij op de laag van een wal staat.
+fn lees_haag(doc: &Document, a: Vector2, b: Vector2) -> Vec<(f64, f64, bool)> {
+    let mut hagen = Vec::new();
+    for (op_wal, deel, breedst) in [(false, "GR-HAAG", HAAG_MAX), (true, "GW-WAL-G", WAL_MAX)] {
+        let mut kanten: Vec<f64> = Vec::new();
+        for e in doc.model_space_entities() {
+            let EntityType::LwPolyline(l) = e else {
+                continue;
+            };
+            if !l.common.layer.contains(deel) || !l.common.layer.ends_with("-G") {
+                continue;
+            }
+            let sluit = l
+                .is_closed
+                .then(|| [&l.vertices[l.vertices.len() - 1], &l.vertices[0]]);
+            let stukken = l.vertices.windows(2).map(|v| [&v[0], &v[1]]).chain(sluit);
+            kanten.extend(stukken.filter_map(|[p, q]| snijpunt(a, b, p.location, q.location)));
+        }
+        kanten.sort_by(f64::total_cmp);
+        kanten.dedup_by(|p, q| (*p - *q).abs() < 0.01);
+        let mut i = 0;
+        while i + 1 < kanten.len() {
+            if kanten[i + 1] - kanten[i] <= breedst {
+                hagen.push((kanten[i], kanten[i + 1], op_wal));
+                i += 1;
+            }
+            i += 1;
+        }
+    }
+    hagen.sort_by(|p, q| p.0.total_cmp(&q.0));
+    hagen
+}
+
 /// Het midden van een tekst. Het beginpunt ligt bij een staande tekst aan de
 /// rechterkant, en dus soms dichter bij een andere lijn.
 fn tekstmidden(t: &acadrust::entities::Text) -> (f64, f64) {
@@ -380,7 +760,6 @@ fn tekstmidden(t: &acadrust::entities::Text) -> (f64, f64) {
 
 fn lees_punten(doc: &Document, a: Vector2, b: Vector2) -> Vec<Punt> {
     let lengte = (b.x - a.x).hypot(b.y - a.y);
-    let richting = ((b.x - a.x) / lengte, (b.y - a.y) / lengte);
 
     let mut punten: Vec<Punt> = Vec::new();
     for e in doc.model_space_entities() {
@@ -396,16 +775,55 @@ fn lees_punten(doc: &Document, a: Vector2, b: Vector2) -> Vec<Punt> {
                     s,
                     soort,
                     hoogte: None,
+                    gemeten: false,
                     laag: l.common.layer.clone(),
                 });
             }
         }
     }
+    // Een voorkant zonder band ernaast, maar met een lijn op KANTVERHARDING: dat
+    // is een opsluitband. De breedte volgt uit de tekening.
+    let kruisingen: Vec<f64> = doc
+        .model_space_entities()
+        .filter_map(|e| match e {
+            EntityType::LwPolyline(l) if l.common.layer.ends_with("VH-KANTVERHARDING-G") => Some(l),
+            _ => None,
+        })
+        .flat_map(|l| l.vertices.windows(2))
+        .filter_map(|v| snijpunt(a, b, v[0].location, v[1].location))
+        .collect();
+    let voorkanten: Vec<f64> = punten
+        .iter()
+        .filter(|p| p.soort == Soort::KantVerharding)
+        .map(|p| p.s)
+        .collect();
+    for voor in voorkanten {
+        let vlakbij = |s: f64| (s - voor).abs() < BAND_MAX;
+        let heeft_band = punten
+            .iter()
+            .any(|p| p.soort == Soort::AchterkantBand && vlakbij(p.s));
+        let achter = kruisingen
+            .iter()
+            .copied()
+            .filter(|s| vlakbij(*s) && (s - voor).abs() > 0.03)
+            .min_by(|p, q| (p - voor).abs().total_cmp(&(q - voor).abs()));
+        let (false, Some(s)) = (heeft_band, achter) else {
+            continue;
+        };
+        let object = opsluitband_object((s - voor).abs());
+        punten.push(Punt {
+            s,
+            soort: Soort::AchterkantBand,
+            hoogte: None,
+            gemeten: false,
+            laag: format!("{LAAG_OPSLUITBAND}_{object}-G"),
+        });
+    }
     punten.sort_by(|p, q| p.s.total_cmp(&q.s));
 
-    // Elke hoogtemaat hoort bij de dichtstbijzijnde lijn; heeft een lijn er
-    // meer, dan telt de maat die het dichtst bij de doorsnede staat.
-    let mut beste = vec![f64::INFINITY; punten.len()];
+    // Alleen de maten in de rij die het dichtst bij de doorsnede staat: verderop
+    // horen ze bij een andere plek in de situatie.
+    let mut maten: Vec<(f64, f64, f64)> = Vec::new();
     for e in doc.model_space_entities() {
         let EntityType::Text(t) = e else { continue };
         if !t.common.layer.contains("HOOGTELABEL-T") {
@@ -414,25 +832,43 @@ fn lees_punten(doc: &Document, a: Vector2, b: Vector2) -> Vec<Punt> {
         let Ok(hoogte) = t.value.trim().replace(',', ".").parse::<f64>() else {
             continue;
         };
-        let midden = tekstmidden(t);
-        let d = (midden.0 - a.x, midden.1 - a.y);
-        let s = d.0 * richting.0 + d.1 * richting.1;
-        let dwars = (d.0 * richting.1 - d.1 * richting.0).abs();
+        let (s, dwars) = plek_bij(a, b, tekstmidden(t));
         // Maten naast de lijn horen er niet bij, zoals die in een al getekende doorsnede.
-        if !(0.0..=lengte).contains(&s) {
-            continue;
+        if (0.0..=lengte).contains(&s) {
+            maten.push((s, dwars.abs(), hoogte));
         }
+    }
+    let dichtst = maten.iter().map(|m| m.1).fold(f64::INFINITY, f64::min);
+    maten.retain(|m| m.1 <= dichtst + MAAT_RIJ);
+    // Elke hoogtemaat hoort bij de dichtstbijzijnde lijn; heeft een lijn er
+    // meer, dan telt de maat die het dichtst bij de doorsnede staat.
+    let mut beste = vec![f64::INFINITY; punten.len()];
+    for (s, dwars, hoogte) in maten {
+        let afstand = |i: &usize| (punten[*i].s - s).abs();
         let Some(i) = (0..punten.len())
-            .min_by(|&i, &j| (punten[i].s - s).abs().total_cmp(&(punten[j].s - s).abs()))
+            .min_by(|i, j| afstand(i).total_cmp(&afstand(j)))
+            .filter(|i| afstand(i) < MAAT_NAAST)
         else {
             continue;
         };
         if dwars < beste[i] {
             beste[i] = dwars;
             punten[i].hoogte = Some(hoogte);
+            punten[i].gemeten = true;
         }
     }
     punten
+}
+
+/// De gangbare maat van een opsluitband met deze breedte (m).
+fn opsluitband_object(breedte: f64) -> &'static str {
+    match (breedte * 1000.0).round() as u32 {
+        0..=70 => "60X200",
+        71..=90 => "80X200",
+        91..=110 => "100X200",
+        111..=135 => "120X250",
+        _ => "150X250",
+    }
 }
 
 /// De arcering die in de situatie op dit punt ligt, met laag en patroon. Alleen
@@ -518,6 +954,8 @@ struct Middelen {
     bandblokken: HashMap<u32, String>,
     /// Het onderschrift, met zijn invoegpunt op 0,0.
     titel: Option<Insert>,
+    /// Betonplaten in de situatie.
+    platen: Vec<Plaat>,
 }
 
 impl Tekening {
@@ -612,6 +1050,85 @@ fn trottoirzand(
     Some(zand)
 }
 
+/// Een strook naast de weg, zoals hij getekend wordt.
+struct Naast {
+    /// De rand van het zand of de teelgrond.
+    omtrek: Vec<(f64, f64)>,
+    groen: bool,
+    /// Bovenkant van de verharding, van de weg af naar buiten.
+    boven: [(f64, f64); 2],
+    bodem: f64,
+    dikte: f64,
+    plaat: bool,
+}
+
+fn randen_met_gaten<'a>(
+    rand: &'a [(f64, f64)],
+    gaten: &'a [Vec<(f64, f64)>],
+) -> Vec<&'a [(f64, f64)]> {
+    std::iter::once(rand)
+        .chain(gaten.iter().map(Vec::as_slice))
+        .collect()
+}
+
+/// Waar de aanwijslijn een buis raakt: op de bob, of anders in het hart.
+fn buisstreep(l: &Leiding, buis_onder: f64, diameter: f64) -> f64 {
+    match l.bob {
+        Some(_) => buis_onder + diameter / 34.0,
+        None => buis_onder + diameter / 2.0,
+    }
+}
+
+/// Per leiding of de tekst links staat, en de hoogte van de streep eronder. De
+/// aanwijslijn loopt niet door een andere buis; de teksten staan onder elkaar en
+/// onder het zandbed (`onder`).
+fn leidingteksten(
+    leidingen: &[Leiding],
+    buizen: &[(f64, f64, f64)],
+    as_x: f64,
+    onder: f64,
+) -> Vec<(usize, bool, f64)> {
+    let streep = |i: usize| buisstreep(&leidingen[i], buizen[i].1, buizen[i].2);
+    let vrij = |i: usize, links: bool| {
+        let y = streep(i);
+        !buizen.iter().enumerate().any(|(j, (x, laag, d))| {
+            let ernaast = if links {
+                *x < buizen[i].0
+            } else {
+                *x > buizen[i].0
+            };
+            j != i && ernaast && laag - 0.02 < y && y < laag + d + 0.02
+        })
+    };
+    let mut kant: Vec<(usize, bool)> = Vec::new();
+    for i in 0..buizen.len() {
+        let liefst_links = match buizen.len() {
+            1 => buizen[i].0 < as_x,
+            aantal => 2 * i + 1 < aantal,
+        };
+        let links = if vrij(i, liefst_links) || !vrij(i, !liefst_links) {
+            liefst_links
+        } else {
+            !liefst_links
+        };
+        kant.push((i, links));
+    }
+    let mut uit = Vec::new();
+    for links in [true, false] {
+        let mut hier: Vec<usize> = kant.iter().filter(|k| k.1 == links).map(|k| k.0).collect();
+        hier.sort_by(|a, b| streep(*b).total_cmp(&streep(*a)));
+        let mut boven = onder - 0.05;
+        for i in hier {
+            let regels = leidingen[i].regels().len();
+            let hoog = 0.05 + LETTER * (1.0 + (regels - 1) as f64 * 5.0 / 3.0);
+            let y = streep(i).min(boven - hoog - 0.03);
+            uit.push((i, links, y));
+            boven = y - 0.04;
+        }
+    }
+    uit
+}
+
 /// Het profiel langs `a`-`b`, met de as op `as_x` en de N.A.P.-lijn op `nap_y`.
 /// Ook: waar de gebruiker op moet letten.
 fn teken(
@@ -636,7 +1153,30 @@ fn teken(
         .find(|p| p.soort == Soort::As)
         .ok_or("de lijn kruist geen as (laag ...-AM-AS-G).")?
         .s;
-    opsluitband_gelijk(&mut punten);
+    // De kanten van betonplaten verdelen een strook in stukken.
+    let platen: Vec<(f64, f64, &Plaat)> = middelen
+        .platen
+        .iter()
+        .filter_map(|p| {
+            let (van, tot) = plaat_langs(p, a, b)?;
+            Some((van, tot, p))
+        })
+        .collect();
+    for s in platen.iter().flat_map(|p| [p.0, p.1]) {
+        let binnen =
+            punten.first().is_some_and(|p| p.s < s) && punten.last().is_some_and(|p| p.s > s);
+        if binnen && punten.iter().all(|p| (p.s - s).abs() > 0.05) {
+            punten.push(Punt {
+                s,
+                soort: Soort::Plaat,
+                hoogte: None,
+                gemeten: false,
+                laag: String::new(),
+            });
+        }
+    }
+    punten.sort_by(|p, q| p.s.total_cmp(&q.s));
+    vul_hoogtes_aan(&mut punten);
     let punten = punten;
     if let Some(p) = punten.iter().find(|p| p.hoogte.is_none()) {
         return Err(format!(
@@ -650,69 +1190,24 @@ fn teken(
     let x = |s: f64| as_x + s - as_s;
     let y = |h: f64| nap_y + h - niveau;
 
-    let riool = Riool::lees(doc, a, b, as_s)?;
-    let nuts = lees_nuts(doc, a, b);
-    // Een band: voorkant en achterkant vlak naast elkaar. De rest zijn stroken.
-    let is_band = |w: &[Punt]| {
-        w[1].s - w[0].s < BAND_MAX
-            && w[0].soort != w[1].soort
-            && w.iter().all(|p| p.soort != Soort::As)
+    // Het maaiveld ter plaatse; naast de verharding loopt het vlak door.
+    let maaiveld = |s: f64| {
+        let i = punten.iter().position(|p| p.s >= s);
+        match i {
+            Some(0) => hoogte(&punten[0]),
+            Some(i) => {
+                let (l, r) = (&punten[i - 1], &punten[i]);
+                lineair((l.s, hoogte(l)), (r.s, hoogte(r)), s)
+            }
+            None => punten.last().map_or(0.0, hoogte),
+        }
     };
-    let stroken: Vec<_> = punten
-        .windows(2)
-        .filter(|w| !is_band(w))
-        .map(|w| {
-            let m = op_lijn((w[0].s + w[1].s) / 2.0);
-            let v = verharding_op(doc, m.0, m.1).ok_or_else(|| {
-                let [l, r] = [w[0].s - as_s, w[1].s - as_s];
-                format!(
-                    "tussen {l:.2} en {r:.2} m uit de as ligt geen arcering van een verharding."
-                )
-            })?;
-            if v.is_solid {
-                return Err(format!(
-                    "op laag {} ligt alleen een vlakvulling. Teken er ook de arcering bij, want \
-                     die zegt welke verharding het is.",
-                    v.common.layer
-                ));
-            }
-            let (tekst, dikte) = verharding(&v.pattern.name, &legenda).ok_or_else(|| {
-                format!(
-                    "de verharding {} kan nog niet in een profiel.",
-                    v.pattern.name
-                )
-            })?;
-            Ok((
-                &w[0],
-                &w[1],
-                v.common.layer.clone(),
-                v.pattern.clone(),
-                v.pattern_scale,
-                v.pattern_angle,
-                tekst,
-                dikte,
-            ))
-        })
-        .collect::<Result<_, String>>()?;
-    let banden: Vec<_> = punten
-        .windows(2)
-        .filter(|w| is_band(w))
-        .map(|w| {
-            if w[0].soort == Soort::AchterkantBand {
-                (&w[0], &w[1], true)
-            } else {
-                (&w[1], &w[0], false)
-            }
-        })
-        .collect();
 
-    let mut t = Tekening {
-        schaal: SCHAAL_FACTOR,
-        tekststijl: tekststijl.to_string(),
-        objecten: Vec::new(),
-    };
-    let (links, rechts) = (x(punten[0].s), x(punten.last().unwrap().s));
-    // De rijbaan loopt van de band links tot en met de band rechts van de as.
+    let leidingen = Leiding::lees(doc, a, b)?;
+    let nuts = lees_nuts(doc, a, b);
+    let hagen = lees_haag(doc, a, b);
+
+    // De weg loopt van de band links tot en met de band rechts van de as.
     let i_as = punten
         .iter()
         .position(|p| p.soort == Soort::As)
@@ -725,9 +1220,187 @@ fn teken(
     let i_r = (i_as..punten.len())
         .find(|i| is_achter(&punten[*i]))
         .ok_or("rechts van de as staat geen band.")?;
-    let (weg_l, weg_r) = (x(punten[i_l].s), x(punten[i_r].s));
     let buiten = |p: &Punt| p.s < punten[i_l].s || p.s > punten[i_r].s;
     let op_trottoir = |l: &Punt, r: &Punt| buiten(l) || buiten(r);
+    if punten[i_l..=i_r].iter().any(|p| p.soort == Soort::Plaat) {
+        return Err("in de rijbaan liggen betonplaten; dat kan nog niet in een profiel.".into());
+    }
+    // De rijbaan zelf stopt bij een molgoot of band; wat daarnaast ligt, is parkeren.
+    let rand_rijbaan = |p: &&Punt| p.soort != Soort::As;
+    let rijbaan = (
+        punten[..i_as]
+            .iter()
+            .rfind(rand_rijbaan)
+            .map_or(as_s, |p| p.s),
+        punten[i_as..]
+            .iter()
+            .find(rand_rijbaan)
+            .map_or(as_s, |p| p.s),
+    );
+    let bomen: Vec<f64> = doc
+        .model_space_entities()
+        .filter_map(|e| match e {
+            EntityType::Insert(i) if i.common.layer.contains("GR-BOOM") => {
+                let (s, dwars) = plek_bij(a, b, (i.insert_point.x, i.insert_point.y));
+                (dwars.abs() < BOOM_VER).then_some(s)
+            }
+            _ => None,
+        })
+        .collect();
+
+    // Alles tussen twee lijnen dat geen band of goot is, is een strook.
+    let mut stroken: Vec<Strook> = Vec::new();
+    let mut aangenomen: Vec<String> = Vec::new();
+    for w in punten.windows(2) {
+        if is_band(w) || is_goot(w) {
+            continue;
+        }
+        let (l, r) = (&w[0], &w[1]);
+        let hart = (l.s + r.s) / 2.0;
+        let buiten_weg = op_trottoir(l, r);
+        let naast_plaat = l.soort == Soort::Plaat || r.soort == Soort::Plaat;
+        let plaat = platen.iter().find(|p| p.0 < hart && hart < p.1);
+        let m = op_lijn(hart);
+        let ligt_er = verharding_op(doc, m.0, m.1).filter(|h| !h.is_solid);
+        let functie = if !buiten_weg {
+            if rijbaan.0 < hart && hart < rijbaan.1 {
+                Functie::Rijbaan
+            } else {
+                Functie::Parkeren
+            }
+        } else if plaat.is_some() {
+            Functie::Platen
+        } else if ligt_er.is_none() && (naast_plaat || bomen.iter().any(|s| l.s < *s && *s < r.s)) {
+            Functie::Groen
+        } else {
+            Functie::Trottoir
+        };
+        let mut neem_aan = |wat: &str| {
+            let regel = format!("{} {wat}", functie.naam());
+            if !aangenomen.contains(&regel) {
+                aangenomen.push(regel);
+            }
+        };
+        let gewoon = |laag: &str, patroon: &str, schaal: f64| -> Result<_, String> {
+            let patroon = nlcs_patroon(patroon, schaal)?;
+            Ok(Some((format!("{laag}-A"), patroon, schaal, 0.0)))
+        };
+        let (arcering, tekst, dikte) = match (functie, ligt_er) {
+            (Functie::Platen, _) => {
+                let maat = plaat.map_or_else(String::new, |p| p.2.soort.clone());
+                (None, maat, PLAAT_DIKTE)
+            }
+            (_, Some(h)) => {
+                let (tekst, dikte) = verharding(&h.pattern.name, &legenda).ok_or_else(|| {
+                    format!(
+                        "de verharding {} kan nog niet in een profiel.",
+                        h.pattern.name
+                    )
+                })?;
+                let arcering = (
+                    h.common.layer.clone(),
+                    h.pattern.clone(),
+                    h.pattern_scale,
+                    h.pattern_angle,
+                );
+                (Some(arcering), tekst, dikte)
+            }
+            (Functie::Groen, None) => {
+                neem_aan("met teelgrond");
+                let arcering = gewoon(LAAG_GROEN, "AGR-BEPLANTING_SOORT_01-SO", SCHAAL_FACTOR)?;
+                (arcering, "beplanting".to_string(), 0.0)
+            }
+            (Functie::Trottoir, None) => {
+                neem_aan("van betontegels, dik 50");
+                let arcering = gewoon(LAAG_TEGEL, "AVH-TEGEL_300X300_HALFST", 1.0)?;
+                let tekst = format!("betontegels, dik {:.0}", TEGEL_DIKTE * 1000.0);
+                (arcering, tekst, TEGEL_DIKTE)
+            }
+            (Functie::Rijbaan | Functie::Parkeren, None) => {
+                let patroon = if functie == Functie::Rijbaan {
+                    neem_aan("van bss, kf in keperverband");
+                    "AVH-BSS_KEIFORMAAT_KEPER"
+                } else {
+                    neem_aan("van bss, kf in elleboogverband");
+                    "AVH-BSS_KEIFORMAAT_ELLEBOOG"
+                };
+                let (tekst, dikte) = verharding(patroon, &legenda).unwrap_or_default();
+                (gewoon(LAAG_BSS, patroon, 1.0)?, tekst, dikte)
+            }
+        };
+        stroken.push(Strook {
+            l,
+            r,
+            functie,
+            arcering,
+            tekst,
+            dikte,
+        });
+    }
+    if !aangenomen.is_empty() {
+        let_op.push(format!(
+            "geen arcering in de situatie, dus aangenomen: {}",
+            aangenomen.join("; ")
+        ));
+    }
+    if stroken.iter().any(|s| s.functie == Functie::Platen) {
+        let_op.push("de dikte van de platen is een aanname".to_string());
+        if platen.iter().any(|p| p.2.maat_klopt_niet) {
+            let_op.push(
+                "de platen zijn op een andere maat getekend dan in de naam van hun blok staat; het profiel volgt de tekening"
+                    .to_string(),
+            );
+        }
+    }
+    let afgeleid = punten
+        .iter()
+        .filter(|p| !p.gemeten && !p.laag.contains("OPSLUITBAND"))
+        .filter(|p| !(p.soort == Soort::Goot || p.soort == Soort::Plaat))
+        .count();
+    if afgeleid > 0 {
+        let_op.push(format!(
+            "bij {afgeleid} lijnen staat geen hoogtemaat; die hoogte is berekend uit de maten ernaast"
+        ));
+    }
+    if hagen.iter().any(|h| h.2) {
+        let_op.push(
+            "de haag staat in de situatie op de laag van een wal (GW-WAL); in de NLCS is dat GR-HAAG"
+                .to_string(),
+        );
+    }
+    let banden: Vec<_> = punten
+        .windows(2)
+        .filter(|w| is_band(w))
+        .map(|w| {
+            if w[0].soort == Soort::AchterkantBand {
+                (&w[0], &w[1], true)
+            } else {
+                (&w[1], &w[0], false)
+            }
+        })
+        .collect();
+    let goten: Vec<_> = punten
+        .windows(2)
+        .filter(|w| is_goot(w))
+        .map(|w| {
+            let streks = ((w[1].s - w[0].s) / STREK).round().max(1.0) as usize;
+            (&w[0], &w[1], streks)
+        })
+        .collect();
+
+    let mut t = Tekening {
+        schaal: SCHAAL_FACTOR,
+        tekststijl: tekststijl.to_string(),
+        objecten: Vec::new(),
+    };
+    let (eerste, laatste) = (&punten[0], &punten[punten.len() - 1]);
+    let uiterst = |s: f64| {
+        hagen
+            .iter()
+            .fold((s, s), |u, h| (u.0.min(h.0), u.1.max(h.1)))
+    };
+    let (links, rechts) = (x(uiterst(eerste.s).0), x(uiterst(laatste.s).1));
+    let (weg_l, weg_r) = (x(punten[i_l].s), x(punten[i_r].s));
     let mut maten = HashMap::new();
     for p in punten.iter().filter(|p| is_achter(p)) {
         let object = LayerName::parse(&p.laag)
@@ -739,7 +1412,7 @@ fn teken(
     }
     if stroken
         .iter()
-        .any(|s| !op_trottoir(s.0, s.1) && s.7 != STEEN_DIKTE)
+        .any(|s| !op_trottoir(s.l, s.r) && s.dikte != STEEN_DIKTE)
     {
         return Err("in de rijbaan liggen tegels; dat kan nog niet in een profiel.".to_string());
     }
@@ -747,33 +1420,93 @@ fn teken(
     // Omschrijvingen. Dezelfde opbouw of band wordt maar een keer omschreven.
     let mm = |m: f64| (m * 1000.0).round();
     let mut gehad: Vec<String> = Vec::new();
-    let mut vlakken: Vec<Aanwijzing> = Vec::new();
-    for (l, r, _, _, _, _, stenen, dikte) in &stroken {
-        if gehad.contains(stenen) {
+    // Eerst wat er staat en waar de lijn komt; dan pas aan welke kant de tekst past.
+    let mut plekken: Vec<(f64, f64, Vec<String>)> = Vec::new();
+    for (van, tot, _) in &hagen {
+        let grond = format!("teelgrond, dik {}", mm(TEELGROND));
+        let boven = y(maaiveld((van + tot) / 2.0)) + HAAG_HOOG * 0.75;
+        plekken.push((
+            x(tot - (tot - van) * 0.1),
+            boven,
+            vec!["haag".into(), grond],
+        ));
+    }
+    for Strook {
+        l,
+        r,
+        functie,
+        tekst,
+        dikte,
+        ..
+    } in &stroken
+    {
+        // Vrij van de hoogtemaat aan de rechterkant en van de verkanting.
+        let plek = (r.s - 0.52).max((l.s + r.s) / 2.0);
+        let mut alineas = vec![tekst.clone()];
+        let straatlaag = format!("straatlaag zand, dik {}", mm(STRAATLAAG));
+        match functie {
+            Functie::Groen => alineas.push(format!("teelgrond, dik {}", mm(TEELGROND))),
+            Functie::Rijbaan | Functie::Parkeren => alineas.extend([
+                straatlaag,
+                format!("menggranulaat 0/31,5, dik {}", mm(FUNDERING)),
+                format!("zand in zandbed, dik {}", mm(ZANDBED)),
+            ]),
+            Functie::Trottoir | Functie::Platen => alineas.extend([
+                straatlaag,
+                format!("zand in zandbed, dik {}", mm(ZAND_TROTTOIR)),
+            ]),
+        }
+        plekken.push((x(plek), y(maaiveld(plek)) - dikte / 2.0, alineas));
+    }
+    plekken.sort_by(|p, q| p.0.total_cmp(&q.0));
+    // Ligt een verharding er vaker, dan de eerste keer dat de tekst links van de
+    // lijn past zonder een andere tekst te raken.
+    let mut gekozen: Vec<(f64, f64, Vec<String>)> = Vec::new();
+    for (i, plek) in plekken.iter().enumerate() {
+        if gekozen.iter().any(|p| p.2 == plek.2) {
             continue;
         }
-        gehad.push(stenen.clone());
-        // Vrij van de hoogtemaat aan de rechterkant en van de verkanting.
-        let plek = r.s - 0.52;
-        let h = hoogte(l) + (hoogte(r) - hoogte(l)) * (plek - l.s) / (r.s - l.s);
-        let mut alineas = vec![
-            stenen.clone(),
-            format!("straatlaag zand, dik {}", mm(STRAATLAAG)),
-        ];
-        if op_trottoir(l, r) {
-            alineas.push(format!("zand in zandbed, dik {}", mm(ZAND_TROTTOIR)));
+        let nodig = plek
+            .2
+            .iter()
+            .map(|r| tekstbreedte(r, LETTER))
+            .fold(0.0, f64::max)
+            + 0.4;
+        let begin = gekozen.last().map_or(links - RAND_LINKS, |p| p.0);
+        // Alleen tot aan de volgende andere tekst, zodat de volgorde blijft.
+        let gelijk = plekken[i..]
+            .iter()
+            .take_while(|p| p.2 == plek.2 || gekozen.iter().any(|g| g.2 == p.2));
+        let past = gelijk
+            .filter(|p| p.2 == plek.2)
+            .find(|p| p.0 - begin >= nodig);
+        gekozen.push(past.unwrap_or(plek).clone());
+    }
+    let plekken = gekozen;
+    gehad.extend(plekken.iter().map(|p| p.2[0].clone()));
+    // Links van de lijn als de tekst daar past, anders rechts, anders waar de
+    // meeste ruimte is.
+    let mut vlakken: Vec<Aanwijzing> = Vec::new();
+    let mut vrij = links - RAND_LINKS;
+    for (i, (plek, hoog, alineas)) in plekken.iter().enumerate() {
+        let maak = |tot_x: f64| Aanwijzing {
+            alineas: alineas.clone(),
+            punt: (*plek, *hoog),
+            tot_x,
+        };
+        let volgende = plekken
+            .get(i + 1)
+            .map_or(rechts + RAND_RECHTS, |p| p.0 - 0.17);
+        let nodig = maak(f64::MAX).vak() + 0.07;
+        let (ruim_l, ruim_r) = (plek - vrij, volgende - plek);
+        let naar_links = ruim_l >= nodig || (ruim_r < nodig && ruim_l >= ruim_r);
+        let gekozen = maak(if naar_links { vrij } else { volgende });
+        vrij = if naar_links {
+            plek + 0.24
         } else {
-            alineas.push(format!("menggranulaat 0/31,5, dik {}", mm(FUNDERING)));
-            alineas.push(format!("zand in zandbed, dik {}", mm(ZANDBED)));
-        }
-        let vorige = vlakken
-            .last()
-            .map_or(links - RAND_LINKS, |v| v.punt.0 + 0.24);
-        vlakken.push(Aanwijzing {
-            alineas,
-            punt: (x(plek), y(h) - dikte / 2.0),
-            tot_x: vorige,
-        });
+            gekozen.begin() + gekozen.vak() + 0.15
+        };
+        vlakken.push(gekozen);
     }
     let mut smal: Vec<Aanwijzing> = Vec::new();
     // De as telt mee: die loopt door tot de balk.
@@ -783,13 +1516,43 @@ fn teken(
             .iter()
             .map(|(achter, voor, _)| (x(achter.s) + x(voor.s)) / 2.0),
     );
+    lijnen.extend(goten.iter().map(|(l, r, _)| (x(l.s) + x(r.s)) / 2.0));
+    // Smalle onderdelen: hart, aanwijspunt, tekst, en of de tekst liefst links staat.
+    let mut smalle: Vec<(f64, f64, Vec<String>, bool)> = Vec::new();
     for (achter, voor, is_links) in banden.iter().rev() {
         let band = maten[&achter.laag].kort.clone();
-        if gehad.contains(&band) {
+        // De banden van de rijbaan staan op menggranulaat, in specie. Een band in
+        // zand vermelden we niet apart.
+        let in_wat = if op_trottoir(achter, voor) {
+            ""
+        } else {
+            ", in\u{a0}specie"
+        };
+        let kleur = of_onbekend(kleur_uit(&legenda, &band));
+        smalle.push((
+            (x(achter.s) + x(voor.s)) / 2.0,
+            y(hoogte(achter)) - 0.05,
+            vec![format!("{band}, {kleur}{in_wat}")],
+            *is_links,
+        ));
+    }
+    for (l, r, streks) in &goten {
+        let kleur = of_onbekend(kleur_uit(&legenda, "molgoot"));
+        smalle.push((
+            (x(l.s) + x(r.s)) / 2.0,
+            y(hoogte(l)) - 0.04,
+            vec![
+                format!("{streks} strek bss, kf"),
+                format!("molgoot, {kleur}"),
+            ],
+            l.s < as_s,
+        ));
+    }
+    for (hier, punt_y, alineas, is_links) in smalle {
+        if gehad.contains(&alineas[0]) {
             continue;
         }
-        gehad.push(band.clone());
-        let hier = (x(achter.s) + x(voor.s)) / 2.0;
+        gehad.push(alineas[0].clone());
         // De tekst staat aan de buitenkant, tot de volgende staande lijn. Past
         // hij daar niet op twee regels, dan aan de kant met de meeste ruimte.
         let tot_l = lijnen
@@ -804,22 +1567,12 @@ fn teken(
             .filter(|l| *l > hier + 0.01)
             .fold(rechts + RAND_RECHTS, f64::min)
             - 0.10;
-        // De banden van de rijbaan staan op menggranulaat, in specie. Een band in
-        // zand vermelden we niet apart.
-        let in_wat = if op_trottoir(achter, voor) {
-            ""
-        } else {
-            ", in\u{a0}specie"
-        };
         let maak = |tot_x| Aanwijzing {
-            alineas: vec![format!(
-                "{band}, {}{in_wat}",
-                of_onbekend(kleur_uit(&legenda, &band))
-            )],
-            punt: (hier, y(hoogte(achter)) - 0.05),
+            alineas: alineas.clone(),
+            punt: (hier, punt_y),
             tot_x,
         };
-        let (eerst, anders) = if *is_links {
+        let (eerst, anders) = if is_links {
             (tot_l, tot_r)
         } else {
             (tot_r, tot_l)
@@ -927,61 +1680,201 @@ fn teken(
     let (zl, zr) = (zandbed[0], zandbed[n - 1]);
     zandbed.extend([(zr.0, onder), (zl.0, onder)]);
 
-    // Trottoir: tegels, straatlaag en zand tot aan de opbouw van de rijbaan. De
-    // onderkant van het zand is vlak.
-    let mut trottoirs = Vec::new();
-    for (kant, i) in [(1, i_r), (0, i_l)] {
-        // Van binnen (achterkant band rijbaan) naar buiten: voorkant en achterkant
-        // van de opsluitband.
-        let rij: Vec<&Punt> = if kant == 1 {
-            punten[i..].iter().collect()
-        } else {
-            punten[..=i].iter().rev().collect()
-        };
-        let [binnen, voor, achter] = rij[..] else {
-            if rij.len() > 1 {
-                return Err(
-                    "naast de rijbaan kan nu alleen een trottoir met een opsluitband.".to_string(),
-                );
-            }
-            continue;
-        };
-        let Some(maat) = maten.get(&achter.laag) else {
-            return Err("het trottoir heeft geen opsluitband aan de buitenkant.".to_string());
-        };
-        let ob = maat.hoogte;
-        let dikte = stroken
+    // Naast de weg: trottoir, platen en groen, van de weg af naar buiten. De
+    // onderkant van het zand en de teelgrond is vlak.
+    let mut naast: Vec<Naast> = Vec::new();
+    for kant in [1, 0] {
+        let mut rij: Vec<&Strook> = stroken
             .iter()
-            .find(|s| s.0.s == binnen.s.min(voor.s))
-            .map_or(TEGEL_DIKTE, |s| s.7);
-        let d = dikte + STRAATLAAG;
-        let (xb, yb) = (x(binnen.s), y(hoogte(binnen)));
-        let (xv, yv) = (x(voor.s), y(hoogte(voor)));
-        let (xa, onder_ob) = (x(achter.s), y(hoogte(achter)) - ob);
-        let bodem = (yb + yv) / 2.0 - d - ZAND_TROTTOIR;
+            .filter(|s| match kant {
+                1 => s.l.s >= punten[i_r].s,
+                _ => s.r.s <= punten[i_l].s,
+            })
+            .collect();
+        if kant == 0 {
+            rij.reverse();
+        }
         let (f, z, sp) = if kant == 1 {
             (fr, zr, sr)
         } else {
             (fl, zl, sl)
         };
-        let op_band = kanten[kant].1;
-        let weg = [(xb, op_band + SPECIE_ACHTER), sp[2], (f.0, op_band), f, z];
-        let boven = [(xb, yb - d), (xv, yv - d)];
-        let zand = trottoirzand(weg, boven, (xa, onder_ob), bodem).ok_or(
-            "de opsluitband van het trottoir komt in de fundering van de rijbaan; dat kan nog niet.",
-        )?;
-        if yv < yb {
-            let_op.push("het trottoir loopt af van de rijbaan af".to_string());
+        let richting = kanten[kant].4;
+        for (nr, strook) in rij.into_iter().enumerate() {
+            let (binnen, voor) = if kant == 1 {
+                (strook.l, strook.r)
+            } else {
+                (strook.r, strook.l)
+            };
+            // De band die direct aan deze kant tegen de strook staat: buitenkant,
+            // onderkant.
+            let band_bij = |p: &Punt| {
+                banden
+                    .iter()
+                    .find(|(achter, v, _)| v.s == p.s && op_trottoir(achter, v))
+                    .map(|(achter, ..)| {
+                        (x(achter.s), y(hoogte(achter)) - maten[&achter.laag].hoogte)
+                    })
+            };
+            let (xb, yb) = (x(binnen.s), y(hoogte(binnen)));
+            let (xv, yv) = (x(voor.s), y(hoogte(voor)));
+            let groen = strook.functie == Functie::Groen;
+            let (d, dik) = if groen {
+                (0.0, TEELGROND)
+            } else {
+                (strook.dikte + STRAATLAAG, ZAND_TROTTOIR)
+            };
+            let bodem = (yb + yv) / 2.0 - d - dik;
+            let boven = [(xb, yb - d), (xv, yv - d)];
+            let buitenband = band_bij(voor);
+            if strook.functie == Functie::Trottoir && buitenband.is_none() {
+                return Err("het trottoir heeft geen opsluitband aan de buitenkant.".to_string());
+            }
+            let omtrek = if nr == 0 {
+                let op_band = kanten[kant].1;
+                let weg = [(xb, op_band + SPECIE_ACHTER), sp[2], (f.0, op_band), f, z];
+                trottoirzand(weg, boven, buitenband.unwrap_or(boven[1]), bodem).ok_or(
+                    "wat naast de weg ligt, komt in de fundering van de rijbaan; dat kan nog niet.",
+                )?
+            } else {
+                // Los van de weg: tussen, en onder, de eigen banden.
+                let binnenband = band_bij(binnen);
+                let mut rand = vec![boven[0], boven[1]];
+                if let Some((xa, ob)) = buitenband {
+                    rand.extend([(xv, ob), (xa, ob)]);
+                }
+                rand.push((buitenband.map_or(xv, |b| b.0), bodem));
+                rand.push((binnenband.map_or(xb, |b| b.0), bodem));
+                if let Some((xa, ob)) = binnenband {
+                    rand.extend([(xa, ob), (xb, ob)]);
+                }
+                let begin = binnenband.map_or(xb, |b| b.0);
+                if (z.0 - begin) * richting > 0.05 && bodem < z.1 {
+                    let_op.push(format!(
+                        "de grond onder {} loopt door het zandbed van de rijbaan",
+                        strook.functie.naam()
+                    ));
+                }
+                rand
+            };
+            if strook.functie == Functie::Trottoir && (yv - yb) < 0.0 {
+                let_op.push("het trottoir loopt af van de rijbaan af".to_string());
+            }
+            naast.push(Naast {
+                omtrek,
+                groen,
+                boven: [(xb, yb), (xv, yv)],
+                bodem,
+                dikte: strook.dikte,
+                plaat: strook.functie == Functie::Platen,
+            });
         }
-        trottoirs.push((
-            zand,
-            [(xb, yb), (xv, yv)],
-            (xa, onder_ob, y(hoogte(achter))),
-            bodem,
-            (achter.laag.clone(), dikte),
-        ));
     }
-    let mut diepste = trottoirs.iter().map(|t| t.3).fold(onder, f64::min);
+    let diepste_grond = naast.iter().map(|n| n.bodem).fold(onder, f64::min);
+    let mut diepste = diepste_grond;
+
+    // Leidingen: hart en onderkant op papier. Wat onder het zandbed ligt, krijgt een
+    // sleuf; buizen vlak bij elkaar delen er een.
+    let buizen: Vec<(f64, f64, f64)> = leidingen
+        .iter()
+        .map(|l| (x(l.s), y(l.onderkant(maaiveld(l.s))), l.buitenmaat()))
+        .collect();
+    for (l, (_, buis_onder, d)) in leidingen.iter().zip(&buizen) {
+        if l.laag != LAAG_PERS && buis_onder + d >= onder {
+            return Err(format!(
+                "het riool ({}) ligt in het zandbed van de weg; dat kan nog niet.",
+                l.regels().join(" ")
+            ));
+        }
+    }
+    let sleufranden = sleuven(&buizen, onder);
+    if sleufranden
+        .iter()
+        .any(|r| r[0].0 <= zl.0 || r[r.len() - 1].0 >= zr.0)
+    {
+        return Err(
+            "de sleuf van het riool komt naast het zandbed van de weg uit; dat kan nog niet."
+                .to_string(),
+        );
+    }
+    let cirkels: Vec<Vec<(f64, f64)>> = buizen
+        .iter()
+        .map(|(hart, buis_onder, d)| {
+            (0..72)
+                .map(|i| (f64::from(i) * 5.0).to_radians())
+                .map(|h| {
+                    (
+                        hart + d / 2.0 * h.cos(),
+                        buis_onder + d / 2.0 + d / 2.0 * h.sin(),
+                    )
+                })
+                .collect()
+        })
+        .collect();
+    diepste = sleufranden
+        .iter()
+        .flatten()
+        .map(|p| p.1)
+        .fold(diepste, f64::min);
+    for (soort, laag, (diameter, dekking)) in [
+        ("het riool", "", RIOOL_AANNAME),
+        ("de persleiding", LAAG_PERS, PERS_AANNAME),
+    ] {
+        let hier = || {
+            leidingen
+                .iter()
+                .filter(|l| (l.laag == LAAG_PERS) != laag.is_empty())
+        };
+        let mut wat = Vec::new();
+        if hier().any(|l| l.diameter.is_none()) {
+            wat.push(format!("rond {:.0}", diameter * 1000.0));
+        }
+        if hier().any(|l| l.bob.is_none()) {
+            wat.push(format!("een dekking van {dekking:.2} m").replace('.', ","));
+        }
+        if !wat.is_empty() {
+            let_op.push(format!(
+                "van {soort} staan niet alle maten in de situatie; aangenomen: {}",
+                wat.join(" en ")
+            ));
+        }
+    }
+
+    // Hagen: een rechthoek op het maaiveld, met teelgrond eronder.
+    for (van, tot, _) in &hagen {
+        let grond = y(maaiveld((van + tot) / 2.0));
+        let (x1, x2) = (x(*van), x(*tot));
+        let raakt_weg = x2 > zl.0 && x1 < zr.0;
+        let bodem = if raakt_weg {
+            (grond - TEELGROND).max(zl.1.max(zr.1))
+        } else {
+            grond - TEELGROND
+        };
+        t.vlak(
+            &format!("{LAAG_TEELGROND}-AD"),
+            nlcs_patroon("AGW-GROND_TEELAARDE-SOD", SCHAAL_FACTOR)?,
+            SCHAAL_FACTOR,
+            0.0,
+            [x1, bodem, x2, grond],
+        );
+        let rechthoek = |a: f64, b: f64| [(x1, a), (x2, a), (x2, b), (x1, b), (x1, a)];
+        t.lijn(&format!("{LAAG_TEELGROND}-GD"), &rechthoek(bodem, grond));
+        t.lijn(
+            &format!("{LAAG_HAAG}-GD"),
+            &rechthoek(grond, grond + HAAG_HOOG),
+        );
+        diepste = diepste.min(bodem);
+    }
+    // Maaiveld tussen de verharding en wat daarnaast staat.
+    for (rand, uit) in [(eerste, links), (laatste, rechts)] {
+        if (uit - x(rand.s)).abs() > 0.01 {
+            let hoog = y(hoogte(rand));
+            t.lijn(
+                &format!("{LAAG_MAAIVELD}-GD"),
+                &[(uit, hoog), (x(rand.s), hoog)],
+            );
+        }
+    }
 
     // Nutstrace, onder de andere arceringen door.
     // Buiten de verharding is er geen maaiveldhoogte om vanaf te meten.
@@ -1025,35 +1918,69 @@ fn teken(
                 (x1, onder),
             ],
         );
-        let plek = onder.min(diepste) - 0.20;
+        let plek = onder.min(diepste_grond) - 0.20;
         t.tekst(&tekst, "nutstrac\u{e9}", (x1 + x2) / 2.0, plek, true);
         diepste = diepste.min(plek);
     }
 
-    // Trottoirzand en opsluitbanden.
-    for (zand, [l, r], (xa, onder_ob, boven_ob), _, (band_laag, dikte)) in &trottoirs {
-        let (gd, ad) = (format!("{LAAG_ZANDBED}-GD"), format!("{LAAG_ZANDBED}-AD"));
+    // Zand of teelgrond naast de weg, met de tegels en platen.
+    for n in &naast {
+        let (laag, patroon) = if n.groen {
+            (LAAG_TEELGROND, "AGW-GROND_TEELAARDE-SOD")
+        } else {
+            (LAAG_ZANDBED, "AGW-GROND_ZAND_CUNETZAND-SOD")
+        };
         t.vorm(
-            &ad,
-            nlcs_patroon("AGW-GROND_ZAND_CUNETZAND-SOD", SCHAAL_FACTOR)?,
+            &format!("{laag}-AD"),
+            nlcs_patroon(patroon, SCHAAL_FACTOR)?,
             SCHAAL_FACTOR,
             0.0,
-            &[zand],
+            &[&n.omtrek],
         );
-        let mut dicht = zand.clone();
-        dicht.push(zand[0]);
-        t.lijn(&gd, &dicht);
+        let mut dicht = n.omtrek.clone();
+        dicht.push(n.omtrek[0]);
+        t.lijn(&format!("{laag}-GD"), &dicht);
+        if n.groen {
+            t.lijn(&format!("{LAAG_MAAIVELD}-GD"), &n.boven);
+            continue;
+        }
+        let [l, r] = n.boven;
+        let vorm = [l, r, (r.0, r.1 - n.dikte), (l.0, l.1 - n.dikte), l];
+        if n.plaat {
+            t.vorm(LAAG_BETON, HatchPattern::solid(), 1.0, 0.0, &[&vorm[..4]]);
+        }
+        t.lijn("N-WE-VH-KANTVERHARDING-GD", &vorm);
+    }
+    // Opsluitbanden: een rechthoek. Trottoirbanden volgen hieronder.
+    for (achter, voor, _) in &banden {
+        if achter.laag.contains("TROTTOIRBAND") {
+            continue;
+        }
+        let (xa, xv, boven) = (x(achter.s), x(voor.s), y(hoogte(achter)));
+        let onderkant = boven - maten[&achter.laag].hoogte;
+        let [x1, y1, x2, y2] = [xa.min(xv), onderkant, xa.max(xv), boven];
+        t.vlak(
+            LAAG_BETON,
+            HatchPattern::solid(),
+            1.0,
+            0.0,
+            [x1, y1, x2, y2],
+        );
         t.lijn(
-            "N-WE-VH-KANTVERHARDING-GD",
-            &[*l, *r, (r.0, r.1 - dikte), (l.0, l.1 - dikte), *l],
+            &format!("{}D", achter.laag),
+            &[(x1, y1), (x2, y1), (x2, y2), (x1, y2), (x1, y1)],
         );
-        let vlak = [r.0.min(*xa), *onder_ob, r.0.max(*xa), *boven_ob];
-        t.vlak(LAAG_BETON, HatchPattern::solid(), 1.0, 0.0, vlak);
-        let laag = &format!("{band_laag}D");
-        let [x1, y1, x2, y2] = vlak;
-        t.lijn(laag, &[(x1, y1), (x2, y1), (x2, y2), (x1, y2), (x1, y1)]);
     }
 
+    // Een buis is een gat in het zand; hij kan deels in het zandbed liggen.
+    let stukken = |richting: f64| -> Vec<Vec<(f64, f64)>> {
+        cirkels
+            .iter()
+            .map(|c| knip(c, onder, richting))
+            .filter(|c| c.len() > 2)
+            .collect()
+    };
+    let (gaten_zandbed, gaten_sleuf) = (stukken(1.0), stukken(-1.0));
     for (laag, patroon, rand) in [
         (LAAG_ZANDBED, "AGW-GROND_ZAND_CUNETZAND-SOD", &zandbed),
         (LAAG_FUNDERING, "AVH-FUNDERING_GRAN-SOD", &fundering),
@@ -1064,7 +1991,14 @@ fn teken(
             nlcs_patroon(patroon, SCHAAL_FACTOR)?,
             SCHAAL_FACTOR,
             0.0,
-            &[rand],
+            &randen_met_gaten(
+                rand,
+                if laag == LAAG_ZANDBED {
+                    &gaten_zandbed
+                } else {
+                    &[]
+                },
+            ),
         );
         let mut dicht = rand.clone();
         dicht.push(rand[0]);
@@ -1100,74 +2034,75 @@ fn teken(
         t.lijn(&specie_gd, &rand);
     }
 
-    // Riool in een sleuf onder het zandbed.
-    if let Some(riool) = &riool {
-        let (hart, straal) = (as_x + riool.uit_as, riool.diameter / 2.0);
-        let buis_onder = y(riool.onderkant());
-        if buis_onder + riool.diameter >= onder {
-            return Err(format!(
-                "het riool (bob {:.2}) ligt in het zandbed van de weg; dat kan nog niet.",
-                riool.bob
-            ));
-        }
-        let rand = sleuf(hart, buis_onder, riool.diameter, onder);
-        if rand[3].0 <= zl.0 || rand[2].0 >= zr.0 {
-            return Err(
-                "de sleuf van het riool komt naast het zandbed van de weg uit; dat kan nog niet."
-                    .to_string(),
-            );
-        }
-        diepste = diepste.min(rand[0].1);
-        // Een sleuf kent geen arcering: het zand staat op de laag van het zand.
-        let (gd, ad) = (format!("{LAAG_SLEUF}-GD"), format!("{LAAG_ZANDBED}-AD"));
-        let midden = buis_onder + straal;
-        let patroon = nlcs_patroon("AGW-GROND_ZAND_CUNETZAND-SOD", SCHAAL_FACTOR)?;
-        let cirkel: Vec<_> = (0..72)
-            .map(|i| (f64::from(i) * 5.0).to_radians())
-            .map(|h| (hart + straal * h.cos(), midden + straal * h.sin()))
+    // De sleuven onder het zandbed. Een sleuf kent geen arcering: het zand staat op
+    // de laag van het zand.
+    for rand in &sleufranden {
+        let (van, tot) = (rand[0].0, rand[rand.len() - 1].0);
+        let hier: Vec<_> = gaten_sleuf
+            .iter()
+            .filter(|gat| van < gat[0].0 && gat[0].0 < tot)
+            .cloned()
             .collect();
-        t.vorm(&ad, patroon, SCHAAL_FACTOR, 0.0, &[&rand, &cirkel]);
-        t.lijn(&gd, &[rand[3], rand[0], rand[1], rand[2]]);
-        let laag = format!("{LAAG_RIOOL}-GD");
-        let buis = Circle::from_center_radius(Vector3::new(hart, midden, 0.0), straal);
-        t.voeg_toe(EntityType::Circle(buis), &laag);
-
-        // Naam en bob op een streep ter hoogte van de binnenonderkant buis.
-        let laag = format!("{LAAG_RIOOL}_BOB");
-        let regels = [
-            format!("VWA %%c{:.0}", riool.diameter * 1000.0),
-            format!("{:.2}", riool.bob),
-        ];
-        let streep = y(riool.bob);
-        // Aan de kant die van de as af ligt, anders loopt de as door de tekst.
-        let kant = if riool.uit_as < 0.0 { -1.0 } else { 1.0 };
-        let begin = if kant < 0.0 {
-            rand[3].0 - 0.15
+        t.vorm(
+            &format!("{LAAG_ZANDBED}-AD"),
+            nlcs_patroon("AGW-GROND_ZAND_CUNETZAND-SOD", SCHAAL_FACTOR)?,
+            SCHAAL_FACTOR,
+            0.0,
+            &randen_met_gaten(rand, &hier),
+        );
+        t.lijn(&format!("{LAAG_SLEUF}-GD"), rand);
+    }
+    for (l, (hart, buis_onder, d)) in leidingen.iter().zip(&buizen) {
+        let midden = Vector3::new(*hart, buis_onder + d / 2.0, 0.0);
+        let buis = Circle::from_center_radius(midden, d / 2.0);
+        t.voeg_toe(EntityType::Circle(buis), &format!("{}-GD", l.laag));
+    }
+    // Naam en bob op een streep, buiten de sleuven en onder het zandbed.
+    let (sleuf_l, sleuf_r) = sleufranden.iter().fold((as_x, as_x), |u, r| {
+        (u.0.min(r[0].0), u.1.max(r[r.len() - 1].0))
+    });
+    for (nr, links_ervan, streep) in leidingteksten(&leidingen, &buizen, as_x, onder) {
+        let l = &leidingen[nr];
+        let (hart, buis_onder, d) = buizen[nr];
+        let regels = l.regels();
+        let (kant, rand) = if links_ervan {
+            (-1.0, sleuf_l)
         } else {
-            rand[2].0 + 0.15
+            (1.0, sleuf_r)
         };
+        let begin = rand + kant * 0.25;
         let breed = regels
             .iter()
             .map(|r| tekstbreedte(r, LETTER))
             .fold(0.0, f64::max);
-        t.lijn(
-            &format!("{LAAG_AANPIJLING_RIOOL}-GD"),
-            &[(hart, streep), (begin + kant * breed, streep)],
-        );
+        let bij_buis = buisstreep(l, buis_onder, d);
+        // Eerst recht de sleuf uit, dan schuin naar de tekst.
+        let mut lijn = vec![(hart, bij_buis)];
+        if (streep - bij_buis).abs() > 1e-6 {
+            lijn.push((rand + kant * 0.05, bij_buis));
+            lijn.push((begin, streep));
+        }
+        lijn.push((begin + kant * breed, streep));
+        t.lijn(&format!("{LAAG_AANPIJLING_RIOOL}-GD"), &lijn);
         let t25 = MText {
             value: regels.join("\\P"),
             insertion_point: Vector3::new(begin, streep + 0.05, 0.0),
             height: LETTER,
             rectangle_width: breed + 0.05,
             style: tekststijl.to_string(),
-            attachment_point: if kant < 0.0 {
+            attachment_point: if links_ervan {
                 AttachmentPoint::BottomRight
             } else {
                 AttachmentPoint::BottomLeft
             },
             ..MText::default()
         };
-        t.voeg_toe(EntityType::MText(Box::new(t25)), &format!("{laag}-T25"));
+        let laag = match l.bob {
+            Some(_) => format!("{}_BOB-T25", l.laag),
+            None => format!("{}-T25", l.laag),
+        };
+        t.voeg_toe(EntityType::MText(Box::new(t25)), &laag);
+        diepste = diepste.min(streep - 0.05);
     }
 
     // N.A.P.-lijn met tekst.
@@ -1183,11 +2118,46 @@ fn teken(
         false,
     );
 
-    // Verharding: boven- en onderkant doorlopend, zijkanten dicht.
-    let mut omtrek = weg.clone();
-    omtrek.extend(weg.iter().rev().map(|p| (p.0, p.1 - STEEN_DIKTE)));
-    omtrek.push(weg[0]);
-    t.lijn("N-WE-VH-KANTVERHARDING-GD", &omtrek);
+    // Verharding: boven- en onderkant doorlopend, zijkanten dicht. Bij een molgoot
+    // onderbroken: daar liggen de streks elk op hun eigen hoogte.
+    let mut stuk: Vec<(f64, f64)> = Vec::new();
+    for (i, p) in weg.iter().enumerate() {
+        stuk.push(*p);
+        let bij_goot = goten.iter().any(|(l, ..)| (x(l.s) - p.0).abs() < 1e-9);
+        if i + 1 == n || bij_goot {
+            let mut omtrek = stuk.clone();
+            omtrek.extend(stuk.iter().rev().map(|p| (p.0, p.1 - STEEN_DIKTE)));
+            omtrek.push(stuk[0]);
+            if stuk.len() > 1 {
+                t.lijn("N-WE-VH-KANTVERHARDING-GD", &omtrek);
+            }
+            stuk.clear();
+        }
+    }
+    for (l, r, streks) in &goten {
+        let (van, tot) = ((x(l.s), y(hoogte(l))), (x(r.s), y(hoogte(r))));
+        let breed = (tot.0 - van.0) / *streks as f64;
+        for i in 0..*streks {
+            let (x1, x2) = (van.0 + breed * i as f64, van.0 + breed * (i + 1) as f64);
+            let diep = if i == 0 || i + 1 == *streks {
+                0.0
+            } else {
+                GOOT_DIEP
+            };
+            let boven = lineair(van, tot, (x1 + x2) / 2.0) - diep;
+            let steen = boven - STEEN_DIKTE;
+            t.lijn(
+                &format!("{}D", l.laag),
+                &[
+                    (x1, steen),
+                    (x2, steen),
+                    (x2, boven),
+                    (x1, boven),
+                    (x1, steen),
+                ],
+            );
+        }
+    }
 
     let maat_y = diepste - 0.60;
     // Omschrijvingen, tussen de N.A.P.-lijn en de balk.
@@ -1197,24 +2167,80 @@ fn teken(
         }
     }
 
-    for (l, r, laag, patroon, schaal, hoek, ..) in stroken {
+    // Een naam per soort strook, onder het breedste stuk ervan.
+    let naam_y = maat_y + 0.32;
+    let mut namen: Vec<(&str, f64, f64)> = hagen.iter().map(|h| ("haag", x(h.0), x(h.1))).collect();
+    for Strook {
+        l,
+        r,
+        functie,
+        arcering,
+        ..
+    } in stroken
+    {
         let (x1, x2) = (x(l.s), x(r.s));
-        let pct = verkanting(hoogte(l), hoogte(r), r.s - l.s);
+        match arcering {
+            Some((laag, patroon, schaal, hoek)) => {
+                let vlak = [x1, balk1, x2, balk2];
+                t.vlak(&format!("{laag}D"), patroon, schaal, hoek, vlak);
+            }
+            None => {
+                let vlak = [x1, balk1, x2, balk2];
+                t.vlak(LAAG_BETON, HatchPattern::solid(), 1.0, 0.0, vlak);
+            }
+        }
+        if functie != Functie::Groen {
+            let pct = verkanting(hoogte(l), hoogte(r), r.s - l.s);
+            let midden = (y(hoogte(l)) + y(hoogte(r))) / 2.0;
+            // In een smalle strook opzij van de hoogtemaat, die aan een kant staat.
+            let opzij = match (l.gemeten, r.gemeten) {
+                (true, false) if x2 - x1 < 1.2 => 0.22,
+                (false, true) if x2 - x1 < 1.2 => -0.22,
+                _ => 0.0,
+            };
+            t.tekst(
+                "N-WE-VH-VERKANTING-T25",
+                &format!("{pct}%").replace('.', ","),
+                (x1 + x2) / 2.0 + opzij,
+                midden + 0.08,
+                true,
+            );
+        }
+        t.maat(&middelen.maatstijl, x1, x2, diepste, maat_y, None);
+        // De as deelt de rijbaan in twee stukken: een naam is genoeg.
+        match namen.last_mut() {
+            Some(vorige) if vorige.0 == functie.naam() && vorige.2 == x1 => {
+                if x2 - x1 > vorige.2 - vorige.1 {
+                    (vorige.1, vorige.2) = (x1, x2);
+                }
+            }
+            _ => namen.push((functie.naam(), x1, x2)),
+        }
+    }
+    for (naam, x1, x2) in namen {
+        let laag = "X-XX-AL-REFERENTIE-T25";
+        t.tekst(laag, naam, (x1 + x2) / 2.0, naam_y, true);
+    }
+    for (l, r, streks) in &goten {
+        let (x1, x2) = (x(l.s), x(r.s));
+        t.maat(&middelen.maatstijl, x1, x2, diepste, maat_y, None);
+        for i in 1..*streks {
+            let voeg = x1 + (x2 - x1) * i as f64 / *streks as f64;
+            t.lijn(&format!("{}D", l.laag), &[(voeg, balk1), (voeg, balk2)]);
+        }
+    }
+    for (van, tot, _) in &hagen {
+        let (x1, x2) = (x(*van), x(*tot));
         t.vlak(
-            &format!("{laag}D"),
-            patroon,
-            schaal,
-            hoek,
+            &format!("{LAAG_GROEN}-AD"),
+            nlcs_patroon("AGR-HEESTERS-SO", SCHAAL_FACTOR)?,
+            SCHAAL_FACTOR,
+            0.0,
             [x1, balk1, x2, balk2],
         );
-        let midden = (y(hoogte(l)) + y(hoogte(r))) / 2.0;
-        t.tekst(
-            "N-WE-VH-VERKANTING-T25",
-            &format!("{pct}%").replace('.', ","),
-            (x1 + x2) / 2.0,
-            midden + 0.08,
-            true,
-        );
+        for kant in [x1, x2] {
+            t.lijn("X-XX-AL-PROFIELBALK-GD", &[(kant, balk1), (kant, balk2)]);
+        }
         t.maat(&middelen.maatstijl, x1, x2, diepste, maat_y, None);
     }
     for (achter, voor, is_links) in banden {
@@ -1283,7 +2309,7 @@ fn teken(
     // Hoogtematen: bij een band naar buiten toe, bij de as links ervan, en bij de
     // kant van een verharding aan de kant van de verharding.
     for (i, p) in punten.iter().enumerate() {
-        if p.laag.contains("OPSLUITBAND") {
+        if p.laag.contains("OPSLUITBAND") || !p.gemeten {
             continue;
         }
         let maat = format!("{:.2}", hoogte(p));
@@ -1299,7 +2325,10 @@ fn teken(
             Soort::AchterkantBand if i == i_l => (x(p.s) + x(punten[i + 1].s)) / 2.0 - 0.04 - breed,
             Soort::AchterkantBand => (x(p.s) + x(punten[i - 1].s)) / 2.0 + 0.04,
             Soort::KantVerharding if naast_band(i + 1) => x(p.s) - 0.04 - breed,
-            Soort::KantVerharding => x(p.s) + 0.04,
+            Soort::KantVerharding | Soort::Plaat => x(p.s) + 0.04,
+            // Naast de goot, vrij van de streks.
+            Soort::Goot if goten.iter().any(|(l, ..)| l.s == p.s) => x(p.s) - 0.04 - breed,
+            Soort::Goot => x(p.s) + 0.04,
         };
         t.tekst(
             "X-XX-AL-HOOGTELABEL-T25",
@@ -1500,6 +2529,7 @@ impl NlcsOpentoolPlugin {
             maatstijl: maatstijl.name.clone(),
             bandblokken: HashMap::new(),
             titel: None,
+            platen: Self::lees_platen(host),
         };
         let (proef, _) = teken(
             host.document(),
@@ -1548,6 +2578,25 @@ impl NlcsOpentoolPlugin {
         )?;
         Self::plaats_tekening(state, host, tekening)?;
         Ok(let_op)
+    }
+
+    /// De betonplaten en mammoettegels in de situatie; die staan er als blok in.
+    fn lees_platen(host: &dyn HostApi) -> Vec<Plaat> {
+        host.document()
+            .model_space_entities()
+            .filter_map(|e| match e {
+                EntityType::Insert(i) if i.common.layer.contains("VERHARDING") => Some(i),
+                _ => None,
+            })
+            .filter_map(|i| {
+                plaat_soort(&i.block_name)?;
+                let mut recht = i.clone();
+                recht.rotation = 0.0;
+                recht.insert_point = Vector3::ZERO;
+                let [x1, y1, x2, y2] = Self::uitersten(host, &recht, 0)?;
+                Plaat::geplaatst([x1, y1, x2, y2], i)
+            })
+            .collect()
     }
 
     /// Het blok van een NLCS-symbool, met zijn attributen.
@@ -1732,6 +2781,7 @@ mod tests {
             s,
             soort: Soort::AchterkantBand,
             hoogte,
+            gemeten: true,
             laag: laag.into(),
         };
         let ob = "N-WE-VH-KANTOPSLUITING_OPSLUITBAND_100X200-G";
@@ -1849,10 +2899,206 @@ mod tests {
             let spec = status::spec_voor(&laag, "N").unwrap();
             spec.obj.elementen.iter().any(|e| e == "A")
         };
-        for laag in [LAAG_ZANDBED, LAAG_FUNDERING, LAAG_SPECIE] {
+        for laag in [
+            LAAG_ZANDBED,
+            LAAG_FUNDERING,
+            LAAG_SPECIE,
+            LAAG_TEELGROND,
+            LAAG_GROEN,
+            LAAG_BSS,
+            LAAG_TEGEL,
+        ] {
             assert!(heeft(laag), "{laag}");
         }
         assert!(!heeft(LAAG_SLEUF));
+    }
+
+    #[test]
+    fn soort_en_maat_van_een_leiding_uit_de_laagnaam() {
+        let soort = |object: &str| leiding_soort(object).map(|l| (l.0, l.2, l.3));
+        assert_eq!(soort("HWA"), Some(("HWA", None, None)));
+        assert_eq!(
+            soort("DWA_TRANSPORTLEIDING_PVC_250"),
+            Some(("VWA", Some("PVC".into()), Some(250.0)))
+        );
+        assert_eq!(soort("PERSLEIDING"), Some(("persleiding", None, None)));
+        for geen in [
+            "HWA_GOOT_MOLGOOT",
+            "DWA_BOB",
+            "HWA_PERCEELAANSLUITING",
+            "PUT",
+        ] {
+            assert_eq!(soort(geen), None, "{geen}");
+        }
+    }
+
+    #[test]
+    fn maat_van_een_plaat_alleen_als_de_tekening_klopt() {
+        assert_eq!(
+            plaat_soort("N-SVH-BETON_MAMMOETEGEL_1800X1800"),
+            Some(("mammoettegels", Some((1800, 1800))))
+        );
+        assert!(plaat_soort("SGR-BOOM-SO").is_none());
+        let mut blok = Insert::new("N-SVH-BETON_MAMMOETEGEL_1800X1800", Vector3::ZERO);
+        blok.rotation = std::f64::consts::FRAC_PI_2;
+        let heel = Plaat::geplaatst([0.0, 0.0, 1.8, 1.8], &blok).unwrap();
+        assert_eq!(heel.soort, "mammoettegels 1800x1800");
+        let half = Plaat::geplaatst([0.0, 0.0, 0.9, 1.8], &blok).unwrap();
+        assert!(half.soort == "mammoettegels" && half.maat_klopt_niet);
+        // Een kwartslag gedraaid: 1,80 naar links en 0,90 omhoog.
+        let (van, tot) =
+            plaat_langs(&half, Vector2::new(-3.0, 0.5), Vector2::new(3.0, 0.5)).unwrap();
+        assert!((van - 1.2).abs() < 1e-9 && (tot - 3.0).abs() < 1e-9);
+        assert!(plaat_langs(&half, Vector2::new(-3.0, 2.0), Vector2::new(3.0, 2.0)).is_none());
+    }
+
+    #[test]
+    fn buizen_vlak_bij_elkaar_delen_een_sleuf() {
+        let samen = sleuven(&[(0.0, -2.0, 0.25), (1.0, -1.8, 0.25)], -1.1);
+        assert_eq!(samen.len(), 1);
+        assert_eq!(samen[0].iter().map(|p| p.1).fold(0.0, f64::min), -2.1);
+        assert_eq!(
+            sleuven(&[(0.0, -2.0, 0.25), (5.0, -1.8, 0.25)], -1.1).len(),
+            2
+        );
+        // Een buis in het zandbed heeft geen sleuf nodig.
+        assert!(sleuven(&[(0.0, -0.9, 0.09)], -1.1).is_empty());
+    }
+
+    /// Een halve straat zonder arceringen, bobs en buismaten: haag, opsluitband,
+    /// parkeren, molgoot, rijbaan met as, trottoirband, trottoir.
+    fn kale_situatie() -> Document {
+        let mut doc = Document::new();
+        let mut lijn = |laag: &str, x: f64| {
+            let mut l = LwPolyline::from_points(vec![Vector2::new(x, -5.0), Vector2::new(x, 5.0)]);
+            l.common.layer = laag.to_string();
+            doc.add_entity(EntityType::LwPolyline(l)).unwrap();
+        };
+        let band = |maat: &str| format!("N-WE-VH-KANTOPSLUITING_{maat}-G");
+        for (laag, x) in [
+            ("N-WE-GR-HAAG-G".to_string(), 0.2),
+            ("N-WE-GR-HAAG-G".to_string(), 1.0),
+            (band("OPSLUITBAND_100X200"), 2.0),
+            (band("VOORKANTBAND"), 2.1),
+            ("N-WE-RI-HWA_GOOT_MOLGOOT-G".to_string(), 6.68),
+            ("N-WE-RI-HWA_GOOT_MOLGOOT-G".to_string(), 7.1),
+            ("N-WE-RI-HWA-G".to_string(), 8.8),
+            ("N-WE-RI-PERSLEIDING-G".to_string(), 9.6),
+            ("N-WE-AM-AS-G".to_string(), 10.0),
+            (band("VOORKANTBAND"), 13.0),
+            (band("TROTTOIRBAND_130X150"), 13.15),
+            (band("VOORKANTBAND"), 15.15),
+            ("N-WE-VH-KANTVERHARDING-G".to_string(), 15.25),
+        ] {
+            lijn(&laag, x);
+        }
+        // De laatste maat staat veel verder weg en hoort er niet bij.
+        for (hoogte, x, y) in [
+            ("+1.00", 2.1, 1.0),
+            ("+0.95", 7.1, 1.0),
+            ("+1.00", 13.0, 1.0),
+            ("+1.12", 13.15, 1.0),
+            ("+1.16", 15.15, 1.0),
+            ("+4.00", 10.0, 4.5),
+        ] {
+            let mut t = acadrust::entities::Text::with_value(
+                hoogte,
+                Vector3::new(x - tekstbreedte(hoogte, LETTER) / 2.0, y, 0.0),
+            );
+            t.height = LETTER;
+            t.common.layer = "N-WE-AL-HOOGTELABEL-T25".to_string();
+            doc.add_entity(EntityType::Text(t)).unwrap();
+        }
+        doc
+    }
+
+    #[test]
+    fn kale_situatie_krijgt_de_gewone_aannames() {
+        let middelen = Middelen {
+            maatstijl: "M".into(),
+            bandblokken: HashMap::new(),
+            titel: None,
+            platen: Vec::new(),
+        };
+        let lijn = [Vector2::new(0.0, 0.0), Vector2::new(16.0, 0.0)];
+        let (t, let_op) = teken(&kale_situatie(), lijn, (0.0, 0.0), "T", &middelen).unwrap();
+        let teksten: Vec<String> = t
+            .objecten
+            .iter()
+            .filter_map(|e| match e {
+                EntityType::MText(m) => Some(m.value.replace("\\~", " ")),
+                EntityType::Text(t) => Some(t.value.clone()),
+                _ => None,
+            })
+            .collect();
+        let heeft = |deel: &str| teksten.iter().any(|t| t.contains(deel));
+        for deel in [
+            "haag",
+            "teelgrond, dik 500",
+            "bss, kf, kv",
+            "bss, kf, ev",
+            "betontegels, dik 50",
+            "4 strek bss, kf\\Pmolgoot",
+            "parkeren",
+            "rijbaan",
+            "trottoir",
+        ] {
+            assert!(heeft(deel), "{deel}: {teksten:?}");
+        }
+        // Zonder maten in de situatie alleen de naam van de leiding.
+        assert!(
+            teksten.contains(&"HWA".to_string()) && teksten.contains(&"persleiding".to_string())
+        );
+        assert!(!heeft("%%c") && !heeft("4.00"));
+        assert!(let_op.iter().any(|l| l.contains("dekking van 1,20 m")));
+
+        // Het wegdek zonder maat bij de as ligt tussen goot (0,95) en band (1,00).
+        let onder = |x: f64| lineair((7.1, 0.95), (13.0, 1.0), x);
+        let buis = |laag: &str| {
+            let c = t.objecten.iter().find_map(|e| match e {
+                EntityType::Circle(c) if c.common.layer == laag => Some(c),
+                _ => None,
+            });
+            c.map(|c| (c.center.y + c.radius, c.radius * 2.0)).unwrap()
+        };
+        let nul = nap_niveau(1.16);
+        for (laag, x, (diameter, dekking)) in [
+            ("N-WE-RI-HWA-GD", 8.8, RIOOL_AANNAME),
+            ("N-WE-RI-PERSLEIDING-GD", 9.6, PERS_AANNAME),
+        ] {
+            let (top, d) = buis(laag);
+            assert!((d - diameter).abs() < 1e-9);
+            assert!(
+                (onder(x) - dekking - nul - top).abs() < 1e-6,
+                "{laag} {top}"
+            );
+        }
+
+        let vormen = |laag: &str| -> Vec<[f64; 4]> {
+            t.objecten
+                .iter()
+                .filter_map(|e| match e {
+                    EntityType::LwPolyline(l) if l.common.layer == laag => Some(l),
+                    _ => None,
+                })
+                .filter(|l| l.vertices.len() == 5)
+                .map(|l| {
+                    let v = |i: usize| l.vertices[i].location;
+                    [v(0).x, v(0).y, v(2).x, v(2).y]
+                })
+                .collect()
+        };
+        let haag = vormen("N-WE-GR-HAAG-GD");
+        assert!((haag[0][3] - haag[0][1] - HAAG_HOOG).abs() < 1e-9);
+        let stenen = vormen("N-WE-RI-HWA_GOOT_MOLGOOT-GD");
+        assert_eq!(stenen.len(), 4);
+        for steen in &stenen {
+            assert!((steen[2] - steen[0] - STREK).abs() < 1e-6);
+            assert!((steen[3] - steen[1] - STEEN_DIKTE).abs() < 1e-9);
+        }
+        assert!((stenen[0][3] - stenen[1][3] - GOOT_DIEP).abs() < 1e-9);
+        assert_eq!(stenen[1][3], stenen[2][3]);
+        assert_eq!(stenen[0][3], stenen[3][3]);
     }
 
     #[test]

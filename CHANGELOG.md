@@ -4,6 +4,12 @@ In gewone taal, nieuwste bovenaan.
 
 ## Nog niet uitgebracht
 
+- **Dwarsprofiel uit een situatie die nog niet af is**: ontbreken er arceringen, hoogtes of rioolmaten, dan
+  tekent de tool met gangbare aannames en noemt die na het tekenen. Rijbaan en parkeren zijn dan
+  betonstraatstenen, het trottoir betontegels, het riool ligt 1,20 m diep en een persleiding 1,00 m. Een
+  aangenomen buismaat of bob komt niet als tekst in het profiel.
+- **Meer onderdelen in het dwarsprofiel**: molgoten met losse streks, hagen, parkeerstroken, beplanting,
+  betonplaten, en meer leidingen naast elkaar in een sleuf. Onder het profiel staat waar elke strook voor is.
 - **Hoofdgroepen inklappen tijdens het zoeken**: zoek je op "goot", dan klap je met een klik RI — RIOLERING
   dicht en zie je alleen de andere treffers. Hij blijft dicht tot je het zoekveld leegmaakt.
 - **Nieuw venster voor de kleur van een laag**: bij **Andere kleur...** staan alle 255 kleuren direct in

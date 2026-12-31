@@ -6,7 +6,8 @@ De tool staat in `crates/nlcs_ocs_plugin/src/dwarsprofiel.rs`.
 ## Wat we uit de situatie lezen
 1. De doorsnede loopt langs de lijn A–A'. Links is links, rechts is rechts.
 2. Aan de lagen van de lijnen zie je wat het is: as, kant verharding, band.
-3. Elke hoogtemaat hoort bij de dichtstbijzijnde lijn.
+3. Elke hoogtemaat hoort bij de dichtstbijzijnde lijn (tot 1 m ernaast). Alleen de
+   rij maten die het dichtst bij de doorsnede staat telt, met 2 m speling.
 4. De arcering geeft het type verharding.
 
 ## Hoe we tekenen
@@ -89,6 +90,40 @@ De tool staat in `crates/nlcs_ocs_plugin/src/dwarsprofiel.rs`.
     het trottoir ertegenaan. Bij een smal trottoir ligt het zand dus helemaal op
     de opbouw van de rijbaan.
 
+## Aannames als de situatie het niet zegt
+Bron: de gebruiker, 2026-12-31. De tool meldt elke aanname na het tekenen. Een aanname
+over een maat komt niet als tekst in het profiel.
+
+37. Geen arcering: de strook met de as, tot aan de goot of band, is rijbaan (`bss, kf`,
+    keperverband). Wat daar tussen de banden naast ligt is parkeren (`bss, kf`,
+    elleboogverband). Buiten de banden is het trottoir, van betontegels, dik 50. Een
+    arcering die er wel ligt, gaat altijd voor.
+38. Geen hoogtemaat bij een lijn: een rechte lijn tussen de maten links en rechts, maar
+    niet over een trottoirband heen. De kanten van een goot liggen even hoog. Alleen
+    gemeten hoogtes komen als maat in het profiel.
+39. Riool zonder maten: rond 250 met 1,20 m dekking. Persleiding: rond 90 met 1,00 m
+    dekking. Dekking is van het maaiveld tot de bovenkant van de buis. Zonder diameter
+    of bob in de situatie staat er alleen de naam bij: HWA, VWA of persleiding.
+40. Buizen die dicht bij elkaar liggen, delen een sleuf met een getrapte bodem. Een
+    persleiding mag in het zandbed liggen; een riool nog niet.
+41. Een voorkant band met een lijn op `KANTVERHARDING` ernaast is een opsluitband. De
+    hoogte volgt uit de breedte: 100 breed is 100x200.
+
+## Molgoot
+42. Streks van betonstraatstenen van 0,105 m breed en 8 cm hoog. Het aantal volgt uit de
+    breedte in de situatie. De middelste liggen 1 cm lager dan de buitenste.
+43. Straatlaag, fundering en zandbed lopen onder de goot door.
+
+## Haag, groen en platen
+44. Een haag is een rechthoek van 0,80 m hoog op het maaiveld, met 500 mm teelgrond. Twee
+    lijnen op `GW-WAL` tot 1,5 m uit elkaar lezen we ook als haag, met een melding.
+45. Betonplaten en mammoettegels volgen uit hun blok, zo breed als ze getekend zijn. De
+    dikte (120 mm) is een aanname. Wijkt de tekening af van de maat in de bloknaam, dan
+    laten we de maat weg en melden we dat.
+46. De rest van een strook met platen, en een strook met een boom, is beplanting met
+    500 mm teelgrond.
+47. Onder het profiel staat bij elke strook waar hij voor is.
+
 ## Lagen
 Altijd uit de NLCS-tabellen, niet uit oudere profielen: die zijn niet netjes
 volgens de NLCS getekend. Een `-AD`-laag mag alleen als de tabel bij het object
@@ -101,11 +136,15 @@ een A noemt; het programma controleert dat. Lijnen worden zwart geplot (kleur 1 
 | Zandbed | `N-WE-GW-GROND_ZAND_CUNETZAND-GD` / `-AD` | `AGW-GROND_ZAND_CUNETZAND-SOD` |
 | Specie | `N-WE-VH-FUNDERING_STELSPECIE-GD` / `-AD` | `AVH-FUNDERING_ZANDCEMENTSTA-SOD` |
 | Rioolsleuf | `N-WE-GW-SLEUF-GD`; het zand op `N-WE-GW-GROND_ZAND_CUNETZAND-AD`, want een sleuf kent geen arcering | `AGW-GROND_ZAND_CUNETZAND-SOD` |
-| Rioolbuis | `N-WE-RI-DWA-GD` (NLCS kent geen VWA) | geen |
-| Naam en bob | `N-WE-RI-DWA_BOB-T25`, lijn `-GD` | |
+| Buis | `N-WE-RI-DWA-GD` (NLCS kent geen VWA), `N-WE-RI-HWA-GD`, `N-WE-RI-PERSLEIDING-GD` | geen |
+| Naam en bob | dezelfde laag met `_BOB-T25`, zonder bob `-T25`; lijn `N-WE-RI-AANPIJLING-GD` | |
+| Molgoot | `N-WE-RI-HWA_GOOT_MOLGOOT-GD` | geen |
+| Haag | `N-WE-GR-HAAG-GD` | geen |
+| Teelgrond | `N-WE-GW-GROND_TEELAARDE-GD` / `-AD` | `AGW-GROND_TEELAARDE-SOD` |
+| Maaiveld | `N-WE-GW-MAAIVELD-GD` | geen |
+| Groen in de balk | `N-WE-GR-BEPLANTING-AD` | `AGR-BEPLANTING_SOORT_01-SO`, haag `AGR-HEESTERS-SO` |
 | Nutstrace | de laag uit de situatie, met `-GD` / `-V` / `-T25` | geen; vulkleur 252 |
 | Omschrijving | `N-WE-VH-AANPIJLING-T25`, bij het riool `N-WE-RI-AANPIJLING`, lijnen `-GD` | |
 
 ## Later
-Betonbuizen, asfaltlagen, tegels in de rijbaan, een parkeervak naast de rijbaan, tekeningen in
-millimeters, en wat er achter de band ligt. De tool meldt het als hij iets nog niet kan.
+Betonbuizen, asfaltlagen, tegels of platen in de rijbaan, tekeningen in millimeters. De tool meldt het als hij iets nog niet kan.
