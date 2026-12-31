@@ -184,7 +184,7 @@ static MANIFEST: PluginManifest = PluginManifest {
         "Teken volgens de Nederlandse CAD Standaard (NLCS) zonder laagnamen te hoeven kennen.",
     api_version: ApiVersion::CURRENT,
     ribbon_order: 70,
-    xdata_apps: &["OPEN_NLCS_STUDIO"],
+    xdata_apps: &["OPEN_NLCS_STUDIO", klic::XDATA_KLIC],
     command_prefixes: &["NLCS_", "LEGENDA", "DWARSPROFIEL", "KLIC", "NLCSCONTROLE"],
 };
 
@@ -13079,7 +13079,8 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
         static JSON: OnceLock<String> = OnceLock::new();
         Some(JSON.get_or_init(|| {
             serde_json::json!({
-                "context_menu": [{ "id": MENU_TALUD_BIJWERKEN, "label": "NLCS talud bijwerken" }]
+                "context_menu": [{ "id": MENU_TALUD_BIJWERKEN, "label": "NLCS talud bijwerken" }],
+                "xdata_properties": [klic::eigenschappen()]
             })
             .to_string()
         }))
@@ -13087,6 +13088,10 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
 
     // De host zet om deze twee al een undo-stap.
     fn on_double_click(&mut self, host: &mut dyn HostApi, handle: Handle, _: [f64; 3]) -> bool {
+        // Al het andere, zoals een tekst uit de KLIC, opent gewoon.
+        if !Self::is_talud(host, handle) {
+            return false;
+        }
         Self::werk_taluds_bij(self.state.get_mut().unwrap(), host, Some(&[handle]));
         true
     }

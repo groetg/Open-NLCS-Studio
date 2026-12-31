@@ -2,8 +2,30 @@
 
 In gewone taal, nieuwste bovenaan.
 
-## Volgende versie
+## v2026.53.5 — KLIC-import getoetst aan de praktijk, legenda met netbeheerder
 
+**KLIC importeren, getoetst aan de praktijk.** Netbeheerders vullen een KLIC-melding elk op hun eigen
+manier in. Daarom hebben we 46 echte meldingen met ruim 138.000 punten van 48 netbeheerders
+doorgenomen. Bij 37 daarvan legden we de import naast een bestaande tekening van dezelfde melding: er
+ontbrak geen enkele kabel of leiding. Wat we onderweg leerden, zit in deze versie. Weten we iets niet
+zeker, dan staat dat erbij.
+
+- **KLIC: zien van wie een kabel of leiding is.** Selecteer een onderdeel uit de melding en kijk in het
+  venster Eigenschappen onder **KLIC**: netbeheerder, soort net, status en, als de melding die geeft,
+  materiaal, diameter, spanning, druk, ligging en nauwkeurigheid. De gegevens blijven in de DWG
+  staan. Importeer een eerdere melding opnieuw om ze te krijgen.
+- **KLIC: rioolputten herkend.** Veel gemeenten geven niet aan wat een punt in het riool is. Komen er
+  twee of meer rioolleidingen samen, dan tekenen we nu het symbool van een inspectieput. In de
+  Eigenschappen staat dat dit is afgeleid. Bij gemeenten die het type wel geven, klopt dit in 99% van
+  de gevallen. Een put die dubbel in de melding staat, tekenen we een keer.
+- **KLIC: onbekende punten op een eigen laag**, met `ONBEKEND` in de naam, zoals `B-OI-RI-OVERIG_ONBEKEND-G`.
+  Het verslag na het importeren telt ze per netbeheerder.
+- KLIC: maatlijnen die een netbeheerder als pijl levert, hebben nu pijlpunten.
+- **Legenda: netbeheerder erbij.** Kabels en leidingen uit een KLIC-melding staan er nu als
+  "laagspanning (Liander)" of "data glasvezel (KPN, Ziggo)". Codes als "et ls" zijn gewone woorden
+  geworden, een hulpstuk zonder symbool is een rondje, en maatlijnen staan er niet meer in.
+- Legenda: "(bestaand)" staat er alleen nog bij als dezelfde soort ook als nieuw in de legenda staat.
+- Dubbelklikken op een tekst uit de KLIC opent nu gewoon de tekst.
 - De map "Algemene objecten" in de boom heet nu **Voor alle hoofdgroepen**, zoals in de NLCS. De map is
   een kopje en komt niet in de laagnaam ([#2](https://github.com/groetg/Open-NLCS-Studio/issues/2)).
 - Achter vakdiscipline `XX` staat nu "Onafhankelijk van discipline"; dat was leeg

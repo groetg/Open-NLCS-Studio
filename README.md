@@ -195,6 +195,8 @@ bruikbaar voor NLCS-werk. Dit project is open source en blijft dat.
   elke fout. Wat fout is en wat afwijkt maar mag, staat apart. Het rapport komt als PDF naast de tekening, om mee te leveren.
 - **KLIC importeren** (tab Tools): kies de zip van het Kadaster, of een melding die al is uitgepakt,
   en de kabels en leidingen staan op bestaande NLCS-lagen, met symbolen, maatvoering en teksten.
+  Bij Eigenschappen ziet u van elk onderdeel de netbeheerder, en als de melding het geeft het
+  materiaal en de diameter. Getoetst aan 46 echte meldingen van 48 netbeheerders.
   Zie [docs/klic.md](docs/klic.md).
 - **Luchtfoto downloaden** (tab Tools): de luchtfoto van PDOK, van 2016 tot nu, op
   RD-coördinaten onder de tekening, met de datum erbij. Met de pijlen ernaast ziet u dezelfde
@@ -211,7 +213,7 @@ bruikbaar voor NLCS-werk. Dit project is open source en blijft dat.
   NLCS-lagen. Na een wijziging van de kruin of teen werkt u het talud bij met een
   dubbelklik.
 - **Legenda (experimenteel)** (tab Tools): selecteer een stuk situatie en de plugin tekent de verklaring, met
-  lijnen, arceringen en symbolen op een vaste afstand onder elkaar. Het uiterlijk en de
+  lijnen, arceringen en symbolen op een vaste afstand onder elkaar, en bij een KLIC de netbeheerder. Het uiterlijk en de
   omschrijvingen stelt u zelf in, of voor het hele bedrijf. Controleer de uitkomst zelf.
 - **Dwarsprofiel (experimenteel)** (tab Tools): klik een doorsnedelijn en de plugin tekent het profiel op
   1:50 uit de hoogtematen, banden en verharding in de situatie. Controleer de uitkomst zelf.

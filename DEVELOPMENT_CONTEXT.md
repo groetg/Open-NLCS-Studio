@@ -4437,3 +4437,44 @@ van nu later niet opnieuw gedownload hoeft te worden. Eerst vragen wat er misgin
 - Getest in de host: riool in 3D met BGT samen 61 lagen zonder fouten; dwarsprofiel voegt geen nieuwe
   soorten fouten toe. Nog niet zo getest: legenda, taluds, AHN en luchtfoto.
 - Nog te doen: herstellen vanuit de lijst.
+
+## Gegevens bij KLIC-onderdelen (2026-12-31)
+
+- Elk onderdeel krijgt een XDATA-record `OPEN_NLCS_KLIC` met teksten `sleutel=waarde`. De host toont die
+  via `xdata_properties` in `declarations` (API v69, `crates/ocs_plugin_api/src/host.rs`). Een eigen
+  app-naam, want de host verbergt de rest van een record waarvoor rijen zijn opgegeven. De naam moet ook
+  in `xdata_apps` staan, in `MANIFEST` en in `plugin.toml`.
+- Door `xdata_apps` stuurt de host een dubbelklik op zo'n object naar de plugin. `on_double_click` geeft
+  daarom alleen nog `true` bij een talud.
+- `toelichting` nemen we niet over: daar staan soms naam en e-mailadres van een medewerker in.
+- Rondjes op `KL-OVERIG` en `RI-OVERIG`: punten met `appurtenanceType` "onbekend". In een onderzochte
+  melding lagen alle 9 op `KL-OVERIG` en 39 van de 99 bij riool vrij verval op het eind van een
+  rioolleiding; de rest lag los. Welke putten zijn, zegt de melding niet.
+- Getest: importeren in de host, rijen in Eigenschappen, en 2174 records terug in de opgeslagen DWG.
+
+## KLIC: punten zonder type en vergelijking met andere imports (2026-12-31)
+
+- Vraag: zijn punten met `appurtenanceType` "onbekend" op het eind van een rioolstreng putten? Gemeten op
+  46 meldingen (14.394 rioolpunten, van 138.505 punten in totaal), bij gemeenten die het type wel geven. Komen er twee of meer leidingen van
+  het vrijvervalriool samen, dan is het in 1346 van 1358 gevallen (99,1%) een put. Bij een leiding is dat
+  368 van 779 (47%); de rest is vooral kolk. Daarom alleen bij twee of meer een put.
+- Regel in `Riolen::is_put` (`nlcs_core/src/klic.rs`), alleen als de gemeente zelf nergens putten benoemt.
+  De soort wordt "put (afgeleid: …)", zodat het geen gegeven van de netbeheerder lijkt.
+- Andere onbekende punten staan op `…_ONBEKEND`. NLCS-controle: toegestane afwijking, geen fout.
+- 346 putten stonden twee keer in een melding (zelfde netbeheerder, zelfde plek); de tweede vervalt.
+- `maatvoeringspijl` is de hele maatlijn, zonder losse `maatvoeringspijlpunt`. Wij tekenden die zonder
+  punten. Nu aan beide einden een, nooit langer dan de halve lijn.
+- Vergeleken met bestaande DWG's van 37 meldingen uit andere software: elke leiding in de DWG staat ook in
+  onze import, op tekeningen na waarin later is geschoven of een andere melding is geplakt. Punten
+  (moffen, afsluiters, kranen) ontbreken daar vrijwel allemaal.
+- Leidingen waarvan alleen de verwijzing in de melding staat (`link` naar een `UtilityLink` die niet is
+  meegeleverd) kunnen we niet tekenen.
+
+## Legenda: netbeheerder en "(bestaand)" (2026-12-31)
+
+- `met_status` zette "(bestaand)" achter alles op status B, dus achter de hele KLIC. Nu alleen als dezelfde
+  soort ook nieuw voorkomt, anders zijn de twee regels niet uit elkaar te houden (`samengevoegd`).
+- De netbeheerder komt uit de XDATA (`klic::beheerder_van`), kort geschreven met `klic::korte_naam`. Een KLIC
+  van voor deze versie heeft die gegevens niet; opnieuw importeren.
+- Netbeheerders op dezelfde laag staan op een regel, want de lijn ziet er hetzelfde uit.
+- Laagelement `M` en `T..` slaat de legenda over: maat- en aanhaallijnen hebben dezelfde objectnaam als het net.

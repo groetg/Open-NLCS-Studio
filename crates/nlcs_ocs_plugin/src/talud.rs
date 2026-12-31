@@ -742,6 +742,13 @@ impl NlcsOpentoolPlugin {
 
     /// Maakt taluds opnieuw uit hun kruin en teen: die in `keuze`, of alle in de
     /// tekening. De aanroeper opent de undo-groep.
+    pub(super) fn is_talud(host: &dyn HostApi, handle: Handle) -> bool {
+        matches!(
+            host.document().get_entity(handle),
+            Some(EntityType::Insert(insert)) if Herkomst::van(insert).is_some()
+        )
+    }
+
     pub(super) fn werk_taluds_bij(
         state: &mut PluginState,
         host: &mut dyn HostApi,

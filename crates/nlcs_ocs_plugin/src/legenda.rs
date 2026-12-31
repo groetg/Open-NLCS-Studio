@@ -188,9 +188,37 @@ fn gewoon(naam: &str) -> String {
     naam.replace('_', " ").trim().to_lowercase()
 }
 
+/// Als [`gewoon`], met de afkortingen van kabels en leidingen voluit:
+/// "et ls hulpstuk mof" wordt "laagspanning hulpstuk mof".
+fn voluit(naam: &str) -> String {
+    const WOORDEN: [(&str, &str); 12] = [
+        ("overig onbekend", "onbekend punt"),
+        ("overig", "overige kabels en leidingen"),
+        ("et ls", "laagspanning"),
+        ("et ms", "middenspanning"),
+        ("et hs", "hoogspanning"),
+        ("et zhs", "zeer hoge spanning"),
+        ("et hulp", "elektra"),
+        ("et", "elektra"),
+        ("gas ld", "gas lage druk"),
+        ("gas hd", "gas hoge druk"),
+        ("data cai", "data coax"),
+        ("data hulp", "data"),
+    ];
+    let naam = gewoon(naam);
+    for (kort, lang) in WOORDEN {
+        if let Some(rest) = naam.strip_prefix(kort) {
+            if rest.is_empty() || rest.starts_with(' ') {
+                return format!("{lang}{rest}").trim().to_string();
+            }
+        }
+    }
+    naam
+}
+
+/// Een bestaand object krijgt niets erachter; zie [`samengevoegd`].
 fn met_status(tekst: String, status: &str) -> String {
     match status {
-        "B" => format!("{tekst} (bestaand)"),
         "V" => format!("{tekst} (vervalt)"),
         "T" => format!("{tekst} (tijdelijk)"),
         _ => tekst,
@@ -206,6 +234,8 @@ fn lijn_tekst(laag: &LayerName, legenda: &[String]) -> Option<String> {
         (_, "GRENS_PERCEEL") => return Some("perceelsgrens".into()),
         (_, "GRENS_PROJECT") => return Some("projectgrens".into()),
         ("AL" | "ZZ", _) => return None,
+        ("RI", "OVERIG_ONBEKEND") => "onbekend punt".into(),
+        ("KL", _) if object != "STROOK" => voluit(object),
         // De voorkant hoort bij de band zelf.
         ("VH", "KANTOPSLUITING_VOORKANTBAND") => return None,
         ("VH", "KANTVERHARDING" | "MATERIAALGRENS") => "materiaalgrens".into(),
@@ -220,12 +250,16 @@ fn lijn_tekst(laag: &LayerName, legenda: &[String]) -> Option<String> {
             let goot = gewoon(object);
             format!("{goot}, {}", kleur(&goot))
         }
-        ("RI", _) => match object.split_once("_TRANSPORTLEIDING_") {
+        ("RI", _) => match object
+            .split_once("_TRANSPORTLEIDING_")
+            .or_else(|| object.split_once("_RIOOLLEIDING_"))
+            .or_else(|| Some((object.strip_suffix("_RIOOLLEIDING")?, "")))
+        {
             Some((stelsel, buis)) => {
                 let stelsel = match stelsel {
                     "DWA" => "vuilwaterriool".to_string(),
                     "HWA" => "hemelwaterriool".to_string(),
-                    "GEMENGD" => "gemengd riool".to_string(),
+                    "GEMENGD" | "GWA" => "gemengd riool".to_string(),
                     anders => format!("riool {}", gewoon(anders)),
                 };
                 match buis.rsplit_once('_') {
@@ -236,6 +270,8 @@ fn lijn_tekst(laag: &LayerName, legenda: &[String]) -> Option<String> {
                         };
                         format!("{stelsel} {materiaal} %%c{maat}")
                     }
+                    // Een afkorting als PVC blijft in hoofdletters.
+                    _ if buis.len() <= 3 => format!("{stelsel} {buis}").trim_end().to_string(),
                     _ => format!("{stelsel} {}", gewoon(buis)),
                 }
             }
@@ -288,11 +324,22 @@ fn symbool_tekst(laag: &LayerName, blok: &str) -> Option<String> {
                 naam => match naam.strip_prefix("put ") {
                     // "put inspectie" is een inspectieput.
                     Some(soort) if !soort.contains(' ') => format!("{soort}put"),
+                    // Water, gas en warmte delen hun symbolen; de laag zegt welk net.
+                    _ if naam.starts_with("wtb hulp ") => {
+                        let net = laag.object.split('_').next().unwrap_or_default();
+                        let hulpstuk = match &naam["wtb hulp ".len()..] {
+                            "materiaal" => "materiaalovergang",
+                            anders => anders,
+                        };
+                        format!("{} {hulpstuk}", gewoon(net))
+                    }
+                    _ if laag.hoofdgroep == "KL" => voluit(naam),
                     _ => naam.to_string(),
                 },
             }
         }
         // Geen blok uit de NLCS: het object van de laag zegt meer.
+        None if laag.hoofdgroep == "KL" => voluit(&laag.object),
         None => gewoon(&laag.object),
     };
     Some(met_status(naam, &laag.status))
@@ -309,6 +356,8 @@ fn hoogtemaat(tekst: &Text) -> Option<bool> {
 #[derive(Debug, Clone)]
 enum Voorbeeld {
     Lijn(EntityCommon, f64),
+    /// Een rondje met deze straal, zoals een hulpstuk zonder symbool.
+    Rond(EntityCommon, f64),
     /// De achterkant van een band of goot, met de breedte in meters en de laag
     /// van de lijn aan de andere kant.
     Dubbel(EntityCommon, f64, String),
@@ -326,6 +375,10 @@ struct Regel {
     volgorde: (usize, String, usize),
     tekst: String,
     voorbeeld: Voorbeeld,
+    laag: String,
+    bestaand: bool,
+    /// Uit een KLIC-melding. Meer dan een als ze op dezelfde laag liggen.
+    beheerders: Vec<String>,
 }
 
 impl Regel {
@@ -377,6 +430,9 @@ fn regels(
                     volgorde: (0, String::new(), 0),
                     tekst: tekst.into(),
                     voorbeeld: Voorbeeld::Hoogte(t.clone()),
+                    laag: gemeen.layer.clone(),
+                    bestaand,
+                    beheerders: Vec::new(),
                 });
             }
             continue;
@@ -387,10 +443,22 @@ fn regels(
         ) {
             continue;
         }
-        let Ok(laag) = LayerName::parse(&gemeen.layer) else {
+        let Ok(mut laag) = LayerName::parse(&gemeen.layer) else {
             onbekend += 1;
             continue;
         };
+        // Maatlijnen en aanhaallijnen horen niet in een legenda.
+        if matches!(laag.variant.as_deref(), Some(e) if e == "M" || e.starts_with('T')) {
+            continue;
+        }
+        let beheerder = klic::beheerder_van(gemeen);
+        if let Some(naam) = beheerder {
+            // De naam kan ook in de laagnaam staan.
+            let deel = format!("_{}", nlcs_core::klic::laagdeel(naam));
+            if let Some(object) = laag.object.strip_suffix(&deel) {
+                laag.object = object.to_string();
+            }
+        }
         let andere = |object: &str, element: &str| {
             LayerName {
                 object: object.into(),
@@ -429,6 +497,12 @@ fn regels(
                     continue;
                 };
                 (1, tekst, Voorbeeld::Symbool(Box::new(blok), maat))
+            }
+            EntityType::Circle(c) if laag.hoofdgroep == "KL" || laag.hoofdgroep == "RI" => {
+                let Some(tekst) = lijn_tekst(&laag, legenda) else {
+                    continue;
+                };
+                (1, tekst, Voorbeeld::Rond(gemeen.clone(), c.radius))
             }
             EntityType::Line(_)
             | EntityType::LwPolyline(_)
@@ -471,6 +545,12 @@ fn regels(
             volgorde: (plek, groep, soort),
             tekst,
             voorbeeld,
+            laag: gemeen.layer.clone(),
+            bestaand: laag.status == "B",
+            beheerders: beheerder
+                .map(nlcs_core::klic::korte_naam)
+                .into_iter()
+                .collect(),
         });
     }
     for regel in &mut gevonden {
@@ -479,14 +559,52 @@ fn regels(
         }
     }
     gevonden.sort_by(|a, b| (&a.volgorde, &a.tekst).cmp(&(&b.volgorde, &b.tekst)));
+    (samengevoegd(gevonden, stijl), onbekend)
+}
+
+/// Elke soort een keer. Netbeheerders op dezelfde laag staan achter elkaar op een
+/// regel, want de lijn ziet er hetzelfde uit; met een eigen laag krijgt elk een
+/// eigen regel. Alleen als dezelfde soort ook nieuw voorkomt, staat er
+/// "(bestaand)" achter de bestaande.
+fn samengevoegd(regels: Vec<Regel>, stijl: &Legendastijl) -> Vec<Regel> {
+    let mut uit: Vec<Regel> = Vec::new();
     // Twee soorten kunnen dezelfde eigen omschrijving hebben.
-    let mut gehad = HashSet::new();
-    gevonden.retain_mut(|regel| {
-        let weg = stijl.laat_weg(&regel.tekst);
+    let mut gehad: HashMap<(String, bool, Option<String>), usize> = HashMap::new();
+    for mut regel in regels {
+        if stijl.laat_weg(&regel.tekst) {
+            continue;
+        }
         regel.tekst = stijl.schrijf(&regel.tekst);
-        !weg && gehad.insert(regel.tekst.clone())
-    });
-    (gevonden, onbekend)
+        let laag = (!regel.beheerders.is_empty()).then(|| regel.laag.clone());
+        match gehad.entry((regel.tekst.clone(), regel.bestaand, laag)) {
+            std::collections::hash_map::Entry::Occupied(plek) => {
+                let vorige = &mut uit[*plek.get()].beheerders;
+                for naam in regel.beheerders {
+                    if !vorige.contains(&naam) {
+                        vorige.push(naam);
+                    }
+                }
+            }
+            std::collections::hash_map::Entry::Vacant(plek) => {
+                plek.insert(uit.len());
+                uit.push(regel);
+            }
+        }
+    }
+    let ook_nieuw: HashSet<String> = uit
+        .iter()
+        .filter(|r| !r.bestaand)
+        .map(|r| r.tekst.clone())
+        .collect();
+    for regel in &mut uit {
+        if !regel.beheerders.is_empty() {
+            regel.beheerders.sort_by_key(|naam| naam.to_lowercase());
+            regel.tekst = format!("{} ({})", regel.tekst, regel.beheerders.join(", "));
+        } else if regel.bestaand && ook_nieuw.contains(&regel.tekst) {
+            regel.tekst.push_str(" (bestaand)");
+        }
+    }
+    uit
 }
 
 /// De lijn van de bestaande situatie, als die uit de tekening moet komen: van de
@@ -742,6 +860,9 @@ pub(super) fn voorbeeldtekening(stijl: &Legendastijl) -> Tekening {
                 volgorde: (plek, groep.to_string(), soort),
                 tekst: stijl.schrijf(&tekst),
                 voorbeeld,
+                laag: String::new(),
+                bestaand: false,
+                beheerders: Vec::new(),
             }
         })
         .collect();
@@ -865,6 +986,12 @@ fn teken_voorbeeld(t: &mut Tekening, voorbeeld: &Voorbeeld, x: f64, y: f64, stij
     };
     match voorbeeld {
         Voorbeeld::Lijn(gemeen, breed) => lijn(gemeen, y, *breed),
+        Voorbeeld::Rond(gemeen, straal) => {
+            let midden = Vector3::new(x + breedte / 2.0, y, 0.0);
+            let mut rond = acadrust::entities::Circle::from_center_radius(midden, *straal);
+            rond.common = uiterlijk(gemeen);
+            t.voeg_toe(EntityType::Circle(rond), &gemeen.layer);
+        }
         Voorbeeld::Dubbel(gemeen, breed, ander) => {
             lijn(gemeen, y - breed / 2.0, 0.0);
             t.lijn(ander, &[(x, y + breed / 2.0), (rechts, y + breed / 2.0)]);
@@ -1220,6 +1347,73 @@ mod tests {
             ]
         );
         assert_eq!(onbekend, 1);
+    }
+
+    /// Alsof het uit een KLIC-melding komt.
+    fn klic(mut e: EntityType, beheerder: &str) -> EntityType {
+        let mut record = acadrust::xdata::ExtendedDataRecord::new(klic::XDATA_KLIC);
+        record.add_value(acadrust::xdata::XDataValue::String(format!(
+            "beheerder={beheerder}"
+        )));
+        e.common_mut().extended_data.add_record(record);
+        e
+    }
+
+    fn teksten(objecten: &[EntityType]) -> Vec<String> {
+        let stijl = Legendastijl::default();
+        let maat = |_: &Insert| Some([-1.0, -1.0, 1.0, 1.0]);
+        let (regels, _) = regels(objecten, &[], &stijl, &|_| true, &maat);
+        regels.into_iter().map(|r| r.tekst).collect()
+    }
+
+    #[test]
+    fn klic_met_de_netbeheerder_erbij() {
+        let onbekend = |laag: &str| {
+            let mut c = acadrust::entities::Circle::new();
+            c.common.layer = laag.into();
+            EntityType::Circle(c)
+        };
+        let objecten = [
+            klic(lijn("B-OI-KL-DATA_GLASVEZEL-G"), "Ziggo B.V."),
+            klic(lijn("B-OI-KL-DATA_GLASVEZEL-G"), "KPN B.V."),
+            klic(lijn("B-OI-KL-DATA_GLASVEZEL-G"), "KPN B.V."),
+            klic(
+                lijn("B-OI-KL-ET_LS_LIANDER NV-G"),
+                "Liander N.V. Pac 2Ai68G2",
+            ),
+            klic(lijn("B-OI-KL-ET_LS_STEDIN BV-G"), "Stedin B.V."),
+            klic(lijn("B-OI-KL-ET_LS-M"), "Stedin B.V."),
+            klic(lijn("B-OI-RI-DWA_RIOOLLEIDING_PVC-G"), "Gemeente Hier"),
+            klic(onbekend("B-OI-RI-OVERIG_ONBEKEND-G"), "Gemeente Hier"),
+            klic(
+                symbool(
+                    "B-OI-KL-GAS_HULPSTUK-S",
+                    "NLCS_SYM_SKL-WTB_HULP_MATERIAAL-SO",
+                ),
+                "Stedin B.V.",
+            ),
+        ];
+        assert_eq!(
+            teksten(&objecten),
+            [
+                "vuilwaterriool PVC (Gemeente Hier)",
+                "onbekend punt (Gemeente Hier)",
+                "data glasvezel (KPN, Ziggo)",
+                "laagspanning (Liander)",
+                "laagspanning (Stedin)",
+                "gas materiaalovergang (Stedin)",
+            ]
+        );
+    }
+
+    #[test]
+    fn bestaand_alleen_als_het_ook_nieuw_voorkomt() {
+        let (oud, nieuw) = ("B-WE-GR-HAAG-G", "N-WE-GR-HAAG-G");
+        assert_eq!(teksten(&[lijn(oud)]), ["haag"]);
+        assert_eq!(
+            teksten(&[lijn(oud), lijn(nieuw)]),
+            ["haag (bestaand)", "haag"]
+        );
     }
 
     #[test]

@@ -7,11 +7,16 @@ use acadrust::entities::{
     AttachmentPoint, Circle, Hatch, LwVertex, MText, TextHorizontalAlignment, TextVerticalAlignment,
 };
 use acadrust::types::{Transparency, Vector2};
+use acadrust::xdata::{ExtendedDataRecord, XDataValue};
 use nlcs_core::klic::{self as kern, Levering, Onderdeel, Plek, Punt, Rol, Vorm};
 use ocs_plugin_api::dialog::{DialogActionResponse, DialogEvent};
 use std::io::Read;
 
 pub(super) const CMD_KLIC: &str = "NLCS_KLIC_IMPORTEREN";
+
+/// Eigen naam voor de gegevens uit de melding: het venster Eigenschappen toont
+/// ze dan onder een eigen kop, los van wat andere tools bewaren.
+pub(super) const XDATA_KLIC: &str = "OPEN_NLCS_KLIC";
 
 pub(super) const ICOON_KLIC: &str = r##"<path d="M3 7H21"/><path stroke="#e0a030" d="M3 12H9L12 15H21"/><path stroke="#5f9fdf" d="M3 17H8L11 20H21"/><path d="M7 4V7M16 4V7"/>"##;
 
@@ -261,6 +266,47 @@ impl InteractiveCommand for KlicDialoog {
     }
 }
 
+/// Hoe Open CAD Studio de gegevens laat zien, voor `declarations`.
+pub(super) fn eigenschappen() -> serde_json::Value {
+    let rijen: Vec<_> = kern::GEGEVENS
+        .iter()
+        .map(|(sleutel, naam)| serde_json::json!({ "key": sleutel, "label": naam }))
+        .collect();
+    serde_json::json!({ "app": XDATA_KLIC, "title": "KLIC", "rows": rijen })
+}
+
+/// De gegevens van een onderdeel als `sleutel=waarde`.
+fn objectdata(levering: &Levering, onderdeel: &Onderdeel) -> ExtendedDataRecord {
+    let mut rijen = Vec::new();
+    let mut erbij = |sleutel: &str, waarde: &str| {
+        // Een tekst in objectdata mag 255 bytes zijn.
+        let waarde: String = waarde.chars().take(120).collect();
+        rijen.push(XDataValue::String(format!("{sleutel}={waarde}")));
+    };
+    if let Some(i) = onderdeel.beheerder {
+        erbij("beheerder", &levering.beheerders[i].naam);
+        erbij("net", onderdeel.thema.naam());
+    }
+    for (sleutel, waarde) in &onderdeel.gegevens {
+        erbij(sleutel, waarde);
+    }
+    let melding = format!("{} van {}", levering.meldnummer, levering.datum);
+    erbij("melding", &melding);
+    ExtendedDataRecord {
+        application_name: XDATA_KLIC.to_string(),
+        values: rijen,
+    }
+}
+
+/// De netbeheerder van een object uit een KLIC-melding, voluit.
+pub(super) fn beheerder_van(gemeen: &EntityCommon) -> Option<&str> {
+    let record = gemeen.extended_data.get_record(XDATA_KLIC)?;
+    record.values.iter().find_map(|waarde| match waarde {
+        XDataValue::String(tekst) => tekst.strip_prefix("beheerder="),
+        _ => None,
+    })
+}
+
 fn element_van(onderdeel: &Onderdeel) -> &'static str {
     match (onderdeel.rol, &onderdeel.vorm) {
         (Rol::Maatvoering, _) => "M",
@@ -491,8 +537,8 @@ impl Tekenaar {
                 hoek,
                 anker,
             } => vec![self.tekst(tekst, *punt, *hoek, *anker)],
-            Vorm::Pijl { punt, hoek } => {
-                let lang = PIJL * self.papier;
+            Vorm::Pijl { punt, hoek, ruimte } => {
+                let lang = (PIJL * self.papier).min(*ruimte);
                 let top = self.punt(*punt);
                 let mut staart = LwVertex::new(Vector2::new(
                     top.x - lang * hoek.cos(),
@@ -547,6 +593,27 @@ fn verslag(levering: &Levering, eigen: &[String], teksten: bool) -> String {
         }
         regels.push(regel);
     }
+    let zonder_type: Vec<_> = levering
+        .beheerders
+        .iter()
+        .filter(|b| b.onbekend + b.afgeleide_putten > 0)
+        .collect();
+    if !zonder_type.is_empty() {
+        regels.push("\nPunten waarvan de netbeheerder het type niet geeft:".to_string());
+        for beheerder in zonder_type {
+            let mut delen = Vec::new();
+            if beheerder.onbekend > 0 {
+                delen.push(format!("{} op een laag met ONBEKEND", beheerder.onbekend));
+            }
+            if beheerder.afgeleide_putten > 0 {
+                delen.push(format!(
+                    "{} als put getekend, omdat er meer rioolleidingen samenkomen",
+                    beheerder.afgeleide_putten
+                ));
+            }
+            regels.push(format!("- {}: {}", beheerder.naam, delen.join("; ")));
+        }
+    }
     let mut niet = Vec::new();
     if levering.zonder_ligging > 0 {
         niet.push(format!(
@@ -579,6 +646,11 @@ fn verslag(levering: &Levering, eigen: &[String], teksten: bool) -> String {
         );
         regels.extend(eigen.iter().map(|object| format!("- {object}")));
     }
+    regels.push(
+        "\nVan wie is een kabel of leiding? Selecteer hem: bij Eigenschappen staan onder KLIC de \
+         netbeheerder en, als de melding die geeft, materiaal, diameter, druk en spanning."
+            .to_string(),
+    );
     regels.push(
         "\nDe ligging is niet exact. Een tekening vervangt de KLIC-melding en proefsleuven niet."
             .to_string(),
@@ -664,12 +736,15 @@ impl NlcsOpentoolPlugin {
                 Rol::Voorzorg => lagen.laag(state, host, onderdeel, "G"),
                 _ => None,
             };
+            let objectdata = objectdata(&levering, onderdeel);
             for mut entiteit in tekenaar.maak(host, &onderdeel.vorm) {
                 let laag = match &entiteit {
                     EntityType::LwPolyline(_) => randlaag.as_ref().unwrap_or(&laag),
                     _ => &laag,
                 };
-                entiteit.common_mut().layer.clone_from(laag);
+                let gemeen = entiteit.common_mut();
+                gemeen.layer.clone_from(laag);
+                gemeen.extended_data.add_record(objectdata.clone());
                 entiteiten.push(entiteit);
             }
         }
@@ -778,6 +853,15 @@ mod tests {
             ("KL", "DATA_KABELBUNDEL"),
             ("KL", "DATA_KABELKOKER"),
             ("RI", "HWA_KOLK"),
+            ("RI", "OVERIG"),
+            ("RI", "OVERIG_RIOOLPUT"),
+            ("RI", "PERSLEIDING_RIOOLPUT"),
+            ("RI", "DWA_RIOOLPUT"),
+            ("RI", "GWA_RIOOLPUT_OVERSTORTPUT"),
+            ("RI", "HWA_HULPSTUK_ONTSTOPPINGSSTUK"),
+            ("RI", "OVERIG_UITLAATCONSTRUCTIE"),
+            ("RI", "PERSLEIDING_UITLAATCONSTRUCTIE"),
+            ("RI", "PERSLEIDING_GEMAAL"),
             ("RI", "PERSLEIDING"),
             ("RI", "DWA_RIOOLLEIDING"),
         ] {
@@ -787,6 +871,44 @@ mod tests {
                 "{hoofdgroep} {object}"
             );
         }
+    }
+
+    #[test]
+    fn beheerder_in_de_objectdata() {
+        let levering = Levering {
+            meldnummer: "26G1".to_string(),
+            datum: "2026-01-02".to_string(),
+            beheerders: vec![kern::Beheerder {
+                naam: "Net & Zoon".to_string(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let onderdeel = Onderdeel {
+            beheerder: Some(0),
+            thema: kern::Thema::Water,
+            plek: Plek {
+                hoofdgroep: "KL",
+                object: "WATER".to_string(),
+                ouder: None,
+            },
+            rol: Rol::Net,
+            vorm: Vorm::Lijn(Vec::new()),
+            gegevens: vec![("materiaal", "é".repeat(300))],
+        };
+        let record = objectdata(&levering, &onderdeel);
+        let rijen: Vec<_> = record
+            .values
+            .iter()
+            .map(|waarde| match waarde {
+                XDataValue::String(tekst) => tekst.as_str(),
+                _ => panic!(),
+            })
+            .collect();
+        assert_eq!(rijen[..2], ["beheerder=Net & Zoon", "net=water"]);
+        assert_eq!(rijen[3], "melding=26G1 van 2026-01-02");
+        assert!(rijen.iter().all(|rij| rij.len() <= 255));
+        assert!(MANIFEST.xdata_apps.contains(&XDATA_KLIC));
     }
 
     #[test]
