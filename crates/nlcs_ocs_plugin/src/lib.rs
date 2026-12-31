@@ -3205,13 +3205,19 @@ const LAAGNAAM_KLEUREN: [[u8; 3]; 5] = [
 
 /// Het streepje voor een rij van de boom, in de kleuren van de laagnaam: groen
 /// voor de hoofdgroep en mosterdgeel voor de objecten daaronder, met per niveau
-/// dieper een tint lichter.
-fn boom_kleur(diepte: usize) -> [u8; 3] {
+/// dieper een tint lichter. "Voor alle hoofdgroepen" is paars: die objecten staan
+/// bij elke hoofdgroep. Cursief kan de host nog niet.
+fn boom_kleur(id: &str, diepte: usize) -> [u8; 3] {
+    const PAARS: [u8; 3] = [0xa8, 0x5c, 0xe0];
     let Some(onder) = diepte.checked_sub(1) else {
         return LAAGNAAM_KLEUREN[2];
     };
+    let (kleur, onder) = match id.contains('@') {
+        true => (PAARS, onder.saturating_sub(1)),
+        false => (LAAGNAAM_KLEUREN[3], onder),
+    };
     let deel = [0.0, 0.24, 0.43, 0.59, 0.72][onder.min(4)];
-    LAAGNAAM_KLEUREN[3].map(|k| (f32::from(k) + (255.0 - f32::from(k)) * deel).round() as u8)
+    kleur.map(|k| (f32::from(k) + (255.0 - f32::from(k)) * deel).round() as u8)
 }
 
 /// Splitst een laagnaam in de vijf delen. Een objectnaam kan zelf een
@@ -11771,7 +11777,7 @@ impl NlcsOpentoolPlugin {
     fn boom_beeld(rows: &[(String, String, usize)]) -> [(String, DialogValue); 2] {
         let mut kleuren = HashMap::new();
         let mut boom = Vec::new();
-        for (i, (_, label, diepte)) in rows.iter().enumerate() {
+        for (i, (id, label, diepte)) in rows.iter().enumerate() {
             boom.push(ListTreeRow {
                 depth: *diepte as u16,
                 expanded: match label.trim_start().chars().next() {
@@ -11780,7 +11786,7 @@ impl NlcsOpentoolPlugin {
                     _ => None,
                 },
             });
-            let kleur = DialogValue::RowAccent(Some(boom_kleur(*diepte)));
+            let kleur = DialogValue::RowAccent(Some(boom_kleur(id, *diepte)));
             kleuren.insert(list_row_id(BOOM_ID, i), kleur);
         }
         if rows.is_empty() {
@@ -16059,7 +16065,17 @@ mod tests {
         assert_eq!(kleur(ri), Some(DialogValue::RowAccent(Some(groen))));
         assert_eq!(
             kleur(ri + 1),
-            Some(DialogValue::RowAccent(Some(boom_kleur(1))))
+            Some(DialogValue::RowAccent(Some(LAAGNAAM_KLEUREN[3])))
+        );
+        let algemeen = options
+            .iter()
+            .position(|o| o.eq_ignore_ascii_case("Voor alle hoofdgroepen"))
+            .unwrap();
+        let paars = boom_kleur("ZZ@RI", 1);
+        assert_ne!(paars, LAAGNAAM_KLEUREN[3]);
+        assert_eq!(
+            kleur(algemeen),
+            Some(DialogValue::RowAccent(Some(paars)))
         );
         assert!(
             options.iter().any(|o| o.contains("DRAINAGE")),
