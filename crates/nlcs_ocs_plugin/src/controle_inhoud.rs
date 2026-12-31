@@ -83,23 +83,58 @@ fn tekststijl(naam: &str) -> Result<Option<Stijlnaam>, ()> {
     }
 }
 
-fn is_maatstijl(naam: &str) -> bool {
+fn maatstijl(naam: &str) -> Option<Stijlnaam> {
     let naam = naam.to_uppercase();
-    let Some(stijl) = naam.strip_prefix("NLCS-").and_then(stijlnaam) else {
-        return false;
-    };
-    let Some(rest) = stijl.rest.strip_prefix('-') else {
-        return false;
-    };
+    let stijl = naam.strip_prefix("NLCS-").and_then(stijlnaam)?;
+    let rest = stijl.rest.strip_prefix('-')?;
     // Het patroon in §4.5.12 heeft streepjes, de voorbeelden underscores, en
     // `NLCS-M500_T25-OPENBOL_X_L2_H1` gebruikt ze door elkaar.
     let mut delen = rest.split(['-', '_']);
     let symbool = matches!(delen.next(), Some("PIJL" | "SCHRAP" | "BOL" | "OPENBOL"));
-    symbool
+    let goed = symbool
         && delen.all(|deel| {
             let decimalen = deel.strip_prefix(['L', 'H']);
             matches!(deel, "A" | "X") || decimalen.is_some_and(|n| n.parse::<u8>().is_ok())
+        });
+    goed.then_some(stijl)
+}
+
+/// De objecten waar de NLCS dit symbool in deze hoofdgroep bij noemt.
+fn objecten_bij_symbool(hoofdgroep: &str, stam: &str) -> Vec<&'static str> {
+    let Some(objecten) = official_symbol_map().get(hoofdgroep) else {
+        return Vec::new();
+    };
+    let mut uit: Vec<_> = objecten
+        .iter()
+        .filter(|(_, symbolen)| {
+            symbolen
+                .iter()
+                .any(|naam| symboolstam(naam).eq_ignore_ascii_case(stam))
         })
+        .map(|(object, _)| object.as_str())
+        .collect();
+    uit.sort_unstable();
+    uit
+}
+
+/// Hetzelfde object, of een algemenere of fijnere vorm ervan (harmonicamodel).
+fn zelfde_tak(a: &str, b: &str) -> bool {
+    let onder = |fijn: &str, grof: &str| {
+        fijn.strip_prefix(grof)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('_'))
+    };
+    onder(a, b) || onder(b, a)
+}
+
+/// Een tekst in een stijl die geen schaal noemt.
+struct TekstZonderSchaal {
+    laag: String,
+    code: &'static str,
+    mm: f64,
+    hoogte: f64,
+    op_papier: bool,
+    annotatief: bool,
+    handle: Handle,
 }
 
 /// Wat er op een laag met dit element niet hoort.
@@ -136,6 +171,24 @@ fn hoort_niet(entiteit: &EntityType, element: &str) -> Option<&'static str> {
     (!mag.contains(&wat)).then_some(wat)
 }
 
+/// Of de teksthoogte in een maatstijl klopt met zijn naam. Een stijl zonder vaste
+/// schaal, of met een tekststijl die zelf een hoogte heeft, is niet te zeggen.
+fn maathoogte_fout(doc: &acadrust::CadDocument, stijl: &str, naam: &Stijlnaam) -> Option<String> {
+    let factor = naam.factor?;
+    let maat = doc.dim_styles.get(stijl)?;
+    let vaste_hoogte = doc
+        .text_styles
+        .get(&maat.dimtxsty)
+        .is_some_and(|tekst| tekst.height > 0.0);
+    if maat.annotative || maat.dimscale <= 0.0 || vaste_hoogte {
+        return None;
+    }
+    let papier = maat.dimtxt * maat.dimscale / factor;
+    let hoort = naam.hoogte.1;
+    ((papier - hoort).abs() > 0.02)
+        .then(|| format!("teksthoogte van de maten {papier:.2} mm op papier, hoort {hoort:.1}"))
+}
+
 /// `SVH-NAAM` en `AVH-NAAM`: de hoofdgroep achter de letter.
 fn hoofdgroep_in(naam: &str, letter: char) -> Option<&str> {
     let (begin, rest) = naam.strip_prefix(letter)?.split_once('-')?;
@@ -148,10 +201,20 @@ pub(super) struct Inhoud {
     arceringen: HashSet<String>,
     /// Lettertypes en stijlen gelden voor de hele tekening.
     stijlen: BTreeMap<(bool, String), Vec<Handle>>,
+    teksten: Vec<TekstZonderSchaal>,
+    papier: HashSet<Handle>,
+    /// Blokken als `*U12`, waarvan het symbool niet te zien is.
+    pub(super) naamloos: usize,
 }
 
 impl Inhoud {
-    pub(super) fn nieuw() -> Self {
+    pub(super) fn nieuw(doc: &acadrust::CadDocument) -> Self {
+        let papier = doc
+            .block_records
+            .iter()
+            .filter(|blok| !blok.is_model_space() && (blok.is_layout() || blok.is_paper_space()))
+            .map(|blok| blok.handle)
+            .collect();
         let arceringen = std::fs::read_dir(patterns_dir())
             .into_iter()
             .flatten()
@@ -162,6 +225,9 @@ impl Inhoud {
             symbolen: alle_symbolen(),
             arceringen,
             stijlen: BTreeMap::new(),
+            teksten: Vec::new(),
+            papier,
+            naamloos: 0,
         }
     }
 
@@ -226,12 +292,94 @@ impl Inhoud {
                     .iter()
                     .any(|entry| symboolstam(&entry.name).eq_ignore_ascii_case(stam))
             });
-        (!past).then(|| {
-            (
+        if !past {
+            return Some((
                 Soort::Fout,
                 format!("symbool {symbool} hoort op een laag van hoofdgroep {groep}"),
-            )
+            ));
+        }
+        self.ander_object(stam, naam)
+            .map(|tekst| (Soort::Afwijking, format!("symbool {symbool} {tekst}")))
+    }
+
+    /// Een symbool hoort op de laag van zijn eigen object (§5.2.3g). Zegt alleen
+    /// iets als de NLCS het symbool in deze hoofdgroep bij een object noemt.
+    fn ander_object(&self, stam: &str, naam: &Naam) -> Option<String> {
+        let object = naam.object?;
+        let bij = objecten_bij_symbool(&naam.laag.hoofdgroep, stam);
+        let eerste = bij.first()?;
+        let goed = bij.iter().any(|o| zelfde_tak(o, &naam.laag.object))
+            || symbol_candidates_for_object(object, &self.symbolen)
+                .iter()
+                .any(|entry| symboolstam(&entry.name).eq_ignore_ascii_case(stam));
+        (!goed).then(|| match bij.len() {
+            1 => format!("hoort bij het object {eerste}"),
+            n => format!("hoort bij een ander object, zoals {eerste} ({n} mogelijk)"),
         })
+    }
+
+    /// Een symbool op een laag voor lijnwerk, tekst, maten of arceringen. Niet
+    /// elk blok is een symbool, dus alleen bij een naam van de NLCS.
+    fn symbool_op_andere_laag(&self, blok: &str, element: &str) -> Option<(Soort, String)> {
+        let symbool = naam_van_blok(blok).to_uppercase();
+        hoofdgroep_in(symboolstam(zonder_nieuw(&symbool)), 'S')?;
+        Some((
+            Soort::Afwijking,
+            format!("symbool {symbool} op een laag met -{element}, beter op -S"),
+        ))
+    }
+
+    /// De teksten waarvan de stijl geen schaal noemt. De schaal komt van de andere
+    /// stijlen in de tekening. Past de hoogte bij een daarvan, dan is het goed; is
+    /// er precies een schaal en past hij niet, dan is het fout. Anders is het niet
+    /// te zeggen; het tweede getal is hoeveel dat er zijn.
+    pub(super) fn teksten_zonder_schaal(&mut self) -> (Vec<Bevinding>, usize) {
+        let mut schalen: Vec<f64> = self
+            .stijlen
+            .keys()
+            .filter_map(|(maat, naam)| match maat {
+                true => maatstijl(naam)?.factor,
+                false => tekststijl(naam).ok()??.factor,
+            })
+            .collect();
+        schalen.sort_by(f64::total_cmp);
+        schalen.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+        let mut fout: BTreeMap<(String, String), Vec<Handle>> = BTreeMap::new();
+        let mut onbekend = 0;
+        for t in std::mem::take(&mut self.teksten) {
+            let past = |factor: &f64| (t.hoogte / factor - t.mm).abs() <= 0.02;
+            // Een layout is in mm of in meters, dat is niet aan de tekst te zien.
+            let goed = match t.op_papier {
+                true => [1.0, 0.001].iter().any(past),
+                false => schalen.iter().any(past),
+            };
+            if goed {
+                continue;
+            }
+            match schalen.as_slice() {
+                [factor] if !t.op_papier && !t.annotatief => {
+                    let tekst = format!(
+                        "teksthoogte {:.2} mm op papier bij de schaal van deze tekening, hoort {:.1} bij {}",
+                        t.hoogte / factor,
+                        t.mm,
+                        t.code
+                    );
+                    fout.entry((t.laag, tekst)).or_default().push(t.handle);
+                }
+                _ => onbekend += 1,
+            }
+        }
+        let fouten = fout
+            .into_iter()
+            .map(|((laag, tekst), handles)| Bevinding {
+                laag,
+                soort: Soort::Fout,
+                punt: Punt::Teksthoogte,
+                tekst: format!("{tekst} ({})", objecten(handles.len())),
+                handles,
+            })
+            .collect();
+        (fouten, onbekend)
     }
 
     fn arcering_fout(&self, patroon: &str, naam: &Naam) -> Option<(Soort, String)> {
@@ -308,8 +456,22 @@ impl Inhoud {
                     .or_default()
                     .push(handle);
                 if !maat {
-                    if let Some(tekst) = Self::tekst_fout(stijl, *hoogte, &naam.element) {
+                    let fout = Self::tekst_fout(stijl, *hoogte, &naam.element);
+                    let gelezen = tekststijl(stijl).ok().flatten();
+                    let geen_schaal = gelezen.is_none_or(|stijl| stijl.factor.is_none());
+                    let code = HOOGTES.iter().find(|(code, _)| *code == naam.element);
+                    if let Some(tekst) = fout {
                         meld(Soort::Fout, Punt::Teksthoogte, tekst);
+                    } else if let Some((code, mm)) = code.filter(|_| geen_schaal) {
+                        self.teksten.push(TekstZonderSchaal {
+                            laag: naam.laagnaam.clone(),
+                            code,
+                            mm: *mm,
+                            hoogte: *hoogte,
+                            op_papier: self.papier.contains(&entiteit.common().owner_handle),
+                            annotatief: stijl.to_uppercase().contains("ANNOTATIEF"),
+                            handle,
+                        });
                     }
                 }
             }
@@ -338,8 +500,15 @@ impl Inhoud {
                 continue;
             }
             let fout = match entiteit {
+                EntityType::Insert(blok) if blok.block_name.starts_with('*') => {
+                    self.naamloos += 1;
+                    None
+                }
                 EntityType::Insert(blok) if naam.element.starts_with('S') => {
                     self.symbool_fout(&blok.block_name, naam)
+                }
+                EntityType::Insert(blok) => {
+                    self.symbool_op_andere_laag(&blok.block_name, &naam.element)
                 }
                 EntityType::Hatch(hatch) if naam.element.starts_with('A') => {
                     self.arcering_fout(&hatch.pattern.name, naam)
@@ -367,8 +536,20 @@ impl Inhoud {
     pub(super) fn stijlen(self, doc: &acadrust::CadDocument) -> Vec<Bevinding> {
         let mut uit = Vec::new();
         for ((maat, stijl), handles) in self.stijlen {
+            if let Some(tekst) = maatstijl(&stijl)
+                .filter(|_| maat)
+                .and_then(|naam| maathoogte_fout(doc, &stijl, &naam))
+            {
+                uit.push(Bevinding {
+                    laag: stijl.clone(),
+                    soort: Soort::Fout,
+                    punt: Punt::Teksthoogte,
+                    tekst: format!("{tekst} ({})", objecten(handles.len())),
+                    handles: handles.clone(),
+                });
+            }
             let goed = match maat {
-                true => is_maatstijl(&stijl),
+                true => maatstijl(&stijl).is_some(),
                 false => tekststijl(&stijl).is_ok(),
             };
             let (wat, voorbeeld) = match maat {
@@ -449,7 +630,7 @@ mod tests {
             "NLCS-M200-T18-PIJL-X-L2-H1",
             "NLCS-M200-T18-PIJL-X_L2_H1",
         ] {
-            assert!(is_maatstijl(naam), "{naam}");
+            assert!(maatstijl(naam).is_some(), "{naam}");
         }
         for naam in [
             "ISO-25",
@@ -458,7 +639,7 @@ mod tests {
             "NLCS-M100-T25-PIJL-",
             "NLCS-T25-PIJL",
         ] {
-            assert!(!is_maatstijl(naam), "{naam}");
+            assert!(!maatstijl(naam).is_some(), "{naam}");
         }
     }
 
@@ -477,7 +658,7 @@ mod tests {
                         }
                     }
                     for stijl in maatvoering_stijlen(units, schaal, cursief, false, 2, 2) {
-                        assert!(is_maatstijl(&stijl.name), "{}", stijl.name);
+                        assert!(maatstijl(&stijl.name).is_some(), "{}", stijl.name);
                     }
                 }
             }
@@ -519,7 +700,7 @@ mod tests {
             .map(symbool)
             .into(),
             arceringen: ["AVH-ASFALT-D".to_string()].into(),
-            stijlen: BTreeMap::new(),
+            ..Inhoud::nieuw(&acadrust::CadDocument::new())
         };
         let naam = |laag| controle::beoordeel_naam(laag).ok().unwrap();
         let fout = |blok, laag| inhoud.symbool_fout(blok, &naam(laag));
@@ -548,11 +729,83 @@ mod tests {
     }
 
     #[test]
+    fn symbool_bij_zijn_eigen_object() {
+        let inhoud = Inhoud::nieuw(&acadrust::CadDocument::new());
+        let fout = |blok, laag| {
+            let naam = controle::beoordeel_naam(laag).ok().unwrap();
+            inhoud.ander_object(blok, &naam)
+        };
+        let fiets = "SVW-MARKERING_SYMBOOL_FIETS_1.35";
+        // Zelf, algemener en een ander object van dezelfde hoofdgroep.
+        assert_eq!(fout(fiets, "N-WE-VW-MARKERING_SYMBOOL-S"), None);
+        assert_eq!(fout(fiets, "N-WE-VW-MARKERING-S"), None);
+        assert!(fout(fiets, "N-WE-VW-VERKEERSTEKEN_BORD-S").is_some());
+        // Zonder koppeling in de NLCS zeggen we niets.
+        assert_eq!(
+            fout("SVW-ZELFBEDACHT", "N-WE-VW-VERKEERSTEKEN_BORD-S"),
+            None
+        );
+
+        let op = |blok| {
+            inhoud
+                .symbool_op_andere_laag(blok, "G")
+                .map(|(soort, _)| soort)
+        };
+        assert_eq!(op("N-SVW-MARKERING_PIJL_RD_2.5"), Some(Soort::Afwijking));
+        assert_eq!(op("KADER_A1"), None);
+    }
+
+    #[test]
+    fn teksthoogte_zonder_schaal_in_de_stijl() {
+        let tekst = |stijl: &str, hoogte: f64| {
+            let mut t = Text::new();
+            t.style = stijl.to_string();
+            t.height = hoogte;
+            EntityType::Text(t)
+        };
+        let naam = controle::beoordeel_naam("N-WE-VH-T25").ok().unwrap();
+        let uitkomst = |teksten: &[EntityType]| {
+            let mut inhoud = Inhoud::nieuw(&acadrust::CadDocument::new());
+            inhoud.laag(&naam, &teksten.iter().collect::<Vec<_>>());
+            let (fouten, onbekend) = inhoud.teksten_zonder_schaal();
+            (fouten.len(), onbekend)
+        };
+        let (goed, fout) = (tekst("NLCS-ISO", 0.5), tekst("NLCS-ISO-T25", 0.7));
+        let schaal = |stijl: &str, factor: f64| tekst(stijl, 2.5 * factor);
+        let m200 = schaal("NLCS-ISO-M200-T25", 0.2);
+        let m500 = schaal("NLCS-ISO-M500-T25", 0.5);
+        // Geen schaal bekend, een schaal, en twee schalen.
+        assert_eq!(uitkomst(&[goed.clone(), fout.clone()]), (0, 2));
+        assert_eq!(
+            uitkomst(&[goed.clone(), fout.clone(), m200.clone()]),
+            (1, 0)
+        );
+        assert_eq!(uitkomst(&[goed, fout, m200, m500]), (0, 1));
+    }
+
+    #[test]
+    fn teksthoogte_van_een_maatstijl() {
+        let naam = "NLCS-M200-T25-PIJL";
+        let fout = |hoogte: f64, schaal: f64| {
+            let mut stijl = acadrust::tables::DimStyle::new(naam);
+            stijl.dimtxt = hoogte;
+            stijl.dimscale = schaal;
+            let mut doc = acadrust::CadDocument::new();
+            doc.dim_styles.add(stijl).unwrap();
+            maathoogte_fout(&doc, naam, &maatstijl(naam).unwrap())
+        };
+        assert_eq!(fout(0.5, 1.0), None);
+        assert_eq!(fout(2.5, 0.2), None);
+        assert_eq!(fout(2.5, 0.0), None);
+        assert!(fout(0.36, 1.0).unwrap().contains("1.80 mm"));
+    }
+
+    #[test]
     fn vlakvulling_op_een_andere_laag() {
         let mut inhoud = Inhoud {
             symbolen: Vec::new(),
             arceringen: HashSet::new(),
-            stijlen: BTreeMap::new(),
+            ..Inhoud::nieuw(&acadrust::CadDocument::new())
         };
         let vlak = EntityType::Hatch(Box::new(acadrust::entities::Hatch::solid()));
         for (element, soort) in [
@@ -573,7 +826,7 @@ mod tests {
         let mut inhoud = Inhoud {
             symbolen: Vec::new(),
             arceringen: ["AVH-TEGEL-SO".to_string()].into(),
-            stijlen: BTreeMap::new(),
+            ..Inhoud::nieuw(&acadrust::CadDocument::new())
         };
         let naam = |laag| controle::beoordeel_naam(laag).ok().unwrap();
         let put = naam("N-WE-RI-DWA_PUT-S");

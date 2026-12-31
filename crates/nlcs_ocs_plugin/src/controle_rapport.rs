@@ -2,7 +2,7 @@
 //! De norm vraagt alleen dat de NLCS-versie en de eigen laagnamen erin staan
 //! (requirementssoftware 5.2 §2.2, Formele Beschrijving §5.1h).
 
-use super::controle::{objecten, Bevinding, Punt, Soort};
+use super::controle::{objecten, Bevinding, Overgeslagen, Punt, Soort};
 use super::*;
 
 const BREED: f64 = 595.0;
@@ -219,7 +219,7 @@ impl Pdf {
         self.op([naast, self.y + 36.0], woord, 14.0, true, donker);
         let uitleg = match soort {
             Soort::Fout => "Mag niet volgens de NLCS",
-            Soort::Afwijking => "Anders dan de standaard, en dat mag",
+            Soort::Afwijking => "Anders dan de standaard: toegestaan, wel gemeld",
         };
         self.op([x + 20.0, self.y + 14.0], uitleg, 9.5, false, ZWART);
     }
@@ -339,7 +339,7 @@ pub(super) struct Kop<'a> {
     pub(super) objecten: usize,
 }
 
-pub(super) fn rapport(kop: &Kop, bevindingen: &[Bevinding]) -> Vec<u8> {
+pub(super) fn rapport(kop: &Kop, bevindingen: &[Bevinding], over: &Overgeslagen) -> Vec<u8> {
     let tel = |soort| bevindingen.iter().filter(|b| b.soort == soort).count();
     let mut pdf = Pdf::nieuw();
     let onder = HOOG - 104.0;
@@ -365,11 +365,12 @@ pub(super) fn rapport(kop: &Kop, bevindingen: &[Bevinding]) -> Vec<u8> {
         kop.lagen,
         objecten(kop.objecten)
     );
+    let versie = format!("{NLCS_DATA_VERSIE}, gegevens van uitgave {NLCS_DATA_UITGAVE}");
     let met = format!("Open NLCS Studio {}", env!("CARGO_PKG_VERSION"));
     for (wat, waarde) in [
         ("Tekening", kop.tekening),
         ("Datum", kop.datum),
-        ("Gecontroleerd op", NLCS_DATA_VERSIE),
+        ("Gecontroleerd op", &versie),
         ("Omvang", &omvang),
         ("Gecontroleerd met", &met),
     ] {
@@ -390,7 +391,13 @@ pub(super) fn rapport(kop: &Kop, bevindingen: &[Bevinding]) -> Vec<u8> {
     pdf.rij(&[
         (RAND, een, "Onderdeel", true, GRIJS),
         (een, twee, "Fout: mag niet", true, GRIJS),
-        (twee, BREED - RAND, "Afwijking: mag wel", true, GRIJS),
+        (
+            twee,
+            BREED - RAND,
+            "Afwijking: toegestaan, wel gemeld",
+            true,
+            GRIJS,
+        ),
     ]);
     for punt in Punt::ALLE {
         let tel = |soort| {
@@ -445,10 +452,20 @@ pub(super) fn rapport(kop: &Kop, bevindingen: &[Bevinding]) -> Vec<u8> {
     for tekst in [
         "Gecontroleerd volgens de checklist voor controletools in de NLCS 5.2 (eisen aan software 2.4). FB is de Formele Beschrijving NLCS 5.0. Die staat sommige afwijkingen uitdrukkelijk toe, zoals een andere kleur; de checklist noemt ook die een afwijking om te melden.",
         "Achter een kleur of lijntype staat \"eigen keuze\" als dat zo is ingesteld door de tekenaar of het bedrijf.",
-        "Niet gecontroleerd: wat er binnen blokken en externe verwijzingen staat, de tekst in verwijslijnen, losse maten uit een KLIC-melding, en of voor elk onderdeel het juiste object is gekozen. Het rapport zegt niets over het ontwerp zelf.",
+        "Het rapport zegt niets over het ontwerp zelf.",
     ] {
         pdf.y -= 4.0;
         pdf.alinea(tekst, 9.0, false, GRIJS);
+    }
+    pdf.kop("Niet gecontroleerd");
+    let altijd = [
+        "wat er binnen blokken en externe verwijzingen staat",
+        "de tekst in verwijslijnen, en losse maten uit een KLIC-melding",
+        "of voor elk onderdeel het juiste object is gekozen",
+    ];
+    for regel in over.regels().into_iter().chain(altijd.map(String::from)) {
+        pdf.y -= 2.0;
+        pdf.alinea(&format!("- {regel}."), 9.0, false, GRIJS);
     }
     pdf.ruimte(40.0);
     pdf.y -= 26.0;
@@ -499,6 +516,7 @@ impl NlcsOpentoolPlugin {
                 objecten: controle::aantal_objecten(host.document()),
             },
             state.controle.bevindingen(),
+            state.controle.overgeslagen(),
         );
         let doel = pad.with_file_name(format!("{}-NLCS-controle.pdf", deel(pad.file_stem())));
         match std::fs::write(&doel, inhoud) {
@@ -556,12 +574,18 @@ mod tests {
             lagen: 80,
             objecten: 81,
         };
-        let pdf = rapport(&kop, &bevindingen);
+        let over = Overgeslagen {
+            naamloos: 7,
+            ..Default::default()
+        };
+        let pdf = rapport(&kop, &bevindingen, &over);
         let tekst: String = pdf.iter().map(|b| char::from(*b)).collect();
         assert!(tekst.starts_with("%PDF-1.4"));
         assert!(tekst.contains("(Fout: mag niet \\(80\\))"));
         assert!(tekst.contains("/URI (https://opennlcs.studio/)"));
         assert!(tekst.contains("PROEF79"));
+        assert!(tekst.contains("7 blokken zonder eigen naam"));
+        assert!(tekst.contains(NLCS_DATA_UITGAVE));
         assert!(tekst.contains("..., 30-12-2026)"));
         assert!(tekst.contains("\\(twee\u{eb}n\\)"));
         assert!(tekst.contains("(Blad 1 van "));

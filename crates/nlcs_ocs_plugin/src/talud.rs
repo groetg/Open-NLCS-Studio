@@ -19,7 +19,10 @@ pub(super) const CMD_TALUD_BIJWERKEN: &str = "NLCS_TALUD_BIJWERKEN";
 pub(super) const MENU_TALUD_BIJWERKEN: &str = "talud_bijwerken";
 pub(super) const XDATA_APP: &str = "OPEN_NLCS_STUDIO";
 const XDATA_SOORT: &str = "TALUD";
-const BLOK_PREFIX: &str = "NLCS_TALUD_";
+/// Een eigen symbool volgens de NLCS: S, de hoofdgroep en een naam (FB §3.5.6).
+const BLOK_PREFIX: &str = "SGW-TALUD_";
+/// Zo heetten de blokken tot en met v2026.53.5.
+const BLOK_PREFIX_OUD: &str = "NLCS_TALUD_";
 /// Kruin en teen in geel, met om en om een lange en een korte taludlijn.
 pub(super) const ICOON_TEKENEN: &str = r##"<path stroke="#fefefe" stroke-width="1.1" d="M7.6 6L4.6 18M12 6V18M16.4 6L19.4 18M9.8 6L9 12M14.2 6L15 12"/><path d="M6.5 6H17.5M3.8 18.3H20.2"/>"##;
 /// Hetzelfde talud, met een ronde pijl op de plek waar het opnieuw komt.
@@ -187,7 +190,11 @@ fn boogstukken(straal: f64, hoek: f64, marge: f64) -> usize {
 }
 
 /// De punten van een polylijn met bogen (`bulge`), in het vlak van de polylijn.
-pub(crate) fn met_bogen(hoekpunten: &[(f64, f64, f64)], gesloten: bool, marge: f64) -> Vec<(f64, f64)> {
+pub(crate) fn met_bogen(
+    hoekpunten: &[(f64, f64, f64)],
+    gesloten: bool,
+    marge: f64,
+) -> Vec<(f64, f64)> {
     let mut uit = Vec::new();
     for (i, &(x, y, bulge)) in hoekpunten.iter().enumerate() {
         uit.push((x, y));
@@ -656,7 +663,10 @@ impl NlcsOpentoolPlugin {
                 "het talud kon niet geplaatst worden. Is de laag op slot?".to_string(),
             ));
         }
-        if let Some(oud) = oud.filter(|oud| oud.block_name.starts_with(BLOK_PREFIX)) {
+        if let Some(oud) = oud.filter(|oud| {
+            let naam = &oud.block_name;
+            naam.starts_with(BLOK_PREFIX) || naam.starts_with(BLOK_PREFIX_OUD)
+        }) {
             // Geweigerd zolang een kopie het blok nog gebruikt; dat hoort zo.
             let _ = host.table_operation(TableOperation::BlockDelete {
                 name: oud.block_name.clone(),

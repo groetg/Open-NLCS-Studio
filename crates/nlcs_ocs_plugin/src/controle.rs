@@ -27,7 +27,8 @@ const MAX_NIVEAUS: usize = 6;
 pub(super) enum Soort {
     /// Mag niet volgens de NLCS.
     Fout,
-    /// Anders dan de tabellen van de NLCS, en dat mag.
+    /// Anders dan de tabellen van de NLCS. Toegestaan, maar de checklist wil het
+    /// wel gemeld hebben.
     Afwijking,
 }
 
@@ -37,7 +38,7 @@ impl Soort {
     pub(super) fn kop(self) -> &'static str {
         match self {
             Self::Fout => "Fout: mag niet",
-            Self::Afwijking => "Afwijking: mag wel",
+            Self::Afwijking => "Afwijking: toegestaan, wel gemeld",
         }
     }
 
@@ -123,7 +124,10 @@ impl Punt {
             (Self::Lijndikte, Soort::Afwijking) => {
                 "Een stap dunner of dikker is toegestaan als de tekening er duidelijker van wordt (FB 3.5.2c en d)."
             }
-            (Self::VolgensLaag, _) => {
+            (Self::VolgensLaag, Soort::Afwijking) => {
+                "De kleur of het lijntype is gelijk aan de laag, maar staat vast bij het object. Verandert de laag, dan gaat het object niet mee. Zet het op Volgens laag (FB 3.1e)."
+            }
+            (Self::VolgensLaag, Soort::Fout) => {
                 "Kleur, lijntype en lijndikte horen bij de laag en niet bij het object; alleen bepaalde symbolen, zoals verkeersborden, hebben eigen kleuren (FB 3.1e en 3.5.6f)."
             }
             (Self::Element, Soort::Fout) => {
@@ -136,10 +140,10 @@ impl Punt {
                 "Een symbool of arcering heeft een NLCS-naam en staat op een laag van dezelfde hoofdgroep. -SO achteraan is alleen voor een vaste maat op papier (FB 5.2.2 en 5.2.3)."
             }
             (Self::Symbool, Soort::Afwijking) => {
-                "Eigen symbolen en arceringen zijn toegestaan met een naam volgens de NLCS. Lever de definitie van een eigen arcering mee (FB 3.5.5 en 3.5.6)."
+                "Eigen symbolen en arceringen zijn toegestaan met een naam volgens de NLCS. Lever de definitie van een eigen arcering mee (FB 3.5.5 en 3.5.6). Een symbool hoort op de -S-laag van zijn eigen object (FB 5.2.3g)."
             }
             (Self::Teksthoogte, _) => {
-                "De teksthoogte op papier hoort bij het element, zoals 2,5 mm bij T25 (FB 4.6.2)."
+                "De teksthoogte op papier hoort bij het element en bij de naam van de stijl, zoals 2,5 mm bij T25 (FB 4.5.12 en 4.6.2)."
             }
             (Self::Stijlnaam, _) => {
                 "Tekst- en maatstijlen hebben een vaste opbouw van de naam (FB 4.5.12 en 4.6.7)."
@@ -161,16 +165,86 @@ pub(super) struct Bevinding {
     pub(super) handles: Vec<Handle>,
 }
 
+/// Wat de controle niet kon bekijken, met aantallen voor het rapport.
+#[derive(Debug, Default, PartialEq)]
+pub(super) struct Overgeslagen {
+    /// Lagen zonder goede naam, en wat erop staat.
+    pub(super) foute_lagen: usize,
+    pub(super) op_foute_lagen: usize,
+    /// Dynamische en naamloze blokken (`*U12`).
+    pub(super) naamloos: usize,
+    /// Eigen lagen die niet in een tabel staan.
+    pub(super) zonder_tabel: usize,
+    /// Teksten waarvan de schaal niet zeker is.
+    pub(super) zonder_schaal: usize,
+}
+
+impl Overgeslagen {
+    pub(super) fn regels(&self) -> Vec<String> {
+        let mut uit = Vec::new();
+        if self.foute_lagen > 0 {
+            uit.push(format!(
+                "{} op {} met een foute naam: alleen de laagnaam is bekeken",
+                objecten(self.op_foute_lagen),
+                lagen_tekst(self.foute_lagen)
+            ));
+        }
+        if self.zonder_tabel > 0 {
+            uit.push(format!(
+                "{} die niet in de tabellen van de NLCS staan: de kleur is niet te controleren, en bij -G ook lijntype en lijndikte niet",
+                lagen_tekst(self.zonder_tabel)
+            ));
+        }
+        if self.naamloos > 0 {
+            uit.push(format!(
+                "{} zonder eigen naam, zoals een dynamisch blok: niet te zien welk symbool het is",
+                match self.naamloos {
+                    1 => "1 blok".to_string(),
+                    n => format!("{n} blokken"),
+                }
+            ));
+        }
+        if self.zonder_schaal > 0 {
+            uit.push(format!(
+                "de hoogte van {}: de schaal staat niet in de stijl en is niet zeker",
+                match self.zonder_schaal {
+                    1 => "1 tekst".to_string(),
+                    n => format!("{n} teksten"),
+                }
+            ));
+        }
+        uit
+    }
+}
+
+fn hoofdletter(tekst: &str) -> String {
+    let mut letters = tekst.chars();
+    letters.next().map_or(String::new(), |eerste| {
+        eerste.to_uppercase().chain(letters).collect()
+    })
+}
+
+fn lagen_tekst(n: usize) -> String {
+    match n {
+        1 => "1 laag".to_string(),
+        n => format!("{n} lagen"),
+    }
+}
+
 /// Wat er de laatste keer gevonden is, voor de knop Toon.
 #[derive(Default)]
 pub(super) struct Uitslag {
     tab: u64,
     bevindingen: Vec<Bevinding>,
+    overgeslagen: Overgeslagen,
 }
 
 impl Uitslag {
     pub(super) fn bevindingen(&self) -> &[Bevinding] {
         &self.bevindingen
+    }
+    pub(super) fn overgeslagen(&self) -> &Overgeslagen {
+        &self.overgeslagen
     }
 }
 
@@ -184,6 +258,15 @@ fn markering(element: &str) -> Option<String> {
             Some(format!("(T{heel}.{deel})"))
         }
     }
+}
+
+/// Of de NLCS deze bewerking bij de hoofdgroep kent, zoals OPNIEUW STELLEN bij VH.
+fn is_bewerking(hoofdgroep: &str, naam: &str) -> bool {
+    include_str!("../../../data/nlcs/tabellen/bewerkingen-5-2.csv")
+        .lines()
+        .skip(1)
+        .filter_map(|regel| regel.trim().split_once(','))
+        .any(|(groep, bewerking)| groep == hoofdgroep && bewerking.eq_ignore_ascii_case(naam))
 }
 
 fn op_naam(hoofdgroep: &str, naam: &str) -> Option<&'static nlcs_core::object::NlcsObject> {
@@ -289,7 +372,14 @@ pub(super) fn beoordeel_naam(laagnaam: &str) -> Result<Naam, String> {
             .rev()
             .map(|n| delen[..n].join("_"))
             .find(|naam| op_naam(&laag.hoofdgroep, naam).is_some());
-        aanvulling = Some(match ouder {
+        // Na het streepje hoort een bewerking; vaak was een subobject bedoeld.
+        let advies = match bewerking.is_empty() || is_bewerking(&laag.hoofdgroep, bewerking) {
+            true => "",
+            false => {
+                ". Na een streepje hoort een bewerking; gebruik voor een subobject een underscore"
+            }
+        };
+        let reden = match ouder {
             Some(ouder) if ouder == basis => {
                 format!("bewerking {bewerking} staat niet in de NLCS bij {ouder}")
             }
@@ -298,7 +388,8 @@ pub(super) fn beoordeel_naam(laagnaam: &str) -> Result<Naam, String> {
                 "object {} staat niet in de NLCS bij hoofdgroep {}",
                 laag.object, laag.hoofdgroep
             ),
-        });
+        };
+        aanvulling = Some(format!("{reden}{advies}"));
     } else if object.is_some_and(|obj| obj.is_eigen()) {
         aanvulling = Some(match object.is_some_and(is_van_bedrijf) {
             true => "eigen object van het bedrijf".to_string(),
@@ -394,6 +485,22 @@ fn dikte_oordeel(nlcs: f64, element: &str, dikte: LineWeight) -> Option<(Soort, 
     ))
 }
 
+/// De lijndikte en het lijntype die voor dit element altijd gelden, ook op een
+/// laag die niet in de tabellen staat (Formele Beschrijving §3.5.9).
+fn vaste_waarden(element: &str, status: &str) -> (Option<f64>, Option<String>) {
+    let leeg = Eigenschappen {
+        lijndikte: f64::NAN,
+        kleur: 0,
+        lijntype: String::new(),
+        vulkleur: None,
+    };
+    let vast = leeg.voor_element(element, status);
+    (
+        Some(vast.lijndikte).filter(|dikte| dikte.is_finite()),
+        Some(vast.lijntype).filter(|lijntype| !lijntype.is_empty()),
+    )
+}
+
 fn zelfde_lijntype(a: &str, b: &str) -> bool {
     let gewoon = |naam: &str| match naam.trim() {
         "" => "CONTINUOUS".to_string(),
@@ -441,7 +548,8 @@ fn laag_oordeel(
 }
 
 /// Objecten die zelf een kleur, lijntype of dikte hebben in plaats van
-/// "Volgens laag", en daardoor anders zijn dan hun laag.
+/// "Volgens laag". Is die gelijk aan de laag, dan is het een afwijking: nu nog
+/// niet te zien, maar het object gaat niet mee als de laag verandert (§3.1e).
 fn eigen_uiterlijk(
     entiteit: &EntityType,
     laag: &acadrust::tables::Layer,
@@ -459,16 +567,23 @@ fn eigen_uiterlijk(
             | EntityType::Spline(_)
     );
     let vast = |naam: &str| !matches!(naam.to_uppercase().as_str(), "" | "BYLAYER" | "BYBLOCK");
-    let kleur =
-        matches!(gemeen.color, Color::Index(_) | Color::Rgb { .. }) && gemeen.color != laag.color;
-    let lijntype =
-        lijn && vast(&gemeen.linetype) && !zelfde_lijntype(&gemeen.linetype, &laag.line_type);
+    let soort = |gelijk: bool| match gelijk {
+        true => Soort::Afwijking,
+        false => Soort::Fout,
+    };
+    // Verkeersborden hebben vaste kleuren en mogen die houden (§3.5.6f).
+    let bord = matches!(entiteit, EntityType::Insert(blok)
+        if symboolstam(symboolnaam_van_blok(&blok.block_name)).starts_with("SVW-VERKEERSTEKEN"));
+    let kleur = (!bord && matches!(gemeen.color, Color::Index(_) | Color::Rgb { .. }))
+        .then(|| soort(gemeen.color == laag.color));
+    let lijntype = (lijn && vast(&gemeen.linetype))
+        .then(|| soort(zelfde_lijntype(&gemeen.linetype, &laag.line_type)));
     let eigen_dikte = lijn
         && matches!(gemeen.line_weight, LineWeight::Value(_))
         && gemeen.line_weight != laag.line_weight;
     [
-        kleur.then_some(Soort::Fout),
-        lijntype.then_some(Soort::Fout),
+        kleur,
+        lijntype,
         eigen_dikte.then(|| dikte(gemeen.line_weight)).flatten(),
     ]
 }
@@ -507,11 +622,16 @@ fn per_laag(doc: &acadrust::CadDocument) -> BTreeMap<String, Vec<&EntityType>> {
     lagen
 }
 
-/// Alle bevindingen, fouten eerst, en hoeveel lagen er gecontroleerd zijn.
-fn controleer(doc: &acadrust::CadDocument, eigen: &GlobalOverrideStore) -> (Vec<Bevinding>, usize) {
+/// Alle bevindingen, fouten eerst, hoeveel lagen er gecontroleerd zijn en wat er
+/// is overgeslagen.
+fn controleer(
+    doc: &acadrust::CadDocument,
+    eigen: &GlobalOverrideStore,
+) -> (Vec<Bevinding>, usize, Overgeslagen) {
     let mut uit = Vec::new();
+    let mut over = Overgeslagen::default();
     let mut aantal = 0;
-    let mut inhoud = controle_inhoud::Inhoud::nieuw();
+    let mut inhoud = controle_inhoud::Inhoud::nieuw(doc);
     for (laagnaam, entiteiten) in per_laag(doc) {
         // Defpoints maakt het programma zelf; een laag met | is van een xref.
         if laagnaam.eq_ignore_ascii_case("Defpoints") || laagnaam.contains('|') {
@@ -528,6 +648,10 @@ fn controleer(doc: &acadrust::CadDocument, eigen: &GlobalOverrideStore) -> (Vec<
                 handles: handles.to_vec(),
             });
         };
+        if laagnaam == "0" || beoordeel_naam(&laagnaam).is_err() {
+            over.foute_lagen += 1;
+            over.op_foute_lagen += handles.len();
+        }
         if laagnaam == "0" {
             meld(
                 Soort::Fout,
@@ -560,9 +684,30 @@ fn controleer(doc: &acadrust::CadDocument, eigen: &GlobalOverrideStore) -> (Vec<
                 meld(soort, punt, tekst, &handles);
             }
         }
+        let (vaste_dikte, vast_lijntype) = vaste_waarden(&naam.element, &naam.laag.status);
+        if hoort.is_none() {
+            over.zonder_tabel += 1;
+            if let Some(nlcs) = vast_lijntype.filter(|n| !zelfde_lijntype(n, &laag.line_type)) {
+                let tekst = format!("lijntype {}, hoort {nlcs}", laag.line_type);
+                meld(Soort::Fout, Punt::Lijntype, tekst, &handles);
+            }
+            let dikte = vaste_dikte.and_then(|d| dikte_oordeel(d, &naam.element, laag.line_weight));
+            if let Some((soort, tekst)) = dikte {
+                meld(soort, Punt::Lijndikte, tekst, &handles);
+            }
+        }
         // Een lijndikte mag ook per object een stap afwijken (§3.5.2d).
         let dikte = |dikte| {
-            let nlcs = hoort.as_ref().map(|hoort| hoort.nlcs.lijndikte);
+            // Zonder tabel telt de dikte van de laag.
+            let van_laag = match laag.line_weight {
+                LineWeight::Value(waarde) => Some(f64::from(waarde) / 100.0),
+                _ => None,
+            };
+            let nlcs = hoort
+                .as_ref()
+                .map(|hoort| hoort.nlcs.lijndikte)
+                .or(vaste_dikte)
+                .or(van_laag);
             match nlcs {
                 Some(nlcs) => dikte_oordeel(nlcs, &naam.element, dikte).map(|(soort, _)| soort),
                 None => Some(Soort::Fout),
@@ -579,18 +724,23 @@ fn controleer(doc: &acadrust::CadDocument, eigen: &GlobalOverrideStore) -> (Vec<
             }
         }
         for ((soort, wat), handles) in anders {
-            let (punt, tekst) = match soort {
-                Soort::Fout => (Punt::VolgensLaag, "in plaats van Volgens laag"),
-                Soort::Afwijking => (Punt::Lijndikte, "een stap dunner of dikker"),
+            let (punt, tekst) = match (soort, wat) {
+                (Soort::Fout, _) => (Punt::VolgensLaag, "in plaats van Volgens laag"),
+                (_, "lijndikte") => (Punt::Lijndikte, "een stap dunner of dikker"),
+                _ => (Punt::VolgensLaag, "nu nog gelijk aan de laag"),
             };
             let tekst = format!("{} met een eigen {wat}, {tekst}", objecten(handles.len()));
             meld(soort, punt, tekst, &handles);
         }
         uit.extend(inhoud.laag(&naam, &entiteiten));
     }
+    over.naamloos = inhoud.naamloos;
+    let (teksten, zonder_schaal) = inhoud.teksten_zonder_schaal();
+    over.zonder_schaal = zonder_schaal;
+    uit.extend(teksten);
     uit.extend(inhoud.stijlen(doc));
     uit.sort_by_key(|bevinding| (bevinding.soort, bevinding.punt));
-    (uit, aantal)
+    (uit, aantal, over)
 }
 
 /// Hoeveel objecten er zijn bekeken.
@@ -598,31 +748,40 @@ pub(super) fn aantal_objecten(doc: &acadrust::CadDocument) -> usize {
     per_laag(doc).values().map(Vec::len).sum()
 }
 
+/// Voor de tests van onze eigen tools: wat de plugin tekent, geeft geen fouten.
+#[cfg(test)]
+pub(super) fn geen_fouten(doc: &acadrust::CadDocument) {
+    let (bevindingen, ..) = controleer(doc, &GlobalOverrideStore::default());
+    let fouten: Vec<_> = bevindingen
+        .iter()
+        .filter(|b| b.soort == Soort::Fout)
+        .map(|b| format!("{}: {}", b.laag, b.tekst))
+        .collect();
+    assert!(fouten.is_empty(), "{fouten:#?}");
+}
+
 fn samenvatting(bevindingen: &[Bevinding], lagen: usize) -> (String, TextStyle) {
     let tel = |soort| bevindingen.iter().filter(|b| b.soort == soort).count();
-    let lagen = match lagen {
-        0 => {
-            return (
-                "Er staat nog niets in de tekening.".to_string(),
-                TextStyle::Muted,
-            )
-        }
-        1 => "1 laag".to_string(),
-        n => format!("{n} lagen"),
-    };
+    if lagen == 0 {
+        return (
+            "Er staat nog niets in de tekening.".to_string(),
+            TextStyle::Muted,
+        );
+    }
+    let lagen = lagen_tekst(lagen);
     let (fout, stijl) = match tel(Soort::Fout) {
         0 => ("geen fouten".to_string(), TextStyle::Success),
         n => (Soort::Fout.aantal(n), TextStyle::Danger),
     };
     let mag = match tel(Soort::Afwijking) {
         0 => String::new(),
-        1 => ", 1 afwijking die mag".to_string(),
-        n => format!(", {n} afwijkingen die mogen"),
+        1 => ", 1 toegestane afwijking".to_string(),
+        n => format!(", {n} toegestane afwijkingen"),
     };
     (format!("{lagen}, {fout}{mag}"), stijl)
 }
 
-fn paneel(bevindingen: &[Bevinding], lagen: usize) -> PanelDef {
+fn paneel(bevindingen: &[Bevinding], lagen: usize, over: &Overgeslagen) -> PanelDef {
     let tekst = |text: String, style| DialogControl::StyledText {
         text,
         style,
@@ -680,6 +839,13 @@ fn paneel(bevindingen: &[Bevinding], lagen: usize) -> PanelDef {
             TextStyle::Muted,
         ));
     }
+    let over = over.regels();
+    if !over.is_empty() {
+        paneel = paneel.with_control(tekst("Niet gecontroleerd".to_string(), TextStyle::Heading));
+        for regel in over {
+            paneel = paneel.with_control(tekst(hoofdletter(&regel), TextStyle::Muted));
+        }
+    }
     if lagen > 0 {
         paneel = paneel.with_footer(DialogControl::Button {
             id: RAPPORT.to_string(),
@@ -702,9 +868,9 @@ impl NlcsOpentoolPlugin {
     /// Het aantal lagen, of `None` als het paneel niet opengaat.
     pub(super) fn start_controle(state: &mut PluginState, host: &mut dyn HostApi) -> Option<usize> {
         let eigen = GlobalOverrideStore::load(&override_store_path()).unwrap_or_default();
-        let (bevindingen, lagen) = controleer(host.document(), &eigen);
+        let (bevindingen, lagen, overgeslagen) = controleer(host.document(), &eigen);
         let (kop, _) = samenvatting(&bevindingen, lagen);
-        if !host.register_panel(paneel(&bevindingen, lagen)) {
+        if !host.register_panel(paneel(&bevindingen, lagen, &overgeslagen)) {
             Self::error(state, host, "NLCS-controle: het paneel gaat niet open.");
             return None;
         }
@@ -712,6 +878,7 @@ impl NlcsOpentoolPlugin {
         state.controle = Uitslag {
             tab: host.tab_id(),
             bevindingen,
+            overgeslagen,
         };
         Self::info(state, host, &format!("NLCS-controle: {kop}."));
         Some(lagen)
@@ -886,12 +1053,21 @@ mod tests {
     #[ignore = "vraagt een tekening in NLCS_DWG"]
     fn controleer_bestand() {
         let pad = std::env::var("NLCS_DWG").unwrap();
-        let doc = acadrust::DwgReader::from_file(&pad)
-            .unwrap()
-            .read()
-            .unwrap();
-        let (bevindingen, lagen) = controleer(&doc, &GlobalOverrideStore::default());
+        let doc = match pad.to_lowercase().ends_with(".dxf") {
+            true => acadrust::DxfReader::from_file(&pad)
+                .unwrap()
+                .read()
+                .unwrap(),
+            false => acadrust::DwgReader::from_file(&pad)
+                .unwrap()
+                .read()
+                .unwrap(),
+        };
+        let (bevindingen, lagen, over) = controleer(&doc, &GlobalOverrideStore::default());
         println!("{pad}: {}", samenvatting(&bevindingen, lagen).0);
+        for regel in over.regels() {
+            println!("Niet gecontroleerd: {regel}");
+        }
         for b in &bevindingen {
             println!(
                 "{:?} {:?} {} [{}] {}",
@@ -909,7 +1085,7 @@ mod tests {
                 lagen,
                 objecten: aantal_objecten(&doc),
             };
-            std::fs::write(doel, controle_rapport::rapport(&kop, &bevindingen)).unwrap();
+            std::fs::write(doel, controle_rapport::rapport(&kop, &bevindingen, &over)).unwrap();
         }
     }
 
@@ -963,7 +1139,8 @@ mod tests {
         doc.add_entity(EntityType::Line(lijn)).unwrap();
 
         // De lege laag WATER telt niet mee.
-        let (bevindingen, lagen) = controleer(&doc, &GlobalOverrideStore::default());
+        let (bevindingen, lagen, over) = controleer(&doc, &GlobalOverrideStore::default());
+        assert_eq!(over, Overgeslagen::default());
         assert_eq!(lagen, 1);
         let gevonden: Vec<_> = bevindingen
             .iter()
@@ -989,7 +1166,106 @@ mod tests {
             ..Default::default()
         };
         eigen.set(naam, keuze);
-        let (bevindingen, _) = controleer(&doc, &eigen);
+        let (bevindingen, ..) = controleer(&doc, &eigen);
         assert_eq!(bevindingen[1].tekst, "kleur 50, standaard 40 (eigen keuze)");
+    }
+    /// Een lijn op `laag` in een nieuwe tekening.
+    fn met_lijn(laag: acadrust::tables::Layer, pas: impl Fn(&mut EntityType)) -> Vec<Bevinding> {
+        let mut doc = acadrust::CadDocument::new();
+        let mut lijn = EntityType::Line(Line::new());
+        lijn.common_mut().layer = laag.name.clone();
+        pas(&mut lijn);
+        doc.layers.add(laag).unwrap();
+        doc.add_entity(lijn).unwrap();
+        controleer(&doc, &GlobalOverrideStore::default()).0
+    }
+
+    #[test]
+    fn eigen_kleur_gelijk_aan_de_laag_is_een_afwijking() {
+        let kabel = || laag("B-OI-KL-GAS_LD-G", 40, 18, "KL-GAS_LD-SO");
+        assert_eq!(met_lijn(kabel(), |_| ()), []);
+        let uit = met_lijn(kabel(), |e| {
+            e.common_mut().color = Color::from_index(40);
+            e.common_mut().linetype = "KL-GAS_LD-SO".to_string();
+        });
+        let soorten: Vec<_> = uit.iter().map(|b| (b.soort, b.punt)).collect();
+        assert_eq!(soorten, [(Soort::Afwijking, Punt::VolgensLaag); 2]);
+        let uit = met_lijn(kabel(), |e| e.common_mut().color = Color::from_index(1));
+        assert_eq!(uit[0].soort, Soort::Fout);
+
+        // Een verkeersbord heeft vaste kleuren.
+        let mut bord = Insert::new("N-SVW-VERKEERSTEKEN_BORD_A01_030-SO", Vector3::ZERO);
+        bord.common.color = Color::from_index(1);
+        let laag = laag("N-WE-VW-VERKEERSTEKEN_BORD-S", 7, 25, "CONTINUOUS");
+        let eigen = eigen_uiterlijk(&EntityType::Insert(bord), &laag, |_| None);
+        assert_eq!(eigen, [None; 3]);
+    }
+
+    #[test]
+    fn eigen_laag_krijgt_de_vaste_waarden_van_het_element() {
+        let naam = "N-WE-VH-VERHARDING_TEGEL-A";
+        assert_eq!(
+            vaste_waarden("A", "N"),
+            (Some(0.18), Some("CONTINUOUS".into()))
+        );
+        assert_eq!(vaste_waarden("S", "B").0, Some(0.18));
+        assert_eq!(vaste_waarden("G", "N"), (None, None));
+        let punten = |dikte, lijntype| -> Vec<_> {
+            met_lijn(laag(naam, 3, dikte, lijntype), |_| ())
+                .iter()
+                .map(|b| (b.soort, b.punt))
+                .collect()
+        };
+        let eigen = (Soort::Afwijking, Punt::Laagnaam);
+        assert_eq!(punten(18, "Continuous"), [eigen]);
+        assert_eq!(
+            punten(70, "ZZ-HIDDEN-SO"),
+            [
+                (Soort::Fout, Punt::Lijntype),
+                (Soort::Fout, Punt::Lijndikte),
+                eigen
+            ]
+        );
+    }
+
+    #[test]
+    fn een_onbekende_bewerking_krijgt_advies() {
+        let reden = |laag| {
+            beoordeel_naam(laag)
+                .ok()
+                .unwrap()
+                .aanvulling
+                .unwrap_or_default()
+        };
+        for laag in [
+            "N-WE-RI-HWA_KOLK-TROTTOIR-S",
+            "N-WE-GW-GROND-GROENVAK-A",
+            "N-WE-VH-VERHARDING_TEGEL-GRIJS60-A",
+        ] {
+            assert!(reden(laag).ends_with("underscore"), "{laag}");
+        }
+        for laag in [
+            "N-WE-VH-KANTOPSLUITING_EIGEN-OPNIEUW STELLEN-G",
+            "N-WE-VH-VERHARDING_TEGEL-A",
+        ] {
+            assert!(!reden(laag).contains("underscore"), "{laag}");
+        }
+    }
+
+    #[test]
+    fn overgeslagen_staat_erbij_met_aantallen() {
+        assert!(Overgeslagen::default().regels().is_empty());
+        let over = Overgeslagen {
+            foute_lagen: 1,
+            op_foute_lagen: 3,
+            naamloos: 2,
+            zonder_tabel: 4,
+            zonder_schaal: 1,
+        };
+        let regels = over.regels();
+        assert!(regels[0].starts_with("3 objecten op 1 laag"));
+        assert!(regels[1].starts_with("4 lagen"));
+        assert!(regels[2].starts_with("2 blokken"));
+        assert!(regels[3].contains("1 tekst:"));
     }
 }

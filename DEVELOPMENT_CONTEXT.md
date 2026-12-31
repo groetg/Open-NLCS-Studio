@@ -4507,3 +4507,19 @@ van nu later niet opnieuw gedownload hoeft te worden. Eerst vragen wat er misgin
 - `begin_undo_group_joining`: een keer ongedaan maken haalt alles weg. Getest in de host: alle standen
   van de vinkjes, met een gat, ongedaan maken en opnieuw.
 - Alleen voor HATCH op een NLCS-laag. Met de tool uit doet de plugin niets.
+
+## NLCS-controle: gaten gedicht (2026-12-31)
+
+- Tekst zonder schaal in de stijl: de schaal komt uit de andere stijlen in de tekening. Past de hoogte bij een
+  daarvan, dan goed; bij precies een schaal en een andere hoogte een fout; anders telt de tekst als niet
+  gecontroleerd. Op een layout is 1:1 in mm of m goed, en iets anders niet te zeggen.
+- Maatstijl: `dimtxt * dimscale / schaal`. Niet bij annotatief, `dimscale` 0 of een tekststijl met een vaste hoogte.
+- Eigen laag zonder tabelregel: alleen wat `voor_element` altijd invult (§3.5.9). Kleur kan niet.
+- Vaste kleur of lijntype gelijk aan de laag: afwijking (§3.1e). Lijndikte niet, want die mag per object een stap
+  afwijken (§3.5.2d). Verkeersborden houden hun vaste kleuren (§3.5.6f).
+- Symbool bij een ander object (§5.2.3g): alleen als `object_symbolen.tsv` het symbool in die hoofdgroep bij een
+  object noemt. Een algemenere of fijnere laag van hetzelfde object is goed, en ook wat onze eigen boom aanbiedt.
+- `NLCS_DATA_UITGAVE` hoort bij de tag waar de submodule op staat. Pas die samen aan.
+- `controle::geen_fouten` staat in de tests van talud, riool, AHN, BGT, strengen en kantopsluiting. Dat vond het
+  blok `NLCS_TALUD_1` zonder NLCS-naam; het heet nu `SGW-TALUD_1`.
+- Kiezen tussen 5.0.2 en 5.2: alleen een plan, `docs/nlcs-versie-kiezen.md`.

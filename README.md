@@ -189,7 +189,8 @@ bruikbaar voor NLCS-werk. Dit project is open source en blijft dat.
   2D of 3D en maaiveldhoogtes, op dezelfde manier als de BGT. Verplaatst u een put, dan gaan de
   aangesloten buizen mee.
 - **NLCS-controle** (tab Tools): controleert de tekening aan de checklist van de NLCS 5.2 en zoomt naar
-  elke fout. Wat fout is en wat afwijkt maar mag, staat apart. Het rapport komt als PDF naast de tekening, om mee te leveren.
+  elke fout. Fouten en toegestane afwijkingen staan apart, en ook wat de
+  controle niet kon bekijken staat erbij. Het rapport komt als PDF naast de tekening, om mee te leveren.
 - **KLIC importeren** (tab Ondergrond): kies de zip van het Kadaster, of een melding die al is uitgepakt,
   en de kabels en leidingen staan op bestaande NLCS-lagen, met symbolen, maatvoering en teksten.
   Bij Eigenschappen ziet u van elk onderdeel de netbeheerder, en als de melding het geeft het

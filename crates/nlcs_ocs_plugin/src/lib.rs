@@ -421,6 +421,8 @@ const ACTIEF_ICON_HOOGTE: f32 = 14.0;
 /// tegen `crates/nlcs_core/src/snapshot.rs`), dus er is niets programmatisch
 /// te leiden — bij een data-update moet deze string met de hand meebewegen.
 const NLCS_DATA_VERSIE: &str = "NLCS 5.2";
+/// De tag van nl-digigo/NLCS waar `data/nlcs` op staat.
+const NLCS_DATA_UITGAVE: &str = "5.2.2-acceptance";
 const VLAKVULLING_KLEUR_OPTIES: [&str; 2] = ["NLCS-kleur", "Eigen kleur"];
 const ARCERING_ASSOCIATIEF_TOOLTIP: &str = "Aan: een nieuwe arcering past zich aan als u de contour verandert. Uit: de arcering blijft zoals hij is.";
 const ARCERING_LOS_TOOLTIP: &str = "Aan: klikt u in meer vlakken, dan wordt elk vlak een eigen arcering. Uit: samen worden ze één object. Een gat hoort altijd bij het vlak eromheen.";
@@ -15195,6 +15197,10 @@ mod tests {
             if self.echt {
                 let mut laag = acadrust::tables::Layer::new(&config.name);
                 laag.color = config.color.unwrap_or(laag.color);
+                laag.line_weight = config.lineweight.unwrap_or(laag.line_weight);
+                if let Some(lijntype) = &config.linetype {
+                    laag.line_type.clone_from(lijntype);
+                }
                 self.doc.layers.add(laag).unwrap();
             }
             self.added_layers.push(config.name);
@@ -25201,6 +25207,7 @@ mod tests {
             .collect();
         assert_eq!(voor, na);
         assert!(host.error_messages[0].contains("bestaat niet meer"));
+        controle::geen_fouten(&host.doc);
     }
 
     const BOOM: &str = "SGR-BOOM_10JR_1E GROOTTE_BREED_SNEL";
@@ -25473,6 +25480,7 @@ mod tests {
                     assert_eq!(in_beeld, Some(tonen));
                 }
             }
+            controle::geen_fouten(&host.doc);
         }
     }
 
@@ -25535,6 +25543,7 @@ mod tests {
             assert!(hoogtes.contains(&("NLCS-ISO-M200-T25".to_string(), 500)));
             let plat = host.info_messages.iter().any(|m| m.contains("1 van de 2"));
             assert_eq!(plat, drie_d, "{:?}", host.info_messages);
+            controle::geen_fouten(&host.doc);
         }
     }
 
@@ -25647,6 +25656,7 @@ mod tests {
             let m = melding(&host, handles);
             plugin.on_notification_with_host(&mut host, None, m);
             assert_eq!(host.undo_groups.len(), voor + 2);
+            controle::geen_fouten(&host.doc);
         }
     }
 
@@ -25709,6 +25719,7 @@ mod tests {
         let water = prikker.on_point([121_018.0, 487_018.0, 0.0]);
         assert!(matches!(water, CommandStep::NeedPoint));
         assert!(prikker.prompt().contains("geen maaiveld"));
+        controle::geen_fouten(&host.doc);
     }
 
     #[test]
@@ -25832,6 +25843,7 @@ mod tests {
             laag.is_plottable = true;
         }
         assert!(host.error_messages.is_empty(), "{:?}", host.error_messages);
+        controle::geen_fouten(&host.doc);
     }
 
     /// Deze functies staan niet in de NLCS, maar hun lagen werken gewoon mee.
@@ -25940,6 +25952,7 @@ mod tests {
         let blok = taludblokken(&host)[0].common.handle;
         teken_talud(&mut plugin, &mut host, 1.0, handles[0], blok);
         assert!(host.error_messages[0].contains("kies voor de kruin"));
+        controle::geen_fouten(&host.doc);
     }
 
     /// De taludlagen bestaan bij elke status die de gebruiker kan kiezen.
@@ -25967,6 +25980,7 @@ mod tests {
                 host.error_messages
             );
             assert!(taludblokken(&host)[0].common.layer.starts_with(code));
+            controle::geen_fouten(&host.doc);
         }
     }
 

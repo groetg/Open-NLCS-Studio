@@ -26,6 +26,16 @@ In gewone taal, nieuwste bovenaan.
   een maatstijl mogen streepjes en underscores door elkaar staan, zoals in de NLCS zelf.
 - **NLCS-controle: vlakvulling op een laag met -A** is nu een afwijking met het advies om -V te gebruiken,
   geen fout. De NLCS verbiedt het niet.
+- **NLCS-controle kijkt naar meer**:
+  - teksthoogte, ook als de schaal niet in de naam van de stijl staat, en de teksthoogte in maatstijlen;
+  - lijntype en lijndikte van eigen lagen, waar de NLCS die per element vastlegt;
+  - objecten met een vaste kleur of lijntype die nu nog gelijk is aan de laag;
+  - symbolen op een laag die niet op -S eindigt, of op de laag van een ander object;
+  - een woord na het streepje dat geen bewerking is: gebruik voor een subobject een underscore.
+- **NLCS-controle zegt wat hij niet kon bekijken**, met aantallen, in het paneel en in het rapport. Het rapport
+  noemt ook de uitgave van de NLCS-gegevens: 5.2.2-acceptance. "Mag wel" heet nu "toegestaan, wel gemeld".
+- **Taluds**: het blok heet nu volgens de NLCS, zoals `SGW-TALUD_1`. Een ouder talud krijgt de nieuwe naam
+  als u het bijwerkt.
 
 ## v2026.53.5 — KLIC-import getoetst aan de praktijk, legenda met netbeheerder
 
