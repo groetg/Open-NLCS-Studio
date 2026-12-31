@@ -102,13 +102,6 @@ fn is_maatstijl(naam: &str) -> bool {
         })
 }
 
-/// Zonder `N-`. De regel in §5.2.2 en §5.2.3 noemt alleen B, T, V en R, maar de
-/// voorbeelden zijn `N-AVH-ASFALT-D` en `N-SVW-MARKERING_PIJL_VERDRIJF_LI_5.0`.
-/// Alleen hier: `symbol_status_prefix` stuurt ook de keuze van symbolen.
-fn zonder_nieuw(naam: &str) -> &str {
-    naam.strip_prefix("N-").unwrap_or(naam)
-}
-
 /// Wat er op een laag met dit element niet hoort.
 fn hoort_niet(entiteit: &EntityType, element: &str) -> Option<&'static str> {
     use EntityType as E;
@@ -177,7 +170,7 @@ impl Inhoud {
         if blok.starts_with('*') {
             return None;
         }
-        let symbool = symboolnaam_van_blok(blok).to_uppercase();
+        let symbool = naam_van_blok(blok).to_uppercase();
         let status = naam.laag.status.as_str();
         if let Some(van) =
             symbol_status_prefix(&symbool).filter(|p| p.trim_end_matches('-') != status)

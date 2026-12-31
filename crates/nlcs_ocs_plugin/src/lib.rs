@@ -3794,6 +3794,18 @@ fn tekst_uit_naam(naam: &str, units: i16) -> Option<(usize, usize, bool)> {
     })
 }
 
+/// De teksthoogte en cursief achter `NLCS-ISO-T25`: de schaal mag ontbreken
+/// (Formele Beschrijving §4.6.7).
+fn tekst_zonder_schaal(naam: &str) -> Option<(usize, bool)> {
+    let naam = naam.to_uppercase();
+    let rest = naam.strip_prefix("NLCS-ISO-")?;
+    let code = rest.strip_suffix("_CURSIEF").unwrap_or(rest);
+    let hoogte = TEKST_HOOGTE_OPTIES
+        .iter()
+        .position(|optie| optie.code == code)?;
+    Some((hoogte, code != rest))
+}
+
 fn schaal_index_van(noemer: f64) -> Option<usize> {
     SCHAAL_UI.iter().position(|(_, waarde)| {
         waarde
@@ -3802,8 +3814,23 @@ fn schaal_index_van(noemer: f64) -> Option<usize> {
     })
 }
 
-/// De naam van het symbool achter een blok uit `direct_symbol_block_name`.
+/// Zonder `N-`. De regel in §5.2.2 en §5.2.3 noemt alleen B, T, V en R, maar de
+/// voorbeelden zijn `N-AVH-ASFALT-D` en `N-SVW-MARKERING_PIJL_VERDRIJF_LI_5.0`.
+/// Alleen voor namen uit een tekening: de bibliotheek kent geen `N-`.
+fn zonder_nieuw(naam: &str) -> &str {
+    naam.strip_prefix("N-")
+        .or_else(|| naam.strip_prefix("n-"))
+        .unwrap_or(naam)
+}
+
+/// De naam van het symbool achter een blok uit `direct_symbol_block_name`, zoals
+/// de bibliotheek hem kent.
 fn symboolnaam_van_blok(blok: &str) -> &str {
+    zonder_nieuw(naam_van_blok(blok))
+}
+
+/// Zoals hij in de tekening staat, dus ook met `N-`.
+fn naam_van_blok(blok: &str) -> &str {
     let naam = blok.strip_prefix(NLCS_BLOCK_PREFIX).unwrap_or(blok);
     match naam.rsplit_once(" (") {
         Some((stam, nummer)) if nummer.trim_end_matches(')').parse::<u32>().is_ok() => stam,
@@ -10848,7 +10875,7 @@ impl NlcsOpentoolPlugin {
                     .iter()
                     .position(|optie| optie.code == basis)
                     .ok_or_else(|| format!("teksthoogte {basis} kan de tool niet maken."))?;
-                Self::lees_tekst(state, entiteit, &mut opmerkingen);
+                Self::lees_tekst(state, host, entiteit, &mut opmerkingen);
             }
             DrawMode::Maatvoering => {
                 Self::lees_maatvoering(state, host, entiteit, &mut opmerkingen);
@@ -10912,14 +10939,40 @@ impl NlcsOpentoolPlugin {
         Ok((mode, opmerkingen))
     }
 
-    fn lees_tekst(state: &mut PluginState, entiteit: &EntityType, opmerkingen: &mut Vec<String>) {
-        let (stijl, masker) = match entiteit {
-            EntityType::Text(tekst) => (&tekst.style, false),
-            EntityType::MText(tekst) => (&tekst.style, tekst.background_fill_flags & 0x03 != 0),
+    fn lees_tekst(
+        state: &mut PluginState,
+        host: &dyn HostApi,
+        entiteit: &EntityType,
+        opmerkingen: &mut Vec<String>,
+    ) {
+        let (stijl, masker, grootte) = match entiteit {
+            EntityType::Text(tekst) => (&tekst.style, false, tekst.height),
+            EntityType::MText(tekst) => (
+                &tekst.style,
+                tekst.background_fill_flags & 0x03 != 0,
+                tekst.height,
+            ),
             _ => return,
         };
         state.wizard.tekst_maskeren = masker;
         let units = UNITS_UI[state.wizard.drawing_units_index.min(1)].1;
+        // Zonder schaal in de naam zegt de grootte van de tekst welke schaal het is.
+        if let Some((hoogte, cursief)) = tekst_zonder_schaal(stijl)
+            .filter(|(hoogte, _)| *hoogte == state.wizard.tekst_hoogte_index)
+        {
+            state.wizard.tekst_cursief = cursief;
+            if Self::op_papier(host) {
+                return;
+            }
+            let per_mm = if units == 4 { 1.0 } else { 0.001 };
+            match schaal_index_van(grootte / TEKST_HOOGTE_OPTIES[hoogte].height_mm / per_mm) {
+                Some(schaal) => state.wizard.schaal_index = schaal,
+                None => opmerkingen.push(format!(
+                    "tekststijl '{stijl}' noemt geen schaal en de grootte past bij geen schaal uit de lijst; controleer de schaal."
+                )),
+            }
+            return;
+        }
         // De hoogte volgt de laag; die twee horen gelijk te zijn.
         match tekst_uit_naam(stijl, units) {
             Some((schaal, hoogte, cursief)) if hoogte == state.wizard.tekst_hoogte_index => {
@@ -10995,7 +11048,7 @@ impl NlcsOpentoolPlugin {
                 (naam, blok.x_scale().abs())
             }
             (Some(DrawMode::Arcering), EntityType::Hatch(hatch)) => {
-                let naam = hatch.pattern.name.clone();
+                let naam = zonder_nieuw(&hatch.pattern.name).to_string();
                 let zelfde = |a: &Arcering| a.arcering.eq_ignore_ascii_case(&naam);
                 let kandidaten = &mut state.wizard.arcering_candidates;
                 let index = kandidaten.iter().position(zelfde).or_else(|| {
@@ -22314,6 +22367,20 @@ mod tests {
         );
         assert_eq!(SCHAAL_UI[host.last_options("schaal").unwrap().1].0, "1:500");
 
+        // Zonder schaal in de stijl: 1,25 m hoog is 2,5 mm op 1:500.
+        for (hoogte, schaal) in [(1.25, "1:500"), (0.5, "1:200")] {
+            let tekst = acadrust::entities::MText {
+                style: "NLCS-ISO-T25".to_string(),
+                height: hoogte,
+                ..Default::default()
+            };
+            let laag = "N-WE-VH-KANTVERHARDING-T25";
+            let tekst = EntityType::MText(Box::new(tekst));
+            pipet_object(&mut plugin, &mut host, tekst, laag);
+            assert_eq!(laag_nu(&plugin), laag);
+            assert_eq!(SCHAAL_UI[host.last_options("schaal").unwrap().1].0, schaal);
+        }
+
         let naam = "NLCS-M100-T18_CURSIEF-BOL_L3_H1";
         let mut stijl = acadrust::tables::DimStyle::new(naam);
         stijl.dimtfill = 1;
@@ -22407,6 +22474,10 @@ mod tests {
             Some(Vulkleur::Rgb(1, 2, 3))
         );
 
+        assert_eq!(
+            symboolnaam_van_blok("N-SVW-BORD-SO"),
+            "SVW-BORD-SO"
+        );
         assert_eq!(
             symboolnaam_van_blok("NLCS_SYM_SVW-BORD-SO (2)"),
             "SVW-BORD-SO"
@@ -25187,6 +25258,13 @@ mod tests {
 
     #[test]
     fn status_wijzigen_zet_lagen_symbolen_en_taluds_om() {
+        // Andere programma's zetten bij Nieuw soms N- voor de naam.
+        for boom in [BOOM.to_string(), format!("N-{BOOM}")] {
+            status_wijzigen_met_boom(&boom);
+        }
+    }
+
+    fn status_wijzigen_met_boom(boom: &str) {
         let mut plugin = NlcsOpentoolPlugin::default();
         let mut host = RecordingHost {
             echt: true,
@@ -25200,7 +25278,7 @@ mod tests {
         let lijn = || EntityType::Line(Line::new());
         let mut gekleurd = lijn();
         gekleurd.common_mut().color = Color::Index(1);
-        let mut boom = Insert::new(BOOM, Vector3::new(5.0, 6.0, 0.0)).with_uniform_scale(0.2);
+        let mut boom = Insert::new(boom, Vector3::new(5.0, 6.0, 0.0)).with_uniform_scale(0.2);
         boom.rotation = 0.5;
         let handles = host.add_entities(vec![
             op_laag(gekleurd, "N03-WE-VH-KANTVERHARDING-G"),

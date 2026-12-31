@@ -435,16 +435,28 @@ fn lees_punten(doc: &Document, a: Vector2, b: Vector2) -> Vec<Punt> {
     punten
 }
 
-/// De arcering die in de situatie op dit punt ligt: laag en patroon.
+/// De arcering die in de situatie op dit punt ligt, met laag en patroon. Alleen
+/// het patroon zegt welke steen het is; een vulling, op -V of op -A, dus niet.
+/// Die komt er alleen uit als er verder niets ligt, voor een duidelijke melding.
 fn verharding_op(doc: &Document, x: f64, y: f64) -> Option<&Hatch> {
-    doc.model_space_entities().find_map(|e| match e {
-        EntityType::Hatch(h) if h.common.layer.ends_with("-A") => {
-            // Een gat telt weer als buiten.
-            let om_het_punt = randen(h).iter().filter(|rand| binnen(rand, x, y)).count();
-            (om_het_punt % 2 == 1).then_some(h.as_ref())
+    let mut vulling = None;
+    for e in doc.model_space_entities() {
+        let EntityType::Hatch(h) = e else {
+            continue;
+        };
+        if !h.common.layer.ends_with("-A") && !(h.is_solid && h.common.layer.ends_with("-V")) {
+            continue;
         }
-        _ => None,
-    })
+        // Een gat telt weer als buiten.
+        let om_het_punt = randen(h).iter().filter(|rand| binnen(rand, x, y)).count();
+        if om_het_punt % 2 == 1 {
+            if !h.is_solid {
+                return Some(h);
+            }
+            vulling = vulling.or(Some(h.as_ref()));
+        }
+    }
+    vulling
 }
 
 /// Omschrijving met aanwijslijn: een staande lijn vanaf `punt` omhoog, de tekst
@@ -657,6 +669,13 @@ fn teken(
                     "tussen {l:.2} en {r:.2} m uit de as ligt geen arcering van een verharding."
                 )
             })?;
+            if v.is_solid {
+                return Err(format!(
+                    "op laag {} ligt alleen een vlakvulling. Teken er ook de arcering bij, want \
+                     die zegt welke verharding het is.",
+                    v.common.layer
+                ));
+            }
             let (tekst, dikte) = verharding(&v.pattern.name, &legenda).ok_or_else(|| {
                 format!(
                     "de verharding {} kan nog niet in een profiel.",
@@ -1735,6 +1754,35 @@ mod tests {
             gemiddelde_dikte(&[(0.0, 1.0), (2.0, 2.0), (4.0, 1.0)], 0.0),
             1.5
         );
+    }
+
+    #[test]
+    fn een_vulling_verbergt_de_arcering_niet() {
+        use acadrust::entities::{BoundaryEdge, BoundaryPath, PolylineEdge};
+        let vlak = |laag: &str, solid: bool| {
+            let mut h = match solid {
+                true => Hatch::solid(),
+                false => Hatch::with_pattern(HatchPattern::new("AVH-BSS_KEIFORMAAT_KEPER")),
+            };
+            h.common.layer = laag.into();
+            let hoeken = [(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)];
+            let punten = hoeken.map(|(x, y)| Vector2::new(x, y)).to_vec();
+            let mut pad = BoundaryPath::external();
+            pad.add_edge(BoundaryEdge::Polyline(PolylineEdge::new(punten, true)));
+            h.add_path(pad);
+            EntityType::Hatch(Box::new(h))
+        };
+        let (a, v) = (
+            "N-WE-VH-OPENVERHARDING_BETONSTRAATSTEEN-A",
+            "N-WE-VH-OPENVERHARDING_BETONSTRAATSTEEN-V",
+        );
+        let mut doc = Document::new();
+        doc.add_entity(vlak(v, true)).unwrap();
+        assert!(verharding_op(&doc, 2.0, 2.0).unwrap().is_solid);
+        doc.add_entity(vlak(a, true)).unwrap();
+        doc.add_entity(vlak(a, false)).unwrap();
+        assert!(!verharding_op(&doc, 2.0, 2.0).unwrap().is_solid);
+        assert!(verharding_op(&doc, 5.0, 2.0).is_none());
     }
 
     #[test]

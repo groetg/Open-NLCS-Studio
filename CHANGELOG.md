@@ -16,6 +16,11 @@ In gewone taal, nieuwste bovenaan.
 
 - **Voor alle hoofdgroepen valt op**: de map en de objecten eronder hebben in de boom een paars streepje.
   Ze staan bij elke hoofdgroep, want volgens de NLCS horen ze op de laag van de hoofdgroep die u kiest.
+- **Tekeningen uit andere programma's**: Status wijzigen, de pipet en de legenda herkennen symbolen met `N-`
+  ervoor, zoals `N-SVW-MARKERING_PIJL_RD_2.5`. De pipet leest ook een tekststijl zonder schaal
+  (`NLCS-ISO-T25`) en haalt de schaal uit de grootte van de tekst.
+- **Dwarsprofiel**: een vlakvulling verbergt de arcering niet meer. Ligt er alleen een vulling, dan zegt de
+  melding op welke laag en dat de arcering ontbreekt; die zegt welke verharding het is.
 - **NLCS-controle: minder onterechte fouten.** Symbolen en arceringen met `N-` ervoor worden herkend, zoals
   `N-SVW-MARKERING_PIJL_RD_2.5`. Een tekststijl zonder schaal (`NLCS-ISO-T25`) is goed, en in de naam van
   een maatstijl mogen streepjes en underscores door elkaar staan, zoals in de NLCS zelf.

@@ -39,7 +39,7 @@ fn verband_kort(naam: &str) -> String {
 /// `AVH-BSS_KEIFORMAAT_KEPER` "bss, kf, kv", van `AVH-TEGEL_300X300_HALFST`
 /// "btt 300x300". Bij tegels hoort nog de dikte.
 pub(super) fn stenen(patroon: &str) -> Option<String> {
-    let naam = patroon.strip_prefix("AVH-")?;
+    let naam = zonder_nieuw(patroon).strip_prefix("AVH-")?;
     let naam = naam.strip_suffix("-SO").unwrap_or(naam);
     if let Some(tegel) = naam.strip_prefix("TEGEL_") {
         let maat = tegel.split('_').next()?;
@@ -1296,7 +1296,7 @@ mod tests {
                 "N-WE-VH-OPENVERHARDING_BETONSTRAATSTEEN-A",
                 "AVH-BSS_KEIFORMAAT_KEPER",
             ),
-            symbool("N-WE-RI-KOLK-S", "NLCS_SYM_SRI-KOLK-S"),
+            symbool("N-WE-RI-KOLK-S", "N-SRI-KOLK-S"),
             lijn("N-WE-RI-DWA_TRANSPORTLEIDING_PVC_250-G"),
             lijn("N-WE-VH-KANTOPSLUITING_TROTTOIRBAND_130X150-G"),
             lijn("N-WE-VH-KANTOPSLUITING_VOORKANTBAND-G"),
