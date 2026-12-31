@@ -18,7 +18,8 @@ const HOOGTES: [(&str, f64); 6] = [
 
 /// Een stijlnaam uit elkaar gehaald (Formele Beschrijving §4.5.12 en §4.6.7).
 struct Stijlnaam {
-    /// Tekeneenheden per mm op papier; `None` bij een annotatieve stijl.
+    /// Tekeneenheden per mm op papier; `None` bij een annotatieve stijl en
+    /// zonder schaal in de naam.
     factor: Option<f64>,
     hoogte: (&'static str, f64),
     rest: String,
@@ -37,13 +38,20 @@ fn stijlnaam(deel: &str) -> Option<Stijlnaam> {
     } else {
         Some(getal(schaal.strip_prefix('M')?)? * 0.001)
     };
-    let optie = *HOOGTES.iter().find(|(code, _)| hoogte.starts_with(code))?;
-    let rest = &hoogte[optie.0.len()..];
+    let (hoogte, rest) = teksthoogte(hoogte)?;
     Some(Stijlnaam {
         factor,
-        hoogte: optie,
-        rest: rest.strip_prefix("_CURSIEF").unwrap_or(rest).to_string(),
+        hoogte,
+        rest,
     })
+}
+
+/// `T25_CURSIEF-PIJL`: de hoogte en wat erna komt, zonder `_CURSIEF`.
+fn teksthoogte(deel: &str) -> Option<((&'static str, f64), String)> {
+    let optie = *HOOGTES.iter().find(|(code, _)| deel.starts_with(code))?;
+    let rest = &deel[optie.0.len()..];
+    let rest = rest.strip_prefix("_CURSIEF").unwrap_or(rest);
+    Some((optie, rest.to_string()))
 }
 
 /// `Ok(None)` voor `NLCS-ISO` zonder schaal en hoogte.
@@ -56,7 +64,19 @@ fn tekststijl(naam: &str) -> Result<Option<Stijlnaam>, ()> {
     if matches!(rest, "" | "_CURSIEF") {
         return Ok(None);
     }
-    let stijl = rest.strip_prefix('-').and_then(stijlnaam).ok_or(())?;
+    // De schaal staat in §4.6.7 tussen rechte haken en mag dus ontbreken.
+    let zonder_schaal = |deel| {
+        let (hoogte, rest) = teksthoogte(deel)?;
+        Some(Stijlnaam {
+            factor: None,
+            hoogte,
+            rest,
+        })
+    };
+    let stijl = rest
+        .strip_prefix('-')
+        .and_then(|deel| stijlnaam(deel).or_else(|| zonder_schaal(deel)))
+        .ok_or(())?;
     match stijl.rest.is_empty() {
         true => Ok(Some(stijl)),
         false => Err(()),
@@ -68,16 +88,25 @@ fn is_maatstijl(naam: &str) -> bool {
     let Some(stijl) = naam.strip_prefix("NLCS-").and_then(stijlnaam) else {
         return false;
     };
-    let mut delen = stijl.rest.split('_');
-    let symbool = matches!(
-        delen.next(),
-        Some("-PIJL" | "-SCHRAP" | "-BOL" | "-OPENBOL")
-    );
+    let Some(rest) = stijl.rest.strip_prefix('-') else {
+        return false;
+    };
+    // Het patroon in §4.5.12 heeft streepjes, de voorbeelden underscores, en
+    // `NLCS-M500_T25-OPENBOL_X_L2_H1` gebruikt ze door elkaar.
+    let mut delen = rest.split(['-', '_']);
+    let symbool = matches!(delen.next(), Some("PIJL" | "SCHRAP" | "BOL" | "OPENBOL"));
     symbool
         && delen.all(|deel| {
             let decimalen = deel.strip_prefix(['L', 'H']);
             matches!(deel, "A" | "X") || decimalen.is_some_and(|n| n.parse::<u8>().is_ok())
         })
+}
+
+/// Zonder `N-`. De regel in §5.2.2 en §5.2.3 noemt alleen B, T, V en R, maar de
+/// voorbeelden zijn `N-AVH-ASFALT-D` en `N-SVW-MARKERING_PIJL_VERDRIJF_LI_5.0`.
+/// Alleen hier: `symbol_status_prefix` stuurt ook de keuze van symbolen.
+fn zonder_nieuw(naam: &str) -> &str {
+    naam.strip_prefix("N-").unwrap_or(naam)
 }
 
 /// Wat er op een laag met dit element niet hoort.
@@ -159,7 +188,23 @@ impl Inhoud {
                 format!("symbool {symbool} is voor status {van}, de laag heeft {status}"),
             ));
         }
-        let stam = symboolstam(&symbool);
+        let kaal = zonder_nieuw(&symbool);
+        // Het gewone symbool is dat van Nieuw. Het hoort alleen niet op een andere
+        // status als daar een eigen versie voor is (§5.2.3b).
+        if let Some(prefix) = prefix_for_status(status).filter(|_| kaal != symbool) {
+            let versie = format!("{prefix}{kaal}");
+            if self
+                .symbolen
+                .iter()
+                .any(|entry| entry.name.eq_ignore_ascii_case(&versie))
+            {
+                return Some((
+                    Soort::Fout,
+                    format!("symbool {symbool} is voor status N; gebruik hier {versie}"),
+                ));
+            }
+        }
+        let stam = symboolstam(kaal);
         let entry = self
             .symbolen
             .iter()
@@ -168,7 +213,7 @@ impl Inhoud {
             return Some((
                 Soort::Fout,
                 format!(
-                    "symbool {symbool} heeft geen NLCS-naam, zoals S{}-NAAM-SO",
+                    "symbool {symbool} heeft geen NLCS-naam, zoals S{}-NAAM",
                     naam.laag.hoofdgroep
                 ),
             ));
@@ -198,7 +243,8 @@ impl Inhoud {
 
     fn arcering_fout(&self, patroon: &str, naam: &Naam) -> Option<(Soort, String)> {
         let patroon = patroon.to_uppercase();
-        let stam = symboolstam(&patroon);
+        let kaal = zonder_nieuw(&patroon);
+        let stam = symboolstam(kaal);
         let Some(groep) = hoofdgroep_in(stam, 'A') else {
             return Some((
                 Soort::Fout,
@@ -208,7 +254,10 @@ impl Inhoud {
                 ),
             ));
         };
-        if !self.arceringen.is_empty() && !self.arceringen.contains(&patroon) {
+        let bekend = [patroon.as_str(), kaal]
+            .iter()
+            .any(|naam| self.arceringen.contains(*naam));
+        if !self.arceringen.is_empty() && !bekend {
             return Some((
                 Soort::Afwijking,
                 format!("arcering {patroon} staat niet in de NLCS-bibliotheek"),
@@ -276,11 +325,23 @@ impl Inhoud {
             let van_klic = losse_maat && naam.laag.discipline == "OI";
             let niet = hoort_niet(entiteit, &naam.element).filter(|_| !van_klic);
             if let Some(wat) = niet {
-                let tekst = match losse_maat {
-                    true => "losse tekst in plaats van een maat".to_string(),
-                    false => format!("{wat} hoort niet op een laag met -{}", naam.element),
+                let (soort, tekst) = match (losse_maat, wat) {
+                    (true, _) => (
+                        Soort::Fout,
+                        "losse tekst in plaats van een maat".to_string(),
+                    ),
+                    // Geen verbod in de norm; hoe -V hoort te werken staat open
+                    // in nl-digigo/NLCS#977.
+                    (false, "vlakvulling") if naam.element.starts_with('A') => (
+                        Soort::Afwijking,
+                        format!("vlakvulling op een laag met -{}, beter op -V", naam.element),
+                    ),
+                    _ => (
+                        Soort::Fout,
+                        format!("{wat} hoort niet op een laag met -{}", naam.element),
+                    ),
                 };
-                meld(Soort::Fout, Punt::Element, tekst);
+                meld(soort, Punt::Element, tekst);
                 continue;
             }
             let fout = match entiteit {
@@ -371,10 +432,19 @@ mod tests {
             "NLCS-ISO-MM20-T18_CURSIEF",
             "NLCS-ISO-ANNOTATIEF-T25",
             "NLCS-RVV-M200-T25",
+            "NLCS-ISO-T25",
+            "NLCS-ISO-T18_CURSIEF",
+            "NLCS-RVV-T25",
         ] {
             assert!(tekststijl(naam).is_ok(), "{naam}");
         }
-        for naam in ["Standard", "NLCS-ISO-M200-T25_ITALIC", "NLCS-ISO-M200-T40"] {
+        for naam in [
+            "Standard",
+            "NLCS",
+            "NLCS-ISO-T40",
+            "NLCS-ISO-M200-T25_ITALIC",
+            "NLCS-ISO-M200-T40",
+        ] {
             assert!(tekststijl(naam).is_err(), "{naam}");
         }
         for naam in [
@@ -382,10 +452,19 @@ mod tests {
             "NLCS-MM20-T25_CURSIEF-BOL",
             "NLCS-ANNOTATIEF-T25-PIJL",
             "NLCS-M500_T25-OPENBOL_X_L2_H1",
+            "NLCS-M200-T18-PIJL_X_L2_H1",
+            "NLCS-M200-T18-PIJL-X-L2-H1",
+            "NLCS-M200-T18-PIJL-X_L2_H1",
         ] {
             assert!(is_maatstijl(naam), "{naam}");
         }
-        for naam in ["ISO-25", "NLCS-M100-T25", "NLCS-M100-T25-STIP"] {
+        for naam in [
+            "ISO-25",
+            "NLCS-M100-T25",
+            "NLCS-M100-T25-STIP",
+            "NLCS-M100-T25-PIJL-",
+            "NLCS-T25-PIJL",
+        ] {
             assert!(!is_maatstijl(naam), "{naam}");
         }
     }
@@ -424,6 +503,76 @@ mod tests {
             fout("NLCS-ISO-M200-T25", 0.5, "T18").unwrap(),
             "tekststijl voor T25 op een laag voor T18"
         );
+        // Zonder schaal is alleen de code te vergelijken.
+        assert_eq!(fout("NLCS-ISO-T25", 0.5, "T25"), None);
+        assert!(fout("NLCS-ISO-T25", 0.5, "T18").is_some());
+    }
+
+    #[test]
+    fn symbool_met_n_ervoor() {
+        let symbool = |naam: &str| SymbolEntry {
+            name: naam.to_string(),
+            path: Default::default(),
+            object: None,
+            eigen: false,
+            bedrijf: false,
+        };
+        let inhoud = Inhoud {
+            symbolen: [
+                "SVW-MARKERING_PIJL_RD_2.5",
+                "V-SVW-MARKERING_PIJL_RD_2.5",
+                "SRI-KOLK_TROTTOIR-SO",
+            ]
+            .map(symbool)
+            .into(),
+            arceringen: ["AVH-ASFALT-D".to_string()].into(),
+            stijlen: BTreeMap::new(),
+        };
+        let naam = |laag| controle::beoordeel_naam(laag).ok().unwrap();
+        let fout = |blok, laag| inhoud.symbool_fout(blok, &naam(laag));
+        let pijl = "N-SVW-MARKERING_PIJL_RD_2.5";
+        assert_eq!(fout(pijl, "N-WE-VW-MARKERING_PIJL-S"), None);
+        let kolk = "N-WE-RI-HWA_KOLK-TROTTOIR-S";
+        assert_eq!(fout("N-SRI-KOLK_TROTTOIR-SO", kolk), None);
+        // Bij Bestaand is er geen eigen versie, bij Vervallen wel.
+        assert_eq!(fout(pijl, "B-WE-VW-MARKERING_PIJL-S"), None);
+        let (soort, tekst) = fout(pijl, "V-WE-VW-MARKERING_PIJL-S").unwrap();
+        assert_eq!(soort, Soort::Fout);
+        assert!(tekst.contains("V-SVW-MARKERING_PIJL_RD_2.5"), "{tekst}");
+        let langs = "N-WE-VW-MARKERING_LANGS-S";
+        let (soort, _) = fout("N-SVW-MARKERING_LANGS_STREEP_13_010", langs).unwrap();
+        assert_eq!(soort, Soort::Afwijking);
+        for blok in ["HAAIENTAND 30X30", "NLCS_LOGO"] {
+            let (soort, tekst) = fout(blok, langs).unwrap();
+            assert_eq!(soort, Soort::Fout);
+            assert!(tekst.ends_with("zoals SVW-NAAM"), "{tekst}");
+        }
+
+        let asfalt = naam("N-WE-VH-GESLOTENVERHARDING_ASFALT-A");
+        assert_eq!(inhoud.arcering_fout("N-AVH-ASFALT-D", &asfalt), None);
+        let eigen = inhoud.arcering_fout("N-AVH-ZELFBEDACHT", &asfalt).unwrap();
+        assert_eq!(eigen.0, Soort::Afwijking);
+    }
+
+    #[test]
+    fn vlakvulling_op_een_andere_laag() {
+        let mut inhoud = Inhoud {
+            symbolen: Vec::new(),
+            arceringen: HashSet::new(),
+            stijlen: BTreeMap::new(),
+        };
+        let vlak = EntityType::Hatch(Box::new(acadrust::entities::Hatch::solid()));
+        for (element, soort) in [
+            ("A", Some(Soort::Afwijking)),
+            ("G", Some(Soort::Fout)),
+            ("S", Some(Soort::Fout)),
+            ("V", None),
+        ] {
+            let naam = format!("N-WE-VH-OPENVERHARDING_TEGEL-{element}");
+            let naam = controle::beoordeel_naam(&naam).ok().unwrap();
+            let uit = inhoud.laag(&naam, &[&vlak]);
+            assert_eq!(uit.first().map(|b| b.soort), soort, "-{element}");
+        }
     }
 
     #[test]

@@ -126,11 +126,14 @@ impl Punt {
             (Self::VolgensLaag, _) => {
                 "Kleur, lijntype en lijndikte horen bij de laag en niet bij het object; alleen bepaalde symbolen, zoals verkeersborden, hebben eigen kleuren (FB 3.1e en 3.5.6f)."
             }
-            (Self::Element, _) => {
-                "Op elke laag hoort alleen de soort die achteraan in de naam staat. Een maat mag nooit uit elkaar zijn gehaald (FB 3.1f en 3.5.9)."
+            (Self::Element, Soort::Fout) => {
+                "Op elke laag hoort alleen de soort die achteraan in de naam staat (FB 5.1.5). Een maat mag nooit uit elkaar zijn gehaald (FB 3.1f)."
+            }
+            (Self::Element, Soort::Afwijking) => {
+                "Vlakvullingen zijn toegestaan. De NLCS heeft er een eigen element voor, -V, maar verbiedt ze niet op een laag voor arceringen (FB 3.5.5g en 5.1.5)."
             }
             (Self::Symbool, Soort::Fout) => {
-                "Een symbool of arcering heeft een NLCS-naam en staat op een laag van dezelfde hoofdgroep (FB 5.2.2 en 5.2.3)."
+                "Een symbool of arcering heeft een NLCS-naam en staat op een laag van dezelfde hoofdgroep. -SO achteraan is alleen voor een vaste maat op papier (FB 5.2.2 en 5.2.3)."
             }
             (Self::Symbool, Soort::Afwijking) => {
                 "Eigen symbolen en arceringen zijn toegestaan met een naam volgens de NLCS. Lever de definitie van een eigen arcering mee (FB 3.5.5 en 3.5.6)."

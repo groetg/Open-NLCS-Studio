@@ -14,6 +14,12 @@ In gewone taal, nieuwste bovenaan.
   past zich aan als u de contour verandert. Uit: hij blijft zoals hij is.
 - De plugin onthoudt beide keuzes, voor alle tekeningen.
 
+- **NLCS-controle: minder onterechte fouten.** Symbolen en arceringen met `N-` ervoor worden herkend, zoals
+  `N-SVW-MARKERING_PIJL_RD_2.5`. Een tekststijl zonder schaal (`NLCS-ISO-T25`) is goed, en in de naam van
+  een maatstijl mogen streepjes en underscores door elkaar staan, zoals in de NLCS zelf.
+- **NLCS-controle: vlakvulling op een laag met -A** is nu een afwijking met het advies om -V te gebruiken,
+  geen fout. De NLCS verbiedt het niet.
+
 ## v2026.53.5 — KLIC-import getoetst aan de praktijk, legenda met netbeheerder
 
 **KLIC importeren, getoetst aan de praktijk.** Netbeheerders vullen een KLIC-melding elk op hun eigen
@@ -700,7 +706,7 @@ zeker, dan staat dat erbij.
 
 - **Laagnaam van maatvoering gefixt:** de `(M)`-markering uit de ZZ-tabel
   werd altijd als hoofdgroep `ZZ` in de laag gezet (`N-WE-ZZ-(M)-M`). Volgens
-  NLCS §5.1.4f is `ZZ` geen hoofdgroep om objecten op te plaatsen; de
+  NLCS §5.1.3f is `ZZ` geen hoofdgroep om objecten op te plaatsen; de
   standaardlaag volgt volgens §5.1.4j de hoofdgroep van het object waaraan
   wordt gemeten. Bij een object in Verhardingen wordt het nu bijvoorbeeld
   `N-WE-VH-(M)-M`.

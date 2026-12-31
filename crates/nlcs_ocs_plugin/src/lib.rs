@@ -1061,7 +1061,7 @@ fn nlcs_boom() -> &'static ObjectTree {
 const ALGEMENE_TAK: &str = "ZZ@";
 
 /// De ZZ-objecten (HULPLIJN, PEIL, ...) als kopie onder elke hoofdgroep. NLCS
-/// §5.1.4f: ze "worden op de gewenste HOOFDGROEP geplaatst", ZZ zelf wordt
+/// §5.1.3f: ze "worden op de gewenste HOOFDGROEP geplaatst", ZZ zelf wordt
 /// daarvoor niet gebruikt. Een kopie heeft id `2700@VH` en hangt onder de tak
 /// `ZZ@VH`. De tekst- en maatmarkeringen `(M)`/`(T..)` doen niet mee. Heeft de
 /// hoofdgroep zelf al een object met die naam (GRENS in KG en OG), dan gaat dat
@@ -12060,7 +12060,7 @@ impl NlcsOpentoolPlugin {
         // object-bound NLCS layer: the object's own laag with element `M`
         // (Maatvoering, e.g. N-WE-VH-MATERIAALGRENS-M) or `T25` (Tekst,
         // e.g. N-WE-VH-MATERIAALGRENS-T25). The generic ZZ marker only
-        // supplies the element's layer properties (NLCS §5.1.4f forbids ZZ
+        // supplies the element's layer properties (NLCS §5.1.3f forbids ZZ
         // as a placed hoofdgroep).
         let mut forced_variant: Option<String> = None;
         let mut layer_naam: Option<(String, String)> = None;
@@ -12120,7 +12120,7 @@ impl NlcsOpentoolPlugin {
         else {
             return Err("NLCS laag kiezen: geen vakdiscipline gekozen.".to_string());
         };
-        // §5.1.4e: AL mag alleen met status X en discipline XX. Die liggen dus
+        // §5.1.3e: AL mag alleen met status X en discipline XX. Die liggen dus
         // vast en worden hier ingevuld; de eigen keuze van de gebruiker blijft
         // staan voor het volgende object. Andersom hoort XX alleen bij AL.
         let is_al = hoofdgroep == "AL";
@@ -12129,7 +12129,7 @@ impl NlcsOpentoolPlugin {
         } else {
             (status_label, status_code, discipline)
         };
-        // §5.1.4e: status X hoort alleen bij XX en AL.
+        // §5.1.3e: status X hoort alleen bij XX en AL.
         if status_code == "X" && !is_al {
             return Err(
                 "Status X mag alleen bij hoofdgroep AL. Kies een andere status, bijvoorbeeld Nieuw."
@@ -19215,7 +19215,7 @@ mod tests {
     /// the measured object's own layer with element `M` (confirmed by the
     /// user with Materiaalgrens in VH -> `N-WE-VH-MATERIAALGRENS-M`). The
     /// generic ZZ `(M)` marker still supplies the M layer properties; ZZ is
-    /// never used as the placed hoofdgroep (NLCS §5.1.4f).
+    /// never used as the placed hoofdgroep (NLCS §5.1.3f).
     #[test]
     fn maatvoering_laag_volgt_hoofdgroep_van_het_gekozen_object() {
         let mut plugin = NlcsOpentoolPlugin::default();
@@ -20069,7 +20069,7 @@ mod tests {
         }
     }
 
-    /// §5.1.4e: status X hoort alleen bij AL.
+    /// §5.1.3e: status X hoort alleen bij AL.
     #[test]
     fn status_x_buiten_al_wordt_geweigerd() {
         let mut plugin = NlcsOpentoolPlugin::default();

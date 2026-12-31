@@ -3878,13 +3878,13 @@ gesleept paneel valt het einde van een lange naam weg.
 
 Aanleiding: InfraDesign toonde onder AL objecten die bij ons ontbraken. Die staan
 in de tabel onder ZZ, en ZZ viel bij ons altijd buiten het disciplinefilter.
-Formele Beschrijving 5.0 §5.1.4f: ZZ-objecten "worden op de gewenste HOOFDGROEP
+Formele Beschrijving 5.0 §5.1.3f: ZZ-objecten "worden op de gewenste HOOFDGROEP
 geplaatst". `algemene_objecten` maakt daarom per hoofdgroep een kopie met id
 `<id>@<hoofdgroep>`, onder de tak `ZZ@<hoofdgroep>`; de rest van de code ziet
 gewone objecten. `(M)`/`(T..)` doen niet mee (zie nl-digigo/NLCS#979). Heeft de
 hoofdgroep zelf een object met die naam (GRENS in KG en OG), dan gaat dat voor.
 
-§5.1.4e: AL mag alleen met status X en discipline XX. `compose_layer` vult die nu
+§5.1.3e: AL mag alleen met status X en discipline XX. `compose_layer` vult die nu
 in (zonder substatus) in plaats van te weigeren. `X-XX-AL-HULPLIJN-G` is volgens
 een reactie in NLCS#421 toegestaan. Onze lezing ligt ter bevestiging bij
 nl-digigo/NLCS#982; het antwoord was er nog niet toen dit gebouwd werd.
@@ -3930,7 +3930,7 @@ omdat het paneeldeel niet hoger mocht worden en de host een ImageButton uitrekt
 
 **Status X en de getoonde laagnaam.** Op een schermafbeelding stond
 `X-WE-GR-BEPLANTING-GD` in de modus Symbool. Twee fouten: `compose_layer`
-controleerde §5.1.4e wel voor XX en AL, maar niet voor status X; en het paneel
+controleerde §5.1.3e wel voor XX en AL, maar niet voor status X; en het paneel
 toonde het laatst gebruikte element, terwijl de startknop S gebruikte.
 `variant_volgt_modus` zet het element nu bij elke verversing gelijk aan de modus.
 
@@ -4437,6 +4437,19 @@ van nu later niet opnieuw gedownload hoeft te worden. Eerst vragen wat er misgin
 - Getest in de host: riool in 3D met BGT samen 61 lagen zonder fouten; dwarsprofiel voegt geen nieuwe
   soorten fouten toe. Nog niet zo getest: legenda, taluds, AHN en luchtfoto.
 - Nog te doen: herstellen vanuit de lijst.
+
+### Correcties na toetsing (2026-12-31)
+
+- `N-` voor een symbool of arcering: de regel in §5.2.2 en §5.2.3 noemt alleen B, T, V en R, de voorbeelden
+  daar zijn `N-AVH-ASFALT-D` en `N-SVW-MARKERING_PIJL_VERDRIJF_LI_5.0`. Alleen de controle herkent `N-`
+  (`zonder_nieuw`); `symbol_status_prefix` stuurt ook de symboolkeuze en het wisselen van status. Op een
+  andere status is `N-` alleen fout als de bibliotheek daar een eigen versie voor heeft.
+- Tekststijl zonder schaal is goed (§4.6.7, tussen rechte haken). Van zo'n stijl vergelijken we alleen de
+  code met de laag; de hoogte zelf nog niet.
+- Maatstijl: het patroon in §4.5.12 heeft streepjes, de voorbeelden underscores, en
+  `NLCS-M500_T25-OPENBOL_X_L2_H1` mengt ze. Daarom is alles goed.
+- Vlakvulling op -A is een afwijking: element V bestaat (§5.1.5), een verbod op -A niet (§3.5.5g). Zie
+  nl-digigo/NLCS#977. Op -G en -S blijft het een fout.
 
 ## Gegevens bij KLIC-onderdelen (2026-12-31)
 
