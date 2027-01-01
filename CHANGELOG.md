@@ -12,7 +12,9 @@ In gewone taal, nieuwste bovenaan.
 - **Blokken met invulvelden naar een andere laag.** Een titelblok werd geweigerd met de vraag of de laag op slot stond. De
   NLCS-controle, Match en de statuswissel kunnen zulke blokken nu wel verplaatsen.
 - **Het blauwe object telt.** Klikte je op een object dat niet bij de modus past, zoals TEKENBLAD bij Geometrie, dan
-  gebruikten de NLCS-controle en het wisselen van modus stil het vorige object.
+  gebruikte de plugin stil het vorige object. Nu staat onder de boom waarom het niet past en wat je kunt kiezen, en
+  tekenen en Match wachten tot er een passend object is. De NLCS-controle en het wisselen van modus nemen het blauwe
+  object over.
 - **Match op een eigen blok.** Een blok dat niet in de bibliotheek zit en op een laag buiten de NLCS staat, gaat naar de
   laag van het gekozen object.
 - **NLCS-controle: zoomen op een layout.** Staat een object op een layout, dan opent **Zoom** die layout. Staat iets op meer

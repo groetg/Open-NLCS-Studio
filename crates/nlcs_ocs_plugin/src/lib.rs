@@ -4339,6 +4339,8 @@ struct WizardState {
     tree_index: usize,
     /// De rij waar de gebruiker het laatst op klikte, ook als dat geen keuze gaf.
     tree_klik: Option<String>,
+    /// De uitleg die er nu staat, zie `leg_blauwe_rij_uit`.
+    past_niet: Option<String>,
     /// De tab die het paneel nu toont.
     paneel_tab: usize,
     /// Active drawing mode above the object tree (v0.18.0). None means
@@ -4432,6 +4434,7 @@ impl Default for WizardState {
             tree_node_ids: Vec::new(),
             tree_index: 0,
             tree_klik: None,
+            past_niet: None,
             paneel_tab: TAB_TEKENEN,
             // Er is altijd een modus actief: uitzetten kan niet, dus een start
             // zonder modus zou een stand zijn waar je nooit meer in terugkomt.
@@ -8859,6 +8862,74 @@ impl NlcsOpentoolPlugin {
             .flatten()
     }
 
+    /// Waarom er nu niets getekend kan worden: de blauwe rij past niet bij de
+    /// modus, en het vorige object stil gebruiken geeft een verkeerde laag.
+    fn blauwe_rij_past_niet(state: &PluginState) -> Option<String> {
+        let mode = state.wizard.active_mode?;
+        let obj = Self::aangeklikt_object(state)?;
+        let weergave = Self::selected_weergave_index(state);
+        if object_supports_mode(obj, mode, weergave)
+            || Self::selected_object(state).is_some_and(|nu| nu.id == obj.id)
+        {
+            return None;
+        }
+        Some(Self::past_niet_bij_modus(obj, mode, weergave))
+    }
+
+    /// Zegt in de laagbalk en op de opdrachtregel waarom de blauwe rij niet
+    /// past, en haalt die uitleg weer weg als het wel kan.
+    fn leg_blauwe_rij_uit(state: &mut PluginState, host: &mut dyn HostApi) {
+        let reden = Self::blauwe_rij_past_niet(state);
+        if reden == state.wizard.past_niet {
+            return;
+        }
+        state.wizard.past_niet.clone_from(&reden);
+        Self::update_panel_preview(state, host);
+        if let Some(reden) = reden {
+            Self::info(state, host, &reden);
+        }
+    }
+
+    fn past_niet_bij_modus(
+        obj: &nlcs_core::object::NlcsObject,
+        mode: DrawMode,
+        weergave: usize,
+    ) -> String {
+        let soorten = [
+            (DrawMode::Geometrie, "lijnen"),
+            (DrawMode::Symbolen, "symbolen"),
+            (DrawMode::Arcering, "arceringen"),
+        ];
+        let wat = soorten
+            .iter()
+            .find(|(m, _)| *m == mode)
+            .map_or(mode.label(), |(_, wat)| wat);
+        let wel: Vec<_> = soorten
+            .iter()
+            .filter(|(m, _)| object_supports_mode(obj, *m, weergave))
+            .collect();
+        let namen: Vec<&str> = wel.iter().map(|(_, wat)| *wat).collect();
+        let mut keuzes: Vec<String> = wel
+            .iter()
+            .map(|(m, _)| format!("modus {}", m.label()))
+            .collect();
+        if Self::tree_subtree_supported(&obj.id, mode, weergave) {
+            keuzes.push("een onderdeel eronder".to_string());
+        }
+        if keuzes.is_empty() {
+            keuzes.push("een ander object".to_string());
+        }
+        let alleen = match namen.is_empty() {
+            true => String::new(),
+            false => format!(", wel {}", namen.join(" en ")),
+        };
+        format!(
+            "{} heeft geen {wat}{alleen}. Kies {}.",
+            obj.omschrijving,
+            keuzes.join(" of ")
+        )
+    }
+
     /// Waar "+ Eigen" een object onder zet: de aangeklikte rij als die nog
     /// gemarkeerd is, anders het gekozen object. Een kop kiest geen object, dus
     /// zonder dit kwam het bij het vorige object terecht.
@@ -12257,6 +12328,10 @@ impl NlcsOpentoolPlugin {
     ) {
         state.wizard.object_ids = vec![obj.id.clone()];
         state.wizard.object_index = 0;
+        // De klik op een andere rij telt niet meer.
+        if state.wizard.tree_klik.as_ref() != Some(&obj.id) {
+            state.wizard.tree_klik = None;
+        }
         Self::recompute_variant_codes(state);
         state.wizard.tree_expanded.extend(Self::takken_boven(obj));
     }
@@ -12387,6 +12462,9 @@ impl NlcsOpentoolPlugin {
     /// the panel preview, so the layer name shown before drawing is built
     /// by the exact same rules as the layer that actually gets created.
     fn compose_layer(state: &PluginState) -> Result<LayerSpec, String> {
+        if let Some(reden) = Self::blauwe_rij_past_niet(state) {
+            return Err(reden);
+        }
         let Some((status_label, status_code)) = STATUS_UI.get(state.wizard.status_index) else {
             return Err("NLCS laag kiezen: geen status gekozen.".to_string());
         };
@@ -13162,11 +13240,7 @@ impl NlcsOpentoolPlugin {
                 Self::error(
                     state,
                     host,
-                    &format!(
-                        "NLCS laag kiezen: '{}' kan geen {} bevatten in deze weergave; kies een onderliggend object.",
-                        obj.omschrijving,
-                        mode.label()
-                    ),
+                    &Self::past_niet_bij_modus(obj, mode, weergave),
                 );
                 return;
             }
@@ -15002,8 +15076,10 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                                 if has_children {
                                     Self::render_tree(state, host, Some(&id));
                                 }
+                                Self::leg_blauwe_rij_uit(state, host);
                             } else if action == "toggle" {
                                 Self::render_tree(state, host, Some(&id));
+                                Self::leg_blauwe_rij_uit(state, host);
                             } else if action == "double_click"
                                 && Self::tree_row_supported(
                                     &id,
@@ -22308,6 +22384,25 @@ mod tests {
         }
         let nu = host.doc.get_entity(handle).unwrap();
         assert_eq!(nu.common().layer, "X-XX-AL-TEKENBLAD-S");
+
+        assert!(host.info_messages.iter().any(|m| m.contains("TEKENBLAD heeft geen lijnen")));
+        // Tekenen en Match doen niets, in plaats van stil op AANKLEDING te gaan.
+        let uitleg = "TEKENBLAD heeft geen lijnen, wel symbolen. \
+                      Kies modus Symbolen of een onderdeel eronder.";
+        let lagen = host.doc.layers.iter().count();
+        for commando in ["NLCS_GEOMETRIE_LINE", CMD_MATCH] {
+            host.error_messages.clear();
+            host.executed_commands.clear();
+            plugin.dispatch(&mut host, commando);
+            assert_eq!(host.error_messages, [uitleg], "{commando}");
+            assert!(host.executed_commands.is_empty() && host.interactive.is_none());
+        }
+        assert_eq!(host.doc.layers.iter().count(), lagen);
+        // Een onderdeel dat wel past, geeft gewoon zijn laag.
+        let deelkader = id_van("AL", "TEKENBLAD_DEELKADER");
+        select_tree_row(&mut plugin, &mut host, &deelkader);
+        assert_eq!(laag_nu(&plugin), "X-XX-AL-TEKENBLAD_DEELKADER-G");
+        select_tree_row(&mut plugin, &mut host, &tekenblad);
 
         klik_modusknop(&mut plugin, &mut host, DrawMode::Symbolen);
         let state = plugin.state.lock().unwrap();
