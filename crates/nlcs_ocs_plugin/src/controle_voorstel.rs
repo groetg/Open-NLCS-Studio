@@ -1,13 +1,13 @@
 //! Bij elke fout uit de NLCS-controle een voorstel, en het uitvoeren ervan.
-//! Alleen wat zeker is wordt voorgesteld; anders kiest de gebruiker zelf het
-//! object, of staat er wat er te doen is.
+//! Wat niet zeker is, is een schatting met een keuzelijst: de gebruiker beslist.
 
 use super::controle::{beoordeel_naam, dikte_oordeel, hoort, vaste_waarden};
 use super::controle::{Bevinding, Naam, Punt, Soort};
-use super::controle_inhoud::{hoort_niet, objecten_bij_symbool, soort_object, HOOGTES};
 use super::controle_inhoud::{maatstijl, tekststijl};
+use super::controle_inhoud::{objecten_bij_symbool, soort_object, HOOGTES};
+use super::controle_schatting::{inhoud, objecten_van, schat, Basis, Gebruik};
 use super::*;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Voorstel {
@@ -24,8 +24,19 @@ pub(super) enum Voorstel {
     /// Hetzelfde symbool, in de versie voor deze status.
     Symbool(String),
     Stijlnaam(TableStyleKind, String),
+    /// Elk object naar het element dat erbij past: lijnen op -G, tekst op -T25.
+    Verdeel(Basis),
     /// Naar het object dat de gebruiker in het paneel kiest.
     Kies,
+    /// Een van deze; de gebruiker kan een andere kiezen.
+    Keuze {
+        opties: Vec<(Voorstel, String)>,
+        gekozen: usize,
+        /// Niet zeker: gaat niet mee met alles tegelijk.
+        schatting: bool,
+        /// Wat er op de laag staat.
+        inhoud: String,
+    },
     /// Alleen uitleg, geen knop.
     Advies(&'static str),
 }
@@ -33,13 +44,27 @@ pub(super) enum Voorstel {
 impl Voorstel {
     /// Of het zonder keuze van de gebruiker kan.
     pub(super) fn zeker(&self) -> bool {
-        !matches!(self, Self::Kies | Self::Advies(_))
+        match self {
+            Self::Kies | Self::Advies(_) => false,
+            Self::Keuze { schatting, .. } => !schatting && self.actief().zeker(),
+            _ => true,
+        }
+    }
+
+    /// Wat er nu gekozen is.
+    pub(super) fn actief(&self) -> &Self {
+        match self {
+            Self::Keuze {
+                opties, gekozen, ..
+            } => opties.get(*gekozen).map_or(self, |(voorstel, _)| voorstel),
+            _ => self,
+        }
     }
 
     pub(super) fn knop(&self) -> Option<&'static str> {
         match self {
             Self::Advies(_) => None,
-            Self::Kies => Some("Naar gekozen object"),
+            Self::Keuze { .. } => Some("Verplaats"),
             _ => Some("Los op"),
         }
     }
@@ -54,7 +79,12 @@ impl Voorstel {
             Self::Teksthoogte(mm, _) => format!("Maak de tekst {mm:.1} mm hoog op papier"),
             Self::Symbool(naam) => format!("Vervang door {naam}"),
             Self::Stijlnaam(_, naar) => format!("Hernoem de stijl naar {naar}"),
-            Self::Kies => "Kies op de tab Tekenen het juiste object".to_string(),
+            Self::Verdeel(basis) => format!("Verplaats naar {}", basis.naam),
+            Self::Kies => "Het object dat op de tab Tekenen gekozen is".to_string(),
+            Self::Keuze { opties, inhoud, .. } => {
+                let namen: Vec<_> = opties.iter().map(|(_, naam)| naam.as_str()).collect();
+                format!("{} [{inhoud}]", namen.join(" | "))
+            }
             Self::Advies(tekst) => (*tekst).to_string(),
         }
     }
@@ -156,7 +186,7 @@ fn met_element(naam: &Naam, element: &str) -> Option<String> {
 struct Tekening<'a> {
     doc: &'a acadrust::CadDocument,
     eigen: &'a GlobalOverrideStore,
-    discipline: Option<String>,
+    gebruik: Gebruik,
     /// De schaal, als alle stijlen in de tekening dezelfde noemen.
     schaal: Option<f64>,
     symbolen: Vec<SymbolEntry>,
@@ -197,6 +227,88 @@ impl Tekening<'_> {
             }
         }
         uit
+    }
+
+    /// Het element voor dit object op deze laag.
+    fn element_op(&self, entiteit: &EntityType, basis: &Basis) -> String {
+        let naam = beoordeel_naam(&format!("{}-G", basis.naam)).ok();
+        let element = match soort_object(entiteit) {
+            Some("tekst") => return self.tekstcode(entiteit).unwrap_or("T25").to_string(),
+            // Een blok mag ook op -G, voor een object zonder symbolen.
+            Some("symbool of blok") => {
+                let object = naam.and_then(|naam| naam.object);
+                let kan = object.is_none_or(|obj| obj.elementen.iter().any(|e| e == "S"));
+                if kan {
+                    "S"
+                } else {
+                    "G"
+                }
+            }
+            Some(wat) => element_voor(wat).unwrap_or("G"),
+            None => "G",
+        };
+        let letter = match element {
+            "G" | "S" | "A" if basis.doorsnede => "D",
+            _ => "",
+        };
+        format!("{element}{letter}")
+    }
+
+    fn omschrijf(&self, basis: &Basis, objecten: &[&EntityType]) -> String {
+        let elementen: BTreeSet<_> = objecten.iter().map(|e| self.element_op(e, basis)).collect();
+        let elementen: Vec<_> = elementen.into_iter().collect();
+        match elementen.as_slice() {
+            [een] => format!("{}-{een}", basis.naam),
+            _ => format!("{} (-{})", basis.naam, elementen.join(", -")),
+        }
+    }
+
+    /// Het voorstel met de andere mogelijkheden erbij.
+    fn keuze(&self, bevinding: &Bevinding, zeker: Option<Voorstel>) -> Voorstel {
+        let objecten = objecten_van(self.doc, bevinding);
+        let mut opties: Vec<(Voorstel, String)> = Vec::new();
+        let mut schatting = zeker.is_none();
+        if let Some(voorstel) = zeker {
+            let naam = match &voorstel {
+                Voorstel::Hernoem(naam) | Voorstel::Verplaats(naam) => naam.clone(),
+                ander => ander.tekst(),
+            };
+            opties.push((voorstel, naam));
+        }
+        let mut bases = Vec::new();
+        match beoordeel_naam(&bevinding.laag) {
+            // De naam is goed, alleen het element niet.
+            Ok(naam) if opties.is_empty() && bevinding.punt == Punt::Element => {
+                if let Some(plek) = naam.laagnaam.rfind(&format!("-{}", naam.element)) {
+                    bases.push(Basis {
+                        naam: naam.laagnaam[..plek].to_string(),
+                        doorsnede: naam.element.ends_with('D'),
+                    });
+                    schatting = objecten
+                        .iter()
+                        .any(|e| soort_object(e) == Some("tekst") && self.tekstcode(e).is_none());
+                }
+            }
+            _ if schatting => bases = schat(&bevinding.laag, &objecten, &self.gebruik),
+            _ => {}
+        }
+        let kan = |basis: &Basis| {
+            let naar = |e: &&EntityType| format!("{}-{}", basis.naam, self.element_op(e, basis));
+            objecten.iter().all(|e| beoordeel_naam(&naar(e)).is_ok())
+        };
+        for basis in bases.into_iter().filter(kan) {
+            let naam = self.omschrijf(&basis, &objecten);
+            if !opties.iter().any(|(_, al)| *al == naam) {
+                opties.push((Voorstel::Verdeel(basis), naam));
+            }
+        }
+        opties.push((Voorstel::Kies, "Object van de tab Tekenen".to_string()));
+        Voorstel::Keuze {
+            schatting: schatting || opties.len() == 1,
+            opties,
+            gekozen: 0,
+            inhoud: inhoud(&objecten),
+        }
     }
 
     fn laageigenschap(&self, bevinding: &Bevinding) -> Option<Voorstel> {
@@ -271,7 +383,8 @@ impl Tekening<'_> {
         let zeker = match bevinding.punt {
             Punt::Laagnaam | Punt::Algemeen => {
                 let element = self.element(bevinding);
-                herstel_naam(laag, self.discipline.as_deref(), element).map(Voorstel::Hernoem)
+                herstel_naam(laag, self.gebruik.discipline.as_deref(), element)
+                    .map(Voorstel::Hernoem)
             }
             Punt::Lijntype | Punt::Lijndikte => self.laageigenschap(bevinding),
             Punt::VolgensLaag => ["kleur", "lijntype", "lijndikte"]
@@ -303,11 +416,15 @@ impl Tekening<'_> {
             }
             Punt::Kleur | Punt::Lettertype => None,
         };
+        let verkeerde_laag = match bevinding.punt {
+            Punt::Laagnaam | Punt::Algemeen | Punt::Element => true,
+            Punt::Symbool => bevinding.tekst.contains("op een laag van hoofdgroep"),
+            _ => false,
+        };
+        if verkeerde_laag {
+            return self.keuze(bevinding, zeker);
+        }
         zeker.unwrap_or(match bevinding.punt {
-            Punt::Laagnaam | Punt::Algemeen | Punt::Element => Voorstel::Kies,
-            Punt::Symbool if bevinding.tekst.contains("op een laag van hoofdgroep") => {
-                Voorstel::Kies
-            }
             Punt::Symbool => Voorstel::Advies(
                 "Vervang het door een symbool of arcering van de NLCS op de tab Tekenen",
             ),
@@ -320,25 +437,10 @@ impl Tekening<'_> {
     }
 }
 
-/// Bij elke bevinding een voorstel; `None` bij wat is toegestaan.
-pub(super) fn voorstellen(
-    doc: &acadrust::CadDocument,
-    eigen: &GlobalOverrideStore,
-    bevindingen: &[Bevinding],
-) -> Vec<Option<Voorstel>> {
-    if bevindingen.iter().all(|b| b.soort != Soort::Fout) {
-        return vec![None; bevindingen.len()];
-    }
-    let mut disciplines: BTreeMap<String, usize> = BTreeMap::new();
+/// De schaal, als alle stijlen in de tekening dezelfde noemen.
+fn schaal_van(doc: &acadrust::CadDocument) -> Option<f64> {
     let mut schalen = Vec::new();
     for entiteit in doc.entities() {
-        if let Some(laag) = LayerName::parse(&entiteit.common().layer)
-            .ok()
-            .filter(|laag| !matches!(laag.discipline.as_str(), "XX" | "OI"))
-            .filter(|laag| discipline_codes().contains(&laag.discipline))
-        {
-            *disciplines.entry(laag.discipline).or_default() += 1;
-        }
         let factor = match entiteit {
             EntityType::Text(t) => tekststijl(&t.style).ok().flatten().and_then(|s| s.factor),
             EntityType::MText(t) => tekststijl(&t.style).ok().flatten().and_then(|s| s.factor),
@@ -349,17 +451,26 @@ pub(super) fn voorstellen(
     }
     schalen.sort_by(f64::total_cmp);
     schalen.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+    match schalen[..] {
+        [schaal] => Some(schaal),
+        _ => None,
+    }
+}
+
+/// Bij elke bevinding een voorstel; `None` bij wat is toegestaan.
+pub(super) fn voorstellen(
+    doc: &acadrust::CadDocument,
+    eigen: &GlobalOverrideStore,
+    bevindingen: &[Bevinding],
+) -> Vec<Option<Voorstel>> {
+    if bevindingen.iter().all(|b| b.soort != Soort::Fout) {
+        return vec![None; bevindingen.len()];
+    }
     let tekening = Tekening {
         doc,
         eigen,
-        discipline: disciplines
-            .into_iter()
-            .max_by_key(|(_, aantal)| *aantal)
-            .map(|(discipline, _)| discipline),
-        schaal: match schalen[..] {
-            [schaal] => Some(schaal),
-            _ => None,
-        },
+        gebruik: Gebruik::van(doc),
+        schaal: schaal_van(doc),
         symbolen: alle_symbolen(),
     };
     bevindingen
@@ -395,27 +506,19 @@ impl NlcsOpentoolPlugin {
         voorstel: Voorstel,
     ) -> Result<(), String> {
         let (laag, handles) = (bevinding.laag.as_str(), bevinding.handles.as_slice());
+        let voorstel = voorstel.actief().clone();
         let wijzig = |host: &mut dyn HostApi, config| {
             host.table_operation(TableOperation::LayerModify { config })
                 .map(|_| ())
         };
         match voorstel {
             Voorstel::Hernoem(naar) if host.document().layers.contains(&naar) => {
-                Self::verplaats(
-                    host,
-                    handles,
-                    |_| true,
-                    |e| {
-                        let gemeen = e.common_mut();
-                        gemeen.layer.clone_from(&naar);
-                        gemeen.layer_handle = None;
-                    },
-                )?;
-                // Zit er nog iets op, bijvoorbeeld in een blok, dan blijft hij.
-                let _ = host.table_operation(TableOperation::LayerDelete {
-                    name: laag.to_string(),
-                    erase_objects: false,
-                });
+                Self::verplaats(host, handles, |e| {
+                    let gemeen = e.common_mut();
+                    gemeen.layer.clone_from(&naar);
+                    gemeen.layer_handle = None;
+                })?;
+                Self::ruim_laag_op(host, laag);
                 Ok(())
             }
             Voorstel::Hernoem(naar) => host
@@ -447,41 +550,31 @@ impl NlcsOpentoolPlugin {
                     ..Default::default()
                 },
             ),
-            Voorstel::VolgensLaag(wat) => Self::verplaats(
-                host,
-                handles,
-                |_| true,
-                |e| {
-                    let gemeen = e.common_mut();
-                    match wat {
-                        "kleur" => {
-                            gemeen.color = Color::ByLayer;
-                            gemeen.color_name = None;
-                        }
-                        "lijntype" => {
-                            gemeen.linetype = String::new();
-                            gemeen.linetype_handle = None;
-                        }
-                        _ => gemeen.line_weight = LineWeight::ByLayer,
+            Voorstel::VolgensLaag(wat) => Self::verplaats(host, handles, |e| {
+                let gemeen = e.common_mut();
+                match wat {
+                    "kleur" => {
+                        gemeen.color = Color::ByLayer;
+                        gemeen.color_name = None;
                     }
-                },
-            ),
+                    "lijntype" => {
+                        gemeen.linetype = String::new();
+                        gemeen.linetype_handle = None;
+                    }
+                    _ => gemeen.line_weight = LineWeight::ByLayer,
+                }
+            }),
             Voorstel::Verplaats(naar) => {
                 Self::laag_naast(state, host, laag, &naar)?;
-                Self::verplaats(host, handles, |_| true, |e| Self::zet_op_laag(e, &naar))
+                Self::verplaats(host, handles, |e| Self::zet_op_laag(e, &naar))
             }
             Voorstel::Teksthoogte(mm, factor) => {
                 let hoogte = mm * factor.ok_or("de schaal is niet bekend")?;
-                Self::verplaats(
-                    host,
-                    handles,
-                    |_| true,
-                    |e| match e {
-                        EntityType::Text(t) => t.height = hoogte,
-                        EntityType::MText(t) => t.height = hoogte,
-                        _ => {}
-                    },
-                )
+                Self::verplaats(host, handles, |e| match e {
+                    EntityType::Text(t) => t.height = hoogte,
+                    EntityType::MText(t) => t.height = hoogte,
+                    _ => {}
+                })
             }
             Voorstel::Symbool(naam) => Self::vervang_symbool(state, host, handles, &naam),
             Voorstel::Stijlnaam(kind, naar) => host
@@ -496,41 +589,79 @@ impl NlcsOpentoolPlugin {
                     .map_err(|_| "kies eerst een object op de tab Tekenen".to_string())?
                     .layer_name;
                 let element = beoordeel_naam(&naar)?.element;
-                let past = |e: &EntityType| hoort_niet(e, &element).is_none();
-                if !Self::maak_laag(state, host, false) {
-                    return Err(format!("de laag {naar} kon niet gemaakt worden"));
-                }
-                Self::verplaats(host, handles, past, |e| Self::zet_op_laag(e, &naar))
-                    .map_err(|reden| format!("{reden} (naar {naar})"))
+                let plek = naar.rfind(&format!("-{element}")).unwrap_or(naar.len());
+                let basis = Basis {
+                    naam: naar[..plek].to_string(),
+                    doorsnede: element.ends_with('D'),
+                };
+                Self::verdeel(state, host, bevinding, &basis)
             }
+            Voorstel::Verdeel(basis) => Self::verdeel(state, host, bevinding, &basis),
+            Voorstel::Keuze { .. } => Err("er is niets gekozen".to_string()),
             Voorstel::Advies(tekst) => Err(tekst.to_string()),
         }
     }
 
-    /// Past de objecten aan die `mag` goedkeurt. Een fout als er een niet lukt of
-    /// niet past; de rest is dan wel gedaan.
+    /// Zet elk object op `basis` met het element dat erbij past.
+    fn verdeel(
+        state: &mut PluginState,
+        host: &mut dyn HostApi,
+        bevinding: &Bevinding,
+        basis: &Basis,
+    ) -> Result<(), String> {
+        let mut per_laag: BTreeMap<String, Vec<Handle>> = BTreeMap::new();
+        {
+            let doc = host.document();
+            let tekening = Tekening {
+                doc,
+                eigen: &GlobalOverrideStore::default(),
+                gebruik: Gebruik::default(),
+                schaal: schaal_van(doc),
+                symbolen: Vec::new(),
+            };
+            for entiteit in objecten_van(doc, bevinding) {
+                let element = tekening.element_op(entiteit, basis);
+                let naar = format!("{}-{element}", basis.naam);
+                let handle = entiteit.common().handle;
+                per_laag.entry(naar).or_default().push(handle);
+            }
+        }
+        for (naar, handles) in per_laag {
+            Self::laag_naast(state, host, &bevinding.laag, &naar)?;
+            Self::verplaats(host, &handles, |e| Self::zet_op_laag(e, &naar))?;
+        }
+        if matches!(bevinding.punt, Punt::Laagnaam) {
+            Self::ruim_laag_op(host, &bevinding.laag);
+        }
+        Ok(())
+    }
+
+    /// Zit er nog iets op, bijvoorbeeld in een blok, dan blijft hij.
+    fn ruim_laag_op(host: &mut dyn HostApi, laag: &str) {
+        let _ = host.table_operation(TableOperation::LayerDelete {
+            name: laag.to_string(),
+            erase_objects: false,
+        });
+    }
+
+    /// Past de objecten aan. Een fout als er een niet lukt; de rest is dan wel gedaan.
     fn verplaats(
         host: &mut dyn HostApi,
         handles: &[Handle],
-        mag: impl Fn(&EntityType) -> bool,
         pas: impl Fn(&mut EntityType),
     ) -> Result<(), String> {
-        let alle = host.entities_batch(handles)?.into_iter().flatten();
-        let (mut goed, rest): (Vec<_>, Vec<_>) = alle.partition(mag);
-        goed.iter_mut().for_each(pas);
-        let uitkomst = host.update_entities(goed);
-        let vast = uitkomst.iter().filter(|ok| !**ok).count();
-        if vast > 0 {
-            return Err(format!(
+        let mut alle: Vec<_> = host
+            .entities_batch(handles)?
+            .into_iter()
+            .flatten()
+            .collect();
+        alle.iter_mut().for_each(pas);
+        let uitkomst = host.update_entities(alle);
+        match uitkomst.iter().filter(|ok| !**ok).count() {
+            0 => Ok(()),
+            vast => Err(format!(
                 "{} niet te wijzigen; staat de laag op slot?",
                 controle::objecten(vast)
-            ));
-        }
-        match rest.len() {
-            0 => Ok(()),
-            n => Err(format!(
-                "{} blijven staan, die passen niet op een laag met dit element",
-                controle::objecten(n)
             )),
         }
     }

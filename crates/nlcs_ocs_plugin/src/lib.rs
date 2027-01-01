@@ -130,6 +130,7 @@ mod bron;
 mod controle;
 mod controle_inhoud;
 mod controle_rapport;
+mod controle_schatting;
 mod controle_voorstel;
 mod dwarsprofiel;
 mod eerste_start;
@@ -14611,13 +14612,16 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 value,
             } if panel_id == controle::PANEEL => {
                 let state = self.state.get_mut().unwrap();
-                // Een voorstel gaat alleen met zijn knop, niet met een klik op de regel.
-                if action == "button" || (action == "click" && !controle::is_regel(&control_id)) {
+                if matches!(action.as_str(), "click" | "button") {
                     Self::toon_bevinding(state, host, &control_id);
                 } else if let (controle::KEUZE, Some(DialogValue::Choice { index, .. })) =
                     (control_id.as_str(), &value)
                 {
                     Self::kies_controleversie(state, host, *index);
+                } else if let (Some(regel), Some(DialogValue::Choice { index, .. })) =
+                    (controle::keuze_regel(&control_id), &value)
+                {
+                    state.controle.kies(regel, *index);
                 }
             }
             HostNotification::PanelAction {
@@ -15325,6 +15329,62 @@ mod tests {
         assert!(over[0].starts_with("Rommel"), "{over:?}");
     }
 
+    #[test]
+    fn controle_schat_isoleert_en_verdeelt() {
+        let mut host = RecordingHost {
+            echt: true,
+            ..RecordingHost::default()
+        };
+        let _ = host.doc.layers.add(acadrust::tables::Layer::new("hartlijnen"));
+        let mut lijn =
+            acadrust::entities::Line::from_points(Vector3::ZERO, Vector3::new(9.0, 2.0, 0.0));
+        lijn.common.layer = "hartlijnen".to_string();
+        host.doc.add_entity(EntityType::Line(lijn)).unwrap();
+        let mut tekst = acadrust::Text::with_value("km 1,2", Vector3::ZERO);
+        tekst.common.layer = "hartlijnen".to_string();
+        host.doc.add_entity(EntityType::Text(tekst)).unwrap();
+        versie::bewaar_in_tekening(&mut host, versie::BIBLIOTHEEK).unwrap();
+
+        let mut plugin = NlcsOpentoolPlugin::default();
+        {
+            let mut state = plugin.state.lock().unwrap();
+            NlcsOpentoolPlugin::start_controle(&mut state, &mut host);
+            let fouten = state.controle.fouten();
+            assert!(fouten[0].contains("N-WE-AM-AS (-G, -T25)"), "{fouten:?}");
+            NlcsOpentoolPlugin::toon_bevinding(&mut state, &mut host, "controle_isoleer_0");
+            assert_eq!(host.run_commands, ["LAYISO"]);
+            NlcsOpentoolPlugin::toon_bevinding(&mut state, &mut host, "controle_toon_alles");
+            NlcsOpentoolPlugin::toon_bevinding(&mut state, &mut host, "controle_toon_alles");
+            assert_eq!(host.run_commands, ["LAYISO", "LAYUNISO"]);
+        }
+        let lagen = |host: &RecordingHost| -> Vec<String> {
+            let mut lagen: Vec<_> = host.doc.entities().map(|e| e.common().layer.clone()).collect();
+            lagen.sort();
+            lagen
+        };
+        // Een schatting gaat niet mee met alles tegelijk.
+        los_alles_op(&mut plugin, &mut host);
+        assert_eq!(lagen(&host), ["hartlijnen", "hartlijnen"]);
+        // De tweede keuze is de bestaande toestand.
+        plugin.on_notification_with_host(
+            &mut host,
+            None,
+            HostNotification::PanelAction {
+                panel_id: controle::PANEEL.to_string(),
+                control_id: "controle_naar_0".to_string(),
+                action: "change".to_string(),
+                value: Some(DialogValue::Choice {
+                    index: 1,
+                    text: String::new(),
+                }),
+            },
+        );
+        let mut state = plugin.state.lock().unwrap();
+        NlcsOpentoolPlugin::toon_bevinding(&mut state, &mut host, "controle_los_0");
+        assert!(host.error_messages.is_empty(), "{:?}", host.error_messages);
+        assert_eq!(lagen(&host), ["B-WE-AM-AS-G", "B-WE-AM-AS-T25"]);
+    }
+
     /// Hoeveel fouten er in een echte tekening overblijven: `NLCS_DWG=pad cargo
     /// test -- --ignored los_bestand_op --nocapture`.
     #[test]
@@ -15509,6 +15569,9 @@ mod tests {
             _entity: ocs_plugin_api::host::EntityType,
         ) -> ocs_plugin_api::host::Handle {
             ocs_plugin_api::host::Handle::NULL
+        }
+        fn set_selection(&mut self, _handles: &[Handle]) -> Result<(), String> {
+            Ok(())
         }
         fn run_command(&mut self, request: CommandRequest) -> Result<CommandOutcome, String> {
             if self.weiger_run_command {

@@ -22,6 +22,10 @@ const KNOP: &str = "controle_met_";
 /// Voert een voorstel uit: het nummer van de bevinding, `punt_` en het nummer van
 /// het punt, of `alles`.
 const LOS_OP: &str = "controle_los_";
+/// De keuzelijst met waar iets heen kan, met de plek in de lijst erachter.
+const NAAR: &str = "controle_naar_";
+const ISOLEER: &str = "controle_isoleer_";
+const TOON_ALLES: &str = "controle_toon_alles";
 
 /// Zoveel regels toont het paneel; een langere lijst werkt niet prettig.
 const MAX_REGELS: usize = 200;
@@ -248,9 +252,18 @@ pub(super) struct Uitslag {
     /// Bij elke bevinding, op dezelfde plek.
     voorstellen: Vec<Option<Voorstel>>,
     overgeslagen: Overgeslagen,
+    /// De laag die nu alleen te zien is, en of hij daarvoor uit en bevroren was.
+    geisoleerd: Option<(String, bool, bool)>,
 }
 
 impl Uitslag {
+    /// Een andere keuze bij een voorstel.
+    pub(super) fn kies(&mut self, regel: usize, keuze: usize) {
+        if let Some(Some(Voorstel::Keuze { gekozen, .. })) = self.voorstellen.get_mut(regel) {
+            *gekozen = keuze;
+        }
+    }
+
     pub(super) fn bevindingen(&self) -> &[Bevinding] {
         &self.bevindingen
     }
@@ -953,6 +966,7 @@ fn paneel(
             }
             vorige = nu;
         }
+        let fout = soort == Soort::Fout && !bevinding.handles.is_empty();
         paneel = paneel.with_control(DialogControl::ListRow {
             id: format!("bevinding_{i}"),
             title: bevinding.laag.clone(),
@@ -960,26 +974,66 @@ fn paneel(
             detail_style: TextStyle::Normal,
             mark: None,
             note: None,
-            button: Some(format!("Toon {}", objecten(bevinding.handles.len()))),
-            icon: Some(RowIcon::ZoomTo),
+            button: (!fout).then(|| format!("Toon {}", objecten(bevinding.handles.len()))),
+            icon: (!fout).then_some(RowIcon::ZoomTo),
             tree: ListTreeRow::default(),
             heads_group: false,
         });
-        if let Some(Some(voorstel)) = voorstellen.get(i) {
-            paneel = paneel.with_control(DialogControl::ListRow {
-                id: format!("{LOS_OP}{i}"),
-                title: format!("→ {}", voorstel.tekst()),
-                detail: None,
-                detail_style: TextStyle::Normal,
-                mark: None,
-                note: None,
-                button: voorstel.knop().map(str::to_string),
-                icon: None,
-                tree: ListTreeRow {
-                    depth: 1,
-                    ..ListTreeRow::default()
-                },
-                heads_group: false,
+        let voorstel = voorstellen.get(i).and_then(Option::as_ref);
+        match voorstel {
+            Some(Voorstel::Keuze {
+                opties,
+                gekozen,
+                schatting,
+                inhoud,
+            }) => {
+                let label = match (opties.len(), schatting) {
+                    (1, _) => "Geen schatting mogelijk, kies zelf",
+                    (_, true) => "Hoort waarschijnlijk op (schatting)",
+                    _ => "Hoort op",
+                };
+                if !inhoud.is_empty() {
+                    let regel = format!("Erop staat: {inhoud}");
+                    paneel = paneel.with_control(tekst(regel, TextStyle::Muted));
+                }
+                paneel = paneel.with_control(DialogControl::Choice {
+                    id: format!("{NAAR}{i}"),
+                    label: label.to_string(),
+                    options: opties.iter().map(|(_, naam)| naam.clone()).collect(),
+                    default_index: *gekozen,
+                });
+            }
+            Some(voorstel) => {
+                let regel = format!("→ {}", voorstel.tekst());
+                paneel = paneel.with_control(tekst(regel, TextStyle::Normal));
+            }
+            None => {}
+        }
+        let mut knoppen = Vec::new();
+        if fout {
+            knoppen.push(knop(
+                format!("bevinding_{i}"),
+                "Zoom naar object".to_string(),
+                ButtonStyle::Normal,
+            ));
+            knoppen.push(knop(
+                format!("{ISOLEER}{i}"),
+                "Isoleer laag".to_string(),
+                ButtonStyle::Normal,
+            ));
+        }
+        if let Some(label) = voorstel.and_then(Voorstel::knop) {
+            knoppen.push(knop(
+                format!("{LOS_OP}{i}"),
+                label.to_string(),
+                ButtonStyle::Normal,
+            ));
+        }
+        if !knoppen.is_empty() {
+            paneel = paneel.with_control(DialogControl::Row {
+                controls: knoppen,
+                align_h: None,
+                align_v: None,
             });
         }
     }
@@ -995,6 +1049,13 @@ fn paneel(
         for regel in over {
             paneel = paneel.with_control(tekst(hoofdletter(&regel), TextStyle::Muted));
         }
+    }
+    if bevindingen.iter().any(|b| b.soort == Soort::Fout) {
+        paneel = paneel.with_footer(knop(
+            TOON_ALLES.to_string(),
+            "Alle lagen weer tonen".to_string(),
+            ButtonStyle::Normal,
+        ));
     }
     if lagen > 0 {
         paneel = paneel.with_footer(DialogControl::Button {
@@ -1014,10 +1075,18 @@ fn paneel(
     })
 }
 
-/// Of dit de regel van een voorstel is; die heeft zelf een knop.
-pub(super) fn is_regel(id: &str) -> bool {
-    id.strip_prefix(LOS_OP)
-        .is_some_and(|nummer| nummer.parse::<usize>().is_ok())
+/// Bij welke regel deze keuzelijst hoort.
+pub(super) fn keuze_regel(id: &str) -> Option<usize> {
+    id.strip_prefix(NAAR)?.parse().ok()
+}
+
+fn zichtbaarheid(laag: &str, uit: bool, bevroren: bool) -> LayerConfig {
+    LayerConfig {
+        name: laag.to_string(),
+        off: Some(uit),
+        frozen: Some(bevroren),
+        ..Default::default()
+    }
 }
 
 fn is_zeker(voorstel: &Option<Voorstel>) -> bool {
@@ -1051,9 +1120,18 @@ impl NlcsOpentoolPlugin {
             return;
         }
         let versie = uitslag.versie;
+        let handles = match werk.as_slice() {
+            [(bevinding, _)] => bevinding.handles.clone(),
+            _ => Vec::new(),
+        };
+        // Anders verdwijnt wat verplaatst is uit beeld.
+        Self::toon_alle_lagen(state, host);
         let (gelukt, fouten) =
             versie::met_versie(versie, || Self::voer_voorstellen_uit(state, host, werk));
         Self::controleer_met(state, host, versie);
+        // Opnieuw selecteren, anders toont de host nog de oude laag.
+        let _ = host.set_selection(&[]);
+        let _ = host.set_selection(&handles);
         if gelukt > 0 {
             let wat = match gelukt {
                 1 => "1 voorstel".to_string(),
@@ -1129,8 +1207,11 @@ impl NlcsOpentoolPlugin {
             return None;
         }
         host.toggle_panel(PANEEL, Some(true));
+        let tab = host.tab_id();
+        let vorige = std::mem::take(&mut state.controle);
         state.controle = Uitslag {
-            tab: host.tab_id(),
+            tab,
+            geisoleerd: vorige.geisoleerd.filter(|_| vorige.tab == tab),
             versie,
             bevindingen,
             voorstellen,
@@ -1160,8 +1241,15 @@ impl NlcsOpentoolPlugin {
             Self::start_controle(state, host);
             return;
         }
-        let Some(bevinding) = id
-            .strip_prefix("bevinding_")
+        if id == TOON_ALLES {
+            Self::toon_alle_lagen(state, host);
+            return;
+        }
+        let (isoleer, nummer) = match id.strip_prefix(ISOLEER) {
+            Some(nummer) => (true, Some(nummer)),
+            None => (false, id.strip_prefix("bevinding_")),
+        };
+        let Some(bevinding) = nummer
             .and_then(|i| i.parse::<usize>().ok())
             .and_then(|i| uitslag.bevindingen.get(i))
         else {
@@ -1196,10 +1284,10 @@ impl NlcsOpentoolPlugin {
                 ]);
             }
         }
-        let uit = doc
+        let (uit, bevroren) = doc
             .layers
             .get(&laag)
-            .is_some_and(|laag| laag.flags.off || laag.flags.frozen);
+            .map_or((false, false), |laag| (laag.flags.off, laag.flags.frozen));
         let Some([x0, y0, x1, y1]) = grens else {
             Self::info(
                 state,
@@ -1208,6 +1296,20 @@ impl NlcsOpentoolPlugin {
             );
             return;
         };
+        let op_laag: Vec<Handle> = doc
+            .model_space_entities()
+            .filter(|entiteit| entiteit.common().layer == laag)
+            .map(|entiteit| entiteit.common().handle)
+            .collect();
+        if isoleer
+            || state
+                .controle
+                .geisoleerd
+                .as_ref()
+                .is_some_and(|(al, ..)| *al != laag)
+        {
+            Self::toon_alle_lagen(state, host);
+        }
         // Wat ruimte eromheen, ook bij een los punt of een rechte lijn.
         let rand = ((x1 - x0).max(y1 - y0) * 0.1).max(1.0);
         host.execute_command(&format!(
@@ -1217,13 +1319,53 @@ impl NlcsOpentoolPlugin {
             x1 + rand,
             y1 + rand
         ));
-        if uit {
+        if (uit || bevroren) && !isoleer && state.controle.geisoleerd.is_none() {
             Self::info(
                 state,
                 host,
                 &format!("NLCS-controle: laag {laag} staat uit, dus u ziet hem niet."),
             );
-        } else if let Err(reden) = host.set_selection(&handles) {
+            return;
+        }
+        let isoleren = |host: &mut dyn HostApi| {
+            if uit || bevroren {
+                // Tijdelijk aan: juist nu moet te zien zijn wat erop staat.
+                host.table_operation(TableOperation::LayerModify {
+                    config: zichtbaarheid(&laag, false, false),
+                })?;
+            }
+            // LAYISO werkt op de lagen van de selectie.
+            host.set_selection(&op_laag)?;
+            host.run_command(CommandRequest::RunQuiet {
+                line: "LAYISO".to_string(),
+            })
+        };
+        if isoleer && !op_laag.is_empty() {
+            match isoleren(host) {
+                Ok(_) => state.controle.geisoleerd = Some((laag, uit, bevroren)),
+                Err(reden) => Self::error(state, host, &format!("NLCS-controle: {reden}")),
+            }
+        }
+        if let Err(reden) = host.set_selection(&handles) {
+            Self::error(state, host, &format!("NLCS-controle: {reden}"));
+        }
+    }
+
+    /// Zet de lagen terug die bij het isoleren uit gingen.
+    fn toon_alle_lagen(state: &mut PluginState, host: &mut dyn HostApi) {
+        let Some((laag, uit, bevroren)) = state.controle.geisoleerd.take() else {
+            return;
+        };
+        let opdracht = CommandRequest::RunQuiet {
+            line: "LAYUNISO".to_string(),
+        };
+        let mut uitkomst = host.run_command(opdracht).map(|_| ());
+        if uit || bevroren {
+            let config = zichtbaarheid(&laag, uit, bevroren);
+            let terug = host.table_operation(TableOperation::LayerModify { config });
+            uitkomst = uitkomst.and(terug.map(|_| ()));
+        }
+        if let Err(reden) = uitkomst {
             Self::error(state, host, &format!("NLCS-controle: {reden}"));
         }
     }

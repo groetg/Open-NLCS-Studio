@@ -6,8 +6,11 @@ In gewone taal, nieuwste bovenaan.
 
 - **NLCS-controle: fouten meteen oplossen.** Bij elke fout staat nu een voorstel met een knop, zoals "Hernoem de laag naar
   N01-WE-RI-HWA_HULPSTUK-S" of "Verplaats naar N-WE-VH-VERHARDING_TEGEL-A". Je lost ze een voor een op, per soort of
-  allemaal in één keer, en met een keer Ctrl+Z draai je het terug. Weet de plugin niet zeker waar iets hoort, dan kies je
-  zelf een object op de tab Tekenen en klik je op **Naar gekozen object**.
+  allemaal in één keer, en met een keer Ctrl+Z draai je het terug.
+- **NLCS-controle: zien wat er op een verkeerde laag staat.** Per fout staat erbij wat er op de laag staat, met de knoppen
+  **Zoom naar object** en **Isoleer laag**. De plugin schat op welk NLCS-object het hoort, op de woorden in de laagnaam en
+  de symbolen en arceringen die erop staan. Je kunt een andere kiezen, of het object van de tab Tekenen. Lijnen, tekst,
+  arceringen en symbolen gaan elk naar hun eigen laag. Een schatting wordt nooit vanzelf uitgevoerd.
 - **Eigen dynamische symbolen houden hun parameters.** Heeft een symbool uit je eigen bibliotheek een flip of een andere
   parameter, dan werkt die ook nadat je het met de plugin hebt geplaatst. Het DWG-bestand moet die parameters dan wel
   bevatten.
