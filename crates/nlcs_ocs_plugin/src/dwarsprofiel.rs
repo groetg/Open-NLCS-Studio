@@ -445,6 +445,12 @@ struct Leiding {
     bob: Option<f64>,
 }
 
+/// Een hoogte staat altijd met + of - in het profiel, ook +0.00.
+fn hoogtemaat(hoogte: f64) -> String {
+    // Het afronden vooraf voorkomt -0.00.
+    format!("{:+.2}", (hoogte * 100.0).round() / 100.0 + 0.0)
+}
+
 /// Bob op de plek van de doorsnede: rechte lijn tussen de putten aan weerszijden.
 fn bob_bij_doorsnede(bob: [f64; 2], afstand: [f64; 2]) -> f64 {
     bob[0] + (bob[1] - bob[0]) * afstand[0] / (afstand[0] + afstand[1])
@@ -583,7 +589,7 @@ impl Leiding {
             Some(d) => format!("{} %%c{:.0}", self.naam, d * 1000.0),
             None => self.naam.to_string(),
         }];
-        regels.extend(self.bob.map(|bob| format!("{bob:.2}")));
+        regels.extend(self.bob.map(hoogtemaat));
         regels
     }
 }
@@ -2712,7 +2718,7 @@ fn teken(
         if p.laag.contains("OPSLUITBAND") || !p.gemeten {
             continue;
         }
-        let maat = format!("{:.2}", hoogte(p));
+        let maat = hoogtemaat(hoogte(p));
         let breed = tekstbreedte(&maat, LETTER);
         let naast_band = |j: usize| {
             punten
@@ -3310,6 +3316,14 @@ mod tests {
         assert_eq!(balk, BALK_MINIMAAL);
         let (_, vlak, balk) = tekst_hoogtes(3, 6);
         assert!(balk > BALK_MINIMAAL && balk > vlak + 0.07);
+    }
+
+    #[test]
+    fn hoogtematen_hebben_altijd_een_plus_of_min() {
+        let maten = [0.8, -0.96, 0.0, -0.001].map(hoogtemaat);
+        assert_eq!(maten, ["+0.80", "-0.96", "+0.00", "+0.00"]);
+        let (teksten, _) = profiel(&kale_situatie(), Ontwerp::Do);
+        assert!(teksten.iter().any(|t| t == "+1.12"), "{teksten:?}");
     }
 
     #[test]

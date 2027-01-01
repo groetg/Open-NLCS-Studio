@@ -184,5 +184,10 @@ een A noemt; het programma controleert dat. Lijnen worden zwart geplot (kleur 1 
 | Nutstrace | de laag uit de situatie, met `-GD` / `-V` / `-T25` | geen; vulkleur 252 |
 | Omschrijving | `N-WE-VH-AANPIJLING-T25`, bij het riool `N-WE-RI-AANPIJLING`, lijnen `-GD` | |
 
+## Plus en min
+Bron: de gebruiker, 2027-01-01.
+
+55. Een hoogtemaat en een bob staan altijd met + of - in het profiel, ook `+0.00`.
+
 ## Later
 Betonbuizen, asfaltlagen, tegels of platen in de rijbaan, tekeningen in millimeters. De tool meldt het als hij iets nog niet kan.
