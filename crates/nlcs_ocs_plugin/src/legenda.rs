@@ -234,11 +234,33 @@ fn met_status(tekst: String, status: &str) -> String {
     }
 }
 
+/// Een laag als `N-WE-AM-M`: na de hoofdgroep staat alleen een elementcode.
+fn zonder_object(laag: &LayerName) -> bool {
+    laag.variant.is_none()
+        && (laag.object == "T70"
+            || nlcs_core::layer_name::VARIANT_SUFFIXES.contains(&laag.object.as_str()))
+}
+
+fn op_vlaklaag(laag: &LayerName) -> bool {
+    matches!(laag.variant.as_deref(), Some("A" | "AD" | "V"))
+}
+
+/// Een verharding is een vlak; alleen de kant ervan is een lijn.
+fn is_verharding(laag: &LayerName) -> bool {
+    laag.hoofdgroep == "VH"
+        && laag.object.contains("VERHARDING")
+        && !laag.object.starts_with("KANT")
+}
+
+/// Een hulplijn van het tekenen, geen bestaande situatie.
+const HULPLIJN: &str = "CONSTRUCTIELIJN";
+
 /// Omschrijving van een lijn. `None`: hoort niet in een legenda.
 fn lijn_tekst(laag: &LayerName, legenda: &[String]) -> Option<String> {
     let kleur = |wat: &str| kleur_uit(legenda, wat).unwrap_or_else(|| "kleur: ###".into());
     let object = laag.object.as_str();
     let tekst = match (laag.hoofdgroep.as_str(), object) {
+        ("OG", HULPLIJN) => return None,
         ("OG", _) if laag.status == "B" => return Some(BESTAAND.into()),
         (_, "GRENS_PERCEEL") => return Some("perceelsgrens".into()),
         (_, "GRENS_PROJECT") => return Some("projectgrens".into()),
@@ -426,6 +448,22 @@ fn regels(
 ) -> (Vec<Regel>, usize) {
     let mut gevonden: Vec<Regel> = Vec::new();
     let mut onbekend = 0;
+    // Wat als vlak in de legenda komt, hoeft er niet ook als lijn in.
+    let vlakken: HashSet<(String, String, String)> = objecten
+        .iter()
+        .filter(|e| matches!(e, EntityType::Hatch(_)))
+        .filter_map(|e| LayerName::parse(&e.common().layer).ok())
+        .filter(op_vlaklaag)
+        .map(|l| (l.status, l.hoofdgroep, l.object))
+        .collect();
+    let is_vlak = |laag: &LayerName| {
+        let sleutel = (
+            laag.status.clone(),
+            laag.hoofdgroep.clone(),
+            laag.object.clone(),
+        );
+        op_vlaklaag(laag) || is_verharding(laag) || vlakken.contains(&sleutel)
+    };
     for e in objecten {
         let gemeen = e.common();
         if let EntityType::Text(t) = e {
@@ -456,8 +494,10 @@ fn regels(
             onbekend += 1;
             continue;
         };
-        // Maatlijnen en aanhaallijnen horen niet in een legenda.
-        if matches!(laag.variant.as_deref(), Some(e) if e == "M" || e.starts_with('T')) {
+        // Maatlijnen en aanhaallijnen horen niet in een legenda. Op een laag als
+        // `N-WE-AM-M` staat de maatvoering van een detail: die heeft geen object.
+        let element = laag.variant.as_deref();
+        if matches!(element, Some(e) if e == "M" || e.starts_with('T')) || zonder_object(&laag) {
             continue;
         }
         let beheerder = klic::beheerder_van(gemeen);
@@ -522,6 +562,9 @@ fn regels(
             | EntityType::Circle(_)
             | EntityType::Ellipse(_)
             | EntityType::Spline(_) => {
+                if is_vlak(&laag) {
+                    continue;
+                }
                 let Some(tekst) = lijn_tekst(&laag, legenda) else {
                     continue;
                 };
@@ -616,6 +659,18 @@ fn samengevoegd(regels: Vec<Regel>, stijl: &Legendastijl) -> Vec<Regel> {
     uit
 }
 
+fn alleen_bestaand(regel: &Regel) -> bool {
+    regel.volgorde.1.is_empty() && regel.volgorde.2 == 0
+}
+
+/// Of de objecten zelf de regel "bestaande situatie" opleveren. Een tekst of een
+/// oneindige lijn op een laag van de ondergrond doet dat niet.
+fn geeft_bestaand(objecten: &[EntityType]) -> bool {
+    let stijl = Legendastijl::default();
+    let (regels, _) = regels(objecten, &[], &stijl, &|_| false, &|_| None);
+    regels.iter().any(alleen_bestaand)
+}
+
 /// De lijn van de bestaande situatie, als die uit de tekening moet komen: van de
 /// laag `TOPOGRAFIE_BGT` als die er is, anders alleen als er niets van de
 /// ondergrond geselecteerd is (`geselecteerd`).
@@ -626,6 +681,7 @@ fn bestaande_lijn<'a>(
     let mut ondergrond: Vec<LayerName> = lagen
         .filter_map(|naam| LayerName::parse(naam).ok())
         .filter(|l| l.hoofdgroep == "OG" && l.status == "B" && l.variant.as_deref() == Some("G"))
+        .filter(|l| l.object != HULPLIJN)
         .collect();
     ondergrond.sort_by_key(|l| (l.object != "TOPOGRAFIE_BGT", l.to_layer_string()));
     let mut lijn = LwPolyline::new();
@@ -1205,10 +1261,7 @@ impl NlcsOpentoolPlugin {
             .collect();
         let stijl = legendastijl::huidig();
         let legenda = lees_legenda(host.document(), &stijl);
-        let ondergrond = objecten.iter().any(|e| {
-            LayerName::parse(&e.common().layer)
-                .is_ok_and(|laag| lijn_tekst(&laag, &[]).as_deref() == Some(BESTAAND))
-        });
+        let ondergrond = geeft_bestaand(&objecten);
         let lagen = host.document().layers.iter().map(|l| l.name.as_str());
         // Vooraan: van twee gelijke regels blijft de eerste staan.
         objecten.splice(0..0, bestaande_lijn(lagen, ondergrond));
@@ -1222,7 +1275,6 @@ impl NlcsOpentoolPlugin {
                 &|blok| Self::uitersten(host, blok, 0),
             )
         };
-        let alleen_bestaand = |r: &Regel| r.volgorde.1.is_empty() && r.volgorde.2 == 0;
         if !ondergrond && regels.iter().all(alleen_bestaand) {
             return Err(
                 "in de selectie staat niets op een NLCS-laag dat in een legenda hoort.".to_string(),
@@ -1440,6 +1492,65 @@ mod tests {
         let nieuw = bestaande_lijn(["0"].into_iter(), false).unwrap();
         assert_eq!(nieuw.common().layer, "B-WE-OG-TOPOGRAFIE-G");
         assert_eq!(nieuw.common().color, Color::ByLayer);
+    }
+
+    #[test]
+    fn bestaande_situatie_ook_bij_een_hulplijn_of_tekst() {
+        let op = |mut e: EntityType, laag: &str| {
+            e.common_mut().layer = laag.to_string();
+            e
+        };
+        let hulp = "B-WE-OG-CONSTRUCTIELIJN-G";
+        let ondergrond = "B-WE-OG-TOPOGRAFIE-G";
+        let xline = || EntityType::XLine(Default::default());
+        let tekst = || EntityType::Text(Text::default());
+        assert!(geeft_bestaand(&[lijn(ondergrond)]));
+        assert!(!geeft_bestaand(&[lijn(hulp), op(xline(), hulp)]));
+        assert!(!geeft_bestaand(&[op(xline(), ondergrond)]));
+        assert!(!geeft_bestaand(&[op(tekst(), "B-WE-OG-TOPOGRAFIE-T25")]));
+        // De hulplijn is ook geen voorbeeld voor de ondergrond.
+        let voorbeeld = bestaande_lijn([hulp].into_iter(), false).unwrap();
+        assert_eq!(voorbeeld.common().layer, ondergrond);
+    }
+
+    #[test]
+    fn een_vlak_staat_er_niet_ook_als_lijn_in() {
+        let niets: [&str; 0] = [];
+        let tegel = "N-WE-VH-OPENVERHARDING_TEGEL_HALFST_60";
+        for element in ["A-200", "A", "V", "G"] {
+            assert_eq!(teksten(&[lijn(&format!("{tegel}-{element}"))]), niets);
+        }
+        assert_eq!(
+            teksten(&[lijn("N-WE-VH-VERHARDING_SBS_KF_EV-A-parkeren")]),
+            niets
+        );
+        assert_eq!(teksten(&[lijn("N-WE-VH-KANTVERHARDING-G")]).len(), 1);
+        // Beplanting: met arcering een vlak, zonder arcering een lijn.
+        let rand = || lijn("N-WE-GR-BEPLANTING-G");
+        let vulling = vak("N-WE-GR-BEPLANTING-A-200", "AGR-BEPLANTING_SOORT_01-SO");
+        assert_eq!(teksten(&[rand()]), ["beplanting"]);
+        let (regels, _) = regels(
+            &[rand(), vulling],
+            &[],
+            &Legendastijl::default(),
+            &|_| true,
+            &|_| None,
+        );
+        assert_eq!(regels.len(), 1);
+        assert!(matches!(regels[0].voorbeeld, Voorbeeld::Vak(_)));
+        // Een arcering op de laag van de band zelf laat de band staan.
+        let band = "N-WE-VH-KANTOPSLUITING_TROTTOIRBAND_130X150_250-G";
+        assert!(teksten(&[lijn(band), vak(band, "ANSI31")])
+            .iter()
+            .any(|t| t.starts_with("trottoirband")));
+    }
+
+    #[test]
+    fn laag_zonder_object_hoort_er_niet_in() {
+        let niets: [&str; 0] = [];
+        assert_eq!(teksten(&[vak("N-WE-AM-M", "ANSI31")]), niets);
+        assert_eq!(teksten(&[lijn("N-WE-AM-G"), lijn("N-WE-AM-M")]), niets);
+        assert_eq!(teksten(&[lijn("N-WE-AM-AS-G")]), ["as van de weg"]);
     }
 
     #[test]

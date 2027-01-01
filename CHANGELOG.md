@@ -2,6 +2,14 @@
 
 In gewone taal, nieuwste bovenaan.
 
+## Nog niet uitgebracht
+
+- **Legenda: bestaande situatie staat er altijd in.** Zat er een straatnaam uit de ondergrond in je selectie, dan viel
+  die regel weg. Een constructielijn telt ook niet meer als bestaande situatie.
+- **Legenda: geen vakje "m" meer.** Maatvoering op een laag zonder object, zoals `N-WE-AM-M`, wordt overgeslagen.
+- **Legenda: een vlak staat er niet ook als lijn in.** Losse lijnen op een arceringslaag, zoals de rand van een
+  tegelvak, krijgen geen eigen regel meer. De arcering zelf wel.
+
 ## v2026.53.7 — bedrijfsmap inrichten, overzichtelijke instellingen en tekenen in een gedraaide tekening
 
 - **Dwarsprofiel (experimenteel) is voorlopig uit de plugin.** De tool is nog in ontwikkeling en stond als proef
