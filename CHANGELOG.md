@@ -9,6 +9,9 @@ In gewone taal, nieuwste bovenaan.
 - **Legenda: geen vakje "m" meer.** Maatvoering op een laag zonder object, zoals `N-WE-AM-M`, wordt overgeslagen.
 - **Legenda: een vlak staat er niet ook als lijn in.** Losse lijnen op een arceringslaag, zoals de rand van een
   tegelvak, krijgen geen eigen regel meer. De arcering zelf wel.
+- **Legenda: inritbanden op een regel**, met links, midden en rechts tegen elkaar: "inritbanden 600x200x300".
+- **Legenda: alleen lagen met een goede naam.** Wat op een laag ligt met een naam die niet volgens de NLCS is, komt er
+  niet in. De melding noemt die lagen, zodat je ze kunt verbeteren.
 
 ## v2026.53.7 — bedrijfsmap inrichten, overzichtelijke instellingen en tekenen in een gedraaide tekening
 

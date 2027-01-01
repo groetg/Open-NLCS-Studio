@@ -9,6 +9,7 @@
 use super::*;
 use acadrust::entities::{Hatch, HatchPattern, Text};
 use legendastijl::Legendastijl;
+use std::collections::BTreeMap;
 use tekening::{randpad, tekstbreedte, Tekening};
 
 pub(super) const CMD_LEGENDA: &str = "NLCS_LEGENDA";
@@ -332,6 +333,22 @@ fn vlak_tekst(laag: &LayerName, patroon: &str, legenda: &[String]) -> Option<Str
     Some(met_status(tekst, &laag.status))
 }
 
+/// Een inritband bestaat uit drie symbolen: links, midden en rechts. Van
+/// `SVH-INRITELEMENT_130 150_600X200X300_LINKS` de omschrijving
+/// "inritbanden 600x200x300" en welk deel het is.
+fn inritband(blok: &str) -> Option<(String, usize)> {
+    let naam = symboolstam(symboolnaam_van_blok(blok)).to_uppercase();
+    let naam = naam.strip_prefix("SVH-INRITELEMENT_")?;
+    let naam = naam.strip_suffix("-SO").unwrap_or(naam);
+    let (rest, kant) = naam.rsplit_once('_')?;
+    let deel = ["LINKS", "MIDDEN", "RECHTS"]
+        .iter()
+        .position(|k| *k == kant)?;
+    // Vooraan staat de maat van de band ernaast.
+    let (_, maat) = rest.split_once('_')?;
+    Some((format!("inritbanden {}", gewoon(maat)), deel))
+}
+
 /// Omschrijving van een symbool uit de naam van zijn blok: `SVH-KOLK_STRAAT-SO`
 /// wordt "kolk straat".
 fn symbool_tekst(laag: &LayerName, blok: &str) -> Option<String> {
@@ -395,9 +412,21 @@ enum Voorbeeld {
     Vak(Box<Hatch>),
     /// Met de uiterste punten: links, onder, rechts, boven.
     Symbool(Box<Insert>, [f64; 4]),
+    /// Een inritband: links, drie keer midden en rechts tegen elkaar.
+    Inrit(Box<[Option<Symbool>; 3]>),
     Hoogte(Text),
     /// De lagen van de kruin, de lange en de korte taludlijnen.
     Talud([String; 3]),
+}
+
+/// Een blok met zijn uiterste punten: links, onder, rechts, boven.
+type Symbool = (Insert, [f64; 4]);
+
+/// De delen van een inritband op volgorde, voor zover ze in de tekening staan.
+fn inritdelen(delen: &[Option<Symbool>; 3]) -> impl Iterator<Item = &Symbool> {
+    [0, 1, 1, 1, 2]
+        .into_iter()
+        .filter_map(|i| delen[i].as_ref())
 }
 
 #[derive(Debug, Clone)]
@@ -418,6 +447,9 @@ impl Regel {
         match &self.voorbeeld {
             Voorbeeld::Symbool(_, [x1, y1, x2, y2]) => ((x2 - x1) / schaal, (y2 - y1) / schaal),
             Voorbeeld::Dubbel(_, breed, _) => (stijl.voorbeeld_breed, breed / schaal),
+            Voorbeeld::Inrit(delen) => inritdelen(delen)
+                .map(|(_, [x1, y1, x2, y2])| ((x2 - x1) / schaal, (y2 - y1) / schaal))
+                .fold((0.0, 0.0), |(breed, hoog), (b, h)| (breed + b, h.max(hoog))),
             _ => (stijl.voorbeeld_breed, stijl.vak_hoog),
         }
     }
@@ -545,7 +577,15 @@ fn regels(
                 let Some(maat) = uitersten(&blok) else {
                     continue;
                 };
-                (1, tekst, Voorbeeld::Symbool(Box::new(blok), maat))
+                match inritband(&i.block_name) {
+                    Some((tekst, deel)) => {
+                        let mut delen = [None, None, None];
+                        delen[deel] = Some((blok, maat));
+                        let tekst = met_status(tekst, &laag.status);
+                        (1, tekst, Voorbeeld::Inrit(Box::new(delen)))
+                    }
+                    None => (1, tekst, Voorbeeld::Symbool(Box::new(blok), maat)),
+                }
             }
             EntityType::Circle(c) if laag.hoofdgroep == "KL" || laag.hoofdgroep == "RI" => {
                 let Some(tekst) = lijn_tekst(&laag, legenda) else {
@@ -630,7 +670,15 @@ fn samengevoegd(regels: Vec<Regel>, stijl: &Legendastijl) -> Vec<Regel> {
         let laag = (!regel.beheerders.is_empty()).then(|| regel.laag.clone());
         match gehad.entry((regel.tekst.clone(), regel.bestaand, laag)) {
             std::collections::hash_map::Entry::Occupied(plek) => {
-                let vorige = &mut uit[*plek.get()].beheerders;
+                let eerste = &mut uit[*plek.get()];
+                if let (Voorbeeld::Inrit(al), Voorbeeld::Inrit(erbij)) =
+                    (&mut eerste.voorbeeld, regel.voorbeeld)
+                {
+                    for (al, erbij) in al.iter_mut().zip(*erbij) {
+                        *al = al.take().or(erbij);
+                    }
+                }
+                let vorige = &mut eerste.beheerders;
                 for naam in regel.beheerders {
                     if !vorige.contains(&naam) {
                         vorige.push(naam);
@@ -661,6 +709,38 @@ fn samengevoegd(regels: Vec<Regel>, stijl: &Legendastijl) -> Vec<Regel> {
 
 fn alleen_bestaand(regel: &Regel) -> bool {
     regel.volgorde.1.is_empty() && regel.volgorde.2 == 0
+}
+
+/// Haalt weg wat op een laag met een foute naam ligt, zoals `N-WE-AS-ASWEG`: wat
+/// de legenda tekent moet zelf ook aan de NLCS voldoen. Geeft de lagen terug die
+/// anders een regel hadden gegeven.
+fn zonder_foute_lagen(objecten: &mut Vec<EntityType>) -> Vec<String> {
+    let mut fout: BTreeMap<String, bool> = BTreeMap::new();
+    for e in objecten.iter() {
+        let laag = &e.common().layer;
+        if !fout.contains_key(laag) {
+            fout.insert(laag.clone(), controle::beoordeel_naam(laag).is_err());
+        }
+    }
+    let (weg, goed): (Vec<_>, Vec<_>) = std::mem::take(objecten).into_iter().partition(|e| {
+        let hoogte = matches!(e, EntityType::Text(t) if hoogtemaat(t).is_some());
+        fout[&e.common().layer] && (hoogte || LayerName::parse(&e.common().layer).is_ok())
+    });
+    *objecten = goed;
+    let mut per_laag: BTreeMap<String, Vec<EntityType>> = BTreeMap::new();
+    for e in weg {
+        per_laag
+            .entry(e.common().layer.clone())
+            .or_default()
+            .push(e);
+    }
+    let stijl = Legendastijl::default();
+    per_laag.retain(|_, op_laag| {
+        !regels(op_laag, &[], &stijl, &|_| false, &|_| Some([0.0; 4]))
+            .0
+            .is_empty()
+    });
+    per_laag.into_keys().collect()
 }
 
 /// Of de objecten zelf de regel "bestaande situatie" opleveren. Een tekst of een
@@ -1089,6 +1169,17 @@ fn teken_voorbeeld(t: &mut Tekening, voorbeeld: &Voorbeeld, x: f64, y: f64, stij
             verschuif(&mut nieuw, midden - (x1 + x2) / 2.0, y - (y1 + y2) / 2.0);
             t.voeg_toe(EntityType::Insert(nieuw), &blok.common.layer);
         }
+        Voorbeeld::Inrit(delen) => {
+            let breed: f64 = inritdelen(delen).map(|(_, m)| m[2] - m[0]).sum();
+            let mut links = x + (breedte - breed).max(0.0) / 2.0;
+            for (blok, [x1, y1, x2, y2]) in inritdelen(delen) {
+                let mut nieuw = blok.clone();
+                nieuw.common = uiterlijk(&blok.common);
+                verschuif(&mut nieuw, links - x1, y - (y1 + y2) / 2.0);
+                t.voeg_toe(EntityType::Insert(nieuw), &blok.common.layer);
+                links += x2 - x1;
+            }
+        }
         Voorbeeld::Hoogte(oud) => {
             let mut nieuw = Text {
                 rotation: 0.0,
@@ -1261,6 +1352,7 @@ impl NlcsOpentoolPlugin {
             .collect();
         let stijl = legendastijl::huidig();
         let legenda = lees_legenda(host.document(), &stijl);
+        let foute_lagen = zonder_foute_lagen(&mut objecten);
         let ondergrond = geeft_bestaand(&objecten);
         let lagen = host.document().layers.iter().map(|l| l.name.as_str());
         // Vooraan: van twee gelijke regels blijft de eerste staan.
@@ -1315,6 +1407,17 @@ impl NlcsOpentoolPlugin {
         };
         if regels.iter().any(|r| r.tekst.contains("##")) {
             melding.push_str(" Vul de kleur en dikte op de plek van de ## zelf in.");
+        }
+        if !foute_lagen.is_empty() {
+            const MEEST: usize = 5;
+            let meer = match foute_lagen.len().saturating_sub(MEEST) {
+                0 => String::new(),
+                n => format!(" en nog {n}"),
+            };
+            let namen = foute_lagen[..foute_lagen.len().min(MEEST)].join(", ");
+            melding.push_str(&format!(
+                " Niet opgenomen, want de laagnaam klopt niet met de NLCS: {namen}{meer}."
+            ));
         }
         if onbekend > 0 {
             melding.push_str(&format!(
@@ -1511,6 +1614,85 @@ mod tests {
         // De hulplijn is ook geen voorbeeld voor de ondergrond.
         let voorbeeld = bestaande_lijn([hulp].into_iter(), false).unwrap();
         assert_eq!(voorbeeld.common().layer, ondergrond);
+    }
+
+    #[test]
+    fn inritband_is_een_regel_met_alle_delen() {
+        let laag = "N-WE-VH-KANTOPSLUITING_ELEMENT_INRIT-S";
+        let deel = |kant: &str| {
+            let naam = format!("SVH-INRITELEMENT_130 150_600X200X300_{kant}");
+            symbool(laag, &naam)
+        };
+        let objecten = [
+            deel("RECHTS"),
+            deel("MIDDEN"),
+            deel("LINKS"),
+            deel("MIDDEN"),
+        ];
+        let (regels, _) = regels(&objecten, &[], &Legendastijl::default(), &|_| true, &|b| {
+            let (x, y) = (b.insert_point.x, b.insert_point.y);
+            Some([x, y, x + 0.3, y + 0.5])
+        });
+        assert_eq!(regels.len(), 1);
+        assert_eq!(regels[0].tekst, "inritbanden 600x200x300");
+        let stijl = Legendastijl::default();
+        let t = teken(&regels, (0.0, 0.0), 0.2, &stijl, ["", ""]);
+        let blokken: Vec<(&str, f64)> = t
+            .objecten
+            .iter()
+            .filter_map(|e| match e {
+                EntityType::Insert(i) => {
+                    Some((i.block_name.rsplit_once('_').unwrap().1, i.insert_point.x))
+                }
+                _ => None,
+            })
+            .collect();
+        let kanten: Vec<&str> = blokken.iter().map(|b| b.0).collect();
+        assert_eq!(kanten, ["LINKS", "MIDDEN", "MIDDEN", "MIDDEN", "RECHTS"]);
+        for paar in blokken.windows(2) {
+            assert!((paar[1].1 - paar[0].1 - 0.3).abs() < 1e-9);
+        }
+        assert_eq!(
+            inritband("SVH-INRITELEMENT_180 200_160X500X1000_HIJSOOG_LINKS"),
+            Some(("inritbanden 160x500x1000 hijsoog".to_string(), 0))
+        );
+    }
+
+    /// Elke afmeting in de bibliotheek, voor elke status.
+    #[test]
+    fn elke_inritband_uit_de_bibliotheek_heeft_drie_delen() {
+        let map = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/nlcs/symbolen/autocad");
+        let mut delen: BTreeMap<String, [usize; 3]> = BTreeMap::new();
+        for groep in std::fs::read_dir(map).unwrap().flatten() {
+            let Ok(bestanden) = std::fs::read_dir(groep.path()) else {
+                continue;
+            };
+            for bestand in bestanden.flatten() {
+                let pad = bestand.path();
+                let naam = pad.file_stem().unwrap().to_string_lossy();
+                if naam.contains("INRITELEMENT") {
+                    let (tekst, deel) = inritband(&naam).unwrap_or_else(|| panic!("{naam}"));
+                    delen.entry(tekst).or_default()[deel] += 1;
+                }
+            }
+        }
+        assert_eq!(delen.len(), 11);
+        for (tekst, [links, midden, rechts]) in delen {
+            assert!(links > 0 && links == midden && links == rechts, "{tekst}");
+        }
+    }
+
+    #[test]
+    fn foute_laagnaam_komt_niet_in_de_legenda() {
+        let mut objecten = vec![
+            lijn("N-WE-AS-ASWEG"),
+            lijn("N-WE-AM-AS-G"),
+            lijn("Kader"),
+            lijn("N-WE-XX-M"),
+        ];
+        assert_eq!(zonder_foute_lagen(&mut objecten), ["N-WE-AS-ASWEG"]);
+        // Kader telt straks mee bij wat niet op een NLCS-laag ligt.
+        assert_eq!(objecten.len(), 2);
     }
 
     #[test]
