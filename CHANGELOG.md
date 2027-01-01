@@ -6,8 +6,8 @@ In gewone taal, nieuwste bovenaan.
 
 - **Dwarsprofiel (experimenteel) is voorlopig uit de plugin.** De tool is nog in ontwikkeling en stond als proef
   op de tab Tools en in het lint. Profielen die je al hebt getekend, blijven gewoon staan.
-- **Symbolen staan recht in een gedraaide tekening**: gebruik je een eigen assenstelsel (UCS), dan neemt een
-  symbool die hoek nu over. Voorheen stond het altijd langs de RD-assen.
+- **Symbolen en legenda staan recht in een gedraaide tekening**: gebruik je een eigen assenstelsel (UCS), dan nemen een
+  symbool en de legenda die hoek nu over. Voorheen stonden ze altijd langs de RD-assen.
 - **Hoofdgroepen inklappen tijdens het zoeken**: zoek je op "goot", dan klap je met een klik RI — RIOLERING
   dicht en zie je alleen de andere treffers. Hij blijft dicht tot je het zoekveld leegmaakt.
 - **Nieuw venster voor de kleur van een laag**: bij **Andere kleur...** staan alle 255 kleuren in één

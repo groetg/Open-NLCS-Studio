@@ -1246,7 +1246,8 @@ impl NlcsOpentoolPlugin {
             return Err("bij deze schaal is er geen tekststijl.".to_string());
         };
         let namen = [letter.name.as_str(), titelletter.name.as_str()];
-        let tekening = teken(&regels, (plek[0], plek[1]), schaal, &stijl, namen);
+        let mut tekening = teken(&regels, (plek[0], plek[1]), schaal, &stijl, namen);
+        tekening.draai((plek[0], plek[1]), Self::ucs_hoek(host));
         host.begin_undo_group("NLCS legenda");
         let gelukt = Self::tekststijl_erbij(host, &letter)
             .and_then(|()| Self::tekststijl_erbij(host, &titelletter))

@@ -6,7 +6,7 @@ use super::*;
 use acadrust::entities::{
     AttachmentPoint, Circle, Dimension, DimensionLinear, Hatch, HatchPattern, LwVertex, MText,
 };
-use acadrust::types::{Transform, Transparency, Vector2};
+use acadrust::types::{Transparency, Vector2};
 use legenda::{band, kleur_uit, stenen, tegel_uit};
 use ocs_plugin_api::host::Document;
 use std::f64::consts::FRAC_PI_2;
@@ -2954,18 +2954,6 @@ fn teken_met(
     Ok((t, let_op, nodig))
 }
 
-/// Draait het profiel om het klikpunt.
-fn draai(t: &mut Tekening, (x, y): (f64, f64), hoek: f64) {
-    if hoek.abs() < 1e-9 {
-        return;
-    }
-    let om = Vector3::new(x, y, 0.0);
-    let draaiing = Transform::from_rotation_with_origin(Vector3::UNIT_Z, hoek, om);
-    for e in &mut t.objecten {
-        e.as_entity_mut().apply_transform(&draaiing);
-    }
-}
-
 /// Vrije ruimte tussen het klikpunt en het profiel, in meters.
 const ONDER_KLIK: f64 = 1.0;
 
@@ -3213,7 +3201,7 @@ impl NlcsOpentoolPlugin {
             let_op.push("een auto, fietser of voetganger ontbreekt in de symbolen".to_string());
         }
         // Recht voor de gebruiker, ook in een gedraaid assenstelsel.
-        draai(&mut tekening, (plek[0], plek[1]), Self::ucs_hoek(host));
+        tekening.draai((plek[0], plek[1]), Self::ucs_hoek(host));
         Self::plaats_tekening(state, host, tekening)?;
         Ok(let_op)
     }
@@ -3553,7 +3541,7 @@ mod tests {
         };
         t.lijn("0", &[(11.0, 5.0), (12.0, 5.0)]);
         t.tekst("0", "a", 11.0, 5.0, false);
-        draai(&mut t, (10.0, 5.0), FRAC_PI_2);
+        t.draai((10.0, 5.0), FRAC_PI_2);
         let (EntityType::LwPolyline(l), EntityType::Text(tekst)) = (&t.objecten[0], &t.objecten[1])
         else {
             panic!("{:?}", t.objecten);

@@ -115,6 +115,19 @@ impl Tekening {
         gemeen.layer_handle = None;
         self.objecten.push(e);
     }
+    /// Draait alles om een punt, zodat het recht staat voor wie in een gedraaid
+    /// assenstelsel tekent.
+    pub fn draai(&mut self, (x, y): (f64, f64), hoek: f64) {
+        if hoek.abs() < 1e-9 {
+            return;
+        }
+        let om = Vector3::new(x, y, 0.0);
+        let draaiing =
+            acadrust::types::Transform::from_rotation_with_origin(Vector3::UNIT_Z, hoek, om);
+        for e in &mut self.objecten {
+            e.as_entity_mut().apply_transform(&draaiing);
+        }
+    }
     /// Past het laatst getekende object aan.
     pub fn laatste(&mut self, wijzig: impl FnOnce(&mut EntityCommon)) {
         if let Some(e) = self.objecten.last_mut() {
