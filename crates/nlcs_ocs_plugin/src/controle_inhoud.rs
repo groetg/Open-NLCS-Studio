@@ -137,6 +137,9 @@ struct TekstZonderSchaal {
     handle: Handle,
 }
 
+/// Hieraan is te zien dat een blok naar de laag met -S kan.
+pub(super) const BETER_OP_S: &str = "beter op -S";
+
 /// Wat voor soort object dit is; `None` als er geen regel voor is.
 pub(super) fn soort_object(entiteit: &EntityType) -> Option<&'static str> {
     use EntityType as E;
@@ -208,6 +211,8 @@ pub(super) struct Inhoud {
     stijlen: BTreeMap<(bool, String), Vec<Handle>>,
     teksten: Vec<TekstZonderSchaal>,
     papier: HashSet<Handle>,
+    /// De namen van onderleggers (xrefs), in hoofdletters.
+    onderleggers: HashSet<String>,
     /// Blokken als `*U12`, waarvan het symbool niet te zien is.
     pub(super) naamloos: usize,
 }
@@ -220,6 +225,12 @@ impl Inhoud {
             .filter(|blok| !blok.is_model_space() && (blok.is_layout() || blok.is_paper_space()))
             .map(|blok| blok.handle)
             .collect();
+        let onderleggers = doc
+            .block_records
+            .iter()
+            .filter(|blok| blok.flags.is_xref || blok.flags.is_xref_overlay)
+            .map(|blok| blok.name.to_uppercase())
+            .collect();
         let arceringen = snapshot()
             .arceringen
             .iter()
@@ -231,6 +242,7 @@ impl Inhoud {
             stijlen: BTreeMap::new(),
             teksten: Vec::new(),
             papier,
+            onderleggers,
             naamloos: 0,
         }
     }
@@ -322,14 +334,29 @@ impl Inhoud {
         })
     }
 
-    /// Een symbool op een laag voor lijnwerk, tekst, maten of arceringen. Niet
-    /// elk blok is een symbool, dus alleen bij een naam van de NLCS.
-    fn symbool_op_andere_laag(&self, blok: &str, element: &str) -> Option<(Soort, String)> {
-        let symbool = naam_van_blok(blok).to_uppercase();
-        hoofdgroep_in(symboolstam(zonder_nieuw(&symbool)), 'S')?;
+    /// Een blok op een laag voor lijnwerk, tekst, maten of arceringen. Niet elk
+    /// blok is een symbool: een onderlegger niet, en zonder een naam van de NLCS
+    /// telt het alleen als het object ook symbolen kan hebben.
+    fn symbool_op_andere_laag(&self, blok: &Insert, naam: &Naam) -> Option<(Soort, String)> {
+        let element = &naam.element;
+        let symbool = naam_van_blok(&blok.block_name).to_uppercase();
+        let wat = if hoofdgroep_in(symboolstam(zonder_nieuw(&symbool)), 'S').is_some() {
+            "symbool"
+        } else {
+            let kan = |obj: &nlcs_core::object::NlcsObject| obj.elementen.iter().any(|e| e == "S");
+            if self.onderleggers.contains(&blok.block_name.to_uppercase())
+                || talud::is_talud(blok)
+                // Zonder object, zoals N-WE-AM-M, is er geen laag met -S.
+                || naam.laag.object.is_empty()
+                || !naam.object.is_none_or(kan)
+            {
+                return None;
+            }
+            "blok"
+        };
         Some((
             Soort::Afwijking,
-            format!("symbool {symbool} op een laag met -{element}, beter op -S"),
+            format!("{wat} {symbool} op een laag met -{element}, {BETER_OP_S}"),
         ))
     }
 
@@ -533,7 +560,7 @@ impl Inhoud {
                     if let Some((soort, tekst)) = self.symbool_onbekend(&blok.block_name) {
                         meld(soort, Punt::Symbool, tekst);
                     }
-                    self.symbool_op_andere_laag(&blok.block_name, &naam.element)
+                    self.symbool_op_andere_laag(blok, naam)
                 }
                 EntityType::Hatch(hatch) if naam.element.starts_with('A') => {
                     self.arcering_fout(&hatch.pattern.name, naam)
@@ -771,9 +798,12 @@ mod tests {
             None
         );
 
-        let op = |blok| {
+        // Een object dat in de NLCS alleen lijnwerk kent.
+        let laag = controle::beoordeel_naam("X-XX-AL-TEKENBLAD_KADER-G");
+        let laag = laag.ok().unwrap();
+        let op = |blok: &str| {
             inhoud
-                .symbool_op_andere_laag(blok, "G")
+                .symbool_op_andere_laag(&Insert::new(blok, Vector3::ZERO), &laag)
                 .map(|(soort, _)| soort)
         };
         assert_eq!(op("N-SVW-MARKERING_PIJL_RD_2.5"), Some(Soort::Afwijking));
@@ -904,9 +934,32 @@ mod tests {
         assert!(uit
             .iter()
             .any(|t| t.contains("staat niet in de NLCS-bibliotheek")));
-        // Wel in 5.0.2: alleen de laag. En een gewoon blok is geen symbool.
+        // Wel in 5.0.2: alleen de laag.
         assert_eq!(meldingen("V-SRI-AFSCHEIDER_IBA-SO").len(), 1);
-        assert!(meldingen("KADER_A1").is_empty());
+        let gewoon = meldingen("PIJL_NOORD");
+        assert!(
+            gewoon[0].starts_with("blok PIJL_NOORD op een laag met -G"),
+            "{gewoon:?}"
+        );
+    }
+
+    #[test]
+    fn niet_elk_blok_hoort_op_s() {
+        let mut doc = acadrust::CadDocument::new();
+        let mut xref = acadrust::tables::BlockRecord::new("x-situatie");
+        xref.flags.is_xref = true;
+        doc.block_records.add(xref).unwrap();
+        let aantal = |laag: &str, blok: &str| {
+            let naam = controle::beoordeel_naam(laag).ok().unwrap();
+            let blok = EntityType::Insert(Insert::new(blok, Vector3::ZERO));
+            Inhoud::nieuw(&doc).laag(&naam, &[&blok]).len()
+        };
+        assert_eq!(aantal("N-WE-RI-HWA_RIOOLPUT-G", "putje"), 1);
+        assert_eq!(aantal("N-WE-RI-HWA_RIOOLPUT-G", "X-Situatie"), 0);
+        assert_eq!(aantal("N-WE-RI-HWA_RIOOLPUT-G", "*U12"), 0);
+        assert_eq!(aantal("N-WE-AM-M", "A$C68F088EE"), 0);
+        // Een tekenkader heeft in de NLCS geen symbolen.
+        assert_eq!(aantal("X-XX-AL-TEKENBLAD_KADER-G", "KADER_A1"), 0);
     }
 
     #[test]

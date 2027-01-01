@@ -15385,6 +15385,31 @@ mod tests {
         assert_eq!(lagen(&host), ["B-WE-AM-AS-G", "B-WE-AM-AS-T25"]);
     }
 
+    #[test]
+    fn controle_zet_een_blok_op_s() {
+        let mut host = RecordingHost {
+            echt: true,
+            ..RecordingHost::default()
+        };
+        let laag = "N-WE-RI-HWA_RIOOLPUT-G";
+        let _ = host.doc.layers.add(acadrust::tables::Layer::new(laag));
+        let mut blok = acadrust::entities::Insert::new("putje", Vector3::ZERO);
+        blok.common.layer = laag.to_string();
+        let handle = host.doc.add_entity(EntityType::Insert(blok)).unwrap();
+        versie::bewaar_in_tekening(&mut host, versie::BIBLIOTHEEK).unwrap();
+        let mut plugin = NlcsOpentoolPlugin::default();
+        // Het is een afwijking: alles tegelijk oplossen laat hem staan.
+        los_alles_op(&mut plugin, &mut host);
+        let op = |host: &RecordingHost| host.doc.get_entity(handle).unwrap().common().layer.clone();
+        assert_eq!(op(&host), laag);
+        let mut state = plugin.state.lock().unwrap();
+        let plek = state.controle.bevindingen().iter().position(|b| b.tekst.contains("putje".to_uppercase().as_str()));
+        let id = format!("controle_los_{}", plek.unwrap());
+        NlcsOpentoolPlugin::toon_bevinding(&mut state, &mut host, &id);
+        assert!(host.error_messages.is_empty(), "{:?}", host.error_messages);
+        assert_eq!(op(&host), "N-WE-RI-HWA_RIOOLPUT-S");
+    }
+
     /// Hoeveel fouten er in een echte tekening overblijven: `NLCS_DWG=pad cargo
     /// test -- --ignored los_bestand_op --nocapture`.
     #[test]

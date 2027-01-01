@@ -4,6 +4,9 @@ In gewone taal, nieuwste bovenaan.
 
 ## Nog niet uitgebracht
 
+- **NLCS-controle: blokken naast de symboollaag.** Ook een blok zonder NLCS-naam op een laag als `-G` wordt gemeld, als
+  toegestane afwijking en met een knop om het naar `-S` te verplaatsen. Onderleggers (xrefs) en objecten zonder symbolen in
+  de NLCS tellen niet mee.
 - **Legenda: overal dezelfde schrijfwijze.** Materiaal en diameter staan altijd als `PVC Ø125`, zonder mm, en DWA en HWA
   altijd met hoofdletters. Duidelijkere namen: inlaat, ontstoppingsstuk, lichtmast, "straatkolk, type ###" en
   "trottoirkolk, type ###". Vul je het type in, dan blijft het staan als je de legenda opnieuw maakt.

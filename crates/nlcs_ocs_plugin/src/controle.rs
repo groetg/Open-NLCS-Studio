@@ -966,7 +966,8 @@ fn paneel(
             }
             vorige = nu;
         }
-        let fout = soort == Soort::Fout && !bevinding.handles.is_empty();
+        let voorstel = voorstellen.get(i).and_then(Option::as_ref);
+        let fout = (soort == Soort::Fout || voorstel.is_some()) && !bevinding.handles.is_empty();
         paneel = paneel.with_control(DialogControl::ListRow {
             id: format!("bevinding_{i}"),
             title: bevinding.laag.clone(),
@@ -979,7 +980,6 @@ fn paneel(
             tree: ListTreeRow::default(),
             heads_group: false,
         });
-        let voorstel = voorstellen.get(i).and_then(Option::as_ref);
         match voorstel {
             Some(Voorstel::Keuze {
                 opties,
@@ -988,6 +988,7 @@ fn paneel(
                 inhoud,
             }) => {
                 let label = match (opties.len(), schatting) {
+                    _ if soort == Soort::Afwijking => "Beter op (mag ook zo blijven)",
                     (1, _) => "Geen schatting mogelijk, kies zelf",
                     (_, true) => "Hoort waarschijnlijk op (schatting)",
                     _ => "Hoort op",
@@ -1050,7 +1051,7 @@ fn paneel(
             paneel = paneel.with_control(tekst(hoofdletter(&regel), TextStyle::Muted));
         }
     }
-    if bevindingen.iter().any(|b| b.soort == Soort::Fout) {
+    if voorstellen.iter().any(Option::is_some) {
         paneel = paneel.with_footer(knop(
             TOON_ALLES.to_string(),
             "Alle lagen weer tonen".to_string(),

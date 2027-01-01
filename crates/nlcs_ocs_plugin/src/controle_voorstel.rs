@@ -4,7 +4,7 @@
 use super::controle::{beoordeel_naam, dikte_oordeel, hoort, vaste_waarden};
 use super::controle::{Bevinding, Naam, Punt, Soort};
 use super::controle_inhoud::{maatstijl, tekststijl};
-use super::controle_inhoud::{objecten_bij_symbool, soort_object, HOOGTES};
+use super::controle_inhoud::{objecten_bij_symbool, soort_object, BETER_OP_S, HOOGTES};
 use super::controle_schatting::{inhoud, objecten_van, schat, Basis, Gebruik};
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
@@ -311,6 +311,17 @@ impl Tekening<'_> {
         }
     }
 
+    /// Een blok dat beter op -S staat. Mag blijven staan, dus nooit vanzelf.
+    fn naar_s(&self, bevinding: &Bevinding) -> Option<Voorstel> {
+        let naam = beoordeel_naam(&bevinding.laag).ok()?;
+        let naar = met_element(&naam, "S")?;
+        let mut keuze = self.keuze(bevinding, Some(Voorstel::Verplaats(naar)));
+        if let Voorstel::Keuze { schatting, .. } = &mut keuze {
+            *schatting = true;
+        }
+        Some(keuze)
+    }
+
     fn laageigenschap(&self, bevinding: &Bevinding) -> Option<Voorstel> {
         let naam = beoordeel_naam(&bevinding.laag).ok()?;
         let hoort = hoort(&naam, &bevinding.laag, self.eigen);
@@ -457,13 +468,17 @@ fn schaal_van(doc: &acadrust::CadDocument) -> Option<f64> {
     }
 }
 
-/// Bij elke bevinding een voorstel; `None` bij wat is toegestaan.
+/// Bij elke bevinding een voorstel; `None` bij wat zo mag blijven.
 pub(super) fn voorstellen(
     doc: &acadrust::CadDocument,
     eigen: &GlobalOverrideStore,
     bevindingen: &[Bevinding],
 ) -> Vec<Option<Voorstel>> {
-    if bevindingen.iter().all(|b| b.soort != Soort::Fout) {
+    let naar_s = |b: &Bevinding| b.soort == Soort::Afwijking && b.tekst.contains(BETER_OP_S);
+    if !bevindingen
+        .iter()
+        .any(|b| b.soort == Soort::Fout || naar_s(b))
+    {
         return vec![None; bevindingen.len()];
     }
     let tekening = Tekening {
@@ -475,7 +490,11 @@ pub(super) fn voorstellen(
     };
     bevindingen
         .iter()
-        .map(|b| (b.soort == Soort::Fout).then(|| tekening.bij(b)))
+        .map(|b| match b.soort {
+            Soort::Fout => Some(tekening.bij(b)),
+            Soort::Afwijking if naar_s(b) => tekening.naar_s(b),
+            Soort::Afwijking => None,
+        })
         .collect()
 }
 
