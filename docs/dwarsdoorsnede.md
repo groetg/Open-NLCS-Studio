@@ -126,6 +126,19 @@ in de situatie staat; staat die er wel, dan gaat die voor. Nummers lopen door na
     hoogtemaat binnen 15 m staat er "hoogte onbekend" in plaats van N.A.P. Aangenomen
     maten, hoogtes en percentages staan niet in het profiel, alleen in de melding.
 
+## Voorontwerp: functies in plaats van materiaal
+Bron: de gebruiker, 2027-01-01. Geldt als er alleen kant verharding staat en nergens een
+arcering: dan ligt het materiaal nog niet vast en gaat het om de functies.
+
+52. Geen omschrijving van materiaal, geen fundering, zandbed, specie of rioolsleuf. Banden
+    en leidingen staan er met alleen hun naam.
+53. De functies staan in de profielbalk. Erop staan symbolen van de NLCS, op ware grootte en
+    op laag `X-XX-AL-AANKLEDING-SD`: auto en fietser op de rijbaan, een auto op een
+    parkeervak (van opzij bij haaks parkeren, van voren bij langs parkeren) en een
+    voetganger op het trottoir. Past een symbool niet, dan blijft het weg.
+54. De N.A.P.-lijn ligt 2 tot 3 m boven de weg, vrij van de symbolen; de verkanting staat
+    onder de verharding.
+
 ## Molgoot
 42. Streks van betonstraatstenen van 0,105 m breed en 8 cm hoog. Het aantal volgt uit de
     breedte in de situatie. De middelste liggen 1 cm lager dan de buitenste.
