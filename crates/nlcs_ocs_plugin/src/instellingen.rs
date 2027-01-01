@@ -51,7 +51,7 @@ pub(super) fn kaart(
 }
 
 /// De host rekt een plaatje uit, vandaar de vaste breedte.
-fn plaatje(id: &str, svg: String, maat: f32) -> DialogControl {
+pub(super) fn plaatje(id: &str, svg: String, maat: f32) -> DialogControl {
     DialogControl::Sized {
         controls: vec![DialogControl::Svg {
             id: id.to_string(),

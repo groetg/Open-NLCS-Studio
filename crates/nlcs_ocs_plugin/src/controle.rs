@@ -3,10 +3,11 @@
 //! met een eigen kleur, lijntype of dikte; alleen lagen waar iets op staat. Wat
 //! erop staat gaat via `controle_inhoud.rs`, het rapport via `controle_rapport.rs`.
 
+use super::controle_paneel::{paneel, Groep, GROEP, REGEL};
 use super::controle_voorstel::{voorstellen, Voorstel};
 use super::*;
 use nlcs_core::properties::Eigenschappen;
-use ocs_plugin_api::dialog::{RowIcon, TextStyle};
+use ocs_plugin_api::dialog::TextStyle;
 use std::collections::BTreeMap;
 
 pub(super) const CMD_CONTROLE: &str = "NLCS_CONTROLE";
@@ -14,21 +15,19 @@ pub(super) const PANEEL: &str = "nlcs_controle";
 pub(super) const ICOON: &str =
     r##"<path d="M5 4H15L19 8V20H5Z"/><path stroke="#5faf5f" d="M8.5 13.5L11 16L15.5 10.5"/>"##;
 
-const RAPPORT: &str = "controle_rapport";
+pub(super) const RAPPORT: &str = "controle_rapport";
 /// De keuzelijst met versies van de NLCS.
 pub(super) const KEUZE: &str = "controle_versie";
 /// Een knop per versie, als de tekening er nog geen heeft.
 const KNOP: &str = "controle_met_";
 /// Voert een voorstel uit: het nummer van de bevinding, `punt_` en het nummer van
 /// het punt, of `alles`.
-const LOS_OP: &str = "controle_los_";
+pub(super) const LOS_OP: &str = "controle_los_";
 /// De keuzelijst met waar iets heen kan, met de plek in de lijst erachter.
-const NAAR: &str = "controle_naar_";
-const ISOLEER: &str = "controle_isoleer_";
-const TOON_ALLES: &str = "controle_toon_alles";
+pub(super) const NAAR: &str = "controle_naar_";
+pub(super) const ISOLEER: &str = "controle_isoleer_";
+pub(super) const TOON_ALLES: &str = "controle_toon_alles";
 
-/// Zoveel regels toont het paneel; een langere lijst werkt niet prettig.
-const MAX_REGELS: usize = 200;
 /// Een OBJECT met hoogstens vijf SUBOBJECTEN (Formele Beschrijving §5.2.1,
 /// kolom H t/m R).
 const MAX_NIVEAUS: usize = 6;
@@ -229,7 +228,7 @@ impl Overgeslagen {
     }
 }
 
-fn hoofdletter(tekst: &str) -> String {
+pub(super) fn hoofdletter(tekst: &str) -> String {
     let mut letters = tekst.chars();
     letters.next().map_or(String::new(), |eerste| {
         eerste.to_uppercase().chain(letters).collect()
@@ -247,14 +246,20 @@ fn lagen_tekst(n: usize) -> String {
 #[derive(Default)]
 pub(super) struct Uitslag {
     tab: u64,
-    versie: usize,
-    bevindingen: Vec<Bevinding>,
+    pub(super) versie: usize,
+    pub(super) lagen: usize,
+    pub(super) bevindingen: Vec<Bevinding>,
     /// Bij elke bevinding, op dezelfde plek.
-    voorstellen: Vec<Option<Voorstel>>,
+    pub(super) voorstellen: Vec<Option<Voorstel>>,
     /// Stond bij de controle alles van de bevinding op haar laag? Bij een stijl
     /// niet, en dan zegt de laag van een object niets.
     op_laag: Vec<bool>,
-    overgeslagen: Overgeslagen,
+    pub(super) overgeslagen: Overgeslagen,
+    /// Wat er in het paneel open staat.
+    pub(super) groep: Option<Groep>,
+    pub(super) regel: Option<usize>,
+    /// De regel waar het laatst naartoe is gezoomd, en op welke layout.
+    getoond: Option<(usize, String)>,
     /// De laag die nu alleen te zien is, en of hij daarvoor uit en bevroren was.
     geisoleerd: Option<(String, bool, bool)>,
 }
@@ -263,6 +268,46 @@ pub(super) struct Uitslag {
 fn staat_op(doc: &acadrust::CadDocument, handle: Handle, laag: &str) -> bool {
     doc.get_entity(handle)
         .is_some_and(|e| e.common().layer.eq_ignore_ascii_case(laag))
+}
+
+/// Waar deze objecten staan: eerst het model, dan de layouts in hun volgorde.
+fn plekken(doc: &acadrust::CadDocument, handles: &[Handle]) -> Vec<Plek> {
+    let gezocht: HashSet<Handle> = handles.iter().copied().collect();
+    let mut layouts: Vec<_> = doc
+        .objects
+        .values()
+        .filter_map(|object| match object {
+            acadrust::objects::ObjectType::Layout(layout) => Some(layout),
+            _ => None,
+        })
+        .collect();
+    layouts.sort_by_key(|layout| (layout.name != "Model", layout.tab_order));
+    let mut namen: Vec<_> = layouts
+        .iter()
+        .map(|layout| (layout.name.as_str(), layout.block_record))
+        .collect();
+    if namen.first().is_none_or(|(naam, _)| *naam != "Model") {
+        let model = doc.block_records.get("*Model_Space").map(|r| r.handle);
+        namen.insert(0, ("Model", model.unwrap_or(Handle::NULL)));
+    }
+    let plekken = namen.into_iter().filter_map(|(naam, blok)| {
+        let record = doc.block_records.iter().find(|r| r.handle == blok)?;
+        let alles = &record.entity_handles;
+        let hier = alles.iter().filter(|h| gezocht.contains(h));
+        Some(Plek {
+            layout: naam.to_string(),
+            handles: hier.copied().collect(),
+            alles: alles.clone(),
+        })
+    });
+    plekken.filter(|plek| !plek.handles.is_empty()).collect()
+}
+
+/// Het model of een layout, met de gezochte objecten en alles wat er staat.
+struct Plek {
+    layout: String,
+    handles: Vec<Handle>,
+    alles: Vec<Handle>,
 }
 
 impl Uitslag {
@@ -841,7 +886,7 @@ pub(super) fn geen_fouten(doc: &acadrust::CadDocument) {
     assert!(fouten.is_empty(), "{fouten:#?}");
 }
 
-fn samenvatting(bevindingen: &[Bevinding], lagen: usize) -> (String, TextStyle) {
+pub(super) fn samenvatting(bevindingen: &[Bevinding], lagen: usize) -> (String, TextStyle) {
     let tel = |soort| bevindingen.iter().filter(|b| b.soort == soort).count();
     if lagen == 0 {
         return (
@@ -862,7 +907,7 @@ fn samenvatting(bevindingen: &[Bevinding], lagen: usize) -> (String, TextStyle) 
     (format!("{lagen}, {fout}{mag}"), stijl)
 }
 
-fn tekst(text: String, style: TextStyle) -> DialogControl {
+pub(super) fn tekst(text: String, style: TextStyle) -> DialogControl {
     DialogControl::StyledText {
         text,
         style,
@@ -870,7 +915,7 @@ fn tekst(text: String, style: TextStyle) -> DialogControl {
     }
 }
 
-fn leeg_paneel() -> PanelDef {
+pub(super) fn leeg_paneel() -> PanelDef {
     PanelDef::new(PANEEL, "NLCS-controle")
         .with_style(PanelStyle::Form)
         .with_width(460.0)
@@ -907,7 +952,7 @@ fn versievraag() -> PanelDef {
     ))
 }
 
-fn knop(id: String, label: String, style: ButtonStyle) -> DialogControl {
+pub(super) fn knop(id: String, label: String, style: ButtonStyle) -> DialogControl {
     DialogControl::StyledButton {
         id,
         label,
@@ -916,187 +961,6 @@ fn knop(id: String, label: String, style: ButtonStyle) -> DialogControl {
         align_h: None,
         width: None,
     }
-}
-
-fn paneel(
-    bevindingen: &[Bevinding],
-    voorstellen: &[Option<Voorstel>],
-    lagen: usize,
-    over: &Overgeslagen,
-    versie: usize,
-) -> PanelDef {
-    // Hoeveel er zonder verdere keuze op te lossen zijn.
-    let zeker = |punt: Option<Punt>| {
-        let paren = bevindingen.iter().zip(voorstellen);
-        paren
-            .filter(|(b, v)| punt.is_none_or(|p| p == b.punt) && is_zeker(v))
-            .count()
-    };
-    let (kop, stijl) = samenvatting(bevindingen, lagen);
-    let versies = versie::VERSIES.iter().map(|v| v.naam.to_string());
-    let mut paneel = leeg_paneel()
-        .with_control(DialogControl::Choice {
-            id: KEUZE.to_string(),
-            label: "Controleren volgens".to_string(),
-            options: versies.collect(),
-            default_index: versie,
-        })
-        .with_control(tekst(kop, stijl));
-    let alles = zeker(None);
-    if alles > 0 {
-        paneel = paneel
-            .with_control(knop(
-                format!("{LOS_OP}alles"),
-                match alles {
-                    1 => "Los 1 fout op".to_string(),
-                    n => format!("Los {n} fouten in één keer op"),
-                },
-                ButtonStyle::Primary,
-            ))
-            .with_control(tekst(
-                "Zoals voorgesteld bij elke fout hieronder. Terugdraaien kan met Ctrl+Z."
-                    .to_string(),
-                TextStyle::Muted,
-            ));
-    }
-    let mut vorige = None;
-    for (i, bevinding) in bevindingen.iter().take(MAX_REGELS).enumerate() {
-        let (soort, punt) = (bevinding.soort, bevinding.punt);
-        let nu = Some((soort, punt));
-        if nu != vorige {
-            if vorige.map(|(soort, _)| soort) != Some(soort) {
-                let aantal = bevindingen.iter().filter(|b| b.soort == soort).count();
-                paneel = paneel.with_control(tekst(
-                    format!("{} ({aantal})", soort.kop()),
-                    TextStyle::Heading,
-                ));
-            }
-            let stijl = match soort {
-                Soort::Fout => TextStyle::Danger,
-                Soort::Afwijking => TextStyle::Success,
-            };
-            paneel = paneel
-                .with_control(tekst(punt.naam().to_string(), stijl))
-                .with_control(tekst(punt.regel(soort).to_string(), TextStyle::Muted));
-            let n = zeker(Some(punt));
-            if soort == Soort::Fout && n > 1 {
-                let plek = Punt::ALLE.iter().position(|p| *p == punt).unwrap_or(0);
-                paneel = paneel.with_control(knop(
-                    format!("{LOS_OP}punt_{plek}"),
-                    format!("Los deze {n} op"),
-                    ButtonStyle::Normal,
-                ));
-            }
-            vorige = nu;
-        }
-        let voorstel = voorstellen.get(i).and_then(Option::as_ref);
-        let fout = (soort == Soort::Fout || voorstel.is_some()) && !bevinding.handles.is_empty();
-        paneel = paneel.with_control(DialogControl::ListRow {
-            id: format!("bevinding_{i}"),
-            title: bevinding.laag.clone(),
-            detail: Some(bevinding.tekst.clone()),
-            detail_style: TextStyle::Normal,
-            mark: None,
-            note: None,
-            button: (!fout).then(|| format!("Toon {}", objecten(bevinding.handles.len()))),
-            icon: (!fout).then_some(RowIcon::ZoomTo),
-            tree: ListTreeRow::default(),
-            heads_group: false,
-        });
-        match voorstel {
-            Some(Voorstel::Keuze {
-                opties,
-                gekozen,
-                schatting,
-                inhoud,
-            }) => {
-                let label = match (opties.len(), schatting) {
-                    _ if soort == Soort::Afwijking => "Beter op (mag ook zo blijven)",
-                    (1, _) => "Geen schatting mogelijk, kies zelf",
-                    (_, true) => "Hoort waarschijnlijk op (schatting)",
-                    _ => "Hoort op",
-                };
-                if !inhoud.is_empty() {
-                    let regel = format!("Erop staat: {inhoud}");
-                    paneel = paneel.with_control(tekst(regel, TextStyle::Muted));
-                }
-                paneel = paneel.with_control(DialogControl::Choice {
-                    id: format!("{NAAR}{i}"),
-                    label: label.to_string(),
-                    options: opties.iter().map(|(_, naam)| naam.clone()).collect(),
-                    default_index: *gekozen,
-                });
-            }
-            Some(voorstel) => {
-                let regel = format!("→ {}", voorstel.tekst());
-                paneel = paneel.with_control(tekst(regel, TextStyle::Normal));
-            }
-            None => {}
-        }
-        let mut knoppen = Vec::new();
-        if fout {
-            knoppen.push(knop(
-                format!("bevinding_{i}"),
-                "Zoom naar object".to_string(),
-                ButtonStyle::Normal,
-            ));
-            knoppen.push(knop(
-                format!("{ISOLEER}{i}"),
-                "Isoleer laag".to_string(),
-                ButtonStyle::Normal,
-            ));
-        }
-        if let Some(label) = voorstel.and_then(Voorstel::knop) {
-            knoppen.push(knop(
-                format!("{LOS_OP}{i}"),
-                label.to_string(),
-                ButtonStyle::Normal,
-            ));
-        }
-        if !knoppen.is_empty() {
-            paneel = paneel.with_control(DialogControl::Row {
-                controls: knoppen,
-                align_h: None,
-                align_v: None,
-            });
-        }
-    }
-    if let Some(rest) = bevindingen.len().checked_sub(MAX_REGELS).filter(|n| *n > 0) {
-        paneel = paneel.with_control(tekst(
-            format!("En nog {rest}. Los eerst de fouten hierboven op."),
-            TextStyle::Muted,
-        ));
-    }
-    let over = over.regels();
-    if !over.is_empty() {
-        paneel = paneel.with_control(tekst("Niet gecontroleerd".to_string(), TextStyle::Heading));
-        for regel in over {
-            paneel = paneel.with_control(tekst(hoofdletter(&regel), TextStyle::Muted));
-        }
-    }
-    if voorstellen.iter().any(Option::is_some) {
-        paneel = paneel.with_footer(knop(
-            TOON_ALLES.to_string(),
-            "Alle lagen weer tonen".to_string(),
-            ButtonStyle::Normal,
-        ));
-    }
-    if lagen > 0 {
-        paneel = paneel.with_footer(DialogControl::Button {
-            id: RAPPORT.to_string(),
-            label: "Rapport opslaan (PDF)".to_string(),
-            action: None,
-            align_h: None,
-            width: None,
-        });
-    }
-    paneel.with_footer(DialogControl::Button {
-        id: "controle_opnieuw".to_string(),
-        label: "Opnieuw controleren".to_string(),
-        action: Some(CMD_CONTROLE.to_string()),
-        align_h: None,
-        width: None,
-    })
 }
 
 /// Bij welke regel deze keuzelijst hoort.
@@ -1113,7 +977,7 @@ fn zichtbaarheid(laag: &str, uit: bool, bevroren: bool) -> LayerConfig {
     }
 }
 
-fn is_zeker(voorstel: &Option<Voorstel>) -> bool {
+pub(super) fn is_zeker(voorstel: &Option<Voorstel>) -> bool {
     voorstel.as_ref().is_some_and(Voorstel::zeker)
 }
 
@@ -1237,17 +1101,6 @@ impl NlcsOpentoolPlugin {
             (bevindingen, voorstellen, lagen, over)
         });
         let (kop, _) = samenvatting(&bevindingen, lagen);
-        if !host.register_panel(paneel(
-            &bevindingen,
-            &voorstellen,
-            lagen,
-            &overgeslagen,
-            versie,
-        )) {
-            Self::error(state, host, "NLCS-controle: het paneel gaat niet open.");
-            return None;
-        }
-        host.toggle_panel(PANEEL, Some(true));
         let doc = host.document();
         let op_laag = bevindingen
             .iter()
@@ -1258,12 +1111,21 @@ impl NlcsOpentoolPlugin {
         state.controle = Uitslag {
             tab,
             geisoleerd: vorige.geisoleerd.filter(|_| vorige.tab == tab),
+            groep: vorige.groep.filter(|_| vorige.tab == tab),
+            regel: None,
+            getoond: None,
             versie,
+            lagen,
             bevindingen,
             voorstellen,
             op_laag,
             overgeslagen,
         };
+        if !host.register_panel(paneel(&state.controle)) {
+            Self::error(state, host, "NLCS-controle: het paneel gaat niet open.");
+            return None;
+        }
+        host.toggle_panel(PANEEL, Some(true));
         Self::info(state, host, &format!("NLCS-controle: {kop}."));
         Some(lagen)
     }
@@ -1286,6 +1148,20 @@ impl NlcsOpentoolPlugin {
         if uitslag.tab != host.tab_id() {
             // De lijst is van een andere tekening.
             Self::start_controle(state, host);
+            return;
+        }
+        let nummer = |voor: &str| id.strip_prefix(voor)?.parse::<usize>().ok();
+        if let Some(groep) = nummer(GROEP).and_then(|i| Groep::ALLE.get(i)) {
+            let uitslag = &mut state.controle;
+            uitslag.groep = Some(*groep).filter(|g| uitslag.groep != Some(*g));
+            uitslag.regel = None;
+            host.register_panel(paneel(uitslag));
+            return;
+        }
+        if let Some(regel) = nummer(REGEL) {
+            let uitslag = &mut state.controle;
+            uitslag.regel = Some(regel).filter(|r| uitslag.regel != Some(*r));
+            host.register_panel(paneel(uitslag));
             return;
         }
         if id == TOON_ALLES {
@@ -1314,16 +1190,36 @@ impl NlcsOpentoolPlugin {
             Self::toon_alle_lagen(state, host);
         }
         let doc = host.document();
-        let model: HashSet<Handle> = doc
-            .model_space_entities()
-            .map(|entiteit| entiteit.common().handle)
-            .collect();
-        let handles: Vec<Handle> = bevinding
-            .handles
+        let mut plekken = plekken(doc, &bevinding.handles);
+        // Nog een keer op Zoom gaat naar de volgende plek; isoleren blijft waar
+        // de gebruiker al kijkt.
+        let vorige = match &state.controle.getoond {
+            Some((regel, layout)) if *regel == nummer => {
+                plekken.iter().position(|plek| plek.layout == *layout)
+            }
+            _ => None,
+        };
+        let aantal = plekken.len();
+        let nu = vorige.map_or(0, |i| (i + usize::from(!isoleer)) % aantal.max(1));
+        let elders: Vec<_> = plekken
             .iter()
-            .copied()
-            .filter(|handle| model.contains(handle))
+            .cycle()
+            .skip(nu + 1)
+            .take(aantal.saturating_sub(1))
+            .map(|plek| plek.layout.clone())
             .collect();
+        let Plek {
+            layout,
+            handles,
+            alles,
+        } = match nu < aantal {
+            true => plekken.swap_remove(nu),
+            false => Plek {
+                layout: "Model".to_string(),
+                handles: Vec::new(),
+                alles: Vec::new(),
+            },
+        };
         let mut grens: Option<[f64; 4]> = None;
         for vak in handles
             .iter()
@@ -1350,15 +1246,19 @@ impl NlcsOpentoolPlugin {
             Self::info(
                 state,
                 host,
-                &format!("NLCS-controle: {laag} staat alleen op een layout, of is er niet meer."),
+                &format!("NLCS-controle: {laag} staat niet in het model of op een layout."),
             );
             return;
         };
-        let op_laag: Vec<Handle> = doc
-            .model_space_entities()
-            .filter(|entiteit| entiteit.common().layer == laag)
-            .map(|entiteit| entiteit.common().handle)
+        let op_laag: Vec<Handle> = alles
+            .into_iter()
+            .filter(|handle| staat_op(doc, *handle, &laag))
             .collect();
+        if let Err(reden) = Self::naar_layout(host, &layout) {
+            Self::error(state, host, &format!("NLCS-controle: {reden}"));
+            return;
+        }
+        state.controle.getoond = Some((nummer, layout.clone()));
         // Wat ruimte eromheen, ook bij een los punt of een rechte lijn.
         let rand = ((x1 - x0).max(y1 - y0) * 0.1).max(1.0);
         let venster = [x0 - rand, y0 - rand, x1 + rand, y1 + rand];
@@ -1403,6 +1303,42 @@ impl NlcsOpentoolPlugin {
                 line: line.to_string(),
             });
         }
+        if let (false, Some(volgende)) = (isoleer, elders.first()) {
+            let hier = match layout.as_str() {
+                "Model" => "in het model".to_string(),
+                naam => format!("op layout {naam}"),
+            };
+            Self::info(
+                state,
+                host,
+                &format!(
+                    "NLCS-controle: u kijkt {hier}. Nog een klik op Zoom gaat naar {volgende}."
+                ),
+            );
+        }
+    }
+
+    /// Zet het model of een layout voor, als dat nog niet zo is.
+    fn naar_layout(host: &mut dyn HostApi, layout: &str) -> Result<(), String> {
+        let open = match host.system_variable("CTAB") {
+            Some(HostSettingValue::Text(naam)) => naam,
+            _ => "Model".to_string(),
+        };
+        let mut regels = Vec::new();
+        if open != layout {
+            // Aanhalingstekens, want een layout heet vaak "blad 1 - A0".
+            regels.push(format!("-LAYOUT S \"{layout}\""));
+        } else if layout != "Model" && !Self::op_papier(host) {
+            // In een viewport zou ZOOM alleen het model daarin verschuiven.
+            regels.push("PSPACE".to_string());
+        }
+        for line in regels {
+            let uitkomst = host.run_command(CommandRequest::RunQuiet { line })?;
+            if let Some(reden) = uitkomst.error {
+                return Err(reden);
+            }
+        }
+        Ok(())
     }
 
     /// Zet de lagen terug die bij het isoleren uit gingen.

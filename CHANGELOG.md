@@ -4,8 +4,13 @@ In gewone taal, nieuwste bovenaan.
 
 ## Nog niet uitgebracht
 
+- **NLCS-controle: nieuw, kleurrijker scherm.** De bevindingen staan in gekleurde groepen die je open- en dichtklapt, in de
+  volgorde waarin je ze het best oplost. Alleen de regel die je aanklikt, toont zijn knoppen. **Verplaats** heet nu
+  **Zet op laag**.
 - **Zoomen werkt in elk assenstelsel.** Met een gedraaide of verplaatste UCS zoomden de NLCS-controle, de BGT, KLIC, AHN,
   luchtfoto en andere kaartbronnen naar de verkeerde plek. De UCS hoeft niet meer op World te staan.
+- **NLCS-controle: zoomen op een layout.** Staat een object op een layout, dan opent **Zoom** die layout. Staat iets op meer
+  plekken, dan gaat nog een klik naar de volgende.
 - **NLCS-controle: zoomen naar blokken.** De controle zoomt op wat er van een blok getekend is, niet op het invoegpunt.
 - **NLCS-controle: wat al verplaatst is, wordt niet meer geselecteerd.** Ook niet als je het zelf op een andere laag zette.
 - **NLCS-controle: blokken naast de symboollaag.** Ook een blok zonder NLCS-naam op een laag als `-G` wordt gemeld, als

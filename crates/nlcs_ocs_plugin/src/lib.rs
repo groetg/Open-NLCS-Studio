@@ -129,6 +129,7 @@ mod bgt;
 mod bron;
 mod controle;
 mod controle_inhoud;
+mod controle_paneel;
 mod controle_rapport;
 mod controle_schatting;
 mod controle_voorstel;
@@ -14619,7 +14620,7 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 value,
             } if panel_id == controle::PANEEL => {
                 let state = self.state.get_mut().unwrap();
-                if matches!(action.as_str(), "click" | "button") {
+                if matches!(action.as_str(), "click" | "button" | "toggle") {
                     Self::toon_bevinding(state, host, &control_id);
                 } else if let (controle::KEUZE, Some(DialogValue::Choice { index, .. })) =
                     (control_id.as_str(), &value)
@@ -15419,6 +15420,76 @@ mod tests {
         assert!(host.error_messages.is_empty(), "{:?}", host.error_messages);
         assert_eq!(op(&host), "N-WE-RI-HWA_RIOOLPUT-S");
         assert!(host.selectie.is_empty());
+    }
+
+    #[test]
+    fn controlepaneel_klapt_open_en_dicht() {
+        let mut host = RecordingHost {
+            echt: true,
+            ..RecordingHost::default()
+        };
+        let _ = host.doc.layers.add(acadrust::tables::Layer::new("N1-WE-VH-GOOT-G"));
+        let mut lijn =
+            acadrust::entities::Line::from_points(Vector3::ZERO, Vector3::new(9.0, 2.0, 0.0));
+        lijn.common.layer = "N1-WE-VH-GOOT-G".to_string();
+        host.doc.add_entity(EntityType::Line(lijn)).unwrap();
+        versie::bewaar_in_tekening(&mut host, versie::BIBLIOTHEEK).unwrap();
+        let plugin = NlcsOpentoolPlugin::default();
+        let mut state = plugin.state.lock().unwrap();
+        NlcsOpentoolPlugin::start_controle(&mut state, &mut host);
+        let toont = |state: &PluginState, id: &str| {
+            format!("{:?}", controle_paneel::paneel(&state.controle).controls)
+                .contains(&format!("\"{id}\""))
+        };
+        // Dicht staan alleen de groepen er.
+        assert!(!toont(&state, "controle_regel_0"));
+        NlcsOpentoolPlugin::toon_bevinding(&mut state, &mut host, "controle_groep_0");
+        assert!(toont(&state, "controle_regel_0") && !toont(&state, "controle_los_0"));
+        NlcsOpentoolPlugin::toon_bevinding(&mut state, &mut host, "controle_regel_0");
+        assert!(toont(&state, "controle_los_0") && toont(&state, "controle_isoleer_0"));
+        // Opgelost: de groep blijft open als er nog iets in staat, zonder open regel.
+        NlcsOpentoolPlugin::toon_bevinding(&mut state, &mut host, "controle_los_0");
+        assert_eq!(state.controle.regel, None);
+        assert!(!toont(&state, "controle_los_0"));
+        NlcsOpentoolPlugin::toon_bevinding(&mut state, &mut host, "controle_groep_4");
+        NlcsOpentoolPlugin::toon_bevinding(&mut state, &mut host, "controle_groep_4");
+        assert_eq!(state.controle.groep, None);
+    }
+
+    #[test]
+    fn controle_zoomt_ook_op_een_layout() {
+        let mut host = RecordingHost {
+            echt: true,
+            ..RecordingHost::default()
+        };
+        let laag = "N-WE-RI-HWA_RIOOLPUT-S";
+        let _ = host.doc.layers.add(acadrust::tables::Layer::new(laag));
+        let mut lijn =
+            acadrust::entities::Line::from_points(Vector3::ZERO, Vector3::new(9.0, 2.0, 0.0));
+        lijn.common.layer = laag.to_string();
+        let lijn = EntityType::Line(lijn);
+        let model = host.doc.add_entity(lijn.clone()).unwrap();
+        let papier = host.doc.add_paper_space_entity(lijn).unwrap();
+        let blad = host.doc.objects.values_mut().find_map(|object| match object {
+            ObjectType::Layout(layout) if layout.name != "Model" => Some(layout),
+            _ => None,
+        });
+        blad.unwrap().name = "blad 1 - A0".to_string();
+        versie::bewaar_in_tekening(&mut host, versie::BIBLIOTHEEK).unwrap();
+        let plugin = NlcsOpentoolPlugin::default();
+        let mut state = plugin.state.lock().unwrap();
+        NlcsOpentoolPlugin::start_controle(&mut state, &mut host);
+        let lijst = state.controle.bevindingen();
+        let plek = lijst.iter().position(|b| b.handles.contains(&papier)).unwrap();
+        let knop = format!("bevinding_{plek}");
+        NlcsOpentoolPlugin::toon_bevinding(&mut state, &mut host, &knop);
+        assert_eq!(host.selectie, [model]);
+        NlcsOpentoolPlugin::toon_bevinding(&mut state, &mut host, &knop);
+        assert_eq!(host.selectie, [papier]);
+        assert!(host.run_commands.contains(&"-LAYOUT S \"blad 1 - A0\"".to_string()));
+        // En weer van voren af aan.
+        NlcsOpentoolPlugin::toon_bevinding(&mut state, &mut host, &knop);
+        assert_eq!(host.selectie, [model]);
     }
 
     #[test]

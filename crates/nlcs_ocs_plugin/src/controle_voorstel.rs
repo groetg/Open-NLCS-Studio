@@ -64,7 +64,7 @@ impl Voorstel {
     pub(super) fn knop(&self) -> Option<&'static str> {
         match self {
             Self::Advies(_) => None,
-            Self::Keuze { .. } => Some("Verplaats"),
+            Self::Keuze { .. } => Some("Zet op laag"),
             _ => Some("Los op"),
         }
     }
@@ -75,11 +75,11 @@ impl Voorstel {
             Self::Lijntype(naam) => format!("Geef de laag lijntype {naam}"),
             Self::Lijndikte(dikte) => format!("Geef de laag lijndikte {dikte:.2}"),
             Self::VolgensLaag(wat) => format!("Zet de {wat} op Volgens laag"),
-            Self::Verplaats(naar) => format!("Verplaats naar {naar}"),
+            Self::Verplaats(naar) => format!("Zet op laag {naar}"),
             Self::Teksthoogte(mm, _) => format!("Maak de tekst {mm:.1} mm hoog op papier"),
             Self::Symbool(naam) => format!("Vervang door {naam}"),
             Self::Stijlnaam(_, naar) => format!("Hernoem de stijl naar {naar}"),
-            Self::Verdeel(basis) => format!("Verplaats naar {}", basis.naam),
+            Self::Verdeel(basis) => format!("Zet op laag {}", basis.naam),
             Self::Kies => "Het object dat op de tab Tekenen gekozen is".to_string(),
             Self::Keuze { opties, inhoud, .. } => {
                 let namen: Vec<_> = opties.iter().map(|(_, naam)| naam.as_str()).collect();
