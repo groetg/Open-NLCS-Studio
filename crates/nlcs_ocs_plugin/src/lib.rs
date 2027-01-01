@@ -5691,6 +5691,13 @@ struct TreeRenderCtx<'a> {
     weergave_index: usize,
 }
 
+/// Brengt een rechthoek in wereldcoordinaten in beeld. De host leest getypte
+/// punten in het assenstelsel van de gebruiker; met `*` ervoor zijn ze van de
+/// wereld (`CoordKind::World` in `ocs_model`), dus dat mag gedraaid blijven.
+fn zoomvenster([x0, y0, x1, y1]: [f64; 4]) -> String {
+    format!("ZOOM W *{x0},{y0} *{x1},{y1}")
+}
+
 impl NlcsOpentoolPlugin {
     fn remember(state: &mut PluginState, msg: String) {
         state.recent_messages.push(msg);
@@ -15119,6 +15126,7 @@ mod tests {
         updated_entities: Vec<EntityType>,
         /// Regels via `run_command`, en of die geweigerd moeten worden.
         run_commands: Vec<String>,
+        selectie: Vec<Handle>,
         weiger_run_command: bool,
         geannuleerd: usize,
         geselecteerd: Vec<Handle>,
@@ -15179,6 +15187,7 @@ mod tests {
                 batch: Vec::new(),
                 updated_entities: Vec::new(),
                 run_commands: Vec::new(),
+                selectie: Vec::new(),
                 weiger_run_command: false,
                 geannuleerd: 0,
                 echt: false,
@@ -15352,10 +15361,11 @@ mod tests {
             let fouten = state.controle.fouten();
             assert!(fouten[0].contains("N-WE-AM-AS (-G, -T25)"), "{fouten:?}");
             NlcsOpentoolPlugin::toon_bevinding(&mut state, &mut host, "controle_isoleer_0");
-            assert_eq!(host.run_commands, ["LAYISO"]);
+            let zoom = ["ZOOM OBJECT", "ZOOM SCALE 0.5X"];
+            assert_eq!(host.run_commands, ["LAYISO", zoom[0], zoom[1]]);
             NlcsOpentoolPlugin::toon_bevinding(&mut state, &mut host, "controle_toon_alles");
             NlcsOpentoolPlugin::toon_bevinding(&mut state, &mut host, "controle_toon_alles");
-            assert_eq!(host.run_commands, ["LAYISO", "LAYUNISO"]);
+            assert_eq!(host.run_commands[3..], ["LAYUNISO"]);
         }
         let lagen = |host: &RecordingHost| -> Vec<String> {
             let mut lagen: Vec<_> = host.doc.entities().map(|e| e.common().layer.clone()).collect();
@@ -15408,6 +15418,49 @@ mod tests {
         NlcsOpentoolPlugin::toon_bevinding(&mut state, &mut host, &id);
         assert!(host.error_messages.is_empty(), "{:?}", host.error_messages);
         assert_eq!(op(&host), "N-WE-RI-HWA_RIOOLPUT-S");
+        assert!(host.selectie.is_empty());
+    }
+
+    #[test]
+    fn controle_selecteert_niet_wat_al_verplaatst_is() {
+        let mut host = RecordingHost {
+            echt: true,
+            ..RecordingHost::default()
+        };
+        let (fout, goed) = ("N-WE-RI-HWA_RIOOLPUT-S", "N-WE-RI-HWA_RIOOLPUT-G");
+        for laag in [fout, goed] {
+            let _ = host.doc.layers.add(acadrust::tables::Layer::new(laag));
+        }
+        let mut lijn = || {
+            let punt = Vector3::new(1.0, 2.0, 0.0);
+            let mut lijn = acadrust::entities::Line::from_points(Vector3::ZERO, punt);
+            lijn.common.layer = fout.to_string();
+            host.doc.add_entity(EntityType::Line(lijn)).unwrap()
+        };
+        let (een, twee) = (lijn(), lijn());
+        versie::bewaar_in_tekening(&mut host, versie::BIBLIOTHEEK).unwrap();
+        let plugin = NlcsOpentoolPlugin::default();
+        let mut state = plugin.state.lock().unwrap();
+        NlcsOpentoolPlugin::start_controle(&mut state, &mut host);
+        let plek = |state: &PluginState| {
+            let lijst = state.controle.bevindingen();
+            lijst.iter().position(|b| b.laag == fout && b.handles.contains(&een))
+        };
+        let knop = format!("bevinding_{}", plek(&state).unwrap());
+        NlcsOpentoolPlugin::toon_bevinding(&mut state, &mut host, &knop);
+        assert_eq!(host.selectie, [een, twee]);
+        // De gebruiker zet ze zelf op de goede laag, buiten de controle om.
+        let verplaats = |host: &mut RecordingHost, handle| {
+            let lijn = host.doc.get_entity_mut(handle).unwrap();
+            lijn.common_mut().layer = goed.to_string();
+        };
+        verplaats(&mut host, een);
+        NlcsOpentoolPlugin::toon_bevinding(&mut state, &mut host, &knop);
+        assert_eq!(host.selectie, [twee]);
+        verplaats(&mut host, twee);
+        NlcsOpentoolPlugin::toon_bevinding(&mut state, &mut host, &knop);
+        assert!(host.selectie.is_empty());
+        assert_eq!(plek(&state), None, "de lijst is bijgewerkt");
     }
 
     /// Hoeveel fouten er in een echte tekening overblijven: `NLCS_DWG=pad cargo
@@ -15595,7 +15648,8 @@ mod tests {
         ) -> ocs_plugin_api::host::Handle {
             ocs_plugin_api::host::Handle::NULL
         }
-        fn set_selection(&mut self, _handles: &[Handle]) -> Result<(), String> {
+        fn set_selection(&mut self, handles: &[Handle]) -> Result<(), String> {
+            self.selectie = handles.to_vec();
             Ok(())
         }
         fn run_command(&mut self, request: CommandRequest) -> Result<CommandOutcome, String> {

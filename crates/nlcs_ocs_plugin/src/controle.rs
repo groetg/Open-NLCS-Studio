@@ -251,12 +251,35 @@ pub(super) struct Uitslag {
     bevindingen: Vec<Bevinding>,
     /// Bij elke bevinding, op dezelfde plek.
     voorstellen: Vec<Option<Voorstel>>,
+    /// Stond bij de controle alles van de bevinding op haar laag? Bij een stijl
+    /// niet, en dan zegt de laag van een object niets.
+    op_laag: Vec<bool>,
     overgeslagen: Overgeslagen,
     /// De laag die nu alleen te zien is, en of hij daarvoor uit en bevroren was.
     geisoleerd: Option<(String, bool, bool)>,
 }
 
+/// Staat dit object (nog) op `laag`?
+fn staat_op(doc: &acadrust::CadDocument, handle: Handle, laag: &str) -> bool {
+    doc.get_entity(handle)
+        .is_some_and(|e| e.common().layer.eq_ignore_ascii_case(laag))
+}
+
 impl Uitslag {
+    /// De bevinding zonder wat sinds de controle naar een andere laag is
+    /// gebracht of gewist. `None` als er niets van over is.
+    fn actueel(&self, regel: usize, doc: &acadrust::CadDocument) -> Option<Bevinding> {
+        let mut bevinding = self.bevindingen.get(regel)?.clone();
+        if self.op_laag.get(regel) == Some(&true) {
+            let laag = bevinding.laag.clone();
+            bevinding.handles.retain(|h| staat_op(doc, *h, &laag));
+            if bevinding.handles.is_empty() {
+                return None;
+            }
+        }
+        Some(bevinding)
+    }
+
     /// Een andere keuze bij een voorstel.
     pub(super) fn kies(&mut self, regel: usize, keuze: usize) {
         if let Some(Some(Voorstel::Keuze { gekozen, .. })) = self.voorstellen.get_mut(regel) {
@@ -1108,31 +1131,36 @@ impl NlcsOpentoolPlugin {
             .and_then(|i| Punt::ALLE.get(i.parse::<usize>().ok()?));
         let een = wat.parse::<usize>().ok();
         let paren = uitslag.bevindingen.iter().zip(&uitslag.voorstellen);
-        let werk: Vec<_> = paren
+        let gevraagd: Vec<_> = paren
             .enumerate()
             .filter(|(i, (bevinding, voorstel))| match (een, punt) {
                 (Some(een), _) => een == *i,
                 (_, Some(punt)) => bevinding.punt == *punt && is_zeker(voorstel),
                 _ => wat == "alles" && is_zeker(voorstel),
             })
-            .filter_map(|(_, (b, v))| Some((b.clone(), v.clone()?)))
+            .filter_map(|(i, (_, v))| Some((i, v.clone()?)))
+            .collect();
+        if gevraagd.is_empty() {
+            return;
+        }
+        let doc = host.document();
+        let werk: Vec<_> = gevraagd
+            .into_iter()
+            .filter_map(|(i, v)| Some((uitslag.actueel(i, doc)?, v)))
             .collect();
         if werk.is_empty() {
+            Self::lijst_verouderd(state, host);
             return;
         }
         let versie = uitslag.versie;
-        let handles = match werk.as_slice() {
-            [(bevinding, _)] => bevinding.handles.clone(),
-            _ => Vec::new(),
-        };
         // Anders verdwijnt wat verplaatst is uit beeld.
         Self::toon_alle_lagen(state, host);
         let (gelukt, fouten) =
             versie::met_versie(versie, || Self::voer_voorstellen_uit(state, host, werk));
         Self::controleer_met(state, host, versie);
-        // Opnieuw selecteren, anders toont de host nog de oude laag.
+        // Wat is opgelost hoeft niet geselecteerd te blijven; het paneel
+        // Eigenschappen zou ook de oude laag nog tonen.
         let _ = host.set_selection(&[]);
-        let _ = host.set_selection(&handles);
         if gelukt > 0 {
             let wat = match gelukt {
                 1 => "1 voorstel".to_string(),
@@ -1147,6 +1175,18 @@ impl NlcsOpentoolPlugin {
         for reden in fouten {
             Self::error(state, host, &format!("NLCS-controle: {reden}."));
         }
+    }
+
+    /// Alles van een regel staat al ergens anders: opnieuw controleren.
+    fn lijst_verouderd(state: &mut PluginState, host: &mut dyn HostApi) {
+        let _ = host.set_selection(&[]);
+        let versie = state.controle.versie;
+        Self::controleer_met(state, host, versie);
+        Self::info(
+            state,
+            host,
+            "NLCS-controle: dit staat niet meer op die laag. De lijst is bijgewerkt.",
+        );
     }
 
     /// Controleert volgens de versie van de tekening, of vraagt daar eerst naar.
@@ -1208,6 +1248,11 @@ impl NlcsOpentoolPlugin {
             return None;
         }
         host.toggle_panel(PANEEL, Some(true));
+        let doc = host.document();
+        let op_laag = bevindingen
+            .iter()
+            .map(|b| !b.handles.is_empty() && b.handles.iter().all(|h| staat_op(doc, *h, &b.laag)))
+            .collect();
         let tab = host.tab_id();
         let vorige = std::mem::take(&mut state.controle);
         state.controle = Uitslag {
@@ -1216,6 +1261,7 @@ impl NlcsOpentoolPlugin {
             versie,
             bevindingen,
             voorstellen,
+            op_laag,
             overgeslagen,
         };
         Self::info(state, host, &format!("NLCS-controle: {kop}."));
@@ -1250,13 +1296,23 @@ impl NlcsOpentoolPlugin {
             Some(nummer) => (true, Some(nummer)),
             None => (false, id.strip_prefix("bevinding_")),
         };
-        let Some(bevinding) = nummer
+        let Some(nummer) = nummer
             .and_then(|i| i.parse::<usize>().ok())
-            .and_then(|i| uitslag.bevindingen.get(i))
+            .filter(|i| *i < uitslag.bevindingen.len())
         else {
             return;
         };
+        let doc = host.document();
+        let Some(bevinding) = uitslag.actueel(nummer, doc) else {
+            Self::lijst_verouderd(state, host);
+            return;
+        };
         let laag = bevinding.laag.clone();
+        // Eerst de vorige isolatie opheffen: anders lijkt de laag hieronder uit.
+        let geisoleerd = state.controle.geisoleerd.as_ref();
+        if geisoleerd.is_some_and(|(al, ..)| isoleer || *al != laag) {
+            Self::toon_alle_lagen(state, host);
+        }
         let doc = host.document();
         let model: HashSet<Handle> = doc
             .model_space_entities()
@@ -1290,6 +1346,7 @@ impl NlcsOpentoolPlugin {
             .get(&laag)
             .map_or((false, false), |laag| (laag.flags.off, laag.flags.frozen));
         let Some([x0, y0, x1, y1]) = grens else {
+            let _ = host.set_selection(&[]);
             Self::info(
                 state,
                 host,
@@ -1302,25 +1359,12 @@ impl NlcsOpentoolPlugin {
             .filter(|entiteit| entiteit.common().layer == laag)
             .map(|entiteit| entiteit.common().handle)
             .collect();
-        if isoleer
-            || state
-                .controle
-                .geisoleerd
-                .as_ref()
-                .is_some_and(|(al, ..)| *al != laag)
-        {
-            Self::toon_alle_lagen(state, host);
-        }
         // Wat ruimte eromheen, ook bij een los punt of een rechte lijn.
         let rand = ((x1 - x0).max(y1 - y0) * 0.1).max(1.0);
-        host.execute_command(&format!(
-            "ZOOM W {},{} {},{}",
-            x0 - rand,
-            y0 - rand,
-            x1 + rand,
-            y1 + rand
-        ));
+        let venster = [x0 - rand, y0 - rand, x1 + rand, y1 + rand];
+        host.execute_command(&zoomvenster(venster));
         if (uit || bevroren) && !isoleer && state.controle.geisoleerd.is_none() {
+            let _ = host.set_selection(&[]);
             Self::info(
                 state,
                 host,
@@ -1349,6 +1393,15 @@ impl NlcsOpentoolPlugin {
         }
         if let Err(reden) = host.set_selection(&handles) {
             Self::error(state, host, &format!("NLCS-controle: {reden}"));
+            return;
+        }
+        // Van een blok kent acadrust alleen het invoegpunt (`Insert::bounding_box`)
+        // en de tekening kan daar ver vandaan liggen. De host zoomt op wat er
+        // echt te zien is; daarna wat ruimte eromheen.
+        for line in ["ZOOM OBJECT", "ZOOM SCALE 0.5X"] {
+            let _ = host.run_command(CommandRequest::RunQuiet {
+                line: line.to_string(),
+            });
         }
     }
 

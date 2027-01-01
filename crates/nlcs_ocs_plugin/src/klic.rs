@@ -763,8 +763,8 @@ impl NlcsOpentoolPlugin {
             gelukt += handles.iter().filter(|handle| !handle.is_null()).count();
         }
         host.end_undo_group();
-        if let Some([x0, y0, x1, y1]) = grens {
-            host.execute_command(&format!("ZOOM W {x0},{y0} {x1},{y1}"));
+        if let Some(grens) = grens {
+            host.execute_command(&super::zoomvenster(grens));
         }
         let mut tekst = verslag(&levering, &eigen, keuzes.teksten);
         if keuzes.klic_kleuren && al_aanwezig > 0 {

@@ -167,7 +167,7 @@ impl Gebied {
         let marge = self.maat().map(|m| m * 0.15);
         let [x0, y0] = [0, 1].map(|i| (self.min[i] - marge[i]) * per_meter);
         let [x1, y1] = [0, 1].map(|i| (self.max[i] + marge[i]) * per_meter);
-        format!("ZOOM W {x0},{y0} {x1},{y1}")
+        super::zoomvenster([x0, y0, x1, y1])
     }
 
     pub(super) fn midden(&self) -> [f64; 2] {
@@ -1885,7 +1885,7 @@ mod tests {
             let gebied = Gebied::rond(midden, 250.0, 400.0);
             assert_eq!(gebied.maat(), [250.0, 400.0]);
             let zoom = Gebied::rond([200.0, 200.0], 100.0, 100.0).zoomopdracht(1000.0);
-            assert_eq!(zoom, "ZOOM W 135000,135000 265000,265000");
+            assert_eq!(zoom, "ZOOM W *135000,135000 *265000,265000");
             let terug = Gebied::uit_hoeken(&gebied.hoeken()).unwrap();
             for i in 0..2 {
                 assert!((terug.min[i] - gebied.min[i]).abs() <= 1.0, "{terug:?}");
