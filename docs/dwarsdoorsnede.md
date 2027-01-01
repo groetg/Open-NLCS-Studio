@@ -3,6 +3,12 @@
 Bron: uitleg van de gebruiker, 2026-12-30, en een voorbeeldtekening.
 De tool staat in `crates/nlcs_ocs_plugin/src/dwarsprofiel.rs`.
 
+**Niet zichtbaar in een release** (keuze van Guido, 2027-01-01): de knoppen staan er alleen als in de map
+met instellingen (`~/.config/open-nlcs-studio/`) een bestand `proef-dwarsprofiel.txt` staat. De inhoud telt
+niet. Het is nog open of de tool in de plugin komt.
+
+**Twee knoppen:** VO (voorontwerp) toont de functies, DO (definitief ontwerp) het materiaal en de opbouw.
+
 ## Wat we uit de situatie lezen
 1. De doorsnede loopt langs de lijn A–A'. Links is links, rechts is rechts.
 2. Aan de lagen van de lijnen zie je wat het is: as, kant verharding, band.
@@ -127,15 +133,17 @@ in de situatie staat; staat die er wel, dan gaat die voor. Nummers lopen door na
     maten, hoogtes en percentages staan niet in het profiel, alleen in de melding.
 
 ## Voorontwerp: functies in plaats van materiaal
-Bron: de gebruiker, 2027-01-01. Geldt als er alleen kant verharding staat en nergens een
-arcering: dan ligt het materiaal nog niet vast en gaat het om de functies.
+Bron: de gebruiker, 2027-01-01. Geldt bij de knop **VO**, ook als er al arceringen in de
+situatie staan. Bij **DO** tekent de tool altijd materiaal en opbouw, zo nodig met de
+aannames hierboven.
 
 52. Geen omschrijving van materiaal, geen fundering, zandbed, specie of rioolsleuf. Banden
-    en leidingen staan er met alleen hun naam.
+    en goten staan er met alleen hun naam, een leiding met de maten die in de situatie staan.
 53. De functies staan in de profielbalk. Erop staan symbolen van de NLCS, op ware grootte en
     op laag `X-XX-AL-AANKLEDING-SD`: auto en fietser op de rijbaan, een auto op een
     parkeervak (van opzij bij haaks parkeren, van voren bij langs parkeren) en een
-    voetganger op het trottoir. Past een symbool niet, dan blijft het weg.
+    voetganger op het trottoir. Een goot langs het vak telt mee als ruimte voor
+    de auto. Past een symbool niet, dan blijft het weg.
 54. De N.A.P.-lijn ligt 2 tot 3 m boven de weg, vrij van de symbolen; de verkanting staat
     onder de verharding.
 

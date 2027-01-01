@@ -117,11 +117,18 @@ const GROEPEN: [(&str, &str, &[Tool]); 4] = [
                 commando: legenda::CMD_LEGENDA,
             },
             Tool {
-                id: "dwarsprofiel_maken",
-                naam: "Dwarsprofiel (experimenteel)",
-                uitleg: "Uit een doorsnedelijn in de situatie",
-                icoon: dwarsprofiel::ICOON_DWARSPROFIEL,
-                commando: dwarsprofiel::CMD_DWARSPROFIEL,
+                id: "dwarsprofiel_vo",
+                naam: "Dwarsprofiel VO (proef)",
+                uitleg: "Functies, met auto, fietser en voetganger",
+                icoon: dwarsprofiel::ICOON_VO,
+                commando: dwarsprofiel::CMD_VO,
+            },
+            Tool {
+                id: "dwarsprofiel_do",
+                naam: "Dwarsprofiel DO (proef)",
+                uitleg: "Materiaal, opbouw en maten",
+                icoon: dwarsprofiel::ICOON_DO,
+                commando: dwarsprofiel::CMD_DO,
             },
         ],
     ),
@@ -147,12 +154,20 @@ const GROEPEN: [(&str, &str, &[Tool]); 4] = [
     ),
 ];
 
+/// De tools van een groep die deze gebruiker te zien krijgt.
+fn zichtbaar(tools: &'static [Tool]) -> impl Iterator<Item = &'static Tool> {
+    let proef = dwarsprofiel::aan();
+    tools.iter().filter(move |t| {
+        proef || ![dwarsprofiel::CMD_VO, dwarsprofiel::CMD_DO].contains(&t.commando)
+    })
+}
+
 /// Een klik op een regel geeft de id door, geen commando.
 pub(super) fn commando_van(id: &str) -> Option<&'static str> {
     let id = if id == MET_FOTO { ZONDER_FOTO } else { id };
     GROEPEN
         .iter()
-        .flat_map(|(_, _, tools)| *tools)
+        .flat_map(|(_, _, tools)| zichtbaar(tools))
         .find(|tool| tool.id == id)
         .map(|tool| tool.commando)
 }
@@ -248,14 +263,14 @@ pub(super) fn tabblad_tools() -> DialogControl {
     tabblad(&GROEPEN[1..], true)
 }
 
-fn tabblad(groepen: &[(&str, &str, &[Tool])], met_kop: bool) -> DialogControl {
+fn tabblad(groepen: &[(&str, &str, &'static [Tool])], met_kop: bool) -> DialogControl {
     DialogControl::Column {
         controls: groepen
             .iter()
             .map(|(id, titel, tools)| DialogControl::Fields {
                 id: id.to_string(),
                 title: met_kop.then(|| titel.to_string()),
-                controls: tools.iter().map(regel).collect(),
+                controls: zichtbaar(tools).map(regel).collect(),
                 collapsed: false,
             })
             .collect(),
@@ -280,8 +295,7 @@ pub(super) fn lintgroepen() -> Vec<RibbonGroup> {
     groepen.extend(GROEPEN.iter().map(|(_, title, tools)| {
         RibbonGroup {
             title,
-            tools: tools
-                .iter()
+            tools: zichtbaar(tools)
                 .map(|tool| {
                     let icoon = tegel_svg(tool.icoon, &[], false, false);
                     knop(tool.commando, tool.naam, icoon)
@@ -297,6 +311,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn het_dwarsprofiel_staat_er_alleen_met_de_proef_aan() {
+        let knoppen = || {
+            let lint = lintgroepen().iter().map(|g| g.tools.len()).sum::<usize>();
+            let tab = format!("{:?}", tabblad_tools())
+                .matches("Dwarsprofiel")
+                .count();
+            (lint, tab, commando_van("dwarsprofiel_vo"))
+        };
+        assert_eq!(knoppen(), (14, 0, None));
+        std::fs::create_dir_all(settings_dir()).unwrap();
+        std::fs::write(settings_dir().join("proef-dwarsprofiel.txt"), "").unwrap();
+        assert_eq!(knoppen(), (16, 2, Some(dwarsprofiel::CMD_VO)));
+        std::fs::remove_dir_all(settings_dir()).unwrap();
+    }
+
+    #[test]
     fn lint_en_tabblad_hebben_dezelfde_tools() {
         let groepen = lintgroepen();
         let titels: Vec<_> = groepen.iter().map(|g| g.title).collect();
@@ -304,11 +334,14 @@ mod tests {
             titels,
             ["Laag", "Ondergrond", "Bewerken", "Maken", "Controleren"]
         );
-        let aantal: usize = GROEPEN.iter().map(|(_, _, tools)| tools.len()).sum();
-        assert_eq!(aantal, 14);
+        let aantal: usize = GROEPEN
+            .iter()
+            .map(|(_, _, tools)| zichtbaar(tools).count())
+            .sum();
+        assert_eq!(aantal, 13);
         for (groep, (_, _, tools)) in groepen[1..].iter().zip(&GROEPEN) {
-            assert_eq!(groep.tools.len(), tools.len());
-            for (item, tool) in groep.tools.iter().zip(*tools) {
+            assert_eq!(groep.tools.len(), zichtbaar(tools).count());
+            for (item, tool) in groep.tools.iter().zip(zichtbaar(tools)) {
                 let RibbonItem::LargeTool(knop) = item else {
                     panic!("{} hoort een grote knop te zijn", tool.naam);
                 };

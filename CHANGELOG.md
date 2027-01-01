@@ -4,19 +4,8 @@ In gewone taal, nieuwste bovenaan.
 
 ## Nog niet uitgebracht
 
-- **Dwarsprofiel bij alleen kant verharding.** Staan er geen banden in de situatie, dan
-  leest de tool twee lijnen vlak naast elkaar als trottoirband of opsluitband, en een
-  losse lijn als grens tussen rijbaan en parkeren. Ook zonder hoogtematen tekent hij een
-  profiel. Wat aangenomen is, staat in de melding en niet als maat in het profiel.
-- **Dwarsprofiel voor een voorontwerp.** Staat er alleen kant verharding en nog geen arcering, dan laat het
-  profiel de functies zien: rijbaan, parkeren en trottoir, met een auto, fietser en voetganger uit de NLCS.
-  Materiaal en opbouw blijven dan weg.
-- **Dwarsprofiel uit een situatie die nog niet af is**: ontbreken er arceringen, hoogtes of rioolmaten, dan
-  tekent de tool met gangbare aannames en noemt die na het tekenen. Rijbaan en parkeren zijn dan
-  betonstraatstenen, het trottoir betontegels, het riool ligt 1,20 m diep en een persleiding 1,00 m. Een
-  aangenomen buismaat of bob komt niet als tekst in het profiel.
-- **Meer onderdelen in het dwarsprofiel**: molgoten met losse streks, hagen, parkeerstroken, beplanting,
-  betonplaten, en meer leidingen naast elkaar in een sleuf. Onder het profiel staat waar elke strook voor is.
+- **Dwarsprofiel (experimenteel) is voorlopig uit de plugin.** De tool is nog in ontwikkeling en stond als proef
+  op de tab Tools en in het lint. Profielen die je al hebt getekend, blijven gewoon staan.
 - **Hoofdgroepen inklappen tijdens het zoeken**: zoek je op "goot", dan klap je met een klik RI — RIOLERING
   dicht en zie je alleen de andere treffers. Hij blijft dicht tot je het zoekveld leegmaakt.
 - **Nieuw venster voor de kleur van een laag**: bij **Andere kleur...** staan alle 255 kleuren direct in

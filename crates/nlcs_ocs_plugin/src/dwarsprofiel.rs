@@ -11,9 +11,36 @@ use legenda::{band, kleur_uit, stenen, tegel_uit, verschuif};
 use ocs_plugin_api::host::Document;
 use tekening::{nlcs_patroon, randen, tekstbreedte, Tekening};
 
-pub(super) const CMD_DWARSPROFIEL: &str = "NLCS_DWARSPROFIEL";
+pub(super) const CMD_VO: &str = "NLCS_DWARSPROFIEL_VO";
+pub(super) const CMD_DO: &str = "NLCS_DWARSPROFIEL_DO";
+/// Een auto op de weg.
+pub(super) const ICOON_VO: &str = r##"<path d="M3.5 18.5H20.5M5 15.5V12L7.5 11.2L9.5 8H15L17.5 11.2L19 12V15.5Z"/><path stroke="#fefefe" stroke-width="1.2" d="M7 16.5H9M15 16.5H17"/>"##;
 /// Een weg met banden en het pakket eronder.
-pub(super) const ICOON_DWARSPROFIEL: &str = r##"<path d="M3.5 9H6V11L12 9.6L18 11V9H20.5"/><path stroke="#fefefe" stroke-width="1.2" d="M6 14L12 12.6L18 14M4.5 18H19.5"/>"##;
+pub(super) const ICOON_DO: &str = r##"<path d="M3.5 9H6V11L12 9.6L18 11V9H20.5"/><path stroke="#fefefe" stroke-width="1.2" d="M6 14L12 12.6L18 14M4.5 18H19.5"/>"##;
+
+/// Waar het profiel voor is; de gebruiker kiest dat met de knop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Ontwerp {
+    /// Voorontwerp: waar elke strook voor is, met een auto, fietser en voetganger.
+    Vo,
+    /// Definitief ontwerp: het materiaal en de opbouw.
+    Do,
+}
+
+impl Ontwerp {
+    fn naam(self) -> &'static str {
+        match self {
+            Ontwerp::Vo => "VO",
+            Ontwerp::Do => "DO",
+        }
+    }
+}
+
+/// De tool is nog niet voor iedereen: hij staat er alleen als in deze map met
+/// instellingen `proef-dwarsprofiel.txt` staat (keuze van Guido, 2027-01-01).
+pub(super) fn aan() -> bool {
+    settings_dir().join("proef-dwarsprofiel.txt").is_file()
+}
 
 const TITEL_SYMBOOL: &str = "SAL-VERWIJZING_ONDERSCHRIFT_DOORSNEDE-SO";
 const NOEMER: &str = "50";
@@ -1382,6 +1409,7 @@ fn teken(
     (as_x, nap_y): (f64, f64),
     tekststijl: &str,
     middelen: &Middelen,
+    ontwerp: Ontwerp,
 ) -> Result<(Tekening, Vec<String>), String> {
     let legenda = legenda::lees_legenda(doc, &legendastijl::huidig());
     let mut let_op = Vec::new();
@@ -1427,13 +1455,9 @@ fn teken(
         ));
     }
     let hoogte = |p: &Punt| p.hoogte.unwrap_or_default();
-    // Een voorontwerp: geen banden en geen enkele arcering. Het materiaal en de
-    // opbouw staan dan nog niet vast; het profiel laat zien waar elke strook voor is.
-    let functies = punten.iter().any(|p| p.geraden)
-        && punten.windows(2).all(|w| {
-            let m = op_lijn((w[0].s + w[1].s) / 2.0);
-            is_band(w) || verharding_op(doc, m.0, m.1).is_none_or(|h| h.is_solid)
-        });
+    // In een voorontwerp staan het materiaal en de opbouw nog niet vast; het
+    // profiel laat dan zien waar elke strook voor is.
+    let functies = ontwerp == Ontwerp::Vo;
     let hoogste = punten.iter().map(hoogte).fold(f64::NEG_INFINITY, f64::max);
     let niveau = match (functies, hoogtes_bekend) {
         (true, true) => (hoogste + AANKLEDING_HOOG).ceil(),
@@ -1558,6 +1582,8 @@ fn teken(
                 let maat = plaat.map_or_else(String::new, |p| p.2.soort.clone());
                 (None, maat, PLAAT_DIKTE)
             }
+            // Het materiaal komt niet in beeld en hoeft dus ook niet bekend te zijn.
+            (_, Some(_)) if functies => (None, String::new(), STEEN_DIKTE),
             (_, Some(h)) => {
                 let (tekst, dikte) = verharding(&h.pattern.name, &legenda).ok_or_else(|| {
                     format!(
@@ -1605,12 +1631,7 @@ fn teken(
             dikte,
         });
     }
-    if functies {
-        let_op.push(
-            "er staan geen banden en arceringen in de situatie, dus dit is een profiel voor een voorontwerp: wel de functies, niet het materiaal en de opbouw"
-                .to_string(),
-        );
-    } else if !aangenomen.is_empty() {
+    if !functies && !aangenomen.is_empty() {
         let_op.push(format!(
             "geen arcering in de situatie, dus aangenomen: {}",
             aangenomen.join("; ")
@@ -1827,8 +1848,8 @@ fn teken(
         } else {
             ", in\u{a0}specie"
         };
-        // Een aangenomen maat komt niet in het profiel.
-        let tekst = if achter.geraden {
+        // Een aangenomen maat komt niet in het profiel, en in een VO telt alleen wat het is.
+        let tekst = if achter.geraden || functies {
             let soort = maat.naam.split(' ').next().unwrap_or_default();
             format!("{soort}{in_wat}")
         } else {
@@ -1847,10 +1868,14 @@ fn teken(
         smalle.push((
             (x(l.s) + x(r.s)) / 2.0,
             y(hoogte(l)) - 0.04,
-            vec![
-                format!("{streks} strek bss, kf"),
-                format!("molgoot, {kleur}"),
-            ],
+            if functies {
+                vec!["molgoot".to_string()]
+            } else {
+                vec![
+                    format!("{streks} strek bss, kf"),
+                    format!("molgoot, {kleur}"),
+                ]
+            },
             l.s < as_s,
         ));
     }
@@ -2661,7 +2686,14 @@ fn teken(
         let mut vlakken: Vec<(Functie, f64, f64)> = vec![(Functie::Rijbaan, rijbaan.0, rijbaan.1)];
         vlakken.extend(op_de_strook);
         for (functie, l, r) in vlakken {
-            for (symbool, s) in aankleding(functie, l, r) {
+            let mut staat = aankleding(functie, l, r);
+            if staat.is_empty() && functie == Functie::Parkeren {
+                // Een goot langs het vak hoort bij de ruimte voor de auto.
+                let links = goten.iter().find(|g| g.1.s == l).map_or(l, |g| g.0.s);
+                let rechts = goten.iter().find(|g| g.0.s == r).map_or(r, |g| g.1.s);
+                staat = aankleding(functie, links, rechts);
+            }
+            for (symbool, s) in staat {
                 let hoog = y(maaiveld(s));
                 let plek = Vector3::new(x(s), hoog, 0.0);
                 let mut blok = Insert::new(symbool.to_string(), plek);
@@ -2781,21 +2813,18 @@ fn doorsnedelijn(e: &EntityType, lijnen: &[EntityType]) -> Option<[acadrust::typ
 
 /// Laat eerst de doorsnedelijn aanwijzen en dan de plek van het profiel.
 struct ProfielCommando {
+    ontwerp: Ontwerp,
     lijn: Option<Handle>,
     keuze: Arc<Mutex<Option<Aangewezen>>>,
 }
 
 impl InteractiveCommand for ProfielCommando {
     fn prompt(&self) -> String {
-        match self.lijn {
-            None => {
-                "NLCS dwarsprofiel: klik op de doorsnedelijn, of op de letter aan het eind ervan"
-            }
-            Some(_) => {
-                "NLCS dwarsprofiel: klik op een lege plek; het profiel komt daar recht onder"
-            }
-        }
-        .to_string()
+        let wat = match self.lijn {
+            None => "klik op de doorsnedelijn, of op de letter aan het eind ervan",
+            Some(_) => "klik op een lege plek; het profiel komt daar recht onder",
+        };
+        format!("NLCS dwarsprofiel {}: {wat}", self.ontwerp.naam())
     }
 
     fn needs_object_pick(&self) -> bool {
@@ -2815,15 +2844,20 @@ impl InteractiveCommand for ProfielCommando {
         let Some(lijn) = self.lijn else {
             return CommandStep::NeedPoint;
         };
-        *self.keuze.lock().unwrap() = Some(Aangewezen::Dwarsprofiel(lijn, plek));
+        *self.keuze.lock().unwrap() = Some(Aangewezen::Dwarsprofiel(self.ontwerp, lijn, plek));
         CommandStep::Done
     }
 }
 
 impl NlcsOpentoolPlugin {
-    pub(super) fn start_dwarsprofiel(state: &PluginState, host: &mut dyn HostApi) {
+    pub(super) fn start_dwarsprofiel(
+        state: &PluginState,
+        host: &mut dyn HostApi,
+        ontwerp: Ontwerp,
+    ) {
         *state.wizard.aangewezen.lock().unwrap() = None;
         host.start_interactive(Box::new(ProfielCommando {
+            ontwerp,
             lijn: None,
             keuze: Arc::clone(&state.wizard.aangewezen),
         }));
@@ -2832,15 +2866,19 @@ impl NlcsOpentoolPlugin {
     pub(super) fn maak_dwarsprofiel(
         state: &mut PluginState,
         host: &mut dyn HostApi,
+        ontwerp: Ontwerp,
         lijn: Handle,
         plek: [f64; 3],
     ) {
         host.begin_undo_group("NLCS dwarsprofiel");
-        let uitkomst = Self::probeer_dwarsprofiel(state, host, lijn, plek);
+        let uitkomst = Self::probeer_dwarsprofiel(state, host, ontwerp, lijn, plek);
         host.end_undo_group();
         match uitkomst {
             Ok(let_op) => {
-                let mut melding = "NLCS dwarsprofiel: getekend op schaal 1:50.".to_string();
+                let mut melding = format!(
+                    "NLCS dwarsprofiel {}: getekend op schaal 1:50.",
+                    ontwerp.naam()
+                );
                 for punt in let_op {
                     melding.push_str(&format!(" Let op: {punt}."));
                 }
@@ -2857,6 +2895,7 @@ impl NlcsOpentoolPlugin {
     fn probeer_dwarsprofiel(
         state: &mut PluginState,
         host: &mut dyn HostApi,
+        ontwerp: Ontwerp,
         lijn: Handle,
         plek: [f64; 3],
     ) -> Result<Vec<String>, String> {
@@ -2905,6 +2944,7 @@ impl NlcsOpentoolPlugin {
             (plek[0], 0.0),
             &tekststijl.name,
             &middelen,
+            ontwerp,
         )?;
         // Onder het klikpunt en niet erop: een klik te veel pakte anders de
         // N.A.P.-lijn op en verschoof die.
@@ -2943,6 +2983,7 @@ impl NlcsOpentoolPlugin {
             (plek[0], nap_y),
             &tekststijl.name,
             &middelen,
+            ontwerp,
         )?;
         // De aankleding staat er nog met de naam van het symbool; nu het echte blok.
         let mut blokken: HashMap<String, Option<String>> = HashMap::new();
@@ -3415,7 +3456,15 @@ mod tests {
             platen: Vec::new(),
         };
         let lijn = [Vector2::new(0.0, 0.0), Vector2::new(16.0, 0.0)];
-        let (t, let_op) = teken(&kale_situatie(), lijn, (0.0, 0.0), "T", &middelen).unwrap();
+        let (t, let_op) = teken(
+            &kale_situatie(),
+            lijn,
+            (0.0, 0.0),
+            "T",
+            &middelen,
+            Ontwerp::Do,
+        )
+        .unwrap();
         let teksten: Vec<String> = t
             .objecten
             .iter()
@@ -3516,7 +3565,7 @@ mod tests {
     }
 
     /// Alle teksten van het profiel, en wat de tool meldt.
-    fn profiel(doc: &Document) -> (Vec<String>, String) {
+    fn profiel(doc: &Document, ontwerp: Ontwerp) -> (Vec<String>, String) {
         let middelen = Middelen {
             maatstijl: "M".into(),
             bandblokken: HashMap::new(),
@@ -3524,7 +3573,7 @@ mod tests {
             platen: Vec::new(),
         };
         let lijn = [Vector2::new(0.0, 0.0), Vector2::new(25.0, 0.0)];
-        let (t, let_op) = teken(doc, lijn, (0.0, 0.0), "T", &middelen).unwrap();
+        let (t, let_op) = teken(doc, lijn, (0.0, 0.0), "T", &middelen, ontwerp).unwrap();
         let teksten = t.objecten.iter().filter_map(|e| match e {
             EntityType::MText(m) => Some(m.value.replace("\\~", " ")),
             EntityType::Text(t) => Some(t.value.clone()),
@@ -3557,7 +3606,7 @@ mod tests {
                 (2025, "OPSLUITBAND_100X200-G"),
             ]
         );
-        let (teksten, let_op) = profiel(&doc);
+        let (teksten, let_op) = profiel(&doc, Ontwerp::Vo);
         for naam in ["rijbaan", "parkeren", "trottoir", "hoogte onbekend"] {
             assert!(teksten.iter().any(|t| t == naam), "{naam}: {teksten:?}");
         }
@@ -3578,7 +3627,7 @@ mod tests {
             platen: Vec::new(),
         };
         let lijn = [Vector2::new(0.0, 0.0), Vector2::new(25.0, 0.0)];
-        let (t, let_op) = teken(&doc, lijn, (10.0, 0.0), "T", &middelen).unwrap();
+        let (t, let_op) = teken(&doc, lijn, (10.0, 0.0), "T", &middelen, Ontwerp::Vo).unwrap();
         let symbolen: Vec<(&str, i64)> = t
             .objecten
             .iter()
@@ -3609,11 +3658,48 @@ mod tests {
             let heeft = |e: &EntityType| e.common().layer.starts_with(&format!("{laag}-"));
             assert!(!t.objecten.iter().any(heeft), "{laag}");
         }
-        let (teksten, _) = profiel(&doc);
+        let (teksten, _) = profiel(&doc, Ontwerp::Vo);
         assert!(!teksten
             .iter()
             .any(|t| t.contains("bss") || t.contains("dik ")));
-        assert!(let_op[0].contains("voorontwerp"), "{let_op:?}");
+        assert!(!let_op.join(" ").contains("bss"), "{let_op:?}");
+        // Dezelfde situatie als DO: wel het materiaal, geen auto.
+        let (teksten, let_op) = profiel(&doc, Ontwerp::Do);
+        assert!(teksten.iter().any(|t| t.contains("bss")), "{teksten:?}");
+        assert!(let_op.contains("bss, kf in keperverband"), "{let_op}");
+    }
+
+    #[test]
+    fn vo_noemt_ook_bij_getekende_banden_geen_materiaal() {
+        let (teksten, _) = profiel(&kale_situatie(), Ontwerp::Vo);
+        for naam in ["rijbaan", "parkeren", "trottoir", "trottoirband", "molgoot"] {
+            assert!(teksten.iter().any(|t| t == naam), "{naam}: {teksten:?}");
+        }
+        for fout in ["bss", "kleur", "130/150", "dik ", "menggranulaat"] {
+            assert!(
+                !teksten.iter().any(|t| t.contains(fout)),
+                "{fout}: {teksten:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn een_geparkeerde_auto_mag_op_de_goot_staan() {
+        // Het vak is 4,58 m, met de goot erbij 5,00 m.
+        let middelen = Middelen {
+            maatstijl: "M".into(),
+            bandblokken: HashMap::new(),
+            titel: None,
+            platen: Vec::new(),
+        };
+        let lijn = [Vector2::new(0.0, 0.0), Vector2::new(16.0, 0.0)];
+        let doc = kale_situatie();
+        let (t, _) = teken(&doc, lijn, (10.0, 0.0), "T", &middelen, Ontwerp::Vo).unwrap();
+        let plek = t.objecten.iter().find_map(|e| match e {
+            EntityType::Insert(i) if i.block_name == AUTO_OPZIJ => Some(i.insert_point.x),
+            _ => None,
+        });
+        assert!(plek.is_some_and(|x| (x - 2.32).abs() < 0.01), "{plek:?}");
     }
 
     #[test]
@@ -3652,7 +3738,7 @@ mod tests {
         for (plek, verwacht) in plekken.iter().zip([6.9, 7.0, 10.0, 13.0, 13.1]) {
             assert!((plek - verwacht).abs() < 1e-9, "{plekken:?}");
         }
-        let (teksten, let_op) = profiel(&doc);
+        let (teksten, let_op) = profiel(&doc, Ontwerp::Vo);
         assert!(teksten.iter().any(|t| t == "opsluitband"), "{teksten:?}");
         assert!(let_op.contains("opsluitband 100x200"));
     }

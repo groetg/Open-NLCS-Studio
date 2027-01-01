@@ -192,7 +192,7 @@ static MANIFEST: PluginManifest = PluginManifest {
     api_version: ApiVersion::CURRENT,
     ribbon_order: 70,
     xdata_apps: &["OPEN_NLCS_STUDIO", klic::XDATA_KLIC],
-    command_prefixes: &["NLCS_", "LEGENDA", "DWARSPROFIEL", "KLIC", "NLCSCONTROLE"],
+    command_prefixes: &["NLCS_", "LEGENDA", "KLIC", "NLCSCONTROLE"],
 };
 
 const PANEL_ID: &str = "nlcs_laag";
@@ -4542,7 +4542,7 @@ enum Aangewezen {
     Legenda(Vec<Handle>, [f64; 3]),
     LegendaStijl(Box<legendastijl::StijlOpdracht>),
     /// De doorsnedelijn en de plek van het profiel.
-    Dwarsprofiel(Handle, [f64; 3]),
+    Dwarsprofiel(dwarsprofiel::Ontwerp, Handle, [f64; 3]),
     /// Uit `LaagDialoog`: de laag en de nieuwe afspraak (`None`: geen afspraak),
     /// of waarom de keuze niet kan.
     Laagafspraak {
@@ -13546,8 +13546,12 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 Self::start_legendastijl(&mut self.state.lock().unwrap(), host);
                 true
             }
-            dwarsprofiel::CMD_DWARSPROFIEL | "DWARSPROFIEL" => {
-                Self::start_dwarsprofiel(&self.state.lock().unwrap(), host);
+            dwarsprofiel::CMD_VO | dwarsprofiel::CMD_DO if dwarsprofiel::aan() => {
+                let ontwerp = match cmd {
+                    dwarsprofiel::CMD_VO => dwarsprofiel::Ontwerp::Vo,
+                    _ => dwarsprofiel::Ontwerp::Do,
+                };
+                Self::start_dwarsprofiel(&self.state.lock().unwrap(), host, ontwerp);
                 true
             }
             CMD_TALUD => {
@@ -14381,8 +14385,8 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 Some(Aangewezen::LegendaStijl(opdracht)) => {
                     Self::neem_legendastijl_over(state, host, &opdracht)
                 }
-                Some(Aangewezen::Dwarsprofiel(lijn, plek)) => {
-                    Self::maak_dwarsprofiel(state, host, lijn, plek)
+                Some(Aangewezen::Dwarsprofiel(ontwerp, lijn, plek)) => {
+                    Self::maak_dwarsprofiel(state, host, ontwerp, lijn, plek)
                 }
                 Some(Aangewezen::EigenObject { nieuw, bedrijf }) => {
                     Self::voeg_eigen_object_toe(state, host, nieuw, bedrijf);

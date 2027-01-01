@@ -284,7 +284,7 @@ const KEUZE_NIEUW: &str = "nlcs_versie_nieuw";
 
 /// Commando's die iets op een NLCS-laag zetten. Daarvoor moet vaststaan volgens
 /// welke versie de tekening is; de knoppen onder de boom horen hier ook bij.
-pub(super) const TEKENT: [&str; 14] = [
+pub(super) const TEKENT: [&str; 15] = [
     CMD_ARCERING_START,
     CMD_VLAKVULLING_START,
     CMD_TEKST_START,
@@ -293,7 +293,8 @@ pub(super) const TEKENT: [&str; 14] = [
     talud::CMD_TALUD,
     status::CMD_STATUS_WIJZIGEN,
     legenda::CMD_LEGENDA,
-    dwarsprofiel::CMD_DWARSPROFIEL,
+    dwarsprofiel::CMD_VO,
+    dwarsprofiel::CMD_DO,
     klic::CMD_KLIC,
     bgt::CMD_BGT,
     bron::CMD_KADASTER,
