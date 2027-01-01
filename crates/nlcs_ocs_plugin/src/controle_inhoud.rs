@@ -7,7 +7,7 @@ use super::*;
 use std::collections::BTreeMap;
 
 /// De teksthoogtes in de tabel ZZ van de NLCS (5.0.2 en 5.2), in mm op papier.
-const HOOGTES: [(&str, f64); 6] = [
+pub(super) const HOOGTES: [(&str, f64); 6] = [
     ("T18", 1.8),
     ("T25", 2.5),
     ("T30", 3.0),
@@ -17,11 +17,11 @@ const HOOGTES: [(&str, f64); 6] = [
 ];
 
 /// Een stijlnaam uit elkaar gehaald (Formele Beschrijving §4.5.12 en §4.6.7).
-struct Stijlnaam {
+pub(super) struct Stijlnaam {
     /// Tekeneenheden per mm op papier; `None` bij een annotatieve stijl en
     /// zonder schaal in de naam.
-    factor: Option<f64>,
-    hoogte: (&'static str, f64),
+    pub(super) factor: Option<f64>,
+    pub(super) hoogte: (&'static str, f64),
     rest: String,
 }
 
@@ -55,7 +55,7 @@ fn teksthoogte(deel: &str) -> Option<((&'static str, f64), String)> {
 }
 
 /// `Ok(None)` voor `NLCS-ISO` zonder schaal en hoogte.
-fn tekststijl(naam: &str) -> Result<Option<Stijlnaam>, ()> {
+pub(super) fn tekststijl(naam: &str) -> Result<Option<Stijlnaam>, ()> {
     let naam = naam.to_uppercase();
     let rest = ["NLCS-ISO", "NLCS-RVV"]
         .iter()
@@ -83,7 +83,7 @@ fn tekststijl(naam: &str) -> Result<Option<Stijlnaam>, ()> {
     }
 }
 
-fn maatstijl(naam: &str) -> Option<Stijlnaam> {
+pub(super) fn maatstijl(naam: &str) -> Option<Stijlnaam> {
     let naam = naam.to_uppercase();
     let stijl = naam.strip_prefix("NLCS-").and_then(stijlnaam)?;
     let rest = stijl.rest.strip_prefix('-')?;
@@ -100,7 +100,7 @@ fn maatstijl(naam: &str) -> Option<Stijlnaam> {
 }
 
 /// De objecten waar de NLCS dit symbool in deze hoofdgroep bij noemt.
-fn objecten_bij_symbool(hoofdgroep: &str, stam: &str) -> Vec<&'static str> {
+pub(super) fn objecten_bij_symbool(hoofdgroep: &str, stam: &str) -> Vec<&'static str> {
     let Some(objecten) = official_symbol_map().get(hoofdgroep) else {
         return Vec::new();
     };
@@ -137,10 +137,10 @@ struct TekstZonderSchaal {
     handle: Handle,
 }
 
-/// Wat er op een laag met dit element niet hoort.
-fn hoort_niet(entiteit: &EntityType, element: &str) -> Option<&'static str> {
+/// Wat voor soort object dit is; `None` als er geen regel voor is.
+pub(super) fn soort_object(entiteit: &EntityType) -> Option<&'static str> {
     use EntityType as E;
-    let wat = match entiteit {
+    Some(match entiteit {
         E::Text(_) | E::MText(_) => "tekst",
         E::Dimension(_) => "maatvoering",
         E::Hatch(hatch) if hatch.is_solid => "vlakvulling",
@@ -157,7 +157,12 @@ fn hoort_niet(entiteit: &EntityType, element: &str) -> Option<&'static str> {
         | E::Ellipse(_)
         | E::Spline(_) => "lijnwerk",
         _ => return None,
-    };
+    })
+}
+
+/// Wat er op een laag met dit element niet hoort.
+pub(super) fn hoort_niet(entiteit: &EntityType, element: &str) -> Option<&'static str> {
+    let wat = soort_object(entiteit)?;
     // Een blok kan van alles zijn, en bij tekst hoort soms een lijn.
     let mag: &[&str] = match element.chars().next()? {
         'G' => &["lijnwerk", "symbool of blok"],

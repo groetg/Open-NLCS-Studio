@@ -202,7 +202,7 @@ impl Tekening {
 impl NlcsOpentoolPlugin {
     /// Zorgt dat een laag bestaat, met de eigenschappen uit de NLCS (of van het
     /// bedrijf). Een laag die er al is, blijft zoals hij is.
-    fn zorg_voor_laag(
+    pub(super) fn zorg_voor_laag(
         state: &mut PluginState,
         host: &mut dyn HostApi,
         naam: &str,

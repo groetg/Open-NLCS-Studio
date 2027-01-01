@@ -1,0 +1,660 @@
+//! Bij elke fout uit de NLCS-controle een voorstel, en het uitvoeren ervan.
+//! Alleen wat zeker is wordt voorgesteld; anders kiest de gebruiker zelf het
+//! object, of staat er wat er te doen is.
+
+use super::controle::{beoordeel_naam, dikte_oordeel, hoort, vaste_waarden};
+use super::controle::{Bevinding, Naam, Punt, Soort};
+use super::controle_inhoud::{hoort_niet, objecten_bij_symbool, soort_object, HOOGTES};
+use super::controle_inhoud::{maatstijl, tekststijl};
+use super::*;
+use std::collections::BTreeMap;
+
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum Voorstel {
+    /// De laag krijgt deze naam. Bestaat die al, dan gaan de objecten erheen.
+    Hernoem(String),
+    Lijntype(String),
+    Lijndikte(f64),
+    /// "kleur", "lijntype" of "lijndikte" weer volgens de laag.
+    VolgensLaag(&'static str),
+    /// Alleen de gevonden objecten naar deze laag.
+    Verplaats(String),
+    /// De hoogte op papier, en de schaal als de stijl die niet noemt.
+    Teksthoogte(f64, Option<f64>),
+    /// Hetzelfde symbool, in de versie voor deze status.
+    Symbool(String),
+    Stijlnaam(TableStyleKind, String),
+    /// Naar het object dat de gebruiker in het paneel kiest.
+    Kies,
+    /// Alleen uitleg, geen knop.
+    Advies(&'static str),
+}
+
+impl Voorstel {
+    /// Of het zonder keuze van de gebruiker kan.
+    pub(super) fn zeker(&self) -> bool {
+        !matches!(self, Self::Kies | Self::Advies(_))
+    }
+
+    pub(super) fn knop(&self) -> Option<&'static str> {
+        match self {
+            Self::Advies(_) => None,
+            Self::Kies => Some("Naar gekozen object"),
+            _ => Some("Los op"),
+        }
+    }
+
+    pub(super) fn tekst(&self) -> String {
+        match self {
+            Self::Hernoem(naar) => format!("Hernoem de laag naar {naar}"),
+            Self::Lijntype(naam) => format!("Geef de laag lijntype {naam}"),
+            Self::Lijndikte(dikte) => format!("Geef de laag lijndikte {dikte:.2}"),
+            Self::VolgensLaag(wat) => format!("Zet de {wat} op Volgens laag"),
+            Self::Verplaats(naar) => format!("Verplaats naar {naar}"),
+            Self::Teksthoogte(mm, _) => format!("Maak de tekst {mm:.1} mm hoog op papier"),
+            Self::Symbool(naam) => format!("Vervang door {naam}"),
+            Self::Stijlnaam(_, naar) => format!("Hernoem de stijl naar {naar}"),
+            Self::Kies => "Kies op de tab Tekenen het juiste object".to_string(),
+            Self::Advies(tekst) => (*tekst).to_string(),
+        }
+    }
+}
+
+/// Het element waar dit soort object op hoort. Bij tekst hangt het van de hoogte af.
+fn element_voor(wat: &str) -> Option<&'static str> {
+    Some(match wat {
+        "lijnwerk" => "G",
+        "symbool of blok" => "S",
+        "arcering" => "A",
+        "vlakvulling" => "V",
+        "maatvoering" => "M",
+        _ => return None,
+    })
+}
+
+/// Een goede naam voor een laag met een foute naam. Alleen vaste reparaties, en
+/// alleen als de uitkomst volgens de NLCS is opgebouwd. `element` is wat erop staat.
+fn herstel_naam(laag: &str, discipline: Option<&str>, element: Option<&str>) -> Option<String> {
+    let mut delen: Vec<String> = laag.split('-').map(|d| d.trim().to_string()).collect();
+    let status = delen.first()?.to_uppercase();
+    let letter = status.get(..1)?.to_string();
+    delen[0] = match status.get(1..)?.parse::<u8>() {
+        Ok(nummer @ 1..=99) => format!("{letter}{nummer:02}"),
+        _ => status,
+    };
+    let tweede = delen.get(1)?.to_uppercase();
+    let bekend = |codes: &[String], code: &str| codes.iter().any(|c| c == code);
+    if bekend(discipline_codes(), &tweede) {
+        delen[1] = tweede;
+    } else if bekend(hoofdgroep_codes(), &tweede) {
+        // De discipline is vergeten: N-GR-GROENVAK-G.
+        delen[1] = tweede;
+        delen.insert(1, discipline?.to_string());
+    }
+    if let Some(groep) = delen.get_mut(2) {
+        *groep = groep.to_uppercase();
+    }
+    if delen.get(2).is_some_and(|groep| groep == "AL") {
+        delen[0] = "X".to_string();
+        delen[1] = "XX".to_string();
+    }
+    for deel in delen.iter_mut().skip(3) {
+        while deel.contains("__") {
+            *deel = deel.replace("__", "_");
+        }
+        *deel = deel.trim_matches('_').to_string();
+    }
+    delen.retain(|deel| !deel.is_empty());
+    let mut kansen = vec![delen.join("-")];
+    let (laatste, rest) = delen.split_last()?;
+    let is_element = |deel: &str| {
+        let hoogte = HOOGTES.iter().any(|(code, _)| *code == deel);
+        hoogte
+            || matches!(
+                deel,
+                "G" | "S" | "A" | "V" | "M" | "GD" | "SD" | "AD" | "GN"
+            )
+    };
+    let voorlaatste = rest.last().filter(|deel| is_element(deel));
+    if let Some(voorlaatste) = voorlaatste {
+        // Er staat nog iets achter het element: een schaal die daar niet mag, of
+        // een deel van de naam.
+        if laatste.chars().all(|c| c.is_ascii_digit()) {
+            kansen.push(rest.join("-"));
+        } else {
+            let object = rest[..rest.len() - 1].join("-");
+            kansen.push(format!("{object}_{laatste}-{voorlaatste}"));
+        }
+    } else if laatste
+        .strip_suffix('D')
+        .is_some_and(|hoogte| hoogte.starts_with('T') && is_element(hoogte))
+    {
+        // Tekst heeft geen doorsnede: T25D.
+        kansen.push(kansen[0].trim_end_matches('D').to_string());
+    } else if let Some(element) = element.filter(|_| !is_element(laatste) && delen.len() > 3) {
+        // Zonder element, of met een element dat niet bestaat.
+        if delen.len() > 4 && laatste.len() <= 4 {
+            kansen.push(format!("{}-{element}", rest.join("-")));
+        }
+        kansen.push(format!("{}-{element}", delen.join("-")));
+    }
+    kansen
+        .into_iter()
+        .find(|naam| naam != laag && beoordeel_naam(naam).is_ok())
+}
+
+/// Dezelfde laag met een ander element, in aanzicht of in doorsnede.
+fn met_element(naam: &Naam, element: &str) -> Option<String> {
+    let plek = naam.laagnaam.rfind(&format!("-{}", naam.element))?;
+    let doorsnede = naam.element.ends_with('D') && matches!(element, "G" | "S" | "A");
+    let letter = if doorsnede { "D" } else { "" };
+    let nieuw = format!("{}-{element}{letter}", &naam.laagnaam[..plek]);
+    beoordeel_naam(&nieuw).is_ok().then_some(nieuw)
+}
+
+/// Wat er over de hele tekening bekend moet zijn om een voorstel te doen.
+struct Tekening<'a> {
+    doc: &'a acadrust::CadDocument,
+    eigen: &'a GlobalOverrideStore,
+    discipline: Option<String>,
+    /// De schaal, als alle stijlen in de tekening dezelfde noemen.
+    schaal: Option<f64>,
+    symbolen: Vec<SymbolEntry>,
+}
+
+impl Tekening<'_> {
+    fn objecten<'b>(&'b self, bevinding: &'b Bevinding) -> impl Iterator<Item = &'b EntityType> {
+        let handles = bevinding.handles.iter();
+        handles.filter_map(|handle| self.doc.get_entity(*handle))
+    }
+
+    /// De hoogtecode van een tekst, zoals T25: uit de stijl, of uit de hoogte.
+    fn tekstcode(&self, entiteit: &EntityType) -> Option<&'static str> {
+        let (stijl, hoogte) = match entiteit {
+            EntityType::Text(t) => (&t.style, t.height),
+            EntityType::MText(t) => (&t.style, t.height),
+            _ => return None,
+        };
+        let gelezen = tekststijl(stijl).ok().flatten();
+        if let Some(stijl) = gelezen {
+            return Some(stijl.hoogte.0);
+        }
+        let papier = hoogte / self.schaal?;
+        let past = HOOGTES.iter().find(|(_, mm)| (mm - papier).abs() <= 0.05);
+        past.map(|(code, _)| *code)
+    }
+
+    /// Het ene element waar alles in `bevinding` op past.
+    fn element(&self, bevinding: &Bevinding) -> Option<&'static str> {
+        let mut uit = None;
+        for entiteit in self.objecten(bevinding) {
+            let element = match soort_object(entiteit)? {
+                "tekst" => self.tekstcode(entiteit)?,
+                wat => element_voor(wat)?,
+            };
+            if *uit.get_or_insert(element) != element {
+                return None;
+            }
+        }
+        uit
+    }
+
+    fn laageigenschap(&self, bevinding: &Bevinding) -> Option<Voorstel> {
+        let naam = beoordeel_naam(&bevinding.laag).ok()?;
+        let hoort = hoort(&naam, &bevinding.laag, self.eigen);
+        let (dikte, lijntype) = match &hoort {
+            Some(h) => (Some(h.nlcs.lijndikte), Some(h.eigen.lijntype.clone())),
+            None => vaste_waarden(&naam.element, &naam.laag.status),
+        };
+        if bevinding.punt == Punt::Lijntype {
+            return Some(Voorstel::Lijntype(match lijntype?.trim() {
+                "" => "Continuous".to_string(),
+                naam => naam.to_string(),
+            }));
+        }
+        let nlcs = dikte?;
+        // De eigen dikte van de gebruiker of het bedrijf, als die mag.
+        let eigen = hoort.map(|h| h.eigen.lijndikte).filter(|eigen| {
+            let waarde = LineWeight::from_value((eigen * 100.0).round() as i16);
+            dikte_oordeel(nlcs, &naam.element, waarde).is_none_or(|(s, _)| s != Soort::Fout)
+        });
+        Some(Voorstel::Lijndikte(eigen.unwrap_or(nlcs)))
+    }
+
+    fn teksthoogte(&self, bevinding: &Bevinding) -> Option<Voorstel> {
+        let naam = beoordeel_naam(&bevinding.laag).ok()?;
+        let eerste = self.objecten(bevinding).next()?;
+        let stijl = match eerste {
+            EntityType::Text(t) => &t.style,
+            EntityType::MText(t) => &t.style,
+            _ => return None,
+        };
+        let stijl = tekststijl(stijl).ok().flatten();
+        if let Some(stijl) = stijl.as_ref().filter(|s| s.hoogte.0 != naam.element) {
+            // De stijl is voor een andere hoogte: dan hoort hij op die laag.
+            return met_element(&naam, stijl.hoogte.0).map(Voorstel::Verplaats);
+        }
+        let mm = HOOGTES.iter().find(|(code, _)| *code == naam.element)?.1;
+        let factor = stijl.and_then(|stijl| stijl.factor).or(self.schaal)?;
+        Some(Voorstel::Teksthoogte(mm, Some(factor)))
+    }
+
+    fn symbool(&self, bevinding: &Bevinding) -> Option<Voorstel> {
+        let naam = beoordeel_naam(&bevinding.laag).ok()?;
+        let Some(EntityType::Insert(blok)) = self.objecten(bevinding).next() else {
+            return None;
+        };
+        let symbool = naam_van_blok(&blok.block_name).to_uppercase();
+        let ander = symbool_voor_status(&symbool, &naam.laag.status, &self.symbolen)
+            .filter(|entry| bevinding.tekst.contains("voor status") && entry.path.is_file());
+        if let Some(ander) = ander {
+            return (!ander.name.eq_ignore_ascii_case(&symbool))
+                .then(|| Voorstel::Symbool(ander.name.clone()));
+        }
+        let (_, groep) = bevinding.tekst.split_once("op een laag van hoofdgroep ")?;
+        let groep = groep.get(..2)?;
+        let stam = symboolstam(zonder_nieuw(&symbool)).to_string();
+        // Alleen als de NLCS het symbool bij precies een object noemt.
+        let [object] = objecten_bij_symbool(groep, &stam)[..] else {
+            return None;
+        };
+        // Status (met substatus) en discipline blijven.
+        let begin: Vec<_> = naam.laagnaam.splitn(3, '-').take(2).collect();
+        let nieuw = format!("{}-{groep}-{object}-{}", begin.join("-"), naam.element);
+        beoordeel_naam(&nieuw)
+            .is_ok_and(|naam| naam.object.is_some())
+            .then_some(Voorstel::Verplaats(nieuw))
+    }
+
+    fn bij(&self, bevinding: &Bevinding) -> Voorstel {
+        let laag = bevinding.laag.as_str();
+        let zeker = match bevinding.punt {
+            Punt::Laagnaam | Punt::Algemeen => {
+                let element = self.element(bevinding);
+                herstel_naam(laag, self.discipline.as_deref(), element).map(Voorstel::Hernoem)
+            }
+            Punt::Lijntype | Punt::Lijndikte => self.laageigenschap(bevinding),
+            Punt::VolgensLaag => ["kleur", "lijntype", "lijndikte"]
+                .into_iter()
+                .find(|wat| bevinding.tekst.contains(&format!("eigen {wat}")))
+                .map(Voorstel::VolgensLaag),
+            Punt::Element => beoordeel_naam(laag)
+                .ok()
+                .zip(self.element(bevinding))
+                .and_then(|(naam, element)| met_element(&naam, element))
+                .map(Voorstel::Verplaats),
+            Punt::Teksthoogte => self.teksthoogte(bevinding),
+            Punt::Symbool => self.symbool(bevinding),
+            Punt::Stijlnaam => {
+                let cursief = laag.len().checked_sub("_ITALIC".len()).and_then(|plek| {
+                    laag.get(plek..)?
+                        .eq_ignore_ascii_case("_ITALIC")
+                        .then(|| &laag[..plek])
+                });
+                cursief
+                    .map(|basis| format!("{basis}_CURSIEF"))
+                    .and_then(|naam| {
+                        match bevinding.tekst.starts_with("maatstijl") {
+                            true => maatstijl(&naam).map(|_| TableStyleKind::Dim),
+                            false => tekststijl(&naam).ok().map(|_| TableStyleKind::Text),
+                        }
+                        .map(|soort| Voorstel::Stijlnaam(soort, naam))
+                    })
+            }
+            Punt::Kleur | Punt::Lettertype => None,
+        };
+        zeker.unwrap_or(match bevinding.punt {
+            Punt::Laagnaam | Punt::Algemeen | Punt::Element => Voorstel::Kies,
+            Punt::Symbool if bevinding.tekst.contains("op een laag van hoofdgroep") => {
+                Voorstel::Kies
+            }
+            Punt::Symbool => Voorstel::Advies(
+                "Vervang het door een symbool of arcering van de NLCS op de tab Tekenen",
+            ),
+            Punt::Teksthoogte => Voorstel::Advies("Kies op de tab Tekenen de juiste teksthoogte"),
+            Punt::Stijlnaam => Voorstel::Advies(
+                "Kies op de tab Tekenen een stijl en neem die over met Eigenschappen overnemen",
+            ),
+            _ => Voorstel::Advies("Hiervoor is geen voorstel te geven"),
+        })
+    }
+}
+
+/// Bij elke bevinding een voorstel; `None` bij wat is toegestaan.
+pub(super) fn voorstellen(
+    doc: &acadrust::CadDocument,
+    eigen: &GlobalOverrideStore,
+    bevindingen: &[Bevinding],
+) -> Vec<Option<Voorstel>> {
+    if bevindingen.iter().all(|b| b.soort != Soort::Fout) {
+        return vec![None; bevindingen.len()];
+    }
+    let mut disciplines: BTreeMap<String, usize> = BTreeMap::new();
+    let mut schalen = Vec::new();
+    for entiteit in doc.entities() {
+        if let Some(laag) = LayerName::parse(&entiteit.common().layer)
+            .ok()
+            .filter(|laag| !matches!(laag.discipline.as_str(), "XX" | "OI"))
+            .filter(|laag| discipline_codes().contains(&laag.discipline))
+        {
+            *disciplines.entry(laag.discipline).or_default() += 1;
+        }
+        let factor = match entiteit {
+            EntityType::Text(t) => tekststijl(&t.style).ok().flatten().and_then(|s| s.factor),
+            EntityType::MText(t) => tekststijl(&t.style).ok().flatten().and_then(|s| s.factor),
+            EntityType::Dimension(d) => maatstijl(&d.base().style_name).and_then(|s| s.factor),
+            _ => None,
+        };
+        schalen.extend(factor);
+    }
+    schalen.sort_by(f64::total_cmp);
+    schalen.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+    let tekening = Tekening {
+        doc,
+        eigen,
+        discipline: disciplines
+            .into_iter()
+            .max_by_key(|(_, aantal)| *aantal)
+            .map(|(discipline, _)| discipline),
+        schaal: match schalen[..] {
+            [schaal] => Some(schaal),
+            _ => None,
+        },
+        symbolen: alle_symbolen(),
+    };
+    bevindingen
+        .iter()
+        .map(|b| (b.soort == Soort::Fout).then(|| tekening.bij(b)))
+        .collect()
+}
+
+impl NlcsOpentoolPlugin {
+    /// Voert de voorstellen uit als een stap voor Ongedaan maken. Geeft terug
+    /// hoeveel er gelukt zijn, en wat er misging.
+    pub(super) fn voer_voorstellen_uit(
+        state: &mut PluginState,
+        host: &mut dyn HostApi,
+        werk: Vec<(Bevinding, Voorstel)>,
+    ) -> (usize, Vec<String>) {
+        let (mut gelukt, mut fouten) = (0, Vec::new());
+        host.begin_undo_group("NLCS-controle: fouten oplossen");
+        for (bevinding, voorstel) in werk {
+            match Self::voer_uit(state, host, &bevinding, voorstel) {
+                Ok(()) => gelukt += 1,
+                Err(reden) => fouten.push(format!("{}: {reden}", bevinding.laag)),
+            }
+        }
+        host.end_undo_group();
+        (gelukt, fouten)
+    }
+
+    fn voer_uit(
+        state: &mut PluginState,
+        host: &mut dyn HostApi,
+        bevinding: &Bevinding,
+        voorstel: Voorstel,
+    ) -> Result<(), String> {
+        let (laag, handles) = (bevinding.laag.as_str(), bevinding.handles.as_slice());
+        let wijzig = |host: &mut dyn HostApi, config| {
+            host.table_operation(TableOperation::LayerModify { config })
+                .map(|_| ())
+        };
+        match voorstel {
+            Voorstel::Hernoem(naar) if host.document().layers.contains(&naar) => {
+                Self::verplaats(
+                    host,
+                    handles,
+                    |_| true,
+                    |e| {
+                        let gemeen = e.common_mut();
+                        gemeen.layer.clone_from(&naar);
+                        gemeen.layer_handle = None;
+                    },
+                )?;
+                // Zit er nog iets op, bijvoorbeeld in een blok, dan blijft hij.
+                let _ = host.table_operation(TableOperation::LayerDelete {
+                    name: laag.to_string(),
+                    erase_objects: false,
+                });
+                Ok(())
+            }
+            Voorstel::Hernoem(naar) => host
+                .table_operation(TableOperation::LayerRename {
+                    from: laag.to_string(),
+                    to: naar,
+                })
+                .map(|_| ()),
+            Voorstel::Lijntype(naam) => {
+                if !naam.eq_ignore_ascii_case("Continuous")
+                    && !Self::ensure_linetype_loaded(host, &naam)?
+                {
+                    return Err(format!("lijntype {naam} is niet gevonden"));
+                }
+                wijzig(
+                    host,
+                    LayerConfig {
+                        name: laag.to_string(),
+                        linetype: Some(naam),
+                        ..Default::default()
+                    },
+                )
+            }
+            Voorstel::Lijndikte(dikte) => wijzig(
+                host,
+                LayerConfig {
+                    name: laag.to_string(),
+                    lineweight: Some(LineWeight::from_value((dikte * 100.0).round() as i16)),
+                    ..Default::default()
+                },
+            ),
+            Voorstel::VolgensLaag(wat) => Self::verplaats(
+                host,
+                handles,
+                |_| true,
+                |e| {
+                    let gemeen = e.common_mut();
+                    match wat {
+                        "kleur" => {
+                            gemeen.color = Color::ByLayer;
+                            gemeen.color_name = None;
+                        }
+                        "lijntype" => {
+                            gemeen.linetype = String::new();
+                            gemeen.linetype_handle = None;
+                        }
+                        _ => gemeen.line_weight = LineWeight::ByLayer,
+                    }
+                },
+            ),
+            Voorstel::Verplaats(naar) => {
+                Self::laag_naast(state, host, laag, &naar)?;
+                Self::verplaats(host, handles, |_| true, |e| Self::zet_op_laag(e, &naar))
+            }
+            Voorstel::Teksthoogte(mm, factor) => {
+                let hoogte = mm * factor.ok_or("de schaal is niet bekend")?;
+                Self::verplaats(
+                    host,
+                    handles,
+                    |_| true,
+                    |e| match e {
+                        EntityType::Text(t) => t.height = hoogte,
+                        EntityType::MText(t) => t.height = hoogte,
+                        _ => {}
+                    },
+                )
+            }
+            Voorstel::Symbool(naam) => Self::vervang_symbool(state, host, handles, &naam),
+            Voorstel::Stijlnaam(kind, naar) => host
+                .table_operation(TableOperation::StyleRename {
+                    kind,
+                    from: laag.to_string(),
+                    to: naar,
+                })
+                .map(|_| ()),
+            Voorstel::Kies => {
+                let naar = Self::compose_layer(state)
+                    .map_err(|_| "kies eerst een object op de tab Tekenen".to_string())?
+                    .layer_name;
+                let element = beoordeel_naam(&naar)?.element;
+                let past = |e: &EntityType| hoort_niet(e, &element).is_none();
+                if !Self::maak_laag(state, host, false) {
+                    return Err(format!("de laag {naar} kon niet gemaakt worden"));
+                }
+                Self::verplaats(host, handles, past, |e| Self::zet_op_laag(e, &naar))
+                    .map_err(|reden| format!("{reden} (naar {naar})"))
+            }
+            Voorstel::Advies(tekst) => Err(tekst.to_string()),
+        }
+    }
+
+    /// Past de objecten aan die `mag` goedkeurt. Een fout als er een niet lukt of
+    /// niet past; de rest is dan wel gedaan.
+    fn verplaats(
+        host: &mut dyn HostApi,
+        handles: &[Handle],
+        mag: impl Fn(&EntityType) -> bool,
+        pas: impl Fn(&mut EntityType),
+    ) -> Result<(), String> {
+        let alle = host.entities_batch(handles)?.into_iter().flatten();
+        let (mut goed, rest): (Vec<_>, Vec<_>) = alle.partition(mag);
+        goed.iter_mut().for_each(pas);
+        let uitkomst = host.update_entities(goed);
+        let vast = uitkomst.iter().filter(|ok| !**ok).count();
+        if vast > 0 {
+            return Err(format!(
+                "{} niet te wijzigen; staat de laag op slot?",
+                controle::objecten(vast)
+            ));
+        }
+        match rest.len() {
+            0 => Ok(()),
+            n => Err(format!(
+                "{} blijven staan, die passen niet op een laag met dit element",
+                controle::objecten(n)
+            )),
+        }
+    }
+
+    /// Maakt laag `naar` als hij er niet is. Kent de NLCS het object niet, dan
+    /// met de kleur van de oude laag en de vaste dikte van het element.
+    fn laag_naast(
+        state: &mut PluginState,
+        host: &mut dyn HostApi,
+        van: &str,
+        naar: &str,
+    ) -> Result<(), String> {
+        if host.document().layers.contains(naar) {
+            return Ok(());
+        }
+        let naam = beoordeel_naam(naar)?;
+        let eigen = GlobalOverrideStore::default();
+        if hoort(&naam, naar, &eigen).is_some() && Self::zorg_voor_laag(state, host, naar).is_ok() {
+            return Ok(());
+        }
+        let oud = host.document().layers.get(van).cloned();
+        let (dikte, lijntype) = vaste_waarden(&naam.element, &naam.laag.status);
+        let lijntype = match lijntype {
+            Some(lijntype) if Self::ensure_linetype_loaded(host, &lijntype)? => Some(lijntype),
+            _ => None,
+        };
+        let gemaakt = host.add_layer(LayerConfig {
+            name: naar.to_string(),
+            color: oud.as_ref().map(|laag| laag.color),
+            linetype: lijntype,
+            lineweight: match dikte {
+                Some(dikte) => Some(LineWeight::from_value((dikte * 100.0).round() as i16)),
+                None => oud.map(|laag| laag.line_weight),
+            },
+            ..Default::default()
+        });
+        gemaakt
+            .map(|_| ())
+            .ok_or_else(|| format!("de laag {naar} kon niet gemaakt worden"))
+    }
+
+    fn vervang_symbool(
+        state: &mut PluginState,
+        host: &mut dyn HostApi,
+        handles: &[Handle],
+        naam: &str,
+    ) -> Result<(), String> {
+        let entries = alle_symbolen();
+        let plan = entries
+            .iter()
+            .find(|entry| entry.name.eq_ignore_ascii_case(naam))
+            .and_then(|entry| Some((entry, Self::prepare_direct_symbol(&entry.path, 1.0)?)));
+        let (entry, plan) = plan.ok_or_else(|| format!("symbool {naam} is niet te lezen"))?;
+        if plan.dynamisch {
+            state.wizard.self_started_command = Some("-INSERT".to_string());
+        }
+        let blok = Self::blok_van_plan(host, entry, plan.base, plan.entities, plan.dynamisch)
+            .ok_or_else(|| format!("symbool {naam} kon niet in de tekening komen"))?;
+        let oude = host.entities_batch(handles)?.into_iter().flatten();
+        let vervangen = oude
+            .filter_map(|entiteit| match entiteit {
+                EntityType::Insert(oud) => Some((
+                    oud.common.handle,
+                    Self::vervangend_blok(&oud, blok.clone(), plan.attributes.clone()),
+                )),
+                _ => None,
+            })
+            .collect();
+        match Self::wissel_objecten(host, Vec::new(), vervangen) {
+            (_, 0) => Ok(()),
+            (_, n) => Err(format!("{} niet vervangen", controle::objecten(n))),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn foute_laagnamen_krijgen_een_goede_naam() {
+        for (fout, element, goed) in [
+            (
+                "N1-WE-RI-HWA_HULPSTUK-S",
+                None,
+                Some("N01-WE-RI-HWA_HULPSTUK-S"),
+            ),
+            ("n-we-vh-GOOT-G", None, Some("N-WE-VH-GOOT-G")),
+            ("N-GR-GROENVAK-G", None, Some("N-WE-GR-GROENVAK-G")),
+            ("N-GR-GROENVAK-T", Some("T25"), Some("N-WE-GR-GROENVAK-T25")),
+            ("N-WE-VH-GOOT", Some("G"), Some("N-WE-VH-GOOT-G")),
+            ("N-WE-VH-GOOT", None, None),
+            (
+                "N-WE-VH-KANTOPSLUITING__GOOT-G",
+                None,
+                Some("N-WE-VH-KANTOPSLUITING_GOOT-G"),
+            ),
+            ("N-WE-AL-NOORDPIJL-S", None, Some("X-XX-AL-NOORDPIJL-S")),
+            ("N-WE-AM-G", Some("A"), None),
+            ("X-XX-AL-M-200", Some("M"), Some("X-XX-AL-M")),
+            ("X-XX-AL-T25D", Some("T25"), Some("X-XX-AL-T25")),
+            (
+                "N-WE-VH-GOOT-A-parkeren",
+                Some("G"),
+                Some("N-WE-VH-GOOT_parkeren-A"),
+            ),
+            ("GBKN VERHARDING", Some("G"), None),
+            ("0_XR_Lufo", Some("G"), None),
+        ] {
+            let naam = herstel_naam(fout, Some("WE"), element);
+            assert_eq!(naam.as_deref(), goed, "{fout}");
+        }
+    }
+
+    #[test]
+    fn ander_element_houdt_de_doorsnede() {
+        for (laag, element, goed) in [
+            ("N-WE-VH-GOOT-S", "G", "N-WE-VH-GOOT-G"),
+            ("N-WE-VH-GOOT-SD", "G", "N-WE-VH-GOOT-GD"),
+            ("N-WE-VH-GOOT-G", "T25", "N-WE-VH-GOOT-T25"),
+            ("N-WE-VH-GOOT-A-200", "V", "N-WE-VH-GOOT-V"),
+        ] {
+            let naam = beoordeel_naam(laag).ok().unwrap();
+            assert_eq!(met_element(&naam, element).as_deref(), Some(goed), "{laag}");
+        }
+    }
+}

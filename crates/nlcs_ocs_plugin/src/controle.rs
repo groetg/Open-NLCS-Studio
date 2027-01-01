@@ -3,6 +3,7 @@
 //! met een eigen kleur, lijntype of dikte; alleen lagen waar iets op staat. Wat
 //! erop staat gaat via `controle_inhoud.rs`, het rapport via `controle_rapport.rs`.
 
+use super::controle_voorstel::{voorstellen, Voorstel};
 use super::*;
 use nlcs_core::properties::Eigenschappen;
 use ocs_plugin_api::dialog::{RowIcon, TextStyle};
@@ -18,6 +19,9 @@ const RAPPORT: &str = "controle_rapport";
 pub(super) const KEUZE: &str = "controle_versie";
 /// Een knop per versie, als de tekening er nog geen heeft.
 const KNOP: &str = "controle_met_";
+/// Voert een voorstel uit: het nummer van de bevinding, `punt_` en het nummer van
+/// het punt, of `alles`.
+const LOS_OP: &str = "controle_los_";
 
 /// Zoveel regels toont het paneel; een langere lijst werkt niet prettig.
 const MAX_REGELS: usize = 200;
@@ -241,12 +245,26 @@ pub(super) struct Uitslag {
     tab: u64,
     versie: usize,
     bevindingen: Vec<Bevinding>,
+    /// Bij elke bevinding, op dezelfde plek.
+    voorstellen: Vec<Option<Voorstel>>,
     overgeslagen: Overgeslagen,
 }
 
 impl Uitslag {
     pub(super) fn bevindingen(&self) -> &[Bevinding] {
         &self.bevindingen
+    }
+    /// De fouten met hun voorstel, voor de tests.
+    #[cfg(test)]
+    pub(super) fn fouten(&self) -> Vec<String> {
+        let paren = self.bevindingen.iter().zip(&self.voorstellen);
+        paren
+            .filter(|(b, _)| b.soort == Soort::Fout)
+            .map(|(b, v)| {
+                let voorstel = v.as_ref().map(Voorstel::tekst).unwrap_or_default();
+                format!("{}: {} => {voorstel}", b.laag, b.tekst)
+            })
+            .collect()
     }
     pub(super) fn versie(&self) -> usize {
         self.versie
@@ -415,14 +433,14 @@ pub(super) fn beoordeel_naam(laagnaam: &str) -> Result<Naam, String> {
 }
 
 /// Wat voor een laag hoort te gelden.
-struct Hoort {
-    nlcs: Eigenschappen,
+pub(super) struct Hoort {
+    pub(super) nlcs: Eigenschappen,
     /// Met de afspraak van het bedrijf en de eigen keuze erin.
-    eigen: Eigenschappen,
+    pub(super) eigen: Eigenschappen,
     vulling: bool,
 }
 
-fn hoort(naam: &Naam, laagnaam: &str, eigen: &GlobalOverrideStore) -> Option<Hoort> {
+pub(super) fn hoort(naam: &Naam, laagnaam: &str, eigen: &GlobalOverrideStore) -> Option<Hoort> {
     let obj = match markering(&naam.element) {
         Some(markering) => op_naam("ZZ", &markering)?,
         None => naam.object?,
@@ -464,7 +482,11 @@ fn kleur_tekst(kleur: Color) -> String {
 /// `None` als de dikte gelijk is aan `nlcs`. Een stap dunner of dikker mag, meer
 /// niet (Formele Beschrijving §3.5.2c). Een lijn in doorsnede mag ook een pen
 /// dunner zijn dan in aanzicht, voor lijnen die dichtlopen (§3.5.2f).
-fn dikte_oordeel(nlcs: f64, element: &str, dikte: LineWeight) -> Option<(Soort, String)> {
+pub(super) fn dikte_oordeel(
+    nlcs: f64,
+    element: &str,
+    dikte: LineWeight,
+) -> Option<(Soort, String)> {
     let plek = LIJNDIKTEN.iter().position(|d| (d - nlcs).abs() < 0.001)?;
     let dunner = if element == "GD" { 2 } else { 1 };
     let mag = &LIJNDIKTEN[plek.saturating_sub(dunner)..(plek + 2).min(LIJNDIKTEN.len())];
@@ -510,7 +532,7 @@ fn dikte_oordeel(nlcs: f64, element: &str, dikte: LineWeight) -> Option<(Soort, 
 
 /// De lijndikte en het lijntype die voor dit element altijd gelden, ook op een
 /// laag die niet in de tabellen staat (Formele Beschrijving §3.5.9).
-fn vaste_waarden(element: &str, status: &str) -> (Option<f64>, Option<String>) {
+pub(super) fn vaste_waarden(element: &str, status: &str) -> (Option<f64>, Option<String>) {
     let leeg = Eigenschappen {
         lijndikte: f64::NAN,
         kleur: 0,
@@ -849,7 +871,31 @@ fn versievraag() -> PanelDef {
     ))
 }
 
-fn paneel(bevindingen: &[Bevinding], lagen: usize, over: &Overgeslagen, versie: usize) -> PanelDef {
+fn knop(id: String, label: String, style: ButtonStyle) -> DialogControl {
+    DialogControl::StyledButton {
+        id,
+        label,
+        style,
+        action: None,
+        align_h: None,
+        width: None,
+    }
+}
+
+fn paneel(
+    bevindingen: &[Bevinding],
+    voorstellen: &[Option<Voorstel>],
+    lagen: usize,
+    over: &Overgeslagen,
+    versie: usize,
+) -> PanelDef {
+    // Hoeveel er zonder verdere keuze op te lossen zijn.
+    let zeker = |punt: Option<Punt>| {
+        let paren = bevindingen.iter().zip(voorstellen);
+        paren
+            .filter(|(b, v)| punt.is_none_or(|p| p == b.punt) && is_zeker(v))
+            .count()
+    };
     let (kop, stijl) = samenvatting(bevindingen, lagen);
     let versies = versie::VERSIES.iter().map(|v| v.naam.to_string());
     let mut paneel = leeg_paneel()
@@ -860,6 +906,23 @@ fn paneel(bevindingen: &[Bevinding], lagen: usize, over: &Overgeslagen, versie: 
             default_index: versie,
         })
         .with_control(tekst(kop, stijl));
+    let alles = zeker(None);
+    if alles > 0 {
+        paneel = paneel
+            .with_control(knop(
+                format!("{LOS_OP}alles"),
+                match alles {
+                    1 => "Los 1 fout op".to_string(),
+                    n => format!("Los {n} fouten in één keer op"),
+                },
+                ButtonStyle::Primary,
+            ))
+            .with_control(tekst(
+                "Zoals voorgesteld bij elke fout hieronder. Terugdraaien kan met Ctrl+Z."
+                    .to_string(),
+                TextStyle::Muted,
+            ));
+    }
     let mut vorige = None;
     for (i, bevinding) in bevindingen.iter().take(MAX_REGELS).enumerate() {
         let (soort, punt) = (bevinding.soort, bevinding.punt);
@@ -879,6 +942,15 @@ fn paneel(bevindingen: &[Bevinding], lagen: usize, over: &Overgeslagen, versie: 
             paneel = paneel
                 .with_control(tekst(punt.naam().to_string(), stijl))
                 .with_control(tekst(punt.regel(soort).to_string(), TextStyle::Muted));
+            let n = zeker(Some(punt));
+            if soort == Soort::Fout && n > 1 {
+                let plek = Punt::ALLE.iter().position(|p| *p == punt).unwrap_or(0);
+                paneel = paneel.with_control(knop(
+                    format!("{LOS_OP}punt_{plek}"),
+                    format!("Los deze {n} op"),
+                    ButtonStyle::Normal,
+                ));
+            }
             vorige = nu;
         }
         paneel = paneel.with_control(DialogControl::ListRow {
@@ -893,6 +965,23 @@ fn paneel(bevindingen: &[Bevinding], lagen: usize, over: &Overgeslagen, versie: 
             tree: ListTreeRow::default(),
             heads_group: false,
         });
+        if let Some(Some(voorstel)) = voorstellen.get(i) {
+            paneel = paneel.with_control(DialogControl::ListRow {
+                id: format!("{LOS_OP}{i}"),
+                title: format!("→ {}", voorstel.tekst()),
+                detail: None,
+                detail_style: TextStyle::Normal,
+                mark: None,
+                note: None,
+                button: voorstel.knop().map(str::to_string),
+                icon: None,
+                tree: ListTreeRow {
+                    depth: 1,
+                    ..ListTreeRow::default()
+                },
+                heads_group: false,
+            });
+        }
     }
     if let Some(rest) = bevindingen.len().checked_sub(MAX_REGELS).filter(|n| *n > 0) {
         paneel = paneel.with_control(tekst(
@@ -925,7 +1014,62 @@ fn paneel(bevindingen: &[Bevinding], lagen: usize, over: &Overgeslagen, versie: 
     })
 }
 
+/// Of dit de regel van een voorstel is; die heeft zelf een knop.
+pub(super) fn is_regel(id: &str) -> bool {
+    id.strip_prefix(LOS_OP)
+        .is_some_and(|nummer| nummer.parse::<usize>().is_ok())
+}
+
+fn is_zeker(voorstel: &Option<Voorstel>) -> bool {
+    voorstel.as_ref().is_some_and(Voorstel::zeker)
+}
+
 impl NlcsOpentoolPlugin {
+    /// Voert een of meer voorstellen uit en controleert daarna opnieuw.
+    fn los_op(state: &mut PluginState, host: &mut dyn HostApi, wat: &str) {
+        let uitslag = &state.controle;
+        if uitslag.tab != host.tab_id() {
+            // De lijst is van een andere tekening.
+            Self::start_controle(state, host);
+            return;
+        }
+        let punt = wat
+            .strip_prefix("punt_")
+            .and_then(|i| Punt::ALLE.get(i.parse::<usize>().ok()?));
+        let een = wat.parse::<usize>().ok();
+        let paren = uitslag.bevindingen.iter().zip(&uitslag.voorstellen);
+        let werk: Vec<_> = paren
+            .enumerate()
+            .filter(|(i, (bevinding, voorstel))| match (een, punt) {
+                (Some(een), _) => een == *i,
+                (_, Some(punt)) => bevinding.punt == *punt && is_zeker(voorstel),
+                _ => wat == "alles" && is_zeker(voorstel),
+            })
+            .filter_map(|(_, (b, v))| Some((b.clone(), v.clone()?)))
+            .collect();
+        if werk.is_empty() {
+            return;
+        }
+        let versie = uitslag.versie;
+        let (gelukt, fouten) =
+            versie::met_versie(versie, || Self::voer_voorstellen_uit(state, host, werk));
+        Self::controleer_met(state, host, versie);
+        if gelukt > 0 {
+            let wat = match gelukt {
+                1 => "1 voorstel".to_string(),
+                n => format!("{n} voorstellen"),
+            };
+            Self::info(
+                state,
+                host,
+                &format!("NLCS-controle: {wat} uitgevoerd. Terugdraaien kan met Ctrl+Z."),
+            );
+        }
+        for reden in fouten {
+            Self::error(state, host, &format!("NLCS-controle: {reden}."));
+        }
+    }
+
     /// Controleert volgens de versie van de tekening, of vraagt daar eerst naar.
     /// Geeft het aantal lagen, of `None` als er niet is gecontroleerd.
     pub(super) fn start_controle(state: &mut PluginState, host: &mut dyn HostApi) -> Option<usize> {
@@ -967,10 +1111,20 @@ impl NlcsOpentoolPlugin {
         versie: usize,
     ) -> Option<usize> {
         let eigen = GlobalOverrideStore::load(&override_store_path()).unwrap_or_default();
-        let (bevindingen, lagen, overgeslagen) =
-            versie::met_versie(versie, || controleer(host.document(), &eigen));
+        let (bevindingen, voorstellen, lagen, overgeslagen) = versie::met_versie(versie, || {
+            let doc = host.document();
+            let (bevindingen, lagen, over) = controleer(doc, &eigen);
+            let voorstellen = voorstellen(doc, &eigen, &bevindingen);
+            (bevindingen, voorstellen, lagen, over)
+        });
         let (kop, _) = samenvatting(&bevindingen, lagen);
-        if !host.register_panel(paneel(&bevindingen, lagen, &overgeslagen, versie)) {
+        if !host.register_panel(paneel(
+            &bevindingen,
+            &voorstellen,
+            lagen,
+            &overgeslagen,
+            versie,
+        )) {
             Self::error(state, host, "NLCS-controle: het paneel gaat niet open.");
             return None;
         }
@@ -979,6 +1133,7 @@ impl NlcsOpentoolPlugin {
             tab: host.tab_id(),
             versie,
             bevindingen,
+            voorstellen,
             overgeslagen,
         };
         Self::info(state, host, &format!("NLCS-controle: {kop}."));
@@ -989,6 +1144,10 @@ impl NlcsOpentoolPlugin {
     pub(super) fn toon_bevinding(state: &mut PluginState, host: &mut dyn HostApi, id: &str) {
         if id == RAPPORT {
             Self::bewaar_controlerapport(state, host);
+            return;
+        }
+        if let Some(wat) = id.strip_prefix(LOS_OP) {
+            Self::los_op(state, host, wat);
             return;
         }
         if let Some(versie) = id.strip_prefix(KNOP).and_then(|i| i.parse().ok()) {

@@ -4,6 +4,10 @@ In gewone taal, nieuwste bovenaan.
 
 ## Nog niet uitgebracht
 
+- **NLCS-controle: fouten meteen oplossen.** Bij elke fout staat nu een voorstel met een knop, zoals "Hernoem de laag naar
+  N01-WE-RI-HWA_HULPSTUK-S" of "Verplaats naar N-WE-VH-VERHARDING_TEGEL-A". Je lost ze een voor een op, per soort of
+  allemaal in één keer, en met een keer Ctrl+Z draai je het terug. Weet de plugin niet zeker waar iets hoort, dan kies je
+  zelf een object op de tab Tekenen en klik je op **Naar gekozen object**.
 - **Eigen dynamische symbolen houden hun parameters.** Heeft een symbool uit je eigen bibliotheek een flip of een andere
   parameter, dan werkt die ook nadat je het met de plugin hebt geplaatst. Het DWG-bestand moet die parameters dan wel
   bevatten.

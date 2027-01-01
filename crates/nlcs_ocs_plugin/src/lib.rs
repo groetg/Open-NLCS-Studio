@@ -130,6 +130,7 @@ mod bron;
 mod controle;
 mod controle_inhoud;
 mod controle_rapport;
+mod controle_voorstel;
 mod dwarsprofiel;
 mod eerste_start;
 mod instellingen;
@@ -14610,7 +14611,8 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 value,
             } if panel_id == controle::PANEEL => {
                 let state = self.state.get_mut().unwrap();
-                if matches!(action.as_str(), "click" | "button") {
+                // Een voorstel gaat alleen met zijn knop, niet met een klik op de regel.
+                if action == "button" || (action == "click" && !controle::is_regel(&control_id)) {
                     Self::toon_bevinding(state, host, &control_id);
                 } else if let (controle::KEUZE, Some(DialogValue::Choice { index, .. })) =
                     (control_id.as_str(), &value)
@@ -15261,6 +15263,98 @@ mod tests {
         }
     }
 
+    /// Lost alle fouten op waar een voorstel voor is en controleert opnieuw.
+    fn los_alles_op(plugin: &mut NlcsOpentoolPlugin, host: &mut RecordingHost) {
+        let mut state = plugin.state.lock().unwrap();
+        NlcsOpentoolPlugin::start_controle(&mut state, host);
+        NlcsOpentoolPlugin::toon_bevinding(&mut state, host, "controle_los_alles");
+    }
+
+    #[test]
+    fn controle_lost_fouten_op() {
+        let mut host = RecordingHost {
+            echt: true,
+            ..RecordingHost::default()
+        };
+        let laag = |host: &mut RecordingHost, naam: &str| {
+            let _ = host.doc.layers.add(acadrust::tables::Layer::new(naam));
+        };
+        let lijn = |naam: &str| {
+            let punt = Vector3::new(1.0, 2.0, 0.0);
+            let mut lijn = acadrust::entities::Line::from_points(Vector3::ZERO, punt);
+            lijn.common.layer = naam.to_string();
+            EntityType::Line(lijn)
+        };
+        let band = "VH-KANTOPSLUITING_TROTTOIRBAND";
+        for naam in [&format!("N1-WE-{band}-G"), "N-VH-GOOT-G", "Rommel"] {
+            laag(&mut host, naam);
+            host.doc.add_entity(lijn(naam)).unwrap();
+        }
+        // Lijnwerk op een symboollaag, en een laag met een verkeerde dikte.
+        let symbool = "N-WE-RI-HWA_RIOOLPUT-S";
+        laag(&mut host, symbool);
+        host.doc.add_entity(lijn(symbool)).unwrap();
+        let mut dik = acadrust::tables::Layer::new("N-WE-VH-KANTOPSLUITING-G");
+        dik.line_weight = LineWeight::Value(200);
+        host.doc.layers.add(dik).unwrap();
+        let mut rood = lijn("N-WE-VH-KANTOPSLUITING-G");
+        rood.common_mut().color = Color::Index(1);
+        host.doc.add_entity(rood).unwrap();
+
+        versie::bewaar_in_tekening(&mut host, versie::BIBLIOTHEEK).unwrap();
+        let mut plugin = NlcsOpentoolPlugin::default();
+        los_alles_op(&mut plugin, &mut host);
+        assert!(host.error_messages.is_empty(), "{:?}", host.error_messages);
+        let mut lagen: Vec<_> = host.doc.entities().map(|e| e.common().layer.clone()).collect();
+        lagen.sort();
+        assert_eq!(
+            lagen,
+            [
+                "N-WE-RI-HWA_RIOOLPUT-G",
+                "N-WE-VH-GOOT-G",
+                "N-WE-VH-KANTOPSLUITING-G",
+                "N01-WE-VH-KANTOPSLUITING_TROTTOIRBAND-G",
+                "Rommel",
+            ]
+        );
+        // Nog een ronde voor wat na het hernoemen pas te controleren is.
+        los_alles_op(&mut plugin, &mut host);
+        let state = plugin.state.lock().unwrap();
+        let over: Vec<_> = state.controle.fouten();
+        assert_eq!(over.len(), 1, "{over:?}");
+        assert!(over[0].starts_with("Rommel"), "{over:?}");
+    }
+
+    /// Hoeveel fouten er in een echte tekening overblijven: `NLCS_DWG=pad cargo
+    /// test -- --ignored los_bestand_op --nocapture`.
+    #[test]
+    #[ignore = "vraagt een tekening in NLCS_DWG"]
+    fn los_bestand_op() {
+        let pad = std::env::var("NLCS_DWG").unwrap();
+        let doc = acadrust::DwgReader::from_file(pad).unwrap().read().unwrap();
+        let mut host = RecordingHost {
+            echt: true,
+            doc: doc.into(),
+            ..RecordingHost::default()
+        };
+        versie::bewaar_in_tekening(&mut host, versie::BIBLIOTHEEK).unwrap();
+        let mut plugin = NlcsOpentoolPlugin::default();
+        for ronde in 1..=3 {
+            {
+                let mut state = plugin.state.lock().unwrap();
+                NlcsOpentoolPlugin::start_controle(&mut state, &mut host);
+                println!("== ronde {ronde}: {} fouten", state.controle.fouten().len());
+                for regel in state.controle.fouten() {
+                    println!("{regel}");
+                }
+            }
+            los_alles_op(&mut plugin, &mut host);
+            for melding in host.error_messages.drain(..) {
+                println!("MISLUKT {melding}");
+            }
+        }
+    }
+
     /// Geeft een blok een (lege) verzameling parameters en acties.
     fn maak_dynamisch(doc: &mut acadrust::CadDocument, record: Handle) {
         let woordenboek = doc.ensure_extension_dictionary(record);
@@ -15609,6 +15703,19 @@ mod tests {
                 TableOperation::LayerDelete { name, .. } => {
                     self.doc.layers.remove(&name);
                     Ok(ocs_plugin_api::host::Handle::NULL)
+                }
+                TableOperation::LayerRename { from, to } if self.echt => {
+                    let mut laag = self.doc.layers.remove(&from).ok_or("no such layer")?;
+                    laag.name.clone_from(&to);
+                    self.doc.layers.add(laag).map_err(|e| e.to_string())?;
+                    let alle: Vec<Handle> = self.doc.entities().map(|e| e.common().handle).collect();
+                    for handle in alle {
+                        let gemeen = self.doc.get_entity_mut(handle).unwrap().common_mut();
+                        if gemeen.layer == from {
+                            gemeen.layer.clone_from(&to);
+                        }
+                    }
+                    Ok(Handle::NULL)
                 }
                 TableOperation::BlockDelete { name } => {
                     let gebruikt = self.doc.entities().any(
