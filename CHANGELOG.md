@@ -4,6 +4,10 @@ In gewone taal, nieuwste bovenaan.
 
 ## Nog niet uitgebracht
 
+- **Legenda: overal dezelfde schrijfwijze.** Materiaal en diameter staan altijd als `PVC Ø125`, zonder mm, en DWA en HWA
+  altijd met hoofdletters. Duidelijkere namen: inlaat, ontstoppingsstuk, lichtmast, "straatkolk, type ###" en
+  "trottoirkolk, type ###". Vul je het type in, dan blijft het staan als je de legenda opnieuw maakt.
+- **Legenda:** stenen die met een reeks in een ring zijn gelegd, staan niet meer als grote cirkel in de legenda.
 - **NLCS-controle: fouten meteen oplossen.** Bij elke fout staat nu een voorstel met een knop, zoals "Hernoem de laag naar
   N01-WE-RI-HWA_HULPSTUK-S" of "Verplaats naar N-WE-VH-VERHARDING_TEGEL-A". Je lost ze een voor een op, per soort of
   allemaal in één keer, en met een keer Ctrl+Z draai je het terug.

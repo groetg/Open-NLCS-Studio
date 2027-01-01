@@ -234,6 +234,122 @@ fn voluit(naam: &str) -> String {
     naam
 }
 
+/// Wat anders heet dan in de NLCS, ook als er nog een nummer achter staat.
+const HEET: [(&str, &str); 14] = [
+    ("hulp inlaat", "inlaat"),
+    ("hulp ontstop", "ontstoppingsstuk"),
+    ("hulp ontstoppingsstuk", "ontstoppingsstuk"),
+    ("kolk straat", STRAATKOLK),
+    ("hwa kolk straatkolk", STRAATKOLK),
+    ("kolk trottoir", TROTTOIRKOLK),
+    ("hwa kolk trottoirkolk", TROTTOIRKOLK),
+    ("ophoogtebrengenput", "op hoogte brengen putrand met deksel"),
+    ("weg lichtmast", "lichtmast"),
+    ("meubilair lichtmast", "lichtmast"),
+    ("meubilair paal lichtmast", "lichtmast"),
+    ("meubilair wegmeubilair lichtmast", "lichtmast"),
+    ("vuilwaterriool", "DWA riool"),
+    ("hemelwaterriool", "HWA riool"),
+];
+const STRAATKOLK: &str = "straatkolk, type ###";
+const TROTTOIRKOLK: &str = "trottoirkolk, type ###";
+
+/// Overal dezelfde schrijfwijze: `PVC %%c125`, altijd met hoofdletters en zonder
+/// mm, en DWA en HWA zoals in de NLCS (niet VWA en RWA).
+pub(super) fn netjes(tekst: &str) -> String {
+    // "(vervalt)" en de namen van netbeheerders blijven zoals ze zijn.
+    let (kern, rest) = match tekst.find(" (") {
+        Some(plek) => tekst.split_at(plek),
+        None => (tekst, ""),
+    };
+    let klein = kern.to_lowercase();
+    let mut kern = kern.to_string();
+    for (van, naar) in HEET {
+        let Some(erna) = klein.strip_prefix(van) else {
+            continue;
+        };
+        let maat = erna.trim().trim_end_matches("mm");
+        if maat.chars().all(|c| c.is_ascii_digit()) {
+            kern = naar.to_string();
+        } else if naar.ends_with("riool") && erna.starts_with(' ') {
+            kern = format!("{naar}{}", &kern[van.len()..]);
+        }
+    }
+    let maat_van = |woord: &str| -> Option<String> {
+        let woord = woord.to_lowercase();
+        let kaal = woord
+            .trim_start_matches("%%c")
+            .trim_start_matches(['\u{f8}', '\u{2205}', '\u{2300}']);
+        let getal = kaal.strip_suffix("mm").unwrap_or(kaal);
+        let goed = !getal.is_empty() && getal.chars().all(|c| c.is_ascii_digit());
+        goed.then(|| getal.to_string())
+    };
+    let is_leiding = ["riool", "leiding", "aansluiting", "drain"]
+        .iter()
+        .any(|woord| klein.contains(woord));
+    let mut uit: Vec<String> = Vec::new();
+    let mut woorden = kern.split_whitespace().peekable();
+    while let Some(woord) = woorden.next() {
+        let kaal = woord.trim_end_matches(',').to_lowercase();
+        let komma = if woord.ends_with(',') { "," } else { "" };
+        let afkorting = match kaal.as_str() {
+            "dwa" | "vwa" => "DWA",
+            "hwa" | "rwa" => "HWA",
+            "gwa" => "GWA",
+            "itr" => "ITR",
+            _ => "",
+        };
+        if !afkorting.is_empty() {
+            uit.push(format!("{afkorting}{komma}"));
+            continue;
+        }
+        let kunststof = matches!(
+            kaal.as_str(),
+            "pvc" | "pe" | "pp" | "hdpe" | "ldpe" | "gvk" | "grp" | "abs"
+        );
+        let buis = is_leiding && matches!(kaal.as_str(), "beton" | "gres" | "gietijzer" | "staal");
+        if kunststof || buis {
+            let maat = woorden.peek().and_then(|volgende| maat_van(volgende));
+            let naam = if kunststof { kaal.to_uppercase() } else { kaal };
+            let Some(maat) = maat.filter(|_| komma.is_empty()) else {
+                uit.push(format!("{naam}{komma}"));
+                continue;
+            };
+            woorden.next();
+            if let Some(vorige) = uit.last_mut().filter(|vorige| !vorige.ends_with(',')) {
+                vorige.push(',');
+            }
+            uit.push(format!("{naam} %%c{maat}"));
+            continue;
+        }
+        // Maten van materiaal zijn altijd in mm: 600x200mm wordt 600x200.
+        let zonder = woord.strip_suffix("mm").filter(|getal| {
+            getal.starts_with(|c: char| c.is_ascii_digit())
+                && getal.chars().all(|c| c.is_ascii_digit() || c == 'x')
+        });
+        uit.push(zonder.unwrap_or(woord).to_string());
+    }
+    format!("{}{rest}", uit.join(" "))
+}
+
+/// Het type dat de gebruiker bij deze kolk in de legenda heeft ingevuld.
+fn type_uit(legenda: &[String], tekst: &str, bestaand: bool) -> Option<String> {
+    let begin = tekst.strip_suffix("###")?;
+    let gevonden: Vec<(&str, bool)> = legenda
+        .iter()
+        .filter(|regel| regel.to_lowercase().starts_with(&begin.to_lowercase()))
+        .filter_map(|regel| regel.get(begin.len()..))
+        .map(|rest| match rest.strip_suffix(" (bestaand)") {
+            Some(rest) => (rest.trim(), true),
+            None => (rest.trim(), false),
+        })
+        .collect();
+    // Staan nieuw en bestaand er allebei, dan elk zijn eigen type.
+    let eigen = gevonden.iter().find(|(_, al)| *al == bestaand);
+    let (soort, _) = eigen.or(gevonden.first())?;
+    (!soort.is_empty() && !soort.contains("###")).then(|| format!("{begin}{soort}"))
+}
+
 /// Een bestaand object krijgt niets erachter; zie [`samengevoegd`].
 fn met_status(tekst: String, status: &str) -> String {
     match status {
@@ -1072,6 +1188,15 @@ fn regels(
             }
             EntityType::Insert(_) if in_riool(e, &laag, &riolen) => continue,
             EntityType::Insert(i) if toebehoren.bevat(i, &laag) => continue,
+            // Stenen die met een reeks zijn gelegd, bijvoorbeeld in een ring: een
+            // blok zonder naam, geen symbool. Een bandelement is er wel een.
+            EntityType::Insert(i)
+                if laag.hoofdgroep == "VH"
+                    && !laag.object.starts_with("KANTOPSLUITING")
+                    && i.block_name.starts_with('*') =>
+            {
+                continue;
+            }
             EntityType::Insert(i) => {
                 let Some(tekst) = symbool_tekst(&laag, &i.block_name) else {
                     continue;
@@ -1213,11 +1338,15 @@ fn regels(
         });
     }
     for regel in &mut gevonden {
+        regel.tekst = netjes(&regel.tekst);
+        if let Some(tekst) = type_uit(legenda, &regel.tekst, regel.bestaand) {
+            regel.tekst = tekst;
+        }
         if let Some(plek) = algemeen(&regel.tekst) {
             regel.volgorde = (0, String::new(), plek);
         }
     }
-    gevonden.sort_by(|a, b| (&a.volgorde, &a.tekst).cmp(&(&b.volgorde, &b.tekst)));
+    gevonden.sort_by_cached_key(|r| (r.volgorde.clone(), r.tekst.to_lowercase()));
     (samengevoegd(gevonden, stijl), onbekend)
 }
 
@@ -1580,7 +1709,7 @@ pub(super) fn voorbeeldtekening(stijl: &Legendastijl) -> Tekening {
         (
             "RI",
             0,
-            "vuilwaterriool PVC %%c250".to_string(),
+            "DWA riool, PVC %%c250".to_string(),
             Voorbeeld::Lijn(op("N-WE-RI-DWA_TRANSPORTLEIDING_PVC_250-G"), 0.0),
         ),
         (
@@ -2224,11 +2353,78 @@ mod tests {
                 "bss, kf, kv, kleur: ###",
                 "btt 300x300x50, kleur: grijs",
                 "boom loof",
-                "vuilwaterriool PVC %%c250",
+                "DWA riool, PVC %%c250",
                 "kolk",
             ]
         );
         assert_eq!(onbekend, 1);
+    }
+
+    #[test]
+    fn overal_dezelfde_schrijfwijze() {
+        for (van, naar) in [
+            (
+                "hwa kolkaansluitleiding pvc 125",
+                "HWA kolkaansluitleiding, PVC %%c125",
+            ),
+            ("HWA huisaansluiting, PVC %%c125, incl. inlaat", ""),
+            (
+                "vwa perceelaansluitleiding gres 160mm",
+                "DWA perceelaansluitleiding, gres %%c160",
+            ),
+            ("vuilwaterriool beton %%c500", "DWA riool, beton %%c500"),
+            ("rwa uitlaatconstructie", "HWA uitlaatconstructie"),
+            (
+                "gas lage druk pe \u{f8}110 (vervalt)",
+                "gas lage druk, PE %%c110 (vervalt)",
+            ),
+            ("hulp inlaat 125mm", "inlaat"),
+            ("hulp inlaat kolk", ""),
+            ("hulp ontstop", "ontstoppingsstuk"),
+            ("kolk straat 02", "straatkolk, type ###"),
+            (
+                "kolk trottoir (tijdelijk)",
+                "trottoirkolk, type ### (tijdelijk)",
+            ),
+            ("ophoogtebrengenput", "op hoogte brengen putrand met deksel"),
+            ("weg lichtmast", "lichtmast"),
+            ("meubilair wegmeubilair lichtmast", "lichtmast"),
+            ("deksloof beton 200", ""),
+            ("btt 300x300x60, kleur: grijs", ""),
+        ] {
+            let naar = if naar.is_empty() { van } else { naar };
+            assert_eq!(netjes(van), naar);
+            assert_eq!(netjes(naar), naar, "twee keer geeft hetzelfde");
+        }
+    }
+
+    #[test]
+    fn een_reeks_stenen_is_geen_symbool() {
+        let blok = |naam: &str, laag: &str| {
+            let mut blok = Insert::new(naam, Vector3::ZERO);
+            blok.common.layer = laag.to_string();
+            EntityType::Insert(blok)
+        };
+        let objecten = [
+            blok(
+                "*U310",
+                "N-WE-VH-OPENVERHARDING_BETONSTRAATSTEEN_KEPER-A-200",
+            ),
+            blok("*U12", "N-WE-VH-KANTOPSLUITING_GELEIDEBAND-G"),
+        ];
+        assert_eq!(teksten(&objecten), ["kantopsluiting geleideband"]);
+    }
+
+    #[test]
+    fn het_type_kolk_blijft_staan() {
+        let oud = [
+            "Straatkolk, type TBS 300".to_string(),
+            "straatkolk, type ### (bestaand)".to_string(),
+        ];
+        let nieuw = type_uit(&oud, STRAATKOLK, false);
+        assert_eq!(nieuw.as_deref(), Some("straatkolk, type TBS 300"));
+        assert_eq!(type_uit(&oud, STRAATKOLK, true), None);
+        assert_eq!(type_uit(&oud, TROTTOIRKOLK, false), None);
     }
 
     /// Alsof het uit een KLIC-melding komt.
@@ -2278,7 +2474,7 @@ mod tests {
         assert_eq!(
             teksten(&objecten),
             [
-                "vuilwaterriool PVC (Gemeente Hier)",
+                "DWA riool PVC (Gemeente Hier)",
                 "onbekend punt (Gemeente Hier)",
                 "data glasvezel (KPN, Ziggo)",
                 "laagspanning (Liander)",
@@ -2428,19 +2624,19 @@ mod tests {
         assert_eq!(
             teksten(&objecten),
             [
+                drain.to_string(),
                 format!("DWA riool, {lijst}"),
-                format!("HWA riool, {lijst}"),
-                drain.to_string()
+                format!("HWA riool, {lijst}")
             ]
         );
         // Zonder de diameter in de tekening blijft elke diameter staan.
         assert_eq!(
             teksten(&objecten[..4]),
             [
-                "hemelwaterriool PVC %%c250",
-                "hemelwaterriool PVC %%c315",
-                "hemelwaterriool PVC %%c400",
-                "vuilwaterriool PVC %%c250"
+                "DWA riool, PVC %%c250",
+                "HWA riool, PVC %%c250",
+                "HWA riool, PVC %%c315",
+                "HWA riool, PVC %%c400"
             ]
         );
     }
@@ -2537,11 +2733,11 @@ mod tests {
         assert_eq!(
             teksten,
             [
+                "drain put, incl. putnummer en dekselhoogte",
                 "DWA huisaansluiting, incl. ontstoppingsstuk",
                 "DWA inspectieput, incl. putnummer",
                 "HWA huisaansluiting, PVC %%c125, incl. inlaat en ontstoppingsstuk",
                 "HWA inspectieput, incl. putnummer en dekselhoogte",
-                "drain put, incl. putnummer en dekselhoogte",
             ]
         );
         // Het nummer staat op dezelfde plek als de put, de hulpstukken aan de
@@ -2565,7 +2761,7 @@ mod tests {
         // Zonder put of leiding houdt elk symbool zijn eigen regel.
         let los = [nummer("HWA", "-3.17"), hulp("HWA", "ONTSTOP")];
         let teksten: Vec<String> = regels(&los).into_iter().map(|r| r.tekst).collect();
-        assert_eq!(teksten, ["hulp ontstop", "hwa putnummer"]);
+        assert_eq!(teksten, ["HWA putnummer", "ontstoppingsstuk"]);
     }
 
     #[test]
@@ -2778,7 +2974,7 @@ mod tests {
                 "%%UAlgemeen",
                 "bestaande situatie",
                 "%%URiool",
-                "vuilwaterriool PVC %%c250",
+                "DWA riool, PVC %%c250",
                 "straatkolk",
                 "%%UGroen",
                 "boom loof",

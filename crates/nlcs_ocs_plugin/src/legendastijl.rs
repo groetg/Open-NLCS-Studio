@@ -210,16 +210,23 @@ impl Legendastijl {
         self.omschrijvingen
             .iter()
             .filter(|(_, naar)| naar == WEGLATEN)
-            .filter_map(|(van, _)| tekst.strip_prefix(van.to_lowercase().trim()))
+            // Ook als de stijl nog een oude omschrijving noemt, zoals "kolk straat".
+            .flat_map(|(van, _)| [van.to_lowercase(), legenda::netjes(van).to_lowercase()])
+            .filter_map(|van| tekst.strip_prefix(van.trim()))
             .any(|rest| rest.is_empty() || rest.starts_with(','))
     }
 
     /// De omschrijving zoals deze stijl hem schrijft.
     pub fn schrijf(&self, tekst: &str) -> String {
         let paren = self.omschrijvingen.iter().filter(|(_, n)| n != WEGLATEN);
+        let paren: Vec<_> = paren
+            .map(|(van, naar)| (van, legenda::netjes(van), naar.as_str()))
+            .collect();
         vervang(
             tekst,
-            paren.map(|(van, naar)| (van.as_str(), naar.as_str())),
+            paren
+                .iter()
+                .flat_map(|(van, nu, naar)| [(van.as_str(), *naar), (nu.as_str(), *naar)]),
         )
     }
 
