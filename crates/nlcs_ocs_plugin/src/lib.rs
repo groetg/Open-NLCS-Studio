@@ -179,7 +179,7 @@ use ocs_plugin_api::host::{
 use ocs_plugin_api::manifest::{ApiVersion, PluginManifest};
 use ocs_plugin_api::ribbon::{CadModule, IconKind, ModuleEvent, RibbonGroup, RibbonItem, ToolDef};
 use status::CMD_STATUS_WIJZIGEN;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
@@ -8849,6 +8849,16 @@ impl NlcsOpentoolPlugin {
         object_tree().get(id)
     }
 
+    /// Het object van de aangeklikte rij, als die nog gemarkeerd is. Kan de modus
+    /// er niets mee, zoals Geometrie met TEKENBLAD, dan is het niet gekozen maar
+    /// ziet de gebruiker het wel blauw.
+    fn aangeklikt_object(state: &PluginState) -> Option<&'static nlcs_core::object::NlcsObject> {
+        let rij = state.wizard.tree_node_ids.get(state.wizard.tree_index)?;
+        (state.wizard.tree_klik.as_ref() == Some(rij))
+            .then(|| object_tree().get(rij))
+            .flatten()
+    }
+
     /// Waar "+ Eigen" een object onder zet: de aangeklikte rij als die nog
     /// gemarkeerd is, anders het gekozen object. Een kop kiest geen object, dus
     /// zonder dit kwam het bij het vorige object terecht.
@@ -10574,7 +10584,7 @@ impl NlcsOpentoolPlugin {
                 state,
                 host,
                 &format!(
-                    "NLCS match: {mislukt} niet gelukt. Staat de laag op slot, of ontbreekt het symbool of patroon?"
+                    "NLCS match: {mislukt} niet gelukt. Is de laag vergrendeld, of ontbreekt het symbool of patroon?"
                 ),
             );
         }
@@ -10619,6 +10629,63 @@ impl NlcsOpentoolPlugin {
         gemeen.line_weight = LineWeight::ByLayer;
         gemeen.linetype = String::new();
         gemeen.linetype_handle = None;
+    }
+
+    /// Als `update_entities`, maar ook voor blokken met invulvelden uit een DWG.
+    ///
+    /// De host vergelijkt daarbij de attributen (`validate_entity_mutation`), en
+    /// `ExtendedData::raw_dwg_eed` gaat niet mee naar de plugin (`serde(skip)`).
+    /// Zo'n blok lijkt dan altijd gewijzigd en wordt geweigerd. De laag kan wel
+    /// met CHPROP, dat het blok in de host zelf aanpast.
+    fn werk_bij(host: &mut dyn HostApi, entiteiten: Vec<EntityType>) -> Vec<bool> {
+        let velden = |e: &EntityType| matches!(e, EntityType::Insert(i) if !i.attributes.is_empty());
+        let blokken: Vec<Option<EntityCommon>> = entiteiten
+            .iter()
+            .map(|e| velden(e).then(|| e.common().clone()))
+            .collect();
+        let mut uitkomst = host.update_entities(entiteiten);
+        // Per laag, en wat Volgens laag moet worden; een eigen kleur blijft.
+        type Soort = (String, [bool; 3]);
+        let mut per_laag: BTreeMap<Soort, Vec<(usize, Handle)>> = BTreeMap::new();
+        for (i, gemeen) in blokken.into_iter().enumerate() {
+            if let (Some(false), Some(gemeen)) = (uitkomst.get(i), gemeen) {
+                let volgt = [
+                    gemeen.color == Color::ByLayer,
+                    gemeen.linetype.is_empty() || gemeen.linetype.eq_ignore_ascii_case("ByLayer"),
+                    gemeen.line_weight == LineWeight::ByLayer,
+                ];
+                let plek = per_laag.entry((gemeen.layer, volgt)).or_default();
+                plek.push((i, gemeen.handle));
+            }
+        }
+        if per_laag.is_empty() {
+            return uitkomst;
+        }
+        let selectie = host.selection();
+        for ((laag, volgt), blokken) in per_laag {
+            let handles: Vec<Handle> = blokken.iter().map(|(_, handle)| *handle).collect();
+            if host.set_selection(&handles).is_err() {
+                continue;
+            }
+            let volgens_laag = ["COLOR", "LINETYPE", "LWEIGHT"].iter().zip(volgt);
+            let regels = std::iter::once(format!("CHPROP LAYER \"{laag}\"")).chain(
+                volgens_laag
+                    .filter(|(_, volgt)| *volgt)
+                    .map(|(wat, _)| format!("CHPROP {wat} ByLayer")),
+            );
+            for line in regels {
+                if host.run_command(CommandRequest::RunQuiet { line }).is_err() {
+                    break;
+                }
+            }
+            // Op een vergrendelde laag doet CHPROP niets; kijk dus wat er staat.
+            let nu = host.entities_batch(&handles).unwrap_or_default();
+            for ((i, _), nu) in blokken.iter().zip(nu) {
+                uitkomst[*i] = nu.is_some_and(|e| e.common().layer.eq_ignore_ascii_case(&laag));
+            }
+        }
+        let _ = host.set_selection(&selectie);
+        uitkomst
     }
 
     /// `entiteiten` met de laag en instellingen van de tool. Niet voor blokken.
@@ -10806,7 +10873,7 @@ impl NlcsOpentoolPlugin {
         wijzigen: Vec<EntityType>,
         vervangen: Vec<(Handle, EntityType)>,
     ) -> (usize, usize) {
-        let uitkomst = host.update_entities(wijzigen);
+        let uitkomst = Self::werk_bij(host, wijzigen);
         let mut gelukt = uitkomst.iter().filter(|ok| **ok).count();
         let mut mislukt = uitkomst.len() - gelukt;
         // De host laat een bestaand blok niet van bloknaam wisselen
@@ -10840,10 +10907,16 @@ impl NlcsOpentoolPlugin {
         let tool = state.wizard.clone();
         let gekozen = Self::selected_object(state);
         if LayerName::parse(&entiteit.common().layer).is_err() {
-            // Geen NLCS-laag: dan moet het symbool bij het gekozen object horen.
-            symbol_candidates_for_object(gekozen?, entries)
-                .iter()
-                .find(|entry| symboolstam(&entry.name).eq_ignore_ascii_case(symboolstam(naam)))?;
+            // Geen NLCS-laag: een NLCS-symbool moet bij het gekozen object horen.
+            // Een blok dat niet in de bibliotheek zit, zoals een eigen titelblok,
+            // volgt de keuze van de gebruiker.
+            let zelfde = |entry: &SymbolEntry| {
+                symboolstam(&entry.name).eq_ignore_ascii_case(symboolstam(naam))
+            };
+            if entries.iter().any(zelfde) {
+                let passend = symbol_candidates_for_object(gekozen?, entries);
+                passend.iter().find(|entry| zelfde(entry))?;
+            }
         } else {
             let gelezen = Self::lees_object(state, host, entiteit);
             let eigen = Self::selected_object(state);
@@ -12924,6 +12997,12 @@ impl NlcsOpentoolPlugin {
             Self::ensure_vlakvulling_eigen_kleur(state);
         }
         let weergave = Self::selected_weergave_index(state);
+        if let Some(obj) = Self::aangeklikt_object(state)
+            .filter(|obj| object_supports_mode(obj, mode, weergave))
+            .filter(|obj| Self::selected_object(state).is_none_or(|nu| nu.id != obj.id))
+        {
+            Self::select_object_for_restore(state, obj);
+        }
         let mut selected_supports =
             Self::selected_object(state).map(|obj| object_supports_mode(obj, mode, weergave));
         // TROTTOIRBAND_130X150 heeft zelf geen symbolen, TROTTOIRBAND wel.
@@ -15129,6 +15208,8 @@ mod tests {
         run_commands: Vec<String>,
         selectie: Vec<Handle>,
         weiger_run_command: bool,
+        /// Zoals de echte host bij een blok met invulvelden uit een DWG.
+        weiger_velden: bool,
         geannuleerd: usize,
         geselecteerd: Vec<Handle>,
         /// Objecten, blokken en XDATA komen echt in `doc`, zoals in de host.
@@ -15190,6 +15271,7 @@ mod tests {
                 run_commands: Vec::new(),
                 selectie: Vec::new(),
                 weiger_run_command: false,
+                weiger_velden: false,
                 geannuleerd: 0,
                 echt: false,
                 records: HashMap::new(),
@@ -15728,7 +15810,16 @@ mod tests {
                 return Err("a command is already active; cancel it first".to_string());
             }
             match request {
-                CommandRequest::RunQuiet { line } => self.run_commands.push(line),
+                CommandRequest::RunQuiet { line } => {
+                    if let Some(laag) = line.strip_prefix("CHPROP LAYER ") {
+                        for handle in self.selectie.clone() {
+                            if let Some(entiteit) = self.doc.get_entity_mut(handle) {
+                                entiteit.common_mut().layer = laag.trim_matches('"').to_string();
+                            }
+                        }
+                    }
+                    self.run_commands.push(line);
+                }
                 CommandRequest::Cancel => self.geannuleerd += 1,
                 _ => {}
             }
@@ -15748,6 +15839,11 @@ mod tests {
             self.geselecteerd.clone()
         }
         fn update_entity(&mut self, entity: EntityType) -> bool {
+            if self.weiger_velden
+                && matches!(&entity, EntityType::Insert(i) if !i.attributes.is_empty())
+            {
+                return false;
+            }
             if self.echt {
                 let Some(oud) = self.doc.get_entity_mut(entity.common().handle) else {
                     return false;
@@ -22163,10 +22259,14 @@ mod tests {
             &mut host,
             vec![(blok.clone(), &laag), (blok, "0")],
         );
-        // Het tweede blok hoort nergens bij.
-        let [nieuw] = &host.updated_entities[..] else {
+        let [nieuw, los] = &host.updated_entities[..] else {
             panic!("{:?}", host.updated_entities.len());
         };
+        // Een eigen blok op laag 0 volgt het gekozen object.
+        assert_eq!(
+            los.common().layer,
+            format!("V-WE-RI-{}-S", tool.omschrijving)
+        );
         assert_eq!(
             nieuw.common().layer,
             format!("V-WE-RI-{}-S", ander.omschrijving)
@@ -22182,6 +22282,54 @@ mod tests {
         // Geen B-versie: het gewone symbool.
         assert_eq!(naam("V-SRI-PUT-SO", "B"), Some("SRI-PUT-SO"));
         assert_eq!(naam("ONBEKEND", "V"), None);
+    }
+
+    #[test]
+    fn de_blauwe_rij_telt_ook_als_de_modus_er_niets_mee_kan() {
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost {
+            echt: true,
+            ..RecordingHost::default()
+        };
+        let blok = Insert::new("TITELBLOK", Vector3::ZERO);
+        let handle = host.doc.add_entity(EntityType::Insert(blok)).unwrap();
+        versie::bewaar_in_tekening(&mut host, versie::BIBLIOTHEEK).unwrap();
+        kies(&plugin, &id_van("AL", "AANKLEDING"));
+        klik_modusknop(&mut plugin, &mut host, DrawMode::Geometrie);
+        let tekenblad = id_van("AL", "TEKENBLAD");
+        select_tree_row(&mut plugin, &mut host, &tekenblad);
+        {
+            let mut state = plugin.state.lock().unwrap();
+            NlcsOpentoolPlugin::start_controle(&mut state, &mut host);
+            let lijst = state.controle.bevindingen();
+            let plek = lijst.iter().position(|b| b.handles.contains(&handle)).unwrap();
+            let knop = format!("controle_los_{plek}");
+            NlcsOpentoolPlugin::toon_bevinding(&mut state, &mut host, &knop);
+        }
+        let nu = host.doc.get_entity(handle).unwrap();
+        assert_eq!(nu.common().layer, "X-XX-AL-TEKENBLAD-S");
+
+        klik_modusknop(&mut plugin, &mut host, DrawMode::Symbolen);
+        let state = plugin.state.lock().unwrap();
+        let gekozen = NlcsOpentoolPlugin::selected_object(&state).unwrap();
+        assert_eq!(gekozen.id, tekenblad);
+    }
+
+    #[test]
+    fn een_blok_met_invulvelden_kan_naar_een_andere_laag() {
+        let mut host = RecordingHost {
+            echt: true,
+            weiger_velden: true,
+            ..RecordingHost::default()
+        };
+        let mut blok = Insert::new("TITELBLOK", Vector3::ZERO);
+        blok.attributes = vec![AttributeEntity::new("NR".into(), "1".into())];
+        let handle = host.doc.add_entity(EntityType::Insert(blok)).unwrap();
+        let mut nieuw = host.doc.get_entity(handle).unwrap().clone();
+        NlcsOpentoolPlugin::zet_op_laag(&mut nieuw, "X-XX-AL-TEKENBLAD-S");
+        assert_eq!(NlcsOpentoolPlugin::werk_bij(&mut host, vec![nieuw]), [true]);
+        let nu = host.doc.get_entity(handle).unwrap();
+        assert_eq!(nu.common().layer, "X-XX-AL-TEKENBLAD-S");
     }
 
     #[test]

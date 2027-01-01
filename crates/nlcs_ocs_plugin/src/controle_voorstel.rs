@@ -604,7 +604,13 @@ impl NlcsOpentoolPlugin {
                 })
                 .map(|_| ()),
             Voorstel::Kies => {
-                let naar = Self::compose_layer(state)
+                let eerder = state.wizard.clone();
+                if let Some(obj) = Self::aangeklikt_object(state) {
+                    Self::select_object_for_restore(state, obj);
+                }
+                let laag = Self::compose_layer(state);
+                state.wizard = eerder;
+                let naar = laag
                     .map_err(|_| "kies eerst een object op de tab Tekenen".to_string())?
                     .layer_name;
                 let element = beoordeel_naam(&naar)?.element;
@@ -675,11 +681,11 @@ impl NlcsOpentoolPlugin {
             .flatten()
             .collect();
         alle.iter_mut().for_each(pas);
-        let uitkomst = host.update_entities(alle);
+        let uitkomst = Self::werk_bij(host, alle);
         match uitkomst.iter().filter(|ok| !**ok).count() {
             0 => Ok(()),
             vast => Err(format!(
-                "{} niet te wijzigen; staat de laag op slot?",
+                "{} niet te wijzigen; is de laag vergrendeld?",
                 controle::objecten(vast)
             )),
         }

@@ -9,6 +9,12 @@ In gewone taal, nieuwste bovenaan.
   **Zet op laag**.
 - **Zoomen werkt in elk assenstelsel.** Met een gedraaide of verplaatste UCS zoomden de NLCS-controle, de BGT, KLIC, AHN,
   luchtfoto en andere kaartbronnen naar de verkeerde plek. De UCS hoeft niet meer op World te staan.
+- **Blokken met invulvelden naar een andere laag.** Een titelblok werd geweigerd met de vraag of de laag op slot stond. De
+  NLCS-controle, Match en de statuswissel kunnen zulke blokken nu wel verplaatsen.
+- **Het blauwe object telt.** Klikte je op een object dat niet bij de modus past, zoals TEKENBLAD bij Geometrie, dan
+  gebruikten de NLCS-controle en het wisselen van modus stil het vorige object.
+- **Match op een eigen blok.** Een blok dat niet in de bibliotheek zit en op een laag buiten de NLCS staat, gaat naar de
+  laag van het gekozen object.
 - **NLCS-controle: zoomen op een layout.** Staat een object op een layout, dan opent **Zoom** die layout. Staat iets op meer
   plekken, dan gaat nog een klik naar de volgende.
 - **NLCS-controle: zoomen naar blokken.** De controle zoomt op wat er van een blok getekend is, niet op het invoegpunt.
