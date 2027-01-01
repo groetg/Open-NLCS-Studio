@@ -3421,9 +3421,15 @@ fn render_laagnaam(delen: [&str; 5]) -> Vec<SketchItem> {
 
 /// Zijde van het kleurvakje in de laagbalk, in pixels.
 const KLEUR_VAKJE: f32 = 22.0;
-/// Het palet achter het kleurvakje: per regel zeven ACI-kleuren.
-const PALET: [[u8; 7]; 2] = [[1, 2, 3, 4, 5, 6, 7], [8, 9, 30, 250, 252, 253, 254]];
-const PALET_BREEDTE: f32 = 320.0;
+/// Het palet achter het kleurvakje: de negen basiskleuren op een regel, zoals in de
+/// kleurlijst van de host, en daaronder oranje en de grijzen.
+const PALET: [&[u8]; 2] = [
+    &[1, 2, 3, 4, 5, 6, 7, 8, 9],
+    &[30, 250, 251, 252, 253, 254, 255],
+];
+/// Negen knoppen: de host zet 20 pixels om een plaatje en 4 ertussen.
+const PALET_VAKJE: f32 = 18.0;
+const PALET_BREEDTE: f32 = 390.0;
 
 /// Het kleurvakje als plaatje voor een knop. ACI 7 is wit of zwart, afhankelijk
 /// van de achtergrond, en is daarom half om half.
@@ -3439,12 +3445,12 @@ fn kleur_svg(aci: u8) -> String {
     )
 }
 
-fn kleur_knop(id: String, aci: u8) -> DialogControl {
+fn kleur_knop(id: String, aci: u8, hoogte: f32) -> DialogControl {
     DialogControl::ImageButton {
         id,
         label: None,
         svg: kleur_svg(aci),
-        height: Some(KLEUR_VAKJE),
+        height: Some(hoogte),
         action: None,
     }
 }
@@ -7959,7 +7965,7 @@ impl NlcsOpentoolPlugin {
         let palet = PALET.iter().map(|regel| DialogControl::Row {
             controls: regel
                 .iter()
-                .map(|aci| kleur_knop(format!("kleur_kies_{aci}"), *aci))
+                .map(|aci| kleur_knop(format!("kleur_kies_{aci}"), *aci, PALET_VAKJE))
                 .collect(),
             align_h: None,
             align_v: None,
@@ -7967,7 +7973,7 @@ impl NlcsOpentoolPlugin {
         let mut controls = vec![DialogControl::Sized {
             width: ControlWidth::Fixed(LAAGBALK_KNOP),
             controls: (1..=255)
-                .map(|aci: u8| kleur_knop(format!("kleur_vakje_{aci}"), aci))
+                .map(|aci: u8| kleur_knop(format!("kleur_vakje_{aci}"), aci, KLEUR_VAKJE))
                 .collect(),
         }];
         controls.extend(palet);
@@ -8066,7 +8072,7 @@ impl NlcsOpentoolPlugin {
                 format!("Kleur van deze laag: ACI {aci}. Klik om de kleur te wijzigen."),
             );
         }
-        for aci in PALET.iter().flatten() {
+        for aci in PALET.into_iter().flatten() {
             panel = panel.with_tooltip(format!("kleur_kies_{aci}"), format!("ACI {aci}"));
         }
         panel

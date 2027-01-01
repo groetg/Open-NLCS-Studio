@@ -4079,8 +4079,11 @@ al een selectie, dan is de dialoog genoeg. `ALL` typen selecteert alles.
 `ImageButton` kan zijn plaatje niet wisselen en een `Sketch` meldt geen klik, dus staan
 er 255 knoppen klaar, een per ACI-kleur, waarvan er een zichtbaar is. De kleurlijst van
 de host klapt niet open binnen een `Popup` (gezien in v2026.53); "Andere kleur..." opent
-daarom een venster (`KleurDialoog`). Dat venster is zo hoog als zijn inhoud en knipt de
-lijst af, vandaar de lege ruimte erin.
+daarom een venster (`KleurDialoog`). Sinds 2027-01-01 is dat een kleurenvlak zoals in
+BricsCAD, op verzoek van de gebruiker: losse knoppen zagen er onnatuurlijk uit. Het vlak
+is een `Map` met twee eigen tegels, het enige plaatje van de host dat zegt waar er geklikt
+is. Zodra #6476 in een release zit, kan de kleurkiezer van de host het overnemen; een
+RGB-kleur moet dan nog naar de dichtstbijzijnde ACI-kleur.
 
 **Een venster opent u met een knopcommando, niet vanuit een paneelmelding.** Een
 `PanelAction` noemt geen tekening. De host (`DrainPluginRequests` in
