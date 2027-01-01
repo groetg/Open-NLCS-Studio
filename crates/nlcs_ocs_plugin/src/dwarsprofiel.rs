@@ -66,12 +66,28 @@ const NUTS_DIEP: f64 = 0.20;
 const ZAND_TROTTOIR: f64 = 0.30;
 /// Een bob-maat verder dan dit van een put hoort er niet bij.
 const BOB_VER: f64 = 5.0;
-/// Een band is nooit breder dan dit; een strook wel.
 /// Hoogtematen staan op een rij: zo ver mag een maat verder van de doorsnede staan
 /// dan de dichtstbijzijnde, en zo ver naast zijn eigen lijn.
 const MAAT_RIJ: f64 = 2.0;
 const MAAT_NAAST: f64 = 1.0;
+/// Een rij hoogtematen verder weg dan dit zegt niets over de doorsnede.
+const MAAT_VER: f64 = 15.0;
+/// Een band is nooit breder dan dit; een strook wel.
 const BAND_MAX: f64 = 0.30;
+/// Alleen kant verharding: twee lijnen minstens zo ver uit elkaar zijn een band,
+/// en vanaf deze breedte een trottoirband.
+const BAND_MIN: f64 = 0.04;
+const TROTTOIRBAND_MIN: f64 = 0.12;
+/// Een hoogteverschil kleiner dan dit over een band: die ligt gelijk.
+const GELIJK: f64 = 0.03;
+/// Grenzen om aan de breedte te zien waar een strook voor is.
+const PARKEREN_MIN: f64 = 1.70;
+const TROTTOIR_MIN: f64 = 0.90;
+const TROTTOIR_MAX: f64 = 4.0;
+/// Afschot als er geen hoogtes staan: de rijbaan van de as af, het trottoir naar
+/// de weg toe.
+const AFSCHOT_WEG: f64 = 0.025;
+const AFSCHOT_TROTTOIR: f64 = 0.02;
 /// De balk ligt minstens zo hoog boven de N.A.P.-lijn.
 const BALK_MINIMAAL: f64 = 1.70;
 /// Tekenschaal 1:50; NLCS-arceringen op papiermaat (-SOD) gaan daarmee mee.
@@ -99,6 +115,7 @@ const LAAG_BSS: &str = "N-WE-VH-OPENVERHARDING_BETONSTRAATSTEEN";
 const LAAG_TEGEL: &str = "N-WE-VH-OPENVERHARDING_TEGEL";
 /// Een opsluitband die als losse lijnen op KANTVERHARDING staat.
 const LAAG_OPSLUITBAND: &str = "N-WE-VH-KANTOPSLUITING_OPSLUITBAND";
+const LAAG_TROTTOIRBAND: &str = "N-WE-VH-KANTOPSLUITING_TROTTOIRBAND";
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Soort {
@@ -109,6 +126,8 @@ enum Soort {
     Goot,
     /// Zijkant van een betonplaat.
     Plaat,
+    /// Een losse lijn op KANTVERHARDING: een grens zonder band.
+    Lijn,
 }
 
 /// Een lijn uit de situatie die de doorsnedelijn kruist.
@@ -120,7 +139,28 @@ struct Punt {
     hoogte: Option<f64>,
     /// De hoogte staat in de situatie en is niet afgeleid.
     gemeten: bool,
+    /// De hoogte is een aanname: ook niet te berekenen uit maten ernaast.
+    geschat: bool,
+    /// Alleen uit kant verharding afgeleid; er staat geen band in de situatie.
+    geraden: bool,
+    /// Zelf toegevoegd: ook de lijn staat niet in de situatie.
+    zonder_lijn: bool,
     laag: String,
+}
+
+impl Punt {
+    fn nieuw(s: f64, soort: Soort, laag: String) -> Self {
+        Punt {
+            s,
+            soort,
+            hoogte: None,
+            gemeten: false,
+            geschat: false,
+            geraden: false,
+            zonder_lijn: false,
+            laag,
+        }
+    }
 }
 
 fn soort_van_laag(laag: &str) -> Option<Soort> {
@@ -146,6 +186,8 @@ enum Functie {
     Rijbaan,
     Parkeren,
     Trottoir,
+    /// Te smal voor een trottoir.
+    Tegels,
     Platen,
     Groen,
 }
@@ -156,6 +198,7 @@ impl Functie {
             Functie::Rijbaan => "rijbaan",
             Functie::Parkeren => "parkeren",
             Functie::Trottoir => "trottoir",
+            Functie::Tegels => "tegels",
             Functie::Platen => "platen",
             Functie::Groen => "beplanting",
         }
@@ -771,13 +814,7 @@ fn lees_punten(doc: &Document, a: Vector2, b: Vector2) -> Vec<Punt> {
         };
         for v in l.vertices.windows(2) {
             if let Some(s) = snijpunt(a, b, v[0].location, v[1].location) {
-                punten.push(Punt {
-                    s,
-                    soort,
-                    hoogte: None,
-                    gemeten: false,
-                    laag: l.common.layer.clone(),
-                });
+                punten.push(Punt::nieuw(s, soort, l.common.layer.clone()));
             }
         }
     }
@@ -811,15 +848,11 @@ fn lees_punten(doc: &Document, a: Vector2, b: Vector2) -> Vec<Punt> {
             continue;
         };
         let object = opsluitband_object((s - voor).abs());
-        punten.push(Punt {
-            s,
-            soort: Soort::AchterkantBand,
-            hoogte: None,
-            gemeten: false,
-            laag: format!("{LAAG_OPSLUITBAND}_{object}-G"),
-        });
+        let laag = format!("{LAAG_OPSLUITBAND}_{object}-G");
+        punten.push(Punt::nieuw(s, Soort::AchterkantBand, laag));
     }
     punten.sort_by(|p, q| p.s.total_cmp(&q.s));
+    raad_banden(&mut punten, kruisingen);
 
     // Alleen de maten in de rij die het dichtst bij de doorsnede staat: verderop
     // horen ze bij een andere plek in de situatie.
@@ -834,7 +867,7 @@ fn lees_punten(doc: &Document, a: Vector2, b: Vector2) -> Vec<Punt> {
         };
         let (s, dwars) = plek_bij(a, b, tekstmidden(t));
         // Maten naast de lijn horen er niet bij, zoals die in een al getekende doorsnede.
-        if (0.0..=lengte).contains(&s) {
+        if (0.0..=lengte).contains(&s) && dwars.abs() < MAAT_VER {
             maten.push((s, dwars.abs(), hoogte));
         }
     }
@@ -857,7 +890,183 @@ fn lees_punten(doc: &Document, a: Vector2, b: Vector2) -> Vec<Punt> {
             punten[i].gemeten = true;
         }
     }
+    // Ligt een geraden trottoirband volgens de maten gelijk, dan is het een opsluitband.
+    for i in 1..punten.len() {
+        let w = &punten[i - 1..=i];
+        let achter = if w[0].soort == Soort::AchterkantBand {
+            i - 1
+        } else {
+            i
+        };
+        let gelijk =
+            matches!((w[0].hoogte, w[1].hoogte), (Some(p), Some(q)) if (p - q).abs() < GELIJK);
+        if is_band(w) && punten[achter].geraden && gelijk {
+            let object = opsluitband_object(w[1].s - w[0].s);
+            punten[achter].laag = format!("{LAAG_OPSLUITBAND}_{object}-G");
+        }
+    }
     punten
+}
+
+/// Lijnen op KANTVERHARDING waar geen band bij staat. Twee vlak naast elkaar zijn
+/// een band, met de voorkant aan de kant van de as. Een losse lijn is een grens, en
+/// helemaal aan de buitenkant de rand van de verharding: daar hoort een opsluitband.
+fn raad_banden(punten: &mut Vec<Punt>, mut kruisingen: Vec<f64>) {
+    let Some(as_s) = punten.iter().find(|p| p.soort == Soort::As).map(|p| p.s) else {
+        return;
+    };
+    kruisingen.sort_by(|p, q| (p - as_s).abs().total_cmp(&(q - as_s).abs()));
+    // Wat al als band, goot of as bekend is, telt niet nog eens.
+    let bezet: Vec<(f64, f64)> = punten
+        .iter()
+        .map(|p| (p.s, p.s))
+        .chain(
+            punten
+                .windows(2)
+                .filter(|w| is_band(w) || is_goot(w))
+                .map(|w| (w[0].s, w[1].s)),
+        )
+        .collect();
+    kruisingen.retain(|s| {
+        !bezet
+            .iter()
+            .any(|(van, tot)| van - BAND_MIN < *s && *s < tot + BAND_MIN)
+    });
+    for kant in [-1.0, 1.0] {
+        let mut rij: Vec<f64> = Vec::new();
+        for s in kruisingen.iter().filter(|s| (**s - as_s) * kant > 0.0) {
+            // Twee keer dezelfde lijn over elkaar.
+            if rij.last().is_none_or(|v| (s - v).abs() >= BAND_MIN) {
+                rij.push(*s);
+            }
+        }
+        let mut i = 0;
+        while i < rij.len() {
+            let voor = rij[i];
+            let achter = rij
+                .get(i + 1)
+                .copied()
+                .filter(|a| (a - voor).abs() < BAND_MAX);
+            i += 1;
+            let Some(achter) = achter else {
+                // Vlak naast iets anders is het geen eigen grens.
+                if punten.iter().all(|p| (p.s - voor).abs() >= BAND_MAX) {
+                    let laag = "N-WE-VH-KANTVERHARDING-G".to_string();
+                    punten.push(Punt::nieuw(voor, Soort::Lijn, laag));
+                }
+                continue;
+            };
+            i += 1;
+            let breed = (achter - voor).abs();
+            let laag = match breed {
+                b if b < TROTTOIRBAND_MIN => {
+                    format!("{LAAG_OPSLUITBAND}_{}-G", opsluitband_object(breed))
+                }
+                b if b < 0.175 => format!("{LAAG_TROTTOIRBAND}_130X150-G"),
+                _ => format!("{LAAG_TROTTOIRBAND}_180X200-G"),
+            };
+            punten.push(Punt::nieuw(
+                voor,
+                Soort::KantVerharding,
+                "N-WE-VH-KANTOPSLUITING_VOORKANTBAND-G".to_string(),
+            ));
+            punten.push(Punt {
+                geraden: true,
+                ..Punt::nieuw(achter, Soort::AchterkantBand, laag)
+            });
+        }
+        punten.sort_by(|p, q| p.s.total_cmp(&q.s));
+        let buitenste = if kant < 0.0 { 0 } else { punten.len() - 1 };
+        let naast = if kant < 0.0 {
+            1
+        } else {
+            buitenste.saturating_sub(1)
+        };
+        let los = match punten[buitenste].soort {
+            Soort::Lijn => true,
+            Soort::KantVerharding => {
+                let (i, j) = (buitenste.min(naast), buitenste.max(naast));
+                j >= punten.len() || i == j || !is_band(&punten[i..=j])
+            }
+            _ => false,
+        };
+        if los {
+            punten[buitenste].soort = Soort::KantVerharding;
+            let s = punten[buitenste].s + kant * 0.10;
+            let laag = format!("{LAAG_OPSLUITBAND}_100X200-G");
+            punten.push(Punt {
+                geraden: true,
+                zonder_lijn: true,
+                ..Punt::nieuw(s, Soort::AchterkantBand, laag)
+            });
+            punten.sort_by(|p, q| p.s.total_cmp(&q.s));
+        }
+    }
+}
+
+/// Hoogtes die ook niet uit de maten ernaast te berekenen zijn: vanaf de
+/// dichtstbijzijnde hoogte verder met het gewone afschot, en een trottoirband met
+/// 10 cm zicht. Staat er geen enkele hoogte, dan is de as nul.
+fn schat_hoogtes(punten: &mut [Punt]) {
+    let Some(i_as) = punten.iter().position(|p| p.soort == Soort::As) else {
+        return;
+    };
+    if punten.iter().all(|p| p.hoogte.is_none()) {
+        punten[i_as].hoogte = Some(0.0);
+        punten[i_as].geschat = true;
+    }
+    let is_achter = |p: &Punt| p.soort == Soort::AchterkantBand;
+    let weg_l = punten[..i_as].iter().rfind(|p| is_achter(p)).map(|p| p.s);
+    let weg_r = punten[i_as..].iter().find(|p| is_achter(p)).map(|p| p.s);
+    // Hoeveel het stijgt van links naar rechts.
+    let stijging: Vec<f64> = punten
+        .windows(2)
+        .map(|w| {
+            let naar_buiten = if w[0].s < punten[i_as].s { -1.0 } else { 1.0 };
+            if is_goot(w) {
+                0.0
+            } else if is_band(w) {
+                let trottoirband = w.iter().any(|p| p.laag.contains("TROTTOIRBAND"));
+                // De achterkant van de band is de hoge kant.
+                let omhoog = if is_achter(&w[1]) { 1.0 } else { -1.0 };
+                if trottoirband {
+                    omhoog * ZICHT
+                } else {
+                    0.0
+                }
+            } else {
+                let buiten = weg_l.is_some_and(|s| w[0].s < s) || weg_r.is_some_and(|s| w[1].s > s);
+                let helling = if buiten {
+                    AFSCHOT_TROTTOIR
+                } else {
+                    -AFSCHOT_WEG
+                };
+                naar_buiten * helling * (w[1].s - w[0].s)
+            }
+        })
+        .collect();
+    let bekend: Vec<usize> = (0..punten.len())
+        .filter(|i| punten[*i].hoogte.is_some())
+        .collect();
+    for i in 0..punten.len() {
+        if punten[i].hoogte.is_some() {
+            continue;
+        }
+        let Some(j) = bekend.iter().copied().min_by(|p, q| {
+            (punten[*p].s - punten[i].s)
+                .abs()
+                .total_cmp(&(punten[*q].s - punten[i].s).abs())
+        }) else {
+            continue;
+        };
+        let verschil = if i > j {
+            stijging[j..i].iter().sum::<f64>()
+        } else {
+            -stijging[i..j].iter().sum::<f64>()
+        };
+        punten[i].hoogte = punten[j].hoogte.map(|h| h + verschil);
+        punten[i].geschat = true;
+    }
 }
 
 /// De gangbare maat van een opsluitband met deze breedte (m).
@@ -1166,17 +1375,13 @@ fn teken(
         let binnen =
             punten.first().is_some_and(|p| p.s < s) && punten.last().is_some_and(|p| p.s > s);
         if binnen && punten.iter().all(|p| (p.s - s).abs() > 0.05) {
-            punten.push(Punt {
-                s,
-                soort: Soort::Plaat,
-                hoogte: None,
-                gemeten: false,
-                laag: String::new(),
-            });
+            punten.push(Punt::nieuw(s, Soort::Plaat, String::new()));
         }
     }
     punten.sort_by(|p, q| p.s.total_cmp(&q.s));
     vul_hoogtes_aan(&mut punten);
+    let hoogtes_bekend = punten.iter().any(|p| p.gemeten);
+    schat_hoogtes(&mut punten);
     let punten = punten;
     if let Some(p) = punten.iter().find(|p| p.hoogte.is_none()) {
         return Err(format!(
@@ -1216,10 +1421,10 @@ fn teken(
     let i_l = (0..i_as)
         .rev()
         .find(|i| is_achter(&punten[*i]))
-        .ok_or("links van de as staat geen band.")?;
+        .ok_or("links van de as staat geen band of kant verharding.")?;
     let i_r = (i_as..punten.len())
         .find(|i| is_achter(&punten[*i]))
-        .ok_or("rechts van de as staat geen band.")?;
+        .ok_or("rechts van de as staat geen band of kant verharding.")?;
     let buiten = |p: &Punt| p.s < punten[i_l].s || p.s > punten[i_r].s;
     let op_trottoir = |l: &Punt, r: &Punt| buiten(l) || buiten(r);
     if punten[i_l..=i_r].iter().any(|p| p.soort == Soort::Plaat) {
@@ -1262,16 +1467,31 @@ fn teken(
         let plaat = platen.iter().find(|p| p.0 < hart && hart < p.1);
         let m = op_lijn(hart);
         let ligt_er = verharding_op(doc, m.0, m.1).filter(|h| !h.is_solid);
+        // Zonder band in de situatie zegt alleen de breedte waar een strook voor is.
+        let breed = r.s - l.s;
+        let onzeker = ligt_er.is_none()
+            && [l, r].into_iter().any(|p| {
+                p.soort == Soort::Lijn
+                    || punten
+                        .iter()
+                        .any(|q| q.geraden && (q.s - p.s).abs() < BAND_MAX)
+            });
         let functie = if !buiten_weg {
-            if rijbaan.0 < hart && hart < rijbaan.1 {
+            if (rijbaan.0 < hart && hart < rijbaan.1) || (onzeker && breed < PARKEREN_MIN) {
                 Functie::Rijbaan
             } else {
                 Functie::Parkeren
             }
         } else if plaat.is_some() {
             Functie::Platen
-        } else if ligt_er.is_none() && (naast_plaat || bomen.iter().any(|s| l.s < *s && *s < r.s)) {
+        } else if ligt_er.is_none()
+            && (naast_plaat
+                || (onzeker && breed > TROTTOIR_MAX)
+                || bomen.iter().any(|s| l.s < *s && *s < r.s))
+        {
             Functie::Groen
+        } else if onzeker && breed < TROTTOIR_MIN {
+            Functie::Tegels
         } else {
             Functie::Trottoir
         };
@@ -1310,7 +1530,7 @@ fn teken(
                 let arcering = gewoon(LAAG_GROEN, "AGR-BEPLANTING_SOORT_01-SO", SCHAAL_FACTOR)?;
                 (arcering, "beplanting".to_string(), 0.0)
             }
-            (Functie::Trottoir, None) => {
+            (Functie::Trottoir | Functie::Tegels, None) => {
                 neem_aan("van betontegels, dik 50");
                 let arcering = gewoon(LAAG_TEGEL, "AVH-TEGEL_300X300_HALFST", 1.0)?;
                 let tekst = format!("betontegels, dik {:.0}", TEGEL_DIKTE * 1000.0);
@@ -1352,14 +1572,46 @@ fn teken(
             );
         }
     }
+    let mut maten = HashMap::new();
+    for p in punten.iter().filter(|p| is_achter(p)) {
+        let object = LayerName::parse(&p.laag)
+            .map(|l| l.object)
+            .unwrap_or_default();
+        let maat =
+            band(&object).ok_or_else(|| format!("onbekende maat van de band op {}.", p.laag))?;
+        maten.insert(p.laag.clone(), maat);
+    }
     let afgeleid = punten
         .iter()
-        .filter(|p| !p.gemeten && !p.laag.contains("OPSLUITBAND"))
+        .filter(|p| !p.gemeten && !p.geschat && !p.laag.contains("OPSLUITBAND"))
         .filter(|p| !(p.soort == Soort::Goot || p.soort == Soort::Plaat))
         .count();
     if afgeleid > 0 {
         let_op.push(format!(
             "bij {afgeleid} lijnen staat geen hoogtemaat; die hoogte is berekend uit de maten ernaast"
+        ));
+    }
+    if !hoogtes_bekend {
+        let_op.push(
+            "bij de doorsnede staan geen hoogtematen; het hoogteverloop is helemaal een aanname"
+                .to_string(),
+        );
+    } else if punten.iter().any(|p| p.geschat) {
+        let_op.push(
+            "aan een kant ontbreken hoogtematen; daar is het gewone afschot aangenomen".to_string(),
+        );
+    }
+    let mut geraden: Vec<&str> = punten
+        .iter()
+        .filter(|p| p.geraden)
+        .filter_map(|p| Some(maten.get(&p.laag)?.naam.as_str()))
+        .collect();
+    geraden.sort_unstable();
+    geraden.dedup();
+    if !geraden.is_empty() {
+        let_op.push(format!(
+            "er staat alleen kant verharding, dus de banden zijn aangenomen: {}",
+            geraden.join(", ")
         ));
     }
     if hagen.iter().any(|h| h.2) {
@@ -1401,15 +1653,6 @@ fn teken(
     };
     let (links, rechts) = (x(uiterst(eerste.s).0), x(uiterst(laatste.s).1));
     let (weg_l, weg_r) = (x(punten[i_l].s), x(punten[i_r].s));
-    let mut maten = HashMap::new();
-    for p in punten.iter().filter(|p| is_achter(p)) {
-        let object = LayerName::parse(&p.laag)
-            .map(|l| l.object)
-            .unwrap_or_default();
-        let maat =
-            band(&object).ok_or_else(|| format!("onbekende maat van de band op {}.", p.laag))?;
-        maten.insert(p.laag.clone(), maat);
-    }
     if stroken
         .iter()
         .any(|s| !op_trottoir(s.l, s.r) && s.dikte != STEEN_DIKTE)
@@ -1451,7 +1694,7 @@ fn teken(
                 format!("menggranulaat 0/31,5, dik {}", mm(FUNDERING)),
                 format!("zand in zandbed, dik {}", mm(ZANDBED)),
             ]),
-            Functie::Trottoir | Functie::Platen => alineas.extend([
+            Functie::Trottoir | Functie::Tegels | Functie::Platen => alineas.extend([
                 straatlaag,
                 format!("zand in zandbed, dik {}", mm(ZAND_TROTTOIR)),
             ]),
@@ -1520,7 +1763,7 @@ fn teken(
     // Smalle onderdelen: hart, aanwijspunt, tekst, en of de tekst liefst links staat.
     let mut smalle: Vec<(f64, f64, Vec<String>, bool)> = Vec::new();
     for (achter, voor, is_links) in banden.iter().rev() {
-        let band = maten[&achter.laag].kort.clone();
+        let maat = &maten[&achter.laag];
         // De banden van de rijbaan staan op menggranulaat, in specie. Een band in
         // zand vermelden we niet apart.
         let in_wat = if op_trottoir(achter, voor) {
@@ -1528,11 +1771,18 @@ fn teken(
         } else {
             ", in\u{a0}specie"
         };
-        let kleur = of_onbekend(kleur_uit(&legenda, &band));
+        // Een aangenomen maat komt niet in het profiel.
+        let tekst = if achter.geraden {
+            let soort = maat.naam.split(' ').next().unwrap_or_default();
+            format!("{soort}{in_wat}")
+        } else {
+            let kleur = of_onbekend(kleur_uit(&legenda, &maat.kort));
+            format!("{}, {kleur}{in_wat}", maat.kort)
+        };
         smalle.push((
             (x(achter.s) + x(voor.s)) / 2.0,
             y(hoogte(achter)) - 0.05,
-            vec![format!("{band}, {kleur}{in_wat}")],
+            vec![tekst],
             *is_links,
         ));
     }
@@ -1727,7 +1977,10 @@ fn teken(
             let bodem = (yb + yv) / 2.0 - d - dik;
             let boven = [(xb, yb - d), (xv, yv - d)];
             let buitenband = band_bij(voor);
-            if strook.functie == Functie::Trottoir && buitenband.is_none() {
+            if strook.functie == Functie::Trottoir
+                && buitenband.is_none()
+                && voor.soort != Soort::Lijn
+            {
                 return Err("het trottoir heeft geen opsluitband aan de buitenkant.".to_string());
             }
             let omtrek = if nr == 0 {
@@ -2112,7 +2365,11 @@ fn teken(
     );
     t.tekst(
         "X-XX-AL-VERWIJZING_DOORSNEDE-T25",
-        &nap_tekst(niveau),
+        &if hoogtes_bekend {
+            nap_tekst(niveau)
+        } else {
+            "hoogte onbekend".to_string()
+        },
         links - RAND_LINKS,
         nap_y + 0.05,
         false,
@@ -2189,7 +2446,7 @@ fn teken(
                 t.vlak(LAAG_BETON, HatchPattern::solid(), 1.0, 0.0, vlak);
             }
         }
-        if functie != Functie::Groen {
+        if functie != Functie::Groen && !l.geschat && !r.geschat {
             let pct = verkanting(hoogte(l), hoogte(r), r.s - l.s);
             let midden = (y(hoogte(l)) + y(hoogte(r))) / 2.0;
             // In een smalle strook opzij van de hoogtemaat, die aan een kant staat.
@@ -2295,6 +2552,9 @@ fn teken(
                 &[(schuin, balk1), (schuin, balk2)],
             );
         }
+        if achter.zonder_lijn {
+            continue;
+        }
         let naast = if is_links { xv + 0.50 } else { xv - 0.50 };
         t.maat(
             &middelen.maatstijl,
@@ -2325,7 +2585,7 @@ fn teken(
             Soort::AchterkantBand if i == i_l => (x(p.s) + x(punten[i + 1].s)) / 2.0 - 0.04 - breed,
             Soort::AchterkantBand => (x(p.s) + x(punten[i - 1].s)) / 2.0 + 0.04,
             Soort::KantVerharding if naast_band(i + 1) => x(p.s) - 0.04 - breed,
-            Soort::KantVerharding | Soort::Plaat => x(p.s) + 0.04,
+            Soort::KantVerharding | Soort::Plaat | Soort::Lijn => x(p.s) + 0.04,
             // Naast de goot, vrij van de streks.
             Soort::Goot if goten.iter().any(|(l, ..)| l.s == p.s) => x(p.s) - 0.04 - breed,
             Soort::Goot => x(p.s) + 0.04,
@@ -2782,6 +3042,9 @@ mod tests {
             soort: Soort::AchterkantBand,
             hoogte,
             gemeten: true,
+            geschat: false,
+            geraden: false,
+            zonder_lijn: false,
             laag: laag.into(),
         };
         let ob = "N-WE-VH-KANTOPSLUITING_OPSLUITBAND_100X200-G";
@@ -3099,6 +3362,120 @@ mod tests {
         assert!((stenen[0][3] - stenen[1][3] - GOOT_DIEP).abs() < 1e-9);
         assert_eq!(stenen[1][3], stenen[2][3]);
         assert_eq!(stenen[0][3], stenen[3][3]);
+    }
+
+    /// Een weg met alleen lijnen op kant verharding, op deze plekken, met hoogtes.
+    fn kant_verharding(lijnen: &[f64], hoogtes: &[(&str, f64)]) -> Document {
+        let mut doc = Document::new();
+        let kant = lijnen.iter().map(|x| ("N-WE-VH-KANTVERHARDING-G", *x));
+        for (laag, x) in kant.chain([("N-WE-AM-AS-G", 10.0)]) {
+            let mut l = LwPolyline::from_points(vec![Vector2::new(x, -5.0), Vector2::new(x, 5.0)]);
+            l.common.layer = laag.to_string();
+            doc.add_entity(EntityType::LwPolyline(l)).unwrap();
+        }
+        for (hoogte, x) in hoogtes {
+            let begin = x - tekstbreedte(hoogte, LETTER) / 2.0;
+            let plek = Vector3::new(begin, 1.0, 0.0);
+            let mut t = acadrust::entities::Text::with_value(*hoogte, plek);
+            t.height = LETTER;
+            t.common.layer = "N-WE-AL-HOOGTELABEL-T25".to_string();
+            doc.add_entity(EntityType::Text(t)).unwrap();
+        }
+        doc
+    }
+
+    /// Alle teksten van het profiel, en wat de tool meldt.
+    fn profiel(doc: &Document) -> (Vec<String>, String) {
+        let middelen = Middelen {
+            maatstijl: "M".into(),
+            bandblokken: HashMap::new(),
+            titel: None,
+            platen: Vec::new(),
+        };
+        let lijn = [Vector2::new(0.0, 0.0), Vector2::new(25.0, 0.0)];
+        let (t, let_op) = teken(doc, lijn, (0.0, 0.0), "T", &middelen).unwrap();
+        let teksten = t.objecten.iter().filter_map(|e| match e {
+            EntityType::MText(m) => Some(m.value.replace("\\~", " ")),
+            EntityType::Text(t) => Some(t.value.clone()),
+            _ => None,
+        });
+        (teksten.collect(), let_op.join("; "))
+    }
+
+    #[test]
+    fn alleen_kant_verharding_wordt_band_parkeren_en_trottoir() {
+        // Dubbele lijn, as, losse lijn, dubbele lijn (15 cm), dubbele lijn (10 cm).
+        let lijnen = [7.25, 7.4, 12.6, 17.6, 17.75, 20.15, 20.25];
+        let doc = kant_verharding(&lijnen, &[]);
+        let punten = lees_punten(&doc, Vector2::new(0.0, 0.0), Vector2::new(25.0, 0.0));
+        let banden: Vec<(i64, &str)> = punten
+            .iter()
+            .filter(|p| p.soort == Soort::AchterkantBand)
+            .map(|p| {
+                (
+                    (p.s * 100.0).round() as i64,
+                    p.laag.rsplit("KANTOPSLUITING_").next().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            banden,
+            [
+                (725, "TROTTOIRBAND_130X150-G"),
+                (1775, "TROTTOIRBAND_130X150-G"),
+                (2025, "OPSLUITBAND_100X200-G"),
+            ]
+        );
+        let (teksten, let_op) = profiel(&doc);
+        for naam in ["rijbaan", "parkeren", "trottoir", "hoogte onbekend"] {
+            assert!(teksten.iter().any(|t| t == naam), "{naam}: {teksten:?}");
+        }
+        // Wat aangenomen is, staat alleen in de melding.
+        assert!(!teksten
+            .iter()
+            .any(|t| t.contains('%') || t.contains("130/150")));
+        assert!(let_op.contains("trottoirband 130/150x250") && let_op.contains("hoogteverloop"));
+    }
+
+    #[test]
+    fn een_gelijk_liggende_band_is_een_opsluitband() {
+        let hoogtes = [
+            ("+1.10", 7.25),
+            ("+1.00", 7.4),
+            ("+1.00", 12.6),
+            ("+1.00", 12.75),
+        ];
+        let doc = kant_verharding(&[7.25, 7.4, 12.6, 12.75], &hoogtes);
+        let punten = lees_punten(&doc, Vector2::new(0.0, 0.0), Vector2::new(25.0, 0.0));
+        assert!(punten[0].laag.contains("TROTTOIRBAND_130X150"));
+        assert!(punten[4].laag.contains("OPSLUITBAND_150X250"));
+    }
+
+    #[test]
+    fn een_losse_rand_krijgt_een_opsluitband_zonder_maat() {
+        let doc = kant_verharding(&[7.0, 13.0], &[("+1.00", 7.0), ("+1.00", 13.0)]);
+        let punten = lees_punten(&doc, Vector2::new(0.0, 0.0), Vector2::new(25.0, 0.0));
+        let plekken: Vec<f64> = punten.iter().map(|p| p.s).collect();
+        for (plek, verwacht) in plekken.iter().zip([6.9, 7.0, 10.0, 13.0, 13.1]) {
+            assert!((plek - verwacht).abs() < 1e-9, "{plekken:?}");
+        }
+        let (teksten, let_op) = profiel(&doc);
+        assert!(
+            teksten.iter().any(|t| t == "opsluitband, in specie"),
+            "{teksten:?}"
+        );
+        assert!(let_op.contains("opsluitband 100x200"));
+    }
+
+    #[test]
+    fn hoogtes_lopen_met_het_gewone_afschot_verder() {
+        let doc = kant_verharding(&[7.25, 7.4, 12.6, 12.75, 14.75, 14.85], &[]);
+        let mut punten = lees_punten(&doc, Vector2::new(0.0, 0.0), Vector2::new(25.0, 0.0));
+        schat_hoogtes(&mut punten);
+        let verwacht = [0.035, -0.065, 0.0, -0.065, 0.035, 0.075, 0.075];
+        for (p, v) in punten.iter().zip(verwacht) {
+            assert!((p.hoogte.unwrap() - v).abs() < 1e-9, "{punten:?}");
+        }
     }
 
     #[test]

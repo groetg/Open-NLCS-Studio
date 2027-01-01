@@ -109,6 +109,23 @@ over een maat komt niet als tekst in het profiel.
 41. Een voorkant band met een lijn op `KANTVERHARDING` ernaast is een opsluitband. De
     hoogte volgt uit de breedte: 100 breed is 100x200.
 
+## Alleen kant verharding, zonder banden
+Bron: de gebruiker, 2027-01-01: neem aan wat je denkt te zien. Geldt alleen waar geen band
+in de situatie staat; staat die er wel, dan gaat die voor. Nummers lopen door na 47.
+
+48. Twee lijnen op `KANTVERHARDING` tot 30 cm uit elkaar zijn een band, met de voorkant aan
+    de kant van de as. Smaller dan 12 cm: opsluitband. Breder: trottoirband, behalve als de
+    hoogtematen zeggen dat hij gelijk ligt; dan is het een opsluitband.
+49. Een losse lijn is een grens, zoals tussen rijbaan en parkeren. Is het de buitenste
+    lijn, dan nemen we er een opsluitband 100x200 buiten aan, zonder maat in het profiel.
+50. De breedte zegt waar een strook voor is. Tussen de banden: smaller dan 1,70 m hoort bij
+    de rijbaan, anders parkeren. Daarbuiten: smaller dan 0,90 m is tegels, tot 4 m
+    trottoir, breder beplanting.
+51. Ontbreken hoogtes ook aan een van beide kanten, dan loopt het door met 2,5% van de as
+    af, 2% trottoir naar de weg toe en 10 cm zicht bij een trottoirband. Zonder enige
+    hoogtemaat binnen 15 m staat er "hoogte onbekend" in plaats van N.A.P. Aangenomen
+    maten, hoogtes en percentages staan niet in het profiel, alleen in de melding.
+
 ## Molgoot
 42. Streks van betonstraatstenen van 0,105 m breed en 8 cm hoog. Het aantal volgt uit de
     breedte in de situatie. De middelste liggen 1 cm lager dan de buitenste.

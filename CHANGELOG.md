@@ -4,6 +4,10 @@ In gewone taal, nieuwste bovenaan.
 
 ## Nog niet uitgebracht
 
+- **Dwarsprofiel bij alleen kant verharding.** Staan er geen banden in de situatie, dan
+  leest de tool twee lijnen vlak naast elkaar als trottoirband of opsluitband, en een
+  losse lijn als grens tussen rijbaan en parkeren. Ook zonder hoogtematen tekent hij een
+  profiel. Wat aangenomen is, staat in de melding en niet als maat in het profiel.
 - **Dwarsprofiel uit een situatie die nog niet af is**: ontbreken er arceringen, hoogtes of rioolmaten, dan
   tekent de tool met gangbare aannames en noemt die na het tekenen. Rijbaan en parkeren zijn dan
   betonstraatstenen, het trottoir betontegels, het riool ligt 1,20 m diep en een persleiding 1,00 m. Een
