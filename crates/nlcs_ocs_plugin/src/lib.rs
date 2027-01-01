@@ -25941,6 +25941,24 @@ mod tests {
             assert!(hoogtes.contains(&("NLCS-ISO-M200-T25".to_string(), 500)));
             let plat = host.info_messages.iter().any(|m| m.contains("1 van de 2"));
             assert_eq!(plat, drie_d, "{:?}", host.info_messages);
+            // De legenda bundelt deze strengen ook, en klopt met de NLCS.
+            let alles: Vec<Handle> = host.doc.entities().map(|e| e.common().handle).collect();
+            NlcsOpentoolPlugin::maak_legenda(state, &mut host, &alles, [500.0, 0.0, 0.0]);
+            let riool: Vec<String> = host
+                .doc
+                .entities()
+                .filter_map(|e| match e {
+                    EntityType::Text(t) if t.common.layer.contains("LEGENDA") => {
+                        Some(t.value.clone())
+                    }
+                    _ => None,
+                })
+                .filter(|t| t.contains("riool"))
+                .collect();
+            assert_eq!(
+                riool,
+                ["gemengd riool, incl. materiaal, diameter en b.o.b. maat"]
+            );
             controle::geen_fouten(&host.doc);
         }
     }

@@ -326,7 +326,7 @@ fn lijn_tekst(laag: &LayerName, legenda: &[String]) -> Option<String> {
         {
             Some((stelsel, buis)) => {
                 let stelsel = match stelsel {
-                    "DWA" => "vuilwaterriool".to_string(),
+                    "DWA" | "VWA" => "vuilwaterriool".to_string(),
                     "HWA" => "hemelwaterriool".to_string(),
                     "GEMENGD" | "GWA" => "gemengd riool".to_string(),
                     anders => format!("riool {}", gewoon(anders)),
@@ -451,6 +451,8 @@ enum Voorbeeld {
     Symbool(Box<Insert>, [f64; 4]),
     /// Een inritband: links, drie keer midden en rechts tegen elkaar.
     Inrit(Box<[Option<Symbool>; 3]>),
+    /// Een leiding met de labels die er in de tekening bij staan.
+    Riool(EntityCommon, Box<Riool>),
     Hoogte(Text),
     /// De lagen van de kruin, de lange en de korte taludlijnen.
     Talud([String; 3]),
@@ -487,6 +489,10 @@ impl Regel {
             Voorbeeld::Inrit(delen) => inritdelen(delen)
                 .map(|(_, [x1, y1, x2, y2])| ((x2 - x1) / schaal, (y2 - y1) / schaal))
                 .fold((0.0, 0.0), |(breed, hoog), (b, h)| (breed + b, h.max(hoog))),
+            Voorbeeld::Riool(_, r) if !r.past(stijl.voorbeeld_breed * schaal) => {
+                let hoog = 2.0 * (r.los() + r.letter()) / schaal;
+                (stijl.voorbeeld_breed, hoog)
+            }
             _ => (stijl.voorbeeld_breed, stijl.vak_hoog),
         }
     }
@@ -504,6 +510,297 @@ fn algemeen(tekst: &str) -> Option<usize> {
     ]
     .iter()
     .position(|t| *t == tekst)
+}
+
+/// Wat een tekst bij een leiding zegt.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Label {
+    Materiaal,
+    Diameter,
+    BobLinks,
+    BobRechts,
+}
+
+/// Een object met teksten bij een leiding: een blok met attributen of een losse
+/// tekst. `labels` geeft per attribuut wat erin staat, en de tekst zelf.
+#[derive(Debug, Clone)]
+struct Drager {
+    object: EntityType,
+    labels: Vec<Option<(Label, String)>>,
+}
+
+/// De leidingen van een stelsel op een regel, met het label uit de tekening.
+#[derive(Debug, Clone)]
+struct Riool {
+    dragers: Vec<Drager>,
+}
+
+/// Ruimte tussen twee labels op een lijn, in letterhoogtes.
+const LABELRUIMTE: f64 = 0.5;
+
+impl Riool {
+    fn labels(&self) -> impl Iterator<Item = &(Label, String)> {
+        self.dragers.iter().flat_map(|d| d.labels.iter().flatten())
+    }
+    fn heeft(&self, label: Label) -> bool {
+        self.labels().any(|(l, _)| *l == label)
+    }
+    /// Een materiaal als "PVC %%c250" heeft de diameter erbij.
+    fn heeft_diameter(&self) -> bool {
+        self.heeft(Label::Diameter)
+            || self
+                .labels()
+                .any(|(l, t)| *l == Label::Materiaal && met_diameter(t))
+    }
+    fn letter(&self) -> f64 {
+        let hoogtes = self.dragers.iter().map(|d| match &d.object {
+            EntityType::Insert(i) => i.attributes.iter().map(|a| a.height).fold(0.0, f64::max),
+            EntityType::Text(t) => t.height,
+            _ => 0.0,
+        });
+        hoogtes.fold(0.0, f64::max)
+    }
+    /// De breedte van een label, 0 als het er niet is.
+    fn breed(&self, label: Label) -> f64 {
+        self.labels()
+            .find(|(l, _)| *l == label)
+            .map_or(0.0, |(_, t)| tekstbreedte(t, self.letter()))
+    }
+    /// Materiaal en diameter samen.
+    fn midden(&self) -> f64 {
+        let (m, d) = (self.breed(Label::Materiaal), self.breed(Label::Diameter));
+        m + d
+            + if m > 0.0 && d > 0.0 {
+                LABELRUIMTE * self.letter()
+            } else {
+                0.0
+            }
+    }
+    /// Of alle labels naast elkaar boven een lijn van `breedte` passen.
+    fn past(&self, breedte: f64) -> bool {
+        let bob = self
+            .breed(Label::BobLinks)
+            .max(self.breed(Label::BobRechts));
+        self.midden() + 2.0 * (bob + LABELRUIMTE * self.letter()) <= breedte
+    }
+    /// Hoe ver de labels van de lijn af staan.
+    fn los(&self) -> f64 {
+        0.7 * self.letter()
+    }
+    fn omschrijving(&self, stelsel: &str) -> String {
+        let naam = match stelsel {
+            "GWA" | "GEMENGD" => "gemengd riool".to_string(),
+            "DRAINAGE" => "drain".to_string(),
+            anders => format!("{anders} riool"),
+        };
+        let mut delen = Vec::new();
+        if self.heeft(Label::Materiaal) {
+            delen.push("materiaal");
+        }
+        delen.push("diameter");
+        if self.heeft(Label::BobLinks) || self.heeft(Label::BobRechts) {
+            delen.push("b.o.b. maat");
+        }
+        let laatste = delen.pop().unwrap_or_default();
+        let lijst = match delen.is_empty() {
+            true => laatste.to_string(),
+            false => format!("{} en {laatste}", delen.join(", ")),
+        };
+        format!("{naam}, incl. {lijst}")
+    }
+}
+
+fn met_diameter(tekst: &str) -> bool {
+    let klein = tekst.to_lowercase();
+    (klein.contains("%%c") || klein.contains('\u{f8}'))
+        && klein.contains(|c: char| c.is_ascii_digit())
+}
+
+/// Status en stelsel van een leiding: `N-WE-RI-VWA_TRANSPORTLEIDING_PVC_250-G`
+/// is nieuw en DWA. Huis- en kolkaansluitingen zijn een eigen soort.
+fn stelsel_van(laag: &LayerName) -> Option<(String, String)> {
+    let object = laag.object.as_str();
+    if laag.hoofdgroep != "RI" || laag.variant.as_deref() != Some("G") {
+        return None;
+    }
+    let leiding = ["_TRANSPORTLEIDING", "_RIOOLLEIDING"]
+        .iter()
+        .find_map(|soort| object.find(soort))
+        .or_else(|| {
+            object
+                .starts_with("DRAINAGE_DRAIN")
+                .then_some("DRAINAGE".len())
+        })?;
+    Some((laag.status.clone(), stelselnaam(&object[..leiding])))
+}
+
+/// Vuilwater heet in oudere tekeningen VWA.
+fn stelselnaam(naam: &str) -> String {
+    if naam == "VWA" { "DWA" } else { naam }.to_string()
+}
+
+/// Het object als drager van labels, of van alleen een stroomrichting.
+fn als_drager(e: &EntityType, laag: &LayerName) -> Option<Drager> {
+    // "%%c250 - 1:1000 - 14m": verhang en lengte verschillen per streng.
+    let kort = |tekst: &str| {
+        let tekst = tekst.split(" - ").next().unwrap_or_default().trim();
+        (!tekst.is_empty()).then(|| tekst.to_string())
+    };
+    let labels = match e {
+        EntityType::Insert(i) => i
+            .attributes
+            .iter()
+            .map(|a| {
+                let tag = a.tag.to_uppercase().replace('.', "");
+                let tekst = kort(a.get_value())?;
+                let label = if tag.contains("BOBL") {
+                    Label::BobLinks
+                } else if tag.contains("BOB") {
+                    Label::BobRechts
+                } else if tag.contains("MAT") {
+                    Label::Materiaal
+                } else if tag.contains("DIA") {
+                    Label::Diameter
+                } else {
+                    return None;
+                };
+                let kaal =
+                    label == Label::Diameter && tekst.starts_with(|c: char| c.is_ascii_digit());
+                Some((label, if kaal { format!("%%c{tekst}") } else { tekst }))
+            })
+            .collect(),
+        EntityType::Text(t) => {
+            let tekst = kort(&t.value)?;
+            let label = if laag.object.ends_with("BOB") {
+                Label::BobRechts
+            } else if laag.object.contains("MATERIAAL") && met_diameter(&tekst) {
+                Label::Materiaal
+            } else {
+                return None;
+            };
+            vec![Some((label, tekst))]
+        }
+        _ => return None,
+    };
+    let pijl = matches!(e, EntityType::Insert(_)) && laag.object.ends_with("RICHTING");
+    (pijl || labels.iter().any(Option::is_some)).then(|| Drager {
+        object: e.clone(),
+        labels,
+    })
+}
+
+fn plek_van(e: &EntityType) -> Option<(f64, f64)> {
+    match e {
+        EntityType::Insert(i) => Some((i.insert_point.x, i.insert_point.y)),
+        EntityType::Text(t) => Some((t.insertion_point.x, t.insertion_point.y)),
+        _ => None,
+    }
+}
+
+/// De stelsels waarvan de diameter bij de leidingen in de tekening staat. Die
+/// leidingen krijgen samen een regel.
+fn riolen(objecten: &[EntityType]) -> HashMap<(String, String), Riool> {
+    type Sleutel = (String, String);
+    let mut leidingen: Vec<(Sleutel, Vec<(f64, f64)>)> = Vec::new();
+    for e in objecten {
+        let Some(sleutel) = LayerName::parse(&e.common().layer)
+            .ok()
+            .and_then(|laag| stelsel_van(&laag))
+        else {
+            continue;
+        };
+        if klic::beheerder_van(e.common()).is_some() {
+            continue;
+        }
+        if let Ok(lijn) = talud::als_lijn(e, 0.1) {
+            leidingen.push((sleutel, lijn.punten.iter().map(|p| (p[0], p[1])).collect()));
+        }
+    }
+    let stelsels: HashSet<Sleutel> = leidingen.iter().map(|l| l.0.clone()).collect();
+    let dichtstbij = |(x, y): (f64, f64), status: &str| {
+        let afstand = |punten: &[(f64, f64)]| {
+            let stukken = punten.windows(2).map(|p| {
+                let ((x1, y1), (x2, y2)) = (p[0], p[1]);
+                let (dx, dy) = (x2 - x1, y2 - y1);
+                let t = ((x - x1) * dx + (y - y1) * dy) / (dx * dx + dy * dy).max(1e-12);
+                let t = t.clamp(0.0, 1.0);
+                (x1 + t * dx - x).hypot(y1 + t * dy - y)
+            });
+            stukken.fold(f64::INFINITY, f64::min)
+        };
+        leidingen
+            .iter()
+            .filter(|(sleutel, _)| sleutel.0 == status)
+            .map(|(sleutel, punten)| (sleutel, afstand(punten)))
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(sleutel, _)| sleutel.clone())
+    };
+    let mut gevonden: HashMap<Sleutel, Vec<Drager>> = HashMap::new();
+    for e in objecten {
+        if leidingen.is_empty() || !matches!(e, EntityType::Insert(_) | EntityType::Text(_)) {
+            continue;
+        }
+        let Ok(laag) = LayerName::parse(&e.common().layer) else {
+            continue;
+        };
+        if laag.hoofdgroep != "RI" {
+            continue;
+        }
+        let Some(drager) = als_drager(e, &laag) else {
+            continue;
+        };
+        let eigen = laag.object.split('_').next().unwrap_or_default();
+        let eigen = (laag.status.clone(), stelselnaam(eigen));
+        // Materiaal staat vaak op een laag voor alle stelsels samen.
+        let sleutel = if stelsels.contains(&eigen) {
+            Some(eigen)
+        } else {
+            plek_van(e).and_then(|plek| dichtstbij(plek, &laag.status))
+        };
+        if let Some(sleutel) = sleutel {
+            gevonden.entry(sleutel).or_default().push(drager);
+        }
+    }
+    gevonden
+        .into_iter()
+        .filter_map(|(sleutel, mut dragers)| {
+            // Wie het meest vertelt eerst; daarna alleen wat nog ontbreekt.
+            dragers.sort_by_key(|d| std::cmp::Reverse(d.labels.iter().flatten().count()));
+            let mut riool = Riool {
+                dragers: Vec::new(),
+            };
+            let mut pijl = false;
+            for mut drager in dragers {
+                let richting = drager.object.common().layer.contains("RICHTING-");
+                let midden = riool.heeft_diameter();
+                for label in &mut drager.labels {
+                    let dubbel = label.as_ref().is_some_and(|(l, _)| {
+                        riool.heeft(*l) || (*l == Label::Materiaal && midden)
+                    });
+                    if dubbel {
+                        *label = None;
+                    }
+                }
+                let nieuw = drager.labels.iter().any(Option::is_some);
+                // Een tweede pijl zou over de eerste heen liggen.
+                if (nieuw && !(richting && pijl)) || (richting && !pijl) {
+                    pijl |= richting;
+                    riool.dragers.push(drager);
+                }
+            }
+            riool.heeft_diameter().then_some((sleutel, riool))
+        })
+        .collect()
+}
+
+/// Of een object al in de regel van zijn stelsel staat.
+fn in_riool(e: &EntityType, laag: &LayerName, riolen: &HashMap<(String, String), Riool>) -> bool {
+    if laag.hoofdgroep != "RI" || als_drager(e, laag).is_none() {
+        return false;
+    }
+    let eigen = stelselnaam(laag.object.split('_').next().unwrap_or_default());
+    riolen.contains_key(&(laag.status.clone(), eigen))
+        || (laag.object.starts_with("MATERIAAL") && riolen.keys().any(|(s, _)| *s == laag.status))
 }
 
 /// De regels van de legenda, op volgorde. `uitersten` geeft de uiterste punten
@@ -525,6 +822,7 @@ fn regels(
         .filter(op_vlaklaag)
         .map(|l| (l.status, l.hoofdgroep, l.object))
         .collect();
+    let riolen = riolen(objecten);
     let is_vlak = |laag: &LayerName| {
         let sleutel = (
             laag.status.clone(),
@@ -608,6 +906,7 @@ fn regels(
                     Voorbeeld::Talud(lagen),
                 )
             }
+            EntityType::Insert(_) if in_riool(e, &laag, &riolen) => continue,
             EntityType::Insert(i) => {
                 let Some(tekst) = symbool_tekst(&laag, &i.block_name) else {
                     continue;
@@ -643,6 +942,21 @@ fn regels(
             | EntityType::Ellipse(_)
             | EntityType::Spline(_) => {
                 if is_vlak(&laag) {
+                    continue;
+                }
+                let riool = match stelsel_van(&laag) {
+                    Some(sleutel) if beheerder.is_none() => riolen.get_key_value(&sleutel),
+                    _ => None,
+                };
+                if let Some(((status, stelsel), riool)) = riool {
+                    gevonden.push(Regel {
+                        volgorde: (stijl.plek("RI"), "RI".to_string(), 0),
+                        tekst: met_status(riool.omschrijving(stelsel), status),
+                        voorbeeld: Voorbeeld::Riool(gemeen.clone(), Box::new(riool.clone())),
+                        laag: gemeen.layer.clone(),
+                        bestaand: status == "B",
+                        beheerders: Vec::new(),
+                    });
                     continue;
                 }
                 let Some(tekst) = lijn_tekst(&laag, legenda) else {
@@ -1202,6 +1516,10 @@ fn teken_voorbeeld(t: &mut Tekening, voorbeeld: &Voorbeeld, x: f64, y: f64, stij
     };
     match voorbeeld {
         Voorbeeld::Lijn(gemeen, breed) => lijn(gemeen, y, *breed),
+        Voorbeeld::Riool(gemeen, riool) => {
+            lijn(gemeen, y, 0.0);
+            teken_labels(t, riool, x, y, breedte);
+        }
         Voorbeeld::Rond(gemeen, straal) => {
             let midden = Vector3::new(x + breedte / 2.0, y, 0.0);
             let mut rond = acadrust::entities::Circle::from_center_radius(midden, *straal);
@@ -1278,6 +1596,70 @@ fn teken_voorbeeld(t: &mut Tekening, voorbeeld: &Voorbeeld, x: f64, y: f64, stij
                 };
                 t.lijn(laag, &[(xi, boven), (xi, boven - lengte)]);
             }
+        }
+    }
+}
+
+/// De labels van een leiding boven de lijn: de b.o.b. aan de uiteinden, het
+/// materiaal en de diameter in het midden. Past dat niet naast elkaar, dan
+/// staat de b.o.b. onder de lijn.
+fn teken_labels(t: &mut Tekening, riool: &Riool, x: f64, y: f64, breedte: f64) {
+    let letter = riool.letter();
+    let boven = y + riool.los();
+    let naast = if riool.past(breedte) {
+        boven
+    } else {
+        y - riool.los() - letter
+    };
+    let begin = x + (breedte - riool.midden()) / 2.0;
+    let plek = |label: Label| match label {
+        Label::BobLinks => (x, naast),
+        Label::BobRechts => (x + breedte - riool.breed(label), naast),
+        Label::Materiaal => (begin, boven),
+        Label::Diameter => (begin + riool.midden() - riool.breed(label), boven),
+    };
+    for drager in &riool.dragers {
+        let laag = &drager.object.common().layer;
+        match &drager.object {
+            EntityType::Insert(oud) => {
+                let mut nieuw = oud.clone();
+                nieuw.common = uiterlijk(&oud.common);
+                nieuw.rotation = 0.0;
+                let midden = (x + breedte / 2.0, y);
+                let weg = (midden.0 - oud.insert_point.x, midden.1 - oud.insert_point.y);
+                verschuif(&mut nieuw, weg.0, weg.1);
+                for (a, label) in nieuw.attributes.iter_mut().zip(&drager.labels) {
+                    let (waarde, (px, py)) = match label {
+                        Some((label, waarde)) => (waarde.as_str(), plek(*label)),
+                        None => ("", midden),
+                    };
+                    a.set_value(waarde);
+                    a.rotation = 0.0;
+                    a.horizontal_alignment = acadrust::entities::HorizontalAlignment::Left;
+                    a.vertical_alignment = acadrust::entities::VerticalAlignment::Baseline;
+                    a.insertion_point = Vector3::new(px, py, 0.0);
+                    a.alignment_point = a.insertion_point;
+                }
+                t.voeg_toe(EntityType::Insert(nieuw), laag);
+            }
+            EntityType::Text(oud) => {
+                let Some((label, waarde)) = drager.labels.iter().flatten().next() else {
+                    continue;
+                };
+                let (px, py) = plek(*label);
+                let mut nieuw = Text {
+                    value: waarde.clone(),
+                    rotation: 0.0,
+                    ..oud.clone()
+                };
+                nieuw.common = uiterlijk(&oud.common);
+                nieuw.alignment_point = None;
+                nieuw.horizontal_alignment = acadrust::entities::TextHorizontalAlignment::Left;
+                nieuw.vertical_alignment = acadrust::entities::TextVerticalAlignment::Baseline;
+                nieuw.insertion_point = Vector3::new(px, py, 0.0);
+                t.voeg_toe(EntityType::Text(nieuw), laag);
+            }
+            _ => {}
         }
     }
 }
@@ -1751,6 +2133,122 @@ mod tests {
             inritband("SVH-INRITELEMENT_180 200_160X500X1000_HIJSOOG_LINKS"),
             Some(("inritbanden 160x500x1000 hijsoog".to_string(), 0))
         );
+    }
+
+    /// Een blok met attributen, zoals bij een streng.
+    fn met_labels(laag: &str, labels: &[(&str, &str)]) -> EntityType {
+        let EntityType::Insert(mut i) = symbool(laag, "*U1") else {
+            unreachable!()
+        };
+        for (tag, waarde) in labels {
+            let a = acadrust::entities::AttributeEntity {
+                tag: tag.to_string(),
+                value: waarde.to_string(),
+                height: 0.36,
+                ..Default::default()
+            };
+            i.attributes.push(a);
+        }
+        EntityType::Insert(i)
+    }
+
+    #[test]
+    fn leidingen_van_een_stelsel_staan_op_een_regel() {
+        let leiding = |wat: &str| lijn(&format!("N-WE-RI-{wat}-G"));
+        let label = |stelsel: &str| {
+            met_labels(
+                &format!("N-WE-RI-{stelsel}_STROOMRICHTING-S"),
+                &[
+                    ("MAT", "PVC"),
+                    ("DIA", "%%c250 - 1:1000 - 14m"),
+                    ("JVA", ""),
+                    ("BOBL", "-4.72"),
+                    ("BOBR", "-4.74"),
+                ],
+            )
+        };
+        let objecten = [
+            leiding("HWA_TRANSPORTLEIDING_PVC_250"),
+            leiding("HWA_TRANSPORTLEIDING_PVC_315"),
+            leiding("HWA_TRANSPORTLEIDING_PVC_400"),
+            leiding("VWA_TRANSPORTLEIDING_PVC_250"),
+            leiding("DRAINAGE_DRAIN_PVC_160"),
+            leiding("DRAINAGE_DRAIN_PVC_200"),
+            label("HWA"),
+            label("HWA"),
+            label("VWA"),
+            met_labels(
+                "N-WE-RI-DRAINAGE_ALGEMEEN-T25",
+                &[("DRAIN_MAT_EN_DIA", "PP %%c160 - 42m")],
+            ),
+            met_labels("N-WE-RI-DRAINAGE_BOB-S", &[("DRAIN_BOB", "-2.53")]),
+        ];
+        let lijst = "incl. materiaal, diameter en b.o.b. maat";
+        let drain = "drain, incl. materiaal, diameter en b.o.b. maat";
+        assert_eq!(
+            teksten(&objecten),
+            [
+                format!("DWA riool, {lijst}"),
+                format!("HWA riool, {lijst}"),
+                drain.to_string()
+            ]
+        );
+        // Zonder de diameter in de tekening blijft elke diameter staan.
+        assert_eq!(
+            teksten(&objecten[..4]),
+            [
+                "hemelwaterriool PVC %%c250",
+                "hemelwaterriool PVC %%c315",
+                "hemelwaterriool PVC %%c400",
+                "vuilwaterriool PVC %%c250"
+            ]
+        );
+    }
+
+    #[test]
+    fn labels_staan_los_van_elkaar_op_de_lijn() {
+        let objecten = [
+            lijn("N-WE-RI-HWA_TRANSPORTLEIDING_PVC_250-G"),
+            met_labels(
+                "N-WE-RI-HWA_STROOMRICHTING-S",
+                &[
+                    ("MAT", "PVC"),
+                    ("DIA", "250 - 9m"),
+                    ("BOBL", "-4.72"),
+                    ("BOBR", "-4.74"),
+                ],
+            ),
+        ];
+        for breed in [26.5, 18.0] {
+            let stijl = Legendastijl {
+                voorbeeld_breed: breed,
+                titel: String::new(),
+                ..Legendastijl::default()
+            };
+            let (regels, _) = regels(&objecten, &[], &stijl, &|_| true, &|_| None);
+            let t = teken(&regels, (0.0, 0.0), 0.2, &stijl, ["", ""]);
+            let blok = t.objecten.iter().find_map(|e| match e {
+                EntityType::Insert(i) => Some(i),
+                _ => None,
+            });
+            let vakken: Vec<(f64, f64, f64)> = blok
+                .unwrap()
+                .attributes
+                .iter()
+                .map(|a| {
+                    let (x, y) = (a.insertion_point.x, a.insertion_point.y);
+                    (x, x + tekstbreedte(a.get_value(), a.height), y)
+                })
+                .collect();
+            assert_eq!(blok.unwrap().attributes[1].get_value(), "%%c250");
+            for (i, a) in vakken.iter().enumerate() {
+                assert!(a.0 >= -1e-9 && a.1 <= breed * 0.2 + 1e-9, "{vakken:?}");
+                for b in &vakken[i + 1..] {
+                    let naast = a.1 < b.0 || b.1 < a.0;
+                    assert!(naast || (a.2 - b.2).abs() > 0.36, "{vakken:?}");
+                }
+            }
+        }
     }
 
     #[test]
