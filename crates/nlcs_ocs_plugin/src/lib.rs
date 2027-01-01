@@ -5165,6 +5165,8 @@ struct SymbolPlaceCommand {
     block_name: String,
     layer: String,
     scale: f64,
+    /// De draaiing van het assenstelsel van de gebruiker, zie `ucs_hoek`.
+    hoek: f64,
     attributes: Vec<AttributeEntity>,
     prompts: Vec<AttributePrompt>,
     /// Once the point is clicked, `Some` while attribute values are asked.
@@ -5181,6 +5183,7 @@ impl SymbolPlaceCommand {
             return CommandStep::Cancel;
         };
         let mut insert = Insert::new(self.block_name.clone(), at).with_uniform_scale(self.scale);
+        insert.rotation = self.hoek;
         insert.common.layer = self.layer.clone();
         insert.common.color = Color::ByLayer;
         insert.common.line_weight = LineWeight::ByLayer;
@@ -5190,7 +5193,7 @@ impl SymbolPlaceCommand {
             .iter()
             .cloned()
             .map(|mut attribute| {
-                attribute.apply_insert_transform(at, scale, 0.0);
+                attribute.apply_insert_transform(at, scale, self.hoek);
                 attribute
             })
             .collect();
@@ -5247,12 +5250,19 @@ impl InteractiveCommand for SymbolPlaceCommand {
         if self.placed.is_some() || !pt.iter().all(|v| v.is_finite()) {
             return Vec::new();
         }
+        let (sin, cos) = self.hoek.sin_cos();
         self.preview
             .iter()
             .map(|wire| {
                 PreviewWire::new(
                     wire.iter()
-                        .map(|p| [pt[0] + p[0], pt[1] + p[1], pt[2] + p[2]])
+                        .map(|p| {
+                            [
+                                pt[0] + p[0] * cos - p[1] * sin,
+                                pt[1] + p[0] * sin + p[1] * cos,
+                                pt[2] + p[2],
+                            ]
+                        })
                         .collect(),
                 )
             })
@@ -11234,6 +11244,33 @@ impl NlcsOpentoolPlugin {
     }
 
     /// Tekeneenheid (INSUNITS 4 of 6) waarin een symbool terechtkomt.
+    /// De draaiing van het assenstelsel waarin de gebruiker tekent, in radialen. De
+    /// plugin krijgt punten in wereldcoordinaten, dus zonder deze hoek staat een
+    /// symbool scheef in een gedraaide tekening. De host houdt de header bij
+    /// (`persist_active_ucs`); een viewport in een layout heeft een eigen stelsel.
+    fn ucs_hoek(host: &dyn HostApi) -> f64 {
+        let header = &host.document().header;
+        let layout =
+            matches!(host.system_variable("CTAB"), Some(HostSettingValue::Text(t)) if t != "Model");
+        let as_x = if Self::op_papier(host) {
+            header.paper_space_ucs_x_axis
+        } else if layout {
+            let Some(HostSettingValue::Number(nummer)) = host.system_variable("CVPORT") else {
+                return 0.0;
+            };
+            let viewport = host.document().entities().find_map(|e| match e {
+                EntityType::Viewport(v) if f64::from(v.id) == nummer && v.ucs_per_viewport => {
+                    Some(v.ucs_x_axis)
+                }
+                _ => None,
+            });
+            viewport.unwrap_or(Vector3::UNIT_X)
+        } else {
+            header.model_space_ucs_x_axis
+        };
+        as_x.y.atan2(as_x.x)
+    }
+
     fn insert_units(state: &PluginState, host: &dyn HostApi) -> i16 {
         Self::current_drawing_units(host)
             .filter(|code| matches!(code, 4 | 6))
@@ -11603,6 +11640,7 @@ impl NlcsOpentoolPlugin {
             block_name,
             layer: layer.to_string(),
             scale: factor,
+            hoek: Self::ucs_hoek(host),
             attributes,
             prompts,
             placed: None,
@@ -25267,6 +25305,7 @@ mod tests {
             block_name: "NLCS_SYM_X".to_string(),
             layer: "N-WE-OG-X-S-200".to_string(),
             scale: 5.0,
+            hoek: 0.0,
             attributes: vec![attribute],
             prompts: Vec::new(),
             placed: None,
@@ -25285,6 +25324,40 @@ mod tests {
         assert_eq!(attribute.insertion_point.x, 15.0);
         assert_eq!(attribute.insertion_point.y, 30.0);
         assert_eq!(attribute.height, 10.0);
+    }
+
+    /// In een gedraaid assenstelsel staat een symbool recht voor de gebruiker.
+    #[test]
+    fn symbool_draait_mee_met_het_assenstelsel() {
+        let mut host = RecordingHost::default();
+        assert_eq!(NlcsOpentoolPlugin::ucs_hoek(&host), 0.0);
+        host.doc.header.model_space_ucs_x_axis = Vector3::new(0.0, 1.0, 0.0);
+        let hoek = NlcsOpentoolPlugin::ucs_hoek(&host);
+        assert!((hoek - std::f64::consts::FRAC_PI_2).abs() < 1e-9);
+
+        let mut attribute = AttributeEntity::new("TAG".to_string(), "WAARDE".to_string());
+        attribute.insertion_point = Vector3::new(1.0, 0.0, 0.0);
+        let mut command = SymbolPlaceCommand {
+            block_name: "NLCS_SYM_X".to_string(),
+            layer: "X-XX-AL-HOOGTELABEL-SD".to_string(),
+            scale: 1.0,
+            hoek,
+            attributes: vec![attribute],
+            prompts: Vec::new(),
+            placed: None,
+            next_prompt: 0,
+            preview: vec![vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]],
+            symbol_name: "X".to_string(),
+            scale_note: String::new(),
+        };
+        let draad = command.on_cursor_move([10.0, 20.0, 0.0]);
+        let eind = format!("{:?}", draad[0]);
+        assert!(eind.contains("21.0"), "{eind}");
+        let insert = insert_from_command(&mut command, [10.0, 20.0, 0.0]);
+        assert_eq!(insert.rotation, hoek);
+        let tekst = &insert.attributes[0];
+        assert!((tekst.insertion_point.y - 21.0).abs() < 1e-9);
+        assert!((tekst.rotation - hoek).abs() < 1e-9);
     }
 
     /// v0.12.0: inserting from the Symbolen tree uses the object's newly
@@ -26341,6 +26414,7 @@ mod tests {
                 block_name: "NLCS_SYM_X".to_string(),
                 layer: "N-WE-OG-X-S-200".to_string(),
                 scale: 5.0,
+                hoek: 0.0,
                 attributes: vec![attribute],
                 prompts: vec![AttributePrompt {
                     attribute_index: 0,

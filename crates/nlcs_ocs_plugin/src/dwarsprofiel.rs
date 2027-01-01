@@ -6,8 +6,8 @@ use super::*;
 use acadrust::entities::{
     AttachmentPoint, Circle, Dimension, DimensionLinear, Hatch, HatchPattern, LwVertex, MText,
 };
-use acadrust::types::{Transparency, Vector2};
-use legenda::{band, kleur_uit, stenen, tegel_uit, verschuif};
+use acadrust::types::{Transform, Transparency, Vector2};
+use legenda::{band, kleur_uit, stenen, tegel_uit};
 use ocs_plugin_api::host::Document;
 use std::f64::consts::FRAC_PI_2;
 use tekening::{nlcs_patroon, randen, tekstbreedte, Tekening};
@@ -43,7 +43,6 @@ pub(super) fn aan() -> bool {
     settings_dir().join("proef-dwarsprofiel.txt").is_file()
 }
 
-const TITEL_SYMBOOL: &str = "SAL-VERWIJZING_ONDERSCHRIFT_DOORSNEDE-SO";
 const NOEMER: &str = "50";
 const STEEN_DIKTE: f64 = 0.08;
 /// Als de legenda geen dikte noemt.
@@ -132,8 +131,21 @@ const RIJBAAN_SAMEN: f64 = 3.80;
 const VOETGANGER: &str = "SAL-AANKLEDING_VOETGANGER_MAN_VOORAANZICHT-D";
 /// Vrije hoogte voor de aankleding onder de N.A.P.-lijn.
 const AANKLEDING_HOOG: f64 = 2.0;
-/// De balk ligt minstens zo hoog boven de N.A.P.-lijn.
-const BALK_MINIMAAL: f64 = 1.70;
+/// De indeling volgt een profiel dat de gebruiker als voorbeeld gaf (2027-01-01).
+/// Boven de N.A.P.-lijn: de balk, en daaronder de maten. Van boven naar beneden de
+/// hele breedte per functie, de namen, elk onderdeel, en de banden.
+const BALK: f64 = 1.70;
+const RIJ_BREEDTE: f64 = 1.34;
+const RIJ_NAAM: f64 = 0.96;
+const RIJ_DEEL: f64 = 0.57;
+const RIJ_BAND: f64 = 0.29;
+/// Onder de N.A.P.-lijn: de bovenkant van de omschrijvingen, en de ruimte tussen de
+/// laagste omschrijving en de weg.
+const ONDER_NAP: f64 = 0.48;
+const BOVEN_WEG: f64 = 0.45;
+/// Het driehoekje van een hoogtemaat.
+const PEIL_HOOG: f64 = 0.13;
+const PEIL_BREED: f64 = 0.13;
 /// Tekenschaal 1:50; NLCS-arceringen op papiermaat (-SOD) gaan daarmee mee.
 const SCHAAL_FACTOR: f64 = 0.05;
 
@@ -365,10 +377,30 @@ fn verkanting(van: f64, naar: f64, breedte: f64) -> f64 {
     ((naar - van).abs() / breedte * 200.0).round() / 2.0
 }
 
-/// Hele meter boven N.A.P. voor de N.A.P.-lijn: altijd een halve tot
-/// anderhalve meter boven het hoogste punt van de weg.
-fn nap_niveau(hoogste: f64) -> f64 {
-    (hoogste + 0.5).ceil()
+/// Hele meter boven N.A.P. voor de N.A.P.-lijn: de laagste die minstens `ruimte`
+/// boven het hoogste punt van de weg ligt.
+fn nap_niveau(hoogste: f64, ruimte: f64) -> f64 {
+    (hoogste + ruimte).ceil()
+}
+
+/// Het stuk van een vorm tussen twee staande lijnen.
+fn knip_breedte(vorm: &[(f64, f64)], van: f64, tot: f64) -> Vec<(f64, f64)> {
+    let mut stuk = vorm.to_vec();
+    for (grens, kant) in [(van, 1.0), (tot, -1.0)] {
+        let binnen = |p: &(f64, f64)| (p.0 - grens) * kant >= 0.0;
+        let mut nieuw = Vec::new();
+        for (i, p) in stuk.iter().enumerate() {
+            let q = &stuk[(i + 1) % stuk.len()];
+            if binnen(p) {
+                nieuw.push(*p);
+            }
+            if binnen(p) != binnen(q) {
+                nieuw.push((grens, lineair(*p, *q, grens)));
+            }
+        }
+        stuk = nieuw;
+    }
+    stuk
 }
 
 /// Hoever een laag buiten de band uitsteekt: de laag stopt waar zijn onderkant
@@ -1200,10 +1232,10 @@ impl Aanwijzing {
     }
 }
 
-/// Hoogtes boven de N.A.P.-lijn: bovenkant van de omschrijvingen van smalle
-/// onderdelen (banden, goten), van die van vlakken, en de onderkant van de balk.
-/// De vlakken staan altijd boven de smalle onderdelen, zodat teksten elkaar niet
-/// raken; de balk schuift omhoog als dat nodig is.
+/// Hoogtes ten opzichte van de N.A.P.-lijn: de bovenkant van de omschrijvingen van
+/// smalle onderdelen (banden, goten), van die van vlakken, en de onderkant van de
+/// laagste. De vlakken staan altijd boven de smalle onderdelen, zodat teksten elkaar
+/// niet raken.
 ///
 /// Voor meer profielen in een tekening: geef het grootste aantal regels van
 /// allemaal, dan worden ze even hoog.
@@ -1215,10 +1247,9 @@ fn tekst_hoogtes(regels_smal: usize, regels_vlak: usize) -> (f64, f64, f64) {
             LETTER * (1.0 + (n - 1) as f64 * 5.0 / 3.0) + 0.12
         }
     };
-    let smal = 0.25 + hoog(regels_smal) - 0.12;
-    let vlak = smal + hoog(regels_vlak);
-    let balk = ((vlak + 0.20) * 10.0).ceil() / 10.0;
-    (smal, vlak, balk.max(BALK_MINIMAAL))
+    let vlak = -ONDER_NAP;
+    let smal = vlak - hoog(regels_vlak);
+    (smal, vlak, smal - hoog(regels_smal))
 }
 
 /// Wat er van de host nodig is om te tekenen.
@@ -1226,8 +1257,9 @@ struct Middelen {
     maatstijl: String,
     /// Per hoogte van de trottoirband (mm) het blok van de doorsnede.
     bandblokken: HashMap<u32, String>,
-    /// Het onderschrift, met zijn invoegpunt op 0,0.
-    titel: Option<Insert>,
+    /// De letter bij de doorsnedelijn, en de tekststijl van de titel.
+    letter: Option<String>,
+    titelstijl: String,
     /// Betonplaten in de situatie.
     platen: Vec<Plaat>,
 }
@@ -1267,6 +1299,43 @@ impl Tekening {
             &format!("{LAAG_AANPIJLING}-T25"),
         );
     }
+    /// Een hoogtemaat: een driehoekje met de punt op de plek, en de maat op een streep
+    /// aan de kant van `kant` (-1 is links).
+    fn peilmaat(&mut self, x: f64, y: f64, maat: &str, kant: f64) {
+        let laag = "X-XX-AL-HOOGTELABEL";
+        let mut punt = LwVertex::new(Vector2::new(x, y));
+        punt.end_width = PEIL_BREED;
+        let boven = LwVertex::new(Vector2::new(x, y + PEIL_HOOG));
+        let driehoek = LwPolyline {
+            vertices: vec![punt, boven],
+            ..LwPolyline::default()
+        };
+        self.voeg_toe(EntityType::LwPolyline(driehoek), &format!("{laag}-GD"));
+        let breed = tekstbreedte(maat, LETTER);
+        let streep = y + PEIL_HOOG;
+        self.lijn(
+            &format!("{laag}-GD"),
+            &[
+                (x - kant * PEIL_BREED / 2.0, streep),
+                (x + kant * (0.03 + breed), streep),
+            ],
+        );
+        let begin = x + if kant < 0.0 { -0.03 - breed } else { 0.03 };
+        self.tekst(&format!("{laag}-T25"), maat, begin, streep + 0.03, false);
+    }
+    /// De breedte van `x1` tot `x2` met een naam in plaats van de maat. Past de naam
+    /// niet tussen de pijlen, dan staat hij onder de lijn.
+    fn naam_op_maat(&mut self, stijl: &str, x1: f64, x2: f64, y: f64, lijn_y: f64, naam: &str) {
+        self.maat(stijl, x1, x2, y, lijn_y, None);
+        let past = tekstbreedte(naam, LETTER) < x2 - x1;
+        if let Some(EntityType::Dimension(d)) = self.objecten.last_mut() {
+            let basis = d.base_mut();
+            basis.text = naam.to_string();
+            if !past {
+                basis.text_middle_point.y = lijn_y - 0.11;
+            }
+        }
+    }
     /// `tekst_x`: plek van de tekst als die niet tussen de pijlen past.
     fn maat(&mut self, stijl: &str, x1: f64, x2: f64, y: f64, lijn_y: f64, tekst_x: Option<f64>) {
         let mut d = DimensionLinear::new(Vector3::new(x1, y, 0.0), Vector3::new(x2, y, 0.0));
@@ -1280,6 +1349,17 @@ impl Tekening {
             EntityType::Dimension(Box::new(Dimension::Linear(d))),
             "X-XX-AL-REFERENTIE-M",
         );
+    }
+}
+
+/// Aan welke kant van een smalle strook de enige hoogtemaat staat: -1 links, 1 rechts.
+/// De verkanting komt daar dan boven, en de aanpijling aan de andere kant.
+fn maat_in_smalle_strook(l: &Punt, r: &Punt) -> Option<f64> {
+    match (l.gemeten, r.gemeten) {
+        _ if r.s - l.s >= 1.2 => None,
+        (true, false) => Some(-1.0),
+        (false, true) => Some(1.0),
+        _ => None,
     }
 }
 
@@ -1423,16 +1503,36 @@ fn aankleding(functie: Functie, l: f64, r: f64) -> Vec<(&'static str, f64)> {
     }
 }
 
-/// Het profiel langs `a`-`b`, met de as op `as_x` en de N.A.P.-lijn op `nap_y`.
-/// Ook: waar de gebruiker op moet letten.
+/// Het profiel langs `ab`, met de as en de N.A.P.-lijn op `plek`. Ook: waar de
+/// gebruiker op moet letten.
+///
+/// Hoeveel ruimte de omschrijvingen onder de N.A.P.-lijn vragen, blijkt pas als de
+/// tekst is ingedeeld; daarom twee keer.
 fn teken(
+    doc: &Document,
+    ab: [Vector2; 2],
+    plek: (f64, f64),
+    tekststijl: &str,
+    middelen: &Middelen,
+    ontwerp: Ontwerp,
+) -> Result<(Tekening, Vec<String>), String> {
+    let met = |ruimte| teken_met(doc, ab, plek, tekststijl, middelen, ontwerp, ruimte);
+    let (_, _, nodig) = met(0.0)?;
+    let (tekening, let_op, _) = met(nodig)?;
+    Ok((tekening, let_op))
+}
+
+/// Als [`teken`], met de N.A.P.-lijn minstens `ruimte` boven de weg. Geeft ook
+/// terug hoeveel ruimte er nodig is.
+fn teken_met(
     doc: &Document,
     [a, b]: [Vector2; 2],
     (as_x, nap_y): (f64, f64),
     tekststijl: &str,
     middelen: &Middelen,
     ontwerp: Ontwerp,
-) -> Result<(Tekening, Vec<String>), String> {
+    ruimte: f64,
+) -> Result<(Tekening, Vec<String>, f64), String> {
     let legenda = legenda::lees_legenda(doc, &legendastijl::huidig());
     let mut let_op = Vec::new();
     let mut punten = lees_punten(doc, a, b);
@@ -1481,10 +1581,10 @@ fn teken(
     // profiel laat dan zien waar elke strook voor is.
     let functies = ontwerp == Ontwerp::Vo;
     let hoogste = punten.iter().map(hoogte).fold(f64::NEG_INFINITY, f64::max);
-    let niveau = match (functies, hoogtes_bekend) {
-        (true, true) => (hoogste + AANKLEDING_HOOG).ceil(),
-        (true, false) => hoogste + AANKLEDING_HOOG,
-        _ => nap_niveau(hoogste),
+    let niveau = if hoogtes_bekend {
+        nap_niveau(hoogste, ruimte)
+    } else {
+        hoogste + ruimte
     };
     let x = |s: f64| as_x + s - as_s;
     let y = |h: f64| nap_y + h - niveau;
@@ -1758,7 +1858,7 @@ fn teken(
 
     // Omschrijvingen. Dezelfde opbouw of band wordt maar een keer omschreven.
     let mm = |m: f64| (m * 1000.0).round();
-    let mut gehad: Vec<String> = Vec::new();
+    let mut gehad: Vec<Vec<String>> = Vec::new();
     // Eerst wat er staat en waar de lijn komt; dan pas aan welke kant de tekst past.
     let mut plekken: Vec<(f64, f64, Vec<String>)> = Vec::new();
     for (van, tot, _) in &hagen {
@@ -1783,7 +1883,10 @@ fn teken(
     } in stroken.iter().filter(|_| !functies)
     {
         // Vrij van de hoogtemaat aan de rechterkant en van de verkanting.
-        let plek = (r.s - 0.52).max((l.s + r.s) / 2.0);
+        let plek = match maat_in_smalle_strook(l, r) {
+            Some(kant) => (l.s + r.s) / 2.0 - kant * (r.s - l.s) / 3.0,
+            None => (r.s - 0.52).max((l.s + r.s) / 2.0),
+        };
         let mut alineas = vec![tekst.clone()];
         let straatlaag = format!("straatlaag zand, dik {}", mm(STRAATLAAG));
         match functie {
@@ -1825,7 +1928,6 @@ fn teken(
         gekozen.push(past.unwrap_or(plek).clone());
     }
     let plekken = gekozen;
-    gehad.extend(plekken.iter().map(|p| p.2[0].clone()));
     // Links van de lijn als de tekst daar past, anders rechts, anders waar de
     // meeste ruimte is.
     let mut vlakken: Vec<Aanwijzing> = Vec::new();
@@ -1868,20 +1970,21 @@ fn teken(
         let in_wat = if functies || op_trottoir(achter, voor) {
             ""
         } else {
-            ", in\u{a0}specie"
+            "in\u{a0}specie"
         };
         // Een aangenomen maat komt niet in het profiel, en in een VO telt alleen wat het is.
         let tekst = if achter.geraden || functies {
             let soort = maat.naam.split(' ').next().unwrap_or_default();
-            format!("{soort}{in_wat}")
+            vec![soort.to_string(), in_wat.to_string()]
         } else {
             let kleur = of_onbekend(kleur_uit(&legenda, &maat.kort));
-            format!("{}, {kleur}{in_wat}", maat.kort)
+            let komma = if in_wat.is_empty() { "" } else { ", " };
+            vec![maat.kort.clone(), format!("{kleur}{komma}{in_wat}")]
         };
         smalle.push((
             (x(achter.s) + x(voor.s)) / 2.0,
             y(hoogte(achter)) - 0.05,
-            vec![tekst],
+            tekst.into_iter().filter(|r| !r.is_empty()).collect(),
             *is_links,
         ));
     }
@@ -1902,10 +2005,10 @@ fn teken(
         ));
     }
     for (hier, punt_y, alineas, is_links) in smalle {
-        if gehad.contains(&alineas[0]) {
+        if gehad.contains(&alineas) {
             continue;
         }
-        gehad.push(alineas[0].clone());
+        gehad.push(alineas.clone());
         // De tekst staat aan de buitenkant, tot de volgende staande lijn. Past
         // hij daar niet op twee regels, dan aan de kant met de meeste ruimte.
         let tot_l = lijnen
@@ -1937,8 +2040,42 @@ fn teken(
         smal.push(keus);
     }
     let meeste = |lijst: &[Aanwijzing]| lijst.iter().map(|a| a.regels().len()).max().unwrap_or(0);
-    let (boven_smal, boven_vlak, balk) = tekst_hoogtes(meeste(&smal), meeste(&vlakken));
-    let (balk1, balk2) = (nap_y + balk, nap_y + balk + 1.0);
+    let (boven_smal, boven_vlak, onder_tekst) = tekst_hoogtes(meeste(&smal), meeste(&vlakken));
+    let vrij_boven_weg = if functies { AANKLEDING_HOOG } else { BOVEN_WEG };
+    let nodig = vrij_boven_weg - onder_tekst;
+    let (balk1, balk2) = (nap_y + BALK, nap_y + BALK + 1.0);
+
+    // De breedte per functie: de rijbaan met zijn goten, en elke andere strook.
+    let mut groepen: Vec<(Functie, f64, f64)> = Vec::new();
+    for s in &stroken {
+        match groepen.last_mut() {
+            Some(g) if g.0 == s.functie && (g.2 - s.l.s).abs() < 1e-9 => g.2 = s.r.s,
+            _ => groepen.push((s.functie, s.l.s, s.r.s)),
+        }
+    }
+    for (l, r, _) in &goten {
+        for g in groepen.iter_mut().filter(|g| g.0 == Functie::Rijbaan) {
+            if (g.1 - r.s).abs() < 1e-9 {
+                g.1 = l.s;
+            } else if (g.2 - l.s).abs() < 1e-9 {
+                g.2 = r.s;
+            }
+        }
+    }
+    // De rijbaan houdt zijn eigen fundering, ook waar die onder een parkeervak
+    // doorloopt (45 graden). Een parkeervak kan dan een andere krijgen.
+    let uitloop = STRAATLAAG + FUNDERING;
+    let grenzen: Vec<f64> = groepen
+        .windows(2)
+        .filter_map(|w| {
+            let half = |g: &(Functie, f64, f64)| uitloop.min((g.2 - g.1) / 2.0);
+            match (w[0].0, w[1].0) {
+                (Functie::Rijbaan, Functie::Parkeren) => Some(x(w[1].1) + half(&w[1])),
+                (Functie::Parkeren, Functie::Rijbaan) => Some(x(w[0].2) - half(&w[0])),
+                _ => None,
+            }
+        })
+        .collect();
 
     // Opbouw onder de verharding.
     let weg: Vec<(f64, f64)> = punten[i_l..=i_r]
@@ -2352,12 +2489,21 @@ fn teken(
             .collect()
     };
     let (gaten_zandbed, gaten_sleuf) = (stukken(1.0), stukken(-1.0));
-    for (laag, patroon, rand) in [
-        (LAAG_ZANDBED, "AGW-GROND_ZAND_CUNETZAND-SOD", &zandbed),
-        (LAAG_FUNDERING, "AVH-FUNDERING_GRAN-SOD", &fundering),
-    ]
-    .into_iter()
-    .filter(|_| !functies)
+    let mut kanten_fundering = vec![f64::NEG_INFINITY];
+    kanten_fundering.extend(&grenzen);
+    kanten_fundering.push(f64::INFINITY);
+    let funderingen = kanten_fundering
+        .windows(2)
+        .map(|w| knip_breedte(&fundering, w[0], w[1]))
+        .map(|stuk| (LAAG_FUNDERING, "AVH-FUNDERING_GRAN-SOD", stuk));
+    let zand = (
+        LAAG_ZANDBED,
+        "AGW-GROND_ZAND_CUNETZAND-SOD",
+        zandbed.clone(),
+    );
+    for (laag, patroon, rand) in std::iter::once(zand)
+        .chain(funderingen)
+        .filter(|_| !functies)
     {
         let (gd, ad) = (format!("{laag}-GD"), format!("{laag}-AD"));
         t.vorm(
@@ -2366,7 +2512,7 @@ fn teken(
             SCHAAL_FACTOR,
             0.0,
             &randen_met_gaten(
-                rand,
+                &rand,
                 if laag == LAAG_ZANDBED {
                     &gaten_zandbed
                 } else {
@@ -2542,8 +2688,7 @@ fn teken(
         }
     }
 
-    let maat_y = diepste - 0.60;
-    // Omschrijvingen, tussen de N.A.P.-lijn en de balk.
+    // Omschrijvingen, onder de N.A.P.-lijn.
     for (lijst, boven) in [(&smal, boven_smal), (&vlakken, boven_vlak)] {
         for a in lijst {
             t.aanwijzing(a, nap_y + boven);
@@ -2555,14 +2700,44 @@ fn teken(
         .filter(|s| s.functie != Functie::Rijbaan)
         .map(|s| (s.functie, s.l.s, s.r.s))
         .collect();
-    // Een naam per soort strook, onder het breedste stuk ervan.
     // Gaat het om de functies, dan staan de namen in de balk.
-    let naam_y = if functies {
-        (balk1 + balk2 - LETTER) / 2.0
-    } else {
-        maat_y + 0.32
-    };
-    let mut namen: Vec<(&str, f64, f64)> = hagen.iter().map(|h| ("haag", x(h.0), x(h.1))).collect();
+    let rij = |hoogte: f64| nap_y + hoogte;
+    for (functie, l, r) in groepen.iter().filter(|_| functies) {
+        t.tekst(
+            "X-XX-AL-REFERENTIE-T25",
+            functie.naam(),
+            (x(*l) + x(*r)) / 2.0,
+            (balk1 + balk2 - LETTER) / 2.0,
+            true,
+        );
+    }
+    for (functie, l, r) in &groepen {
+        if matches!(functie, Functie::Rijbaan | Functie::Parkeren) {
+            let boven = rij(if functies { RIJ_NAAM } else { RIJ_BREEDTE });
+            t.maat(&middelen.maatstijl, x(*l), x(*r), balk1, boven, None);
+        }
+    }
+    if !functies {
+        // Een band hoort bij de strook die verder van de weg af ligt.
+        let mut met_band = groepen.clone();
+        for (achter, voor, _) in &banden {
+            let (van, tot) = (achter.s.min(voor.s), achter.s.max(voor.s));
+            let begint = met_band.iter().position(|g| (g.1 - tot).abs() < 1e-9);
+            let eindigt = met_band.iter().position(|g| (g.2 - van).abs() < 1e-9);
+            let rechts = van > as_s;
+            match (begint, eindigt) {
+                (Some(i), None) => met_band[i].1 = van,
+                (Some(i), _) if rechts => met_band[i].1 = van,
+                (_, Some(i)) => met_band[i].2 = tot,
+                _ => {}
+            }
+        }
+        let hagen = hagen.iter().map(|h| ("haag", h.0, h.1));
+        let namen = met_band.iter().map(|g| (g.0.naam(), g.1, g.2));
+        for (naam, l, r) in namen.chain(hagen) {
+            t.naam_op_maat(&middelen.maatstijl, x(l), x(r), balk1, rij(RIJ_NAAM), naam);
+        }
+    }
     for Strook {
         l,
         r,
@@ -2592,39 +2767,21 @@ fn teken(
         if functie != Functie::Groen && !l.geschat && !r.geschat {
             let pct = verkanting(hoogte(l), hoogte(r), r.s - l.s);
             let midden = (y(hoogte(l)) + y(hoogte(r))) / 2.0;
-            // In een smalle strook opzij van de hoogtemaat, die aan een kant staat.
-            let opzij = match (l.gemeten, r.gemeten) {
-                (true, false) if x2 - x1 < 1.2 => 0.22,
-                (false, true) if x2 - x1 < 1.2 => -0.22,
-                _ => 0.0,
-            };
-            t.tekst(
-                "N-WE-VH-VERKANTING-T25",
-                &format!("{pct}%").replace('.', ","),
-                (x1 + x2) / 2.0 + if functies { 0.0 } else { opzij },
+            let (px, py) = match maat_in_smalle_strook(l, r) {
                 // Onder de verharding als er een auto of voetganger op staat.
-                midden + if functies { -0.32 } else { 0.08 },
-                true,
-            );
+                _ if functies => ((x1 + x2) / 2.0, midden - 0.32),
+                Some(kant) if kant < 0.0 => (x1 + 0.28, midden + 0.40),
+                Some(_) => (x2 - 0.28, midden + 0.40),
+                None => ((x1 + x2) / 2.0, midden + 0.08),
+            };
+            let pct = format!("{pct}%").replace('.', ",");
+            t.tekst("N-WE-VH-VERKANTING-T25", &pct, px, py, true);
         }
-        t.maat(&middelen.maatstijl, x1, x2, diepste, maat_y, None);
-        // De as deelt de rijbaan in twee stukken: een naam is genoeg.
-        match namen.last_mut() {
-            Some(vorige) if vorige.0 == functie.naam() && vorige.2 == x1 => {
-                if x2 - x1 > vorige.2 - vorige.1 {
-                    (vorige.1, vorige.2) = (x1, x2);
-                }
-            }
-            _ => namen.push((functie.naam(), x1, x2)),
-        }
-    }
-    for (naam, x1, x2) in namen {
-        let laag = "X-XX-AL-REFERENTIE-T25";
-        t.tekst(laag, naam, (x1 + x2) / 2.0, naam_y, true);
+        t.maat(&middelen.maatstijl, x1, x2, balk1, rij(RIJ_DEEL), None);
     }
     for (l, r, streks) in &goten {
         let (x1, x2) = (x(l.s), x(r.s));
-        t.maat(&middelen.maatstijl, x1, x2, diepste, maat_y, None);
+        t.maat(&middelen.maatstijl, x1, x2, balk1, rij(RIJ_DEEL), None);
         for i in 1..*streks {
             let voeg = x1 + (x2 - x1) * i as f64 / *streks as f64;
             t.lijn(&format!("{}D", l.laag), &[(voeg, balk1), (voeg, balk2)]);
@@ -2642,7 +2799,7 @@ fn teken(
         for kant in [x1, x2] {
             t.lijn("X-XX-AL-PROFIELBALK-GD", &[(kant, balk1), (kant, balk2)]);
         }
-        t.maat(&middelen.maatstijl, x1, x2, diepste, maat_y, None);
+        t.maat(&middelen.maatstijl, x1, x2, balk1, rij(RIJ_DEEL), None);
     }
     for (achter, voor, is_links) in banden {
         let (xa, xv) = (x(achter.s), x(voor.s));
@@ -2704,8 +2861,8 @@ fn teken(
             &middelen.maatstijl,
             xa.min(xv),
             xa.max(xv),
-            diepste,
-            maat_y - 0.40,
+            balk1,
+            rij(RIJ_BAND),
             Some(naast),
         );
     }
@@ -2741,30 +2898,21 @@ fn teken(
             continue;
         }
         let maat = hoogtemaat(hoogte(p));
-        let breed = tekstbreedte(&maat, LETTER);
         let naast_band = |j: usize| {
             punten
                 .get(j)
                 .is_some_and(|q| is_achter(q) && (q.s - p.s).abs() < BAND_MAX)
         };
-        let links_uitlijnen = match p.soort {
-            Soort::As => x(p.s) - 0.04 - breed,
-            // Vanaf het midden van de band, vrij van de aanwijslijn.
-            Soort::AchterkantBand if i == i_l => (x(p.s) + x(punten[i + 1].s)) / 2.0 - 0.04 - breed,
-            Soort::AchterkantBand => (x(p.s) + x(punten[i - 1].s)) / 2.0 + 0.04,
-            Soort::KantVerharding if naast_band(i + 1) => x(p.s) - 0.04 - breed,
-            Soort::KantVerharding | Soort::Plaat | Soort::Lijn => x(p.s) + 0.04,
+        let naar_links = match p.soort {
+            Soort::As => true,
+            Soort::AchterkantBand => i == i_l,
+            Soort::KantVerharding => naast_band(i + 1),
             // Naast de goot, vrij van de streks.
-            Soort::Goot if goten.iter().any(|(l, ..)| l.s == p.s) => x(p.s) - 0.04 - breed,
-            Soort::Goot => x(p.s) + 0.04,
+            Soort::Goot => goten.iter().any(|(l, ..)| l.s == p.s),
+            Soort::Plaat | Soort::Lijn => false,
         };
-        t.tekst(
-            "X-XX-AL-HOOGTELABEL-T25",
-            &maat,
-            links_uitlijnen,
-            y(hoogte(p)) + 0.05,
-            false,
-        );
+        let kant = if naar_links { -1.0 } else { 1.0 };
+        t.peilmaat(x(p.s), y(hoogte(p)), &maat, kant);
     }
 
     // Profielbalk en as, na de vlakken zodat de lijnen zichtbaar blijven.
@@ -2782,14 +2930,40 @@ fn teken(
             &[(x(p.s), balk1), (x(p.s), balk2)],
         );
     }
-    t.lijn("N-WE-AM-AS-GD", &[(as_x, diepste - 0.93), (as_x, balk2)]);
+    t.lijn("N-WE-AM-AS-GD", &[(as_x, diepste - 0.15), (as_x, balk2)]);
+    t.tekst("X-XX-AL-REFERENTIE-T25", "as-weg", as_x, balk2 + 0.05, true);
 
-    if let Some(titel) = &middelen.titel {
-        let mut i = titel.clone();
-        verschuif(&mut i, links - RAND_LINKS, maat_y - 1.42);
-        t.voeg_toe(EntityType::Insert(i), "X-XX-AL-VERWIJZING_DOORSNEDE-SD");
+    let titel = match &middelen.letter {
+        Some(letter) => format!("Dwarsprofiel {letter}-{letter}'"),
+        None => "Dwarsprofiel".to_string(),
+    };
+    let (titel_x, titel_y) = (links - RAND_LINKS, diepste - 0.50);
+    let laag = "X-XX-AL-VERWIJZING_DOORSNEDE";
+    t.tekst(&format!("{laag}-T50"), &titel, titel_x, titel_y, false);
+    if let Some(EntityType::Text(tekst)) = t.objecten.last_mut() {
+        tekst.height = LETTER * 2.0;
+        tekst.style.clone_from(&middelen.titelstijl);
     }
-    Ok((t, let_op))
+    t.tekst(
+        &format!("{laag}-T25"),
+        &format!("schaal 1:{NOEMER}"),
+        titel_x,
+        titel_y - 0.27,
+        false,
+    );
+    Ok((t, let_op, nodig))
+}
+
+/// Draait het profiel om het klikpunt.
+fn draai(t: &mut Tekening, (x, y): (f64, f64), hoek: f64) {
+    if hoek.abs() < 1e-9 {
+        return;
+    }
+    let om = Vector3::new(x, y, 0.0);
+    let draaiing = Transform::from_rotation_with_origin(Vector3::UNIT_Z, hoek, om);
+    for e in &mut t.objecten {
+        e.as_entity_mut().apply_transform(&draaiing);
+    }
 }
 
 /// Vrije ruimte tussen het klikpunt en het profiel, in meters.
@@ -2948,11 +3122,12 @@ impl NlcsOpentoolPlugin {
             .iter()
             .position(|(_, n)| *n == Some(NOEMER))
             .unwrap_or(1);
-        let hoogte = TEKST_HOOGTE_OPTIES
-            .iter()
-            .position(|o| o.code == "T25")
-            .unwrap_or(0);
-        let tekststijl = tekst_stijl_voor(units, schaal_index, hoogte, false)
+        let stijl = |code: &str| {
+            let hoogte = TEKST_HOOGTE_OPTIES.iter().position(|o| o.code == code)?;
+            tekst_stijl_voor(units, schaal_index, hoogte, false)
+        };
+        let (tekststijl, titelstijl) = stijl("T25")
+            .zip(stijl("T50"))
             .ok_or("de tekststijl voor 1:50 ontbreekt.")?;
         let maatstijl = maatvoering_stijlen(units, schaal_index, false, false, 2, 2)
             .into_iter()
@@ -2963,7 +3138,8 @@ impl NlcsOpentoolPlugin {
         let mut middelen = Middelen {
             maatstijl: maatstijl.name.clone(),
             bandblokken: HashMap::new(),
-            titel: None,
+            letter: Self::letter_bij(host, ab[0]),
+            titelstijl: titelstijl.name.clone(),
             platen: Self::lees_platen(host),
         };
         let (proef, _) = teken(
@@ -2979,6 +3155,7 @@ impl NlcsOpentoolPlugin {
         let nap_y = plek[1] - ONDER_KLIK - bovenkant(&proef);
 
         Self::tekststijl_erbij(host, &tekststijl)?;
+        Self::tekststijl_erbij(host, &titelstijl)?;
         Self::maatstijl_erbij(host, &maatstijl)?;
         let symbolen = alle_symbolen();
         for p in lees_punten(host.document(), ab[0], ab[1]) {
@@ -3004,7 +3181,6 @@ impl NlcsOpentoolPlugin {
                     .insert((maat.hoogte * 1000.0).round() as u32, blok);
             }
         }
-        middelen.titel = Self::onderschrift(host, &symbolen, ab[0]);
         let (mut tekening, mut let_op) = teken(
             host.document(),
             ab,
@@ -3036,6 +3212,8 @@ impl NlcsOpentoolPlugin {
         if blokken.values().any(Option::is_none) {
             let_op.push("een auto, fietser of voetganger ontbreekt in de symbolen".to_string());
         }
+        // Recht voor de gebruiker, ook in een gedraaid assenstelsel.
+        draai(&mut tekening, (plek[0], plek[1]), Self::ucs_hoek(host));
         Self::plaats_tekening(state, host, tekening)?;
         Ok(let_op)
     }
@@ -3075,54 +3253,29 @@ impl NlcsOpentoolPlugin {
         ))
     }
 
-    /// Het onderschrift met de letter die bij het begin van de lijn staat. Het
-    /// bladnummer komt van een onderschrift dat er al is.
-    fn onderschrift(
-        host: &mut dyn HostApi,
-        symbolen: &[SymbolEntry],
-        begin: Vector2,
-    ) -> Option<Insert> {
-        let (letter, blad) = {
-            let verwijzingen = || {
-                host.document()
-                    .model_space_entities()
-                    .filter_map(|e| match e {
-                        EntityType::Insert(i)
-                            if i.common.layer.contains("VERWIJZING_DOORSNEDE") =>
-                        {
-                            Some(i)
-                        }
-                        _ => None,
-                    })
-            };
-            let afstand =
-                |i: &Insert| (i.insert_point.x - begin.x).hypot(i.insert_point.y - begin.y);
-            let letter = verwijzingen()
-                .filter(|i| i.attributes.len() == 1 && afstand(i) < 5.0)
-                .min_by(|p, q| afstand(p).total_cmp(&afstand(q)))
-                .map(|i| i.attributes[0].get_value().to_string());
-            let blad = verwijzingen()
-                .flat_map(|i| &i.attributes)
-                .find(|a| a.tag == "BLADNUMMER")
-                .map(|a| a.get_value().to_string());
-            (letter, blad)
-        };
-        let (blok, attributen) = Self::symboolblok(host, symbolen, TITEL_SYMBOOL)?;
-        let mut insert = Insert::new(blok, Vector3::ZERO).with_uniform_scale(SCHAAL_FACTOR);
-        for mut a in attributen {
-            let waarde = match a.tag.as_str() {
-                "DOORSNEDE" => letter.clone(),
-                "SCHAAL" => Some(NOEMER.to_string()),
-                "BLADNUMMER" => blad.clone(),
+    /// De letter die bij het begin van de doorsnedelijn staat.
+    fn letter_bij(host: &dyn HostApi, begin: Vector2) -> Option<String> {
+        let afstand = |i: &Insert| (i.insert_point.x - begin.x).hypot(i.insert_point.y - begin.y);
+        host.document()
+            .model_space_entities()
+            .filter_map(|e| match e {
+                EntityType::Insert(i)
+                    if i.common.layer.contains("VERWIJZING_DOORSNEDE")
+                        && i.attributes.len() == 1
+                        && afstand(i) < LETTER_BIJ =>
+                {
+                    Some(i)
+                }
                 _ => None,
-            };
-            a.set_value(waarde.unwrap_or_default());
-            a.insertion_point = a.insertion_point * SCHAAL_FACTOR;
-            a.alignment_point = a.alignment_point * SCHAAL_FACTOR;
-            a.height *= SCHAAL_FACTOR;
-            insert.attributes.push(a);
-        }
-        Some(insert)
+            })
+            .min_by(|p, q| afstand(p).total_cmp(&afstand(q)))
+            .map(|i| {
+                i.attributes[0]
+                    .get_value()
+                    .trim_matches(['\'', ' '])
+                    .to_string()
+            })
+            .filter(|letter| !letter.is_empty())
     }
 
     /// Maakt een maatstijl en zet daarna de vorige stijl van de gebruiker terug.
@@ -3348,13 +3501,82 @@ mod tests {
     }
 
     #[test]
-    fn vlakken_staan_boven_banden_en_de_balk_wijkt() {
-        let (smal, vlak, balk) = tekst_hoogtes(2, 4);
-        // De onderste regel van een vlak begint boven de bovenste van een band.
-        assert!(vlak - LETTER * 6.0 > smal);
-        assert_eq!(balk, BALK_MINIMAAL);
-        let (_, vlak, balk) = tekst_hoogtes(3, 6);
-        assert!(balk > BALK_MINIMAAL && balk > vlak + 0.07);
+    fn vlakken_staan_boven_banden_en_alles_onder_de_nap_lijn() {
+        let (smal, vlak, onder) = tekst_hoogtes(2, 4);
+        // De onderste regel van een vlak staat boven de bovenste van een band.
+        assert!(vlak < 0.0 && vlak - LETTER * 6.0 > smal && smal - LETTER * 2.6 > onder);
+        assert!(tekst_hoogtes(3, 6).2 < onder);
+    }
+
+    #[test]
+    fn rijbaan_en_parkeren_hebben_elk_hun_eigen_fundering() {
+        let middelen = Middelen {
+            maatstijl: "M".into(),
+            bandblokken: HashMap::new(),
+            letter: Some("A".into()),
+            titelstijl: "T".into(),
+            platen: Vec::new(),
+        };
+        let lijn = [Vector2::new(0.0, 0.0), Vector2::new(16.0, 0.0)];
+        let doc = kale_situatie();
+        let (t, _) = teken(&doc, lijn, (10.0, 0.0), "T", &middelen, Ontwerp::Do).unwrap();
+        let mut stukken: Vec<(f64, f64)> = t
+            .objecten
+            .iter()
+            .filter_map(|e| match e {
+                EntityType::Hatch(h) if h.common.layer == format!("{LAAG_FUNDERING}-AD") => {
+                    let x = randen(h).into_iter().flatten().map(|p| p.0);
+                    Some((
+                        x.clone().fold(f64::MAX, f64::min),
+                        x.fold(f64::MIN, f64::max),
+                    ))
+                }
+                _ => None,
+            })
+            .collect();
+        stukken.sort_by(|p, q| p.0.total_cmp(&q.0));
+        assert!(stukken.len() == 2, "{stukken:?}");
+        // Ze sluiten aan, en die van de rijbaan loopt door onder het parkeervak.
+        assert!((stukken[0].1 - stukken[1].0).abs() < 1e-9);
+        assert!(t
+            .objecten
+            .iter()
+            .any(|e| matches!(e, EntityType::Text(t) if t.value == "Dwarsprofiel A-A'")));
+    }
+
+    #[test]
+    fn profiel_draait_mee_met_het_assenstelsel() {
+        let mut t = Tekening {
+            schaal: SCHAAL_FACTOR,
+            tekststijl: "T".into(),
+            objecten: Vec::new(),
+        };
+        t.lijn("0", &[(11.0, 5.0), (12.0, 5.0)]);
+        t.tekst("0", "a", 11.0, 5.0, false);
+        draai(&mut t, (10.0, 5.0), FRAC_PI_2);
+        let (EntityType::LwPolyline(l), EntityType::Text(tekst)) = (&t.objecten[0], &t.objecten[1])
+        else {
+            panic!("{:?}", t.objecten);
+        };
+        let eind = l.vertices[1].location;
+        assert!((eind.x - 10.0).abs() < 1e-9 && (eind.y - 7.0).abs() < 1e-9);
+        assert!((tekst.rotation - FRAC_PI_2).abs() < 1e-9);
+        assert!((tekst.insertion_point.y - 6.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn een_vorm_knippen_houdt_de_oppervlakte() {
+        let vorm = [(0.0, 0.0), (4.0, 0.0), (4.0, 2.0), (0.0, 1.0)];
+        let opp = |v: &[(f64, f64)]| {
+            let n = v.len();
+            let som: f64 = (0..n)
+                .map(|i| v[i].0 * v[(i + 1) % n].1 - v[(i + 1) % n].0 * v[i].1)
+                .sum();
+            som.abs() / 2.0
+        };
+        let links = knip_breedte(&vorm, f64::NEG_INFINITY, 1.0);
+        let rechts = knip_breedte(&vorm, 1.0, f64::INFINITY);
+        assert!((opp(&links) - 1.125).abs() < 1e-9 && (opp(&rechts) - 4.875).abs() < 1e-9);
     }
 
     #[test]
@@ -3505,7 +3727,8 @@ mod tests {
         let middelen = Middelen {
             maatstijl: "M".into(),
             bandblokken: HashMap::new(),
-            titel: None,
+            letter: None,
+            titelstijl: "T".into(),
             platen: Vec::new(),
         };
         let lijn = [Vector2::new(0.0, 0.0), Vector2::new(16.0, 0.0)];
@@ -3524,6 +3747,7 @@ mod tests {
             .filter_map(|e| match e {
                 EntityType::MText(m) => Some(m.value.replace("\\~", " ")),
                 EntityType::Text(t) => Some(t.value.clone()),
+                EntityType::Dimension(d) => Some(d.base().text.clone()).filter(|t| !t.is_empty()),
                 _ => None,
             })
             .collect();
@@ -3545,7 +3769,7 @@ mod tests {
         assert!(
             teksten.contains(&"HWA".to_string()) && teksten.contains(&"persleiding".to_string())
         );
-        assert!(!heeft("%%c") && !heeft("4.00"));
+        assert!(!heeft("%%c") && !heeft("bob"));
         assert!(let_op.iter().any(|l| l.contains("dekking van 1,20 m")));
 
         // Het wegdek zonder maat bij de as ligt tussen goot (0,95) en band (1,00).
@@ -3557,7 +3781,11 @@ mod tests {
             });
             c.map(|c| (c.center.y + c.radius, c.radius * 2.0)).unwrap()
         };
-        let nul = nap_niveau(1.16);
+        let nap = teksten
+            .iter()
+            .find_map(|t| t.strip_prefix("N.A.P. "))
+            .unwrap();
+        let nul: f64 = nap.trim_end_matches(" m").parse().unwrap();
         for (laag, x, (diameter, dekking)) in [
             ("N-WE-RI-HWA-GD", 8.8, RIOOL_AANNAME),
             ("N-WE-RI-PERSLEIDING-GD", 9.6, PERS_AANNAME),
@@ -3622,7 +3850,8 @@ mod tests {
         let middelen = Middelen {
             maatstijl: "M".into(),
             bandblokken: HashMap::new(),
-            titel: None,
+            letter: None,
+            titelstijl: "T".into(),
             platen: Vec::new(),
         };
         let lijn = [Vector2::new(0.0, 0.0), Vector2::new(25.0, 0.0)];
@@ -3630,6 +3859,7 @@ mod tests {
         let teksten = t.objecten.iter().filter_map(|e| match e {
             EntityType::MText(m) => Some(m.value.replace("\\~", " ")),
             EntityType::Text(t) => Some(t.value.clone()),
+            EntityType::Dimension(d) => Some(d.base().text.clone()).filter(|t| !t.is_empty()),
             _ => None,
         });
         (teksten.collect(), let_op.join("; "))
@@ -3676,7 +3906,8 @@ mod tests {
         let middelen = Middelen {
             maatstijl: "M".into(),
             bandblokken: HashMap::new(),
-            titel: None,
+            letter: None,
+            titelstijl: "T".into(),
             platen: Vec::new(),
         };
         let lijn = [Vector2::new(0.0, 0.0), Vector2::new(25.0, 0.0)];
@@ -3742,7 +3973,8 @@ mod tests {
         let middelen = Middelen {
             maatstijl: "M".into(),
             bandblokken: HashMap::new(),
-            titel: None,
+            letter: None,
+            titelstijl: "T".into(),
             platen: Vec::new(),
         };
         let lijn = [Vector2::new(0.0, 0.0), Vector2::new(16.0, 0.0)];
@@ -3808,9 +4040,9 @@ mod tests {
     }
 
     #[test]
-    fn nap_lijn_ligt_altijd_vlak_boven_de_weg() {
-        assert_eq!(nap_tekst(nap_niveau(-0.96)), "N.A.P.");
-        assert_eq!(nap_tekst(nap_niveau(12.30)), "N.A.P. +13.00 m");
-        assert_eq!(nap_tekst(nap_niveau(-3.2)), "N.A.P. -2.00 m");
+    fn nap_lijn_ligt_op_een_hele_meter_boven_de_teksten() {
+        assert_eq!(nap_tekst(nap_niveau(-3.05, 2.4)), "N.A.P.");
+        assert_eq!(nap_tekst(nap_niveau(12.30, 2.4)), "N.A.P. +15.00 m");
+        assert_eq!(nap_tekst(nap_niveau(-4.5, 2.4)), "N.A.P. -2.00 m");
     }
 }

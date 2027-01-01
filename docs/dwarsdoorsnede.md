@@ -24,8 +24,8 @@ niet. Het is nog open of de tool in de plugin komt.
 9. De verkanting volgt uit de hoogtematen, afgerond op een half procent.
    Gebruikelijk: elementen 2,5% (soms 3 of 3,5), asfalt 2% (soms 2,5),
    vliegvelden 1%. De vorm kan bol, hol of op één oor zijn.
-10. De N.A.P.-lijn ligt altijd vlak boven de weg, op een hele meter
-    (0,5 tot 1,5 m erboven), met de hoogte erbij: `N.A.P. +13.00 m`.
+10. De N.A.P.-lijn ligt boven de omschrijvingen, op de laagste hele meter die daar
+    boven past, met de hoogte erbij: `N.A.P. +4.00 m`.
 11. De balk bovenaan is een schematisch stukje bovenaanzicht: hij laat zien
     welke verharding waar ligt.
 
@@ -45,7 +45,7 @@ niet. Het is nog open of de tool in de plugin komt.
     Banden op een zandfundering staan gewoon in zand; dat vermelden we niet.
 
 ## Omschrijving
-18. De opbouw staat als tekst tussen de N.A.P.-lijn en de balk, met een staande
+18. De opbouw staat als tekst tussen de weg en de N.A.P.-lijn, met een staande
     lijn naar de verharding en een streep onder de eerste regel. Een regel per
     laag: stenen, straatlaag, menggranulaat, zandbed.
 19. Steen, formaat en verband volgen uit de arcering (`bss, kf, kv`), de band
@@ -58,8 +58,8 @@ niet. Het is nog open of de tool in de plugin komt.
 21. Bij het zandbed noemen we de gemiddelde dikte: `dik 500`.
 22. Omschrijvingen van vlakken staan altijd hoger dan die van smalle onderdelen
     (banden, goten), zodat teksten niet door elkaar komen.
-23. Is er te weinig ruimte, dan gaat de balk omhoog, of het onderschrift omlaag.
-24. Alle dwarsprofielen in een tekening zijn even hoog: balk en onderschrift
+23. Is er te weinig ruimte, dan gaat de N.A.P.-lijn een meter omhoog.
+24. Alle dwarsprofielen in een tekening zijn even hoog: balk en maten
     liggen overal op dezelfde afstand van de N.A.P.-lijn. Het profiel dat de
     meeste ruimte nodig heeft, bepaalt de maat. (De tool tekent er nog maar een per keer.)
 
@@ -144,8 +144,8 @@ aannames hierboven.
     parkeervak (van opzij bij haaks parkeren, van voren bij langs parkeren) en een
     voetganger op het trottoir. Een goot langs het vak telt mee als ruimte voor
     de auto. Past een symbool niet, dan blijft het weg.
-54. De N.A.P.-lijn ligt 2 tot 3 m boven de weg, vrij van de symbolen; de verkanting staat
-    onder de verharding.
+54. De omschrijvingen staan minstens 2 m boven de weg, vrij van de symbolen; de
+    verkanting staat onder de verharding.
 
 ## Molgoot
 42. Streks van betonstraatstenen van 0,105 m breed en 8 cm hoog. Het aantal volgt uit de
@@ -160,7 +160,7 @@ aannames hierboven.
     laten we de maat weg en melden we dat.
 46. De rest van een strook met platen, en een strook met een boom, is beplanting met
     500 mm teelgrond.
-47. Onder het profiel staat bij elke strook waar hij voor is.
+47. In de maatlijnen staat bij elke strook waar hij voor is.
 
 ## Lagen
 Altijd uit de NLCS-tabellen, niet uit oudere profielen: die zijn niet netjes
@@ -198,3 +198,20 @@ Bron: de gebruiker, 2027-01-01.
 
 ## Later
 Betonbuizen, asfaltlagen, tegels of platen in de rijbaan, tekeningen in millimeters. De tool meldt het als hij iets nog niet kan.
+
+## Indeling
+Bron: een profiel dat de gebruiker als voorbeeld gaf, 2027-01-01.
+
+58. Van boven naar beneden: de balk met `as-weg` erboven, de maten, de N.A.P.-lijn, de
+    omschrijvingen in twee rijen (vlakken boven, smalle onderdelen onder), het profiel,
+    en linksonder de titel met de schaal.
+59. De maten staan in vier rijen: de breedte van rijbaan en parkeervakken, de naam van
+    elke strook, de maat van elk onderdeel, en de banden. De rijbaan telt zijn goten mee.
+    Een band hoort bij de strook die verder van de weg af ligt. In een VO staan de namen
+    in de balk, dus niet ook in een maatlijn.
+60. Een hoogtemaat is een driehoekje met de punt op de plek en de maat op een streep.
+61. De fundering van de rijbaan en die van elk parkeervak zijn aparte vlakken, want een
+    parkeervak kan een andere (waterbergende) fundering krijgen. Die van de rijbaan loopt
+    0,30 m door onder het parkeervak (45 graden), net als buiten een band. Het zandbed is een geheel.
+62. Een omschrijving van een band staat op twee regels: de maat, en daaronder de kleur.
+63. Het profiel staat recht in het assenstelsel (UCS) waarin de gebruiker tekent.
