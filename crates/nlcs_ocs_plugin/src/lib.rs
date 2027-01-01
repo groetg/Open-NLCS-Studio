@@ -4611,13 +4611,27 @@ impl InteractiveCommand for SymboolDialoog {
             DialogDef::new("Eigen symbool toevoegen")
                 .submit_label("Toevoegen")
                 .cancel_label("Annuleren")
+                .with_control(DialogControl::StyledText {
+                    text: "Controleer eerst of dit klopt".to_string(),
+                    style: ocs_plugin_api::dialog::TextStyle::Warning,
+                    align_h: None,
+                })
                 .with_control(label(
                     "symbool_bij",
-                    &format!("Symbool bij {}", self.object.omschrijving),
+                    &format!(
+                        "Object: {} ({})",
+                        self.object.omschrijving, self.object.hoofdgroep
+                    ),
                 ))
+                .with_control(label("symbool_status", &format!("Status: {status}")))
+                .with_control(label("symbool_weergave", &format!("Weergave: {weergave}")))
                 .with_control(label(
                     "symbool_geldt",
-                    &format!("Alleen zichtbaar bij: {status}, {weergave}"),
+                    "Het symbool is straks alleen hierbij te vinden. Klopt er iets niet?",
+                ))
+                .with_control(label(
+                    "symbool_geldt_2",
+                    "Kies Annuleren en pas het eerst aan op de tab Tekenen.",
                 ))
                 .with_control(DialogControl::FilePicker {
                     id: "symbool_bestand".to_string(),
@@ -5157,6 +5171,19 @@ struct DirectSymbolPlan {
     prompts: Vec<AttributePrompt>,
     /// Preview polylines in block-local coordinates, already scaled.
     preview: Vec<Vec<[f64; 3]>>,
+    /// Het bestand heeft parameters of acties, zoals een flip.
+    dynamisch: bool,
+}
+
+/// Of een blok, of de modelruimte van een bestand dat van een blok is gemaakt,
+/// dynamisch is.
+fn is_dynamisch(doc: &acadrust::CadDocument, record: Handle) -> bool {
+    doc.extension_dictionary_handle(record)
+        .and_then(|handle| doc.objects.get(&handle))
+        .is_some_and(|object| match object {
+            ObjectType::Dictionary(d) => d.get("ACAD_ENHANCEDBLOCK").is_some(),
+            _ => false,
+        })
 }
 
 /// Interactive point picker that places the prepared block with one click
@@ -10731,7 +10758,16 @@ impl NlcsOpentoolPlugin {
                 .entry(ander.name.clone())
                 .or_insert_with(|| {
                     let plan = Self::prepare_direct_symbol(&ander.path, 1.0)?;
-                    let blok = Self::zorg_voor_blok(host, ander, plan.base, plan.entities)?;
+                    if plan.dynamisch {
+                        state.wizard.self_started_command = Some("-INSERT".to_string());
+                    }
+                    let blok = Self::blok_van_plan(
+                        host,
+                        ander,
+                        plan.base,
+                        plan.entities,
+                        plan.dynamisch,
+                    )?;
                     Some((blok, plan.attributes))
                 })
                 .clone();
@@ -11317,10 +11353,9 @@ impl NlcsOpentoolPlugin {
         }
     }
 
-    /// Model-space entities of an open DWG, using the same authoritative
-    /// ownership list as the host's own `import_document_block`.
-    fn model_space_entities(doc: &acadrust::CadDocument) -> Vec<EntityType> {
-        let model_br = doc
+    /// Het blokrecord van de modelruimte; `NULL` als het er niet is.
+    fn modelruimte(doc: &acadrust::CadDocument) -> Handle {
+        doc
             .objects
             .values()
             .find_map(|object| match object {
@@ -11336,7 +11371,13 @@ impl NlcsOpentoolPlugin {
                     .get("*Model_Space")
                     .map(|record| record.handle)
             })
-            .unwrap_or(Handle::NULL);
+            .unwrap_or(Handle::NULL)
+    }
+
+    /// Model-space entities of an open DWG, using the same authoritative
+    /// ownership list as the host's own `import_document_block`.
+    fn model_space_entities(doc: &acadrust::CadDocument) -> Vec<EntityType> {
+        let model_br = Self::modelruimte(doc);
         if model_br.is_null() {
             return Vec::new();
         }
@@ -11495,7 +11536,70 @@ impl NlcsOpentoolPlugin {
             attributes,
             prompts,
             preview,
+            dynamisch: is_dynamisch(&doc, Self::modelruimte(&doc)),
         })
+    }
+
+    /// Het blok van een symbool, gemaakt als de tekening het nog niet heeft.
+    fn blok_van_plan(
+        host: &mut dyn HostApi,
+        entry: &SymbolEntry,
+        base: [f64; 3],
+        entities: Vec<EntityType>,
+        dynamisch: bool,
+    ) -> Option<String> {
+        if dynamisch {
+            Self::zorg_voor_dynamisch_blok(host, entry)
+        } else {
+            Self::zorg_voor_blok(host, entry, base, entities)
+        }
+    }
+
+    /// `BlockCreate` kent geen parameters en acties. Bij `-INSERTFILE` neemt de
+    /// host ze mee uit het bestand (`import_document_block`); het plaatsen zelf
+    /// blijft van de plugin, voor de laag, de schaal en het assenstelsel.
+    fn zorg_voor_dynamisch_blok(host: &mut dyn HostApi, entry: &SymbolEntry) -> Option<String> {
+        let stam = entry.path.file_stem()?.to_str()?.to_string();
+        let blokken = |host: &dyn HostApi| -> Vec<(String, Handle)> {
+            let records = host.document().block_records.iter();
+            records
+                .filter(|record| naam_van_blok(&record.name).eq_ignore_ascii_case(&stam))
+                .map(|record| (record.name.clone(), record.handle))
+                .collect()
+        };
+        let al = blokken(host);
+        if let Some((naam, _)) = al.iter().find(|b| is_dynamisch(host.document(), b.1)) {
+            return Some(naam.clone());
+        }
+        let pad = entry.path.to_string_lossy().replace('\\', "/");
+        if !host.execute_command(&format!("_-INSERTFILE \"{pad}\"")) {
+            return None;
+        }
+        // Het blok is er nu; het invoegcommando van de host is niet nodig.
+        let _ = host.run_command(CommandRequest::Cancel);
+        let (naam, _) = blokken(host).into_iter().find(|blok| !al.contains(blok))?;
+        let handles = host.document().block_records.get(&naam)?.entity_handles.clone();
+        let doorsnede = symbol_is_cross_section(&entry.name);
+        let inhoud = host.entities_batch(&handles).unwrap_or_default();
+        let inhoud = inhoud.into_iter().flatten().filter(|entity| {
+            !matches!(entity, EntityType::Block(_) | EntityType::BlockEnd(_))
+        });
+        let gelijk: Vec<EntityType> = inhoud
+            .map(|mut entity| {
+                let vulling = doorsnede && is_vulling(&entity);
+                let common = entity.common_mut();
+                common.layer = "0".to_string();
+                common.line_weight = LineWeight::ByBlock;
+                common.color = if vulling {
+                    DOORSNEDE_VULLING
+                } else {
+                    Color::ByBlock
+                };
+                entity
+            })
+            .collect();
+        host.update_entities(gelijk);
+        Some(naam)
     }
 
     /// One-line message used by both insertion routes, so the direct route
@@ -11629,11 +11733,13 @@ impl NlcsOpentoolPlugin {
             attributes,
             prompts,
             preview,
+            dynamisch,
         }) = Self::prepare_direct_symbol(&entry.path, factor)
         else {
             return false;
         };
-        let Some(block_name) = Self::zorg_voor_blok(host, entry, base, entities) else {
+        let blok = Self::blok_van_plan(host, entry, base, entities, dynamisch);
+        let Some(block_name) = blok else {
             return false;
         };
         host.start_interactive(Box::new(SymbolPlaceCommand {
@@ -11673,6 +11779,8 @@ impl NlcsOpentoolPlugin {
         } else {
             Self::nlcs_schaalfactor(state, &entry.name, units, bestand)
         };
+        // `-INSERTFILE` meldt zich bij de plugin als INSERT; de laag is er al.
+        state.wizard.self_started_command = Some("-INSERT".to_string());
         if Self::start_direct_symbol_insert(host, entry, layer, &scale) {
             let msg = Self::symbol_insert_message(entry, &scale, on_s_layer);
             Self::info(state, host, &msg);
@@ -15153,6 +15261,67 @@ mod tests {
         }
     }
 
+    /// Geeft een blok een (lege) verzameling parameters en acties.
+    fn maak_dynamisch(doc: &mut acadrust::CadDocument, record: Handle) {
+        let woordenboek = doc.ensure_extension_dictionary(record);
+        let mut acties = acadrust::objects::Dictionary::new();
+        acties.handle = doc.allocate_handle();
+        acties.owner = woordenboek;
+        let handle = acties.handle;
+        doc.objects.insert(handle, ObjectType::Dictionary(acties));
+        if let Some(ObjectType::Dictionary(d)) = doc.objects.get_mut(&woordenboek) {
+            d.add_entry("ACAD_ENHANCEDBLOCK", handle);
+        }
+    }
+
+    /// Een symbool met parameters maakt de host uit het bestand; een tweede keer
+    /// gebruikt hetzelfde blok. Een gewoon symbool maakt de plugin zelf.
+    #[test]
+    fn dynamisch_symbool_houdt_zijn_parameters() {
+        let map = std::env::temp_dir().join(format!("nlcs-dynamisch-{}", std::process::id()));
+        std::fs::create_dir_all(&map).unwrap();
+        let bestand = |naam: &str, dynamisch: bool| {
+            let mut doc = acadrust::CadDocument::new();
+            let lijn = acadrust::entities::Line::from_points(Vector3::ZERO, Vector3::UNIT_X);
+            doc.add_entity(EntityType::Line(lijn)).unwrap();
+            if dynamisch {
+                let model = NlcsOpentoolPlugin::modelruimte(&doc);
+                maak_dynamisch(&mut doc, model);
+            }
+            let pad = map.join(format!("{naam}.dwg"));
+            acadrust::DwgWriter::write_to_file(&pad, &doc).unwrap();
+            SymbolEntry {
+                name: naam.to_string(),
+                path: pad,
+                eigen: true,
+                bedrijf: false,
+                object: None,
+            }
+        };
+        let mut host = RecordingHost {
+            echt: true,
+            ..RecordingHost::default()
+        };
+        let schaal = (0.2, "1:200".to_string());
+        let mut plaats = |entry: &SymbolEntry| {
+            let laag = "N-WE-RI-HWA_STROOMRICHTING-S";
+            assert!(NlcsOpentoolPlugin::start_direct_symbol_insert(
+                &mut host, entry, laag, &schaal
+            ));
+            let mut plaatsen = host.interactive.take().unwrap();
+            plaatsen.on_point([1.0, 2.0, 0.0]);
+            (host.executed_commands.len(), host.geannuleerd)
+        };
+        let gewoon = bestand("SRI-GEWOON-SO", false);
+        let flip = bestand("SRI-FLIP-SO", true);
+        assert_eq!(plaats(&gewoon), (0, 0));
+        assert_eq!(plaats(&flip), (1, 1));
+        assert_eq!(plaats(&flip), (1, 1));
+        let blok = host.doc.block_records.get("SRI-FLIP-SO").unwrap();
+        assert!(is_dynamisch(&host.doc, blok.handle));
+        let _ = std::fs::remove_dir_all(&map);
+    }
+
     impl HostApi for RecordingHost {
         fn tab_index(&self) -> usize {
             0
@@ -15226,6 +15395,14 @@ mod tests {
         }
         fn execute_command(&mut self, cmd: &str) -> bool {
             self.executed_commands.push(cmd.to_string());
+            if let Some(pad) = cmd.strip_prefix("_-INSERTFILE ").filter(|_| self.echt) {
+                // Zoals de host: het blok heet naar het bestand.
+                let naam = Path::new(pad.trim_matches('"')).file_stem().unwrap();
+                let mut record = acadrust::tables::BlockRecord::new(naam.to_str().unwrap());
+                record.handle = self.doc.allocate_handle();
+                let _ = self.doc.block_records.add(record.clone());
+                maak_dynamisch(&mut self.doc, record.handle);
+            }
             if let Some(rest) = cmd.trim().strip_prefix("INSUNITS ") {
                 if let Ok(code) = rest.trim().parse::<f64>() {
                     self.insunits = code;

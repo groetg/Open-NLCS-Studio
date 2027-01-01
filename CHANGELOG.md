@@ -4,6 +4,11 @@ In gewone taal, nieuwste bovenaan.
 
 ## Nog niet uitgebracht
 
+- **Eigen dynamische symbolen houden hun parameters.** Heeft een symbool uit je eigen bibliotheek een flip of een andere
+  parameter, dan werkt die ook nadat je het met de plugin hebt geplaatst. Het DWG-bestand moet die parameters dan wel
+  bevatten.
+- **Eigen symbool toevoegen: eerst controleren.** Het venster laat bovenaan zien bij welk object, welke status en welke
+  weergave het symbool komt. Alleen daar is het later te vinden.
 - **Legenda: bestaande situatie staat er altijd in.** Zat er een straatnaam uit de ondergrond in je selectie, dan viel
   die regel weg. Een constructielijn telt ook niet meer als bestaande situatie. Heeft je
   tekening zelf geen ondergrond, dan is de lijn grijs.
