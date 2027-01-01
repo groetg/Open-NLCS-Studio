@@ -19,6 +19,9 @@ pub(super) const ICOON_LEGENDA: &str = r##"<path d="M4 6H10M4 10H10V14H4Z"/><cir
 
 /// Ruimte tussen grote voorbeelden onder elkaar.
 const TUSSEN: f64 = 2.0;
+/// Wat er tussen twee regels op de vaste afstand minstens vrij blijft. Een put
+/// met zijn nummer is al gauw 6,7 mm hoog en past dan nog.
+const MARGE: f64 = 0.5;
 
 /// Staat altijd bovenaan, ook als de ondergrond niet geselecteerd is.
 const BESTAAND: &str = "bestaande situatie";
@@ -451,6 +454,10 @@ enum Voorbeeld {
     Symbool(Box<Insert>, [f64; 4]),
     /// Een inritband: links, drie keer midden en rechts tegen elkaar.
     Inrit(Box<[Option<Symbool>; 3]>),
+    /// Een put met het label dat eromheen staat.
+    Put(Box<[Symbool; 2]>),
+    /// Een huisaansluiting met de inlaat links en het ontstoppingsstuk rechts.
+    Aansluiting(EntityCommon, Box<[Option<Symbool>; 2]>),
     /// Een leiding met de labels die er in de tekening bij staan.
     Riool(EntityCommon, Box<Riool>),
     Hoogte(Text),
@@ -480,12 +487,31 @@ struct Regel {
     beheerders: Vec<String>,
 }
 
+/// De uiterste punten van een put en zijn label samen, vanaf het midden van de put.
+fn putmaat(delen: &[Symbool; 2]) -> [f64; 4] {
+    let vanaf = |(blok, m): &Symbool| {
+        let (x, y) = (blok.insert_point.x, blok.insert_point.y);
+        [m[0] - x, m[1] - y, m[2] - x, m[3] - y]
+    };
+    let (a, b) = (vanaf(&delen[0]), vanaf(&delen[1]));
+    [
+        a[0].min(b[0]),
+        a[1].min(b[1]),
+        a[2].max(b[2]),
+        a[3].max(b[3]),
+    ]
+}
+
 impl Regel {
     /// Breedte en hoogte van het voorbeeld in mm op papier.
     fn maat(&self, schaal: f64, stijl: &Legendastijl) -> (f64, f64) {
         match &self.voorbeeld {
             Voorbeeld::Symbool(_, [x1, y1, x2, y2]) => ((x2 - x1) / schaal, (y2 - y1) / schaal),
             Voorbeeld::Dubbel(_, breed, _) => (stijl.voorbeeld_breed, breed / schaal),
+            Voorbeeld::Put(delen) => {
+                let [x1, y1, x2, y2] = putmaat(delen);
+                ((x2 - x1) / schaal, (y2 - y1) / schaal)
+            }
             Voorbeeld::Inrit(delen) => inritdelen(delen)
                 .map(|(_, [x1, y1, x2, y2])| ((x2 - x1) / schaal, (y2 - y1) / schaal))
                 .fold((0.0, 0.0), |(breed, hoog), (b, h)| (breed + b, h.max(hoog))),
@@ -803,6 +829,136 @@ fn in_riool(e: &EntityType, laag: &LayerName, riolen: &HashMap<(String, String),
         || (laag.object.starts_with("MATERIAAL") && riolen.keys().any(|(s, _)| *s == laag.status))
 }
 
+/// De eerste letters van de status en het stelsel van een laag als
+/// `N-WE-RI-VWA_PUTNUMMER-S`: nieuw en DWA.
+fn status_en_stelsel(laag: &LayerName) -> (String, String) {
+    let stelsel = laag.object.split('_').next().unwrap_or_default();
+    (laag.status.clone(), stelselnaam(stelsel))
+}
+
+fn is_put(laag: &LayerName) -> bool {
+    let rest = laag.object.split_once('_').map_or("", |(_, rest)| rest);
+    let soort = rest.split('_').next().unwrap_or_default();
+    laag.hoofdgroep == "RI" && matches!(soort, "RIOOLPUT" | "PUT")
+}
+
+/// Een leiding van een huis naar het riool, met de diameter als die erbij staat.
+fn huisaansluiting(laag: &LayerName) -> Option<String> {
+    if laag.hoofdgroep != "RI" || laag.variant.as_deref() != Some("G") {
+        return None;
+    }
+    let (_, rest) = laag.object.split_once('_')?;
+    let buis = rest
+        .strip_prefix("HUISAANSLUITING")
+        .or_else(|| rest.strip_prefix("UITLEGGER"))?;
+    Some(match buis.trim_start_matches('_').rsplit_once('_') {
+        Some((materiaal, maat)) if maat.parse::<u32>().is_ok() => {
+            format!("huisaansluiting, {materiaal} %%c{maat}")
+        }
+        _ => "huisaansluiting".to_string(),
+    })
+}
+
+/// 0 is de inlaat, 1 het ontstoppingsstuk.
+fn hulpstuk(laag: &LayerName, blok: &str) -> Option<usize> {
+    if laag.hoofdgroep != "RI" || !laag.object.ends_with("_HULPSTUK") {
+        return None;
+    }
+    let naam = symboolnaam_van_blok(blok).to_uppercase();
+    ["HULP_INLAAT", "HULP_ONTSTOP"]
+        .iter()
+        .position(|deel| naam.contains(deel))
+}
+
+/// Wat bij een put staat, zoals het putnummer en de hoogte van het deksel.
+fn putlabels(blok: &Insert) -> Vec<&'static str> {
+    let heeft = |delen: &[&str]| {
+        blok.attributes.iter().any(|a| {
+            let tag = a.tag.to_uppercase();
+            !a.get_value().trim().is_empty() && delen.iter().any(|deel| tag.contains(deel))
+        })
+    };
+    let soorten = [
+        ("putnummer", heeft(&["PUTNR", "PUTNUMMER"])),
+        ("dekselhoogte", heeft(&["PUTHGT", "HOOGTE"])),
+    ];
+    soorten.iter().filter(|s| s.1).map(|s| s.0).collect()
+}
+
+/// Wat bij de putten en de huisaansluitingen van een stelsel hoort. Alleen als
+/// die er ook zijn: anders houdt elk symbool zijn eigen regel.
+#[derive(Default)]
+struct Toebehoren {
+    putlabel: HashMap<(String, String), Symbool>,
+    hulpstukken: HashMap<(String, String), [Option<Symbool>; 2]>,
+}
+
+impl Toebehoren {
+    fn uit(
+        objecten: &[EntityType],
+        stijl: &Legendastijl,
+        uitersten: &dyn Fn(&Insert) -> Option<[f64; 4]>,
+    ) -> Self {
+        let mut uit = Self::default();
+        let (mut putten, mut aansluitingen) = (HashSet::new(), HashSet::new());
+        // Het label dat het best past: met de meeste gegevens en het kleinst.
+        let mut beste: HashMap<(String, String), (usize, f64)> = HashMap::new();
+        for e in objecten {
+            let Ok(laag) = LayerName::parse(&e.common().layer) else {
+                continue;
+            };
+            if laag.hoofdgroep != "RI" {
+                continue;
+            }
+            let sleutel = status_en_stelsel(&laag);
+            let EntityType::Insert(i) = e else {
+                if huisaansluiting(&laag).is_some() {
+                    aansluitingen.insert(sleutel);
+                }
+                continue;
+            };
+            let recht_gezet = || {
+                let mut blok = i.clone();
+                recht(&mut blok);
+                uitersten(&blok).map(|maat| (blok, maat))
+            };
+            if is_put(&laag) {
+                putten.insert(sleutel);
+            } else if laag.object.ends_with("PUTNUMMER") && !putlabels(i).is_empty() {
+                let Some((blok, [x1, y1, x2, y2])) = recht_gezet() else {
+                    continue;
+                };
+                let aantal = putlabels(i).len();
+                let groot = ((x2 - x1) / stijl.voorbeeld_breed).max((y2 - y1) / stijl.vak_hoog);
+                let beter = beste
+                    .get(&sleutel)
+                    .is_none_or(|(a, g)| aantal > *a || (aantal == *a && groot < *g));
+                if beter {
+                    beste.insert(sleutel.clone(), (aantal, groot));
+                    uit.putlabel.insert(sleutel, (blok, [x1, y1, x2, y2]));
+                }
+            } else if let Some(deel) = hulpstuk(&laag, &i.block_name) {
+                let plek = &mut uit.hulpstukken.entry(sleutel).or_default()[deel];
+                if plek.is_none() {
+                    *plek = recht_gezet();
+                }
+            }
+        }
+        uit.putlabel.retain(|sleutel, _| putten.contains(sleutel));
+        uit.hulpstukken
+            .retain(|s, delen| aansluitingen.contains(s) && delen.iter().any(Option::is_some));
+        uit
+    }
+
+    /// Of een hulpstuk al in de regel van zijn huisaansluiting staat.
+    fn bevat(&self, blok: &Insert, laag: &LayerName) -> bool {
+        let delen = self.hulpstukken.get(&status_en_stelsel(laag));
+        hulpstuk(laag, &blok.block_name)
+            .zip(delen)
+            .is_some_and(|(deel, delen)| delen[deel].is_some())
+    }
+}
+
 /// De regels van de legenda, op volgorde. `uitersten` geeft de uiterste punten
 /// van een blok. Ook: hoeveel objecten niet op een NLCS-laag liggen.
 fn regels(
@@ -823,6 +979,7 @@ fn regels(
         .map(|l| (l.status, l.hoofdgroep, l.object))
         .collect();
     let riolen = riolen(objecten);
+    let toebehoren = Toebehoren::uit(objecten, stijl, uitersten);
     let is_vlak = |laag: &LayerName| {
         let sleutel = (
             laag.status.clone(),
@@ -870,6 +1027,13 @@ fn regels(
         if matches!(element, Some(e) if e == "M" || e.starts_with('T')) || zonder_object(&laag) {
             continue;
         }
+        // De cirkel of het streepje om een putnummer hoort bij de put.
+        if laag.hoofdgroep == "RI"
+            && laag.object.ends_with("PUTNUMMER")
+            && toebehoren.putlabel.contains_key(&status_en_stelsel(&laag))
+        {
+            continue;
+        }
         let beheerder = klic::beheerder_van(gemeen);
         if let Some(naam) = beheerder {
             // De naam kan ook in de laagnaam staan.
@@ -907,6 +1071,7 @@ fn regels(
                 )
             }
             EntityType::Insert(_) if in_riool(e, &laag, &riolen) => continue,
+            EntityType::Insert(i) if toebehoren.bevat(i, &laag) => continue,
             EntityType::Insert(i) => {
                 let Some(tekst) = symbool_tekst(&laag, &i.block_name) else {
                     continue;
@@ -916,7 +1081,31 @@ fn regels(
                 let Some(maat) = uitersten(&blok) else {
                     continue;
                 };
+                let label = toebehoren
+                    .putlabel
+                    .get(&status_en_stelsel(&laag))
+                    .filter(|_| is_put(&laag));
                 match inritband(&i.block_name) {
+                    _ if label.is_some() => {
+                        let label = label.cloned().unwrap_or_else(|| (blok.clone(), maat));
+                        let (_, stelsel) = status_en_stelsel(&laag);
+                        let put = symbool_tekst(
+                            &LayerName {
+                                status: "N".into(),
+                                ..laag.clone()
+                            },
+                            &i.block_name,
+                        )
+                        .unwrap_or_default();
+                        let naam = match stelsel.as_str() {
+                            "DRAINAGE" if put.starts_with("drain") => put,
+                            "DRAINAGE" => format!("drain {put}"),
+                            _ => format!("{stelsel} {put}"),
+                        };
+                        let tekst = format!("{naam}, incl. {}", putlabels(&label.0).join(" en "));
+                        let tekst = met_status(tekst, &laag.status);
+                        (0, tekst, Voorbeeld::Put(Box::new([(blok, maat), label])))
+                    }
                     Some((tekst, deel)) => {
                         let mut delen = [None, None, None];
                         delen[deel] = Some((blok, maat));
@@ -955,6 +1144,30 @@ fn regels(
                         voorbeeld: Voorbeeld::Riool(gemeen.clone(), Box::new(riool.clone())),
                         laag: gemeen.layer.clone(),
                         bestaand: status == "B",
+                        beheerders: Vec::new(),
+                    });
+                    continue;
+                }
+                let sleutel = status_en_stelsel(&laag);
+                let delen = toebehoren.hulpstukken.get(&sleutel);
+                if let (Some(naam), Some(delen), None) = (huisaansluiting(&laag), delen, beheerder)
+                {
+                    let namen: Vec<&str> = ["inlaat", "ontstoppingsstuk"]
+                        .into_iter()
+                        .zip(delen)
+                        .filter_map(|(naam, deel)| deel.is_some().then_some(naam))
+                        .collect();
+                    let stelsel = match sleutel.1.as_str() {
+                        "DRAINAGE" => "drain",
+                        anders => anders,
+                    };
+                    let tekst = format!("{stelsel} {naam}, incl. {}", namen.join(" en "));
+                    gevonden.push(Regel {
+                        volgorde: (stijl.plek("RI"), "RI".to_string(), 0),
+                        tekst: met_status(tekst, &laag.status),
+                        voorbeeld: Voorbeeld::Aansluiting(gemeen.clone(), Box::new(delen.clone())),
+                        laag: gemeen.layer.clone(),
+                        bestaand: laag.status == "B",
                         beheerders: Vec::new(),
                     });
                     continue;
@@ -1227,7 +1440,7 @@ enum Rij<'a> {
 fn rijen<'a>(regels: &'a [Regel], schaal: f64, stijl: &Legendastijl) -> Vec<Rij<'a>> {
     let groot = |r: &&Regel| {
         let (breed, hoog) = r.maat(schaal, stijl);
-        hoog > stijl.stap - 1.0 || breed > stijl.voorbeeld_breed
+        hoog > stijl.stap - MARGE || breed > stijl.voorbeeld_breed
     };
     let mut uit = Vec::new();
     for deel in regels.chunk_by(|a, b| !stijl.kopjes || a.volgorde.1 == b.volgorde.1) {
@@ -1290,7 +1503,7 @@ fn teken(
         let ruimte = |hoog: f64| hoog.max(stap - TUSSEN);
         midden -= match vorige {
             None => (hoog - stap).max(0.0) / 2.0,
-            Some(vorige) if hoog <= stap - 1.0 && vorige <= stap - 1.0 => stap,
+            Some(vorige) if hoog <= stap - MARGE && vorige <= stap - MARGE => stap,
             Some(vorige) => (ruimte(vorige) + ruimte(hoog)) / 2.0 + TUSSEN,
         } * schaal;
         vorige = Some(hoog);
@@ -1558,6 +1771,33 @@ fn teken_voorbeeld(t: &mut Tekening, voorbeeld: &Voorbeeld, x: f64, y: f64, stij
             let midden = x + breedte.max(x2 - x1) / 2.0;
             verschuif(&mut nieuw, midden - (x1 + x2) / 2.0, y - (y1 + y2) / 2.0);
             t.voeg_toe(EntityType::Insert(nieuw), &blok.common.layer);
+        }
+        Voorbeeld::Put(delen) => {
+            let [x1, y1, x2, y2] = putmaat(delen);
+            let midden = (
+                x + (breedte.max(x2 - x1) - x1 - x2) / 2.0,
+                y - (y1 + y2) / 2.0,
+            );
+            for (blok, _) in delen.iter() {
+                let mut nieuw = blok.clone();
+                nieuw.common = uiterlijk(&blok.common);
+                let van = blok.insert_point;
+                verschuif(&mut nieuw, midden.0 - van.x, midden.1 - van.y);
+                t.voeg_toe(EntityType::Insert(nieuw), &blok.common.layer);
+            }
+        }
+        Voorbeeld::Aansluiting(gemeen, delen) => {
+            lijn(gemeen, y, 0.0);
+            for (i, deel) in delen.iter().enumerate() {
+                let Some((blok, [x1, y1, x2, y2])) = deel else {
+                    continue;
+                };
+                let mut nieuw = blok.clone();
+                nieuw.common = uiterlijk(&blok.common);
+                let dx = if i == 0 { x - x1 } else { rechts - x2 };
+                verschuif(&mut nieuw, dx, y - (y1 + y2) / 2.0);
+                t.voeg_toe(EntityType::Insert(nieuw), &blok.common.layer);
+            }
         }
         Voorbeeld::Inrit(delen) => {
             let breed: f64 = inritdelen(delen).map(|(_, m)| m[2] - m[0]).sum();
@@ -2249,6 +2489,83 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn putten_en_huisaansluitingen_staan_bij_hun_stelsel() {
+        let put = |stelsel: &str| {
+            symbool(
+                &format!("N-WE-RI-{stelsel}_RIOOLPUT-S"),
+                "SRI-PUT_INSPECTIE-SO",
+            )
+        };
+        let hulp = |stelsel: &str, wat: &str| {
+            symbool(
+                &format!("N-WE-RI-{stelsel}_HULPSTUK-S"),
+                &format!("SRI-HULP_{wat}-SO"),
+            )
+        };
+        let nummer = |stelsel: &str, hoogte: &str| {
+            met_labels(
+                &format!("N-WE-RI-{stelsel}_PUTNUMMER-S"),
+                &[("PUTNR", "P1"), ("PUTHGT", hoogte)],
+            )
+        };
+        let objecten = [
+            put("HWA"),
+            put("VWA"),
+            symbool("N-WE-RI-DRAINAGE_PUT-S", "SRI-DRAIN_PUT-SO"),
+            nummer("HWA", "-3.17"),
+            nummer("VWA", ""),
+            nummer("DRAINAGE", "-3.15"),
+            lijn("N-WE-RI-HWA_HUISAANSLUITING_PVC_125-G"),
+            lijn("N-WE-RI-VWA_UITLEGGER-G"),
+            lijn("N-WE-RI-HWA_PUTNUMMER-S"),
+            hulp("HWA", "INLAAT_125MM"),
+            hulp("HWA", "ONTSTOP"),
+            hulp("VWA", "ONTSTOP"),
+        ];
+        let regels = |objecten: &[EntityType]| {
+            let stijl = Legendastijl::default();
+            let maat = |i: &Insert| {
+                let p = i.insert_point;
+                Some([p.x - 1.0, p.y - 0.5, p.x + 1.0, p.y + 0.5])
+            };
+            super::regels(objecten, &[], &stijl, &|_| true, &maat).0
+        };
+        let teksten: Vec<String> = regels(&objecten).into_iter().map(|r| r.tekst).collect();
+        assert_eq!(
+            teksten,
+            [
+                "DWA huisaansluiting, incl. ontstoppingsstuk",
+                "DWA inspectieput, incl. putnummer",
+                "HWA huisaansluiting, PVC %%c125, incl. inlaat en ontstoppingsstuk",
+                "HWA inspectieput, incl. putnummer en dekselhoogte",
+                "drain put, incl. putnummer en dekselhoogte",
+            ]
+        );
+        // Het nummer staat op dezelfde plek als de put, de hulpstukken aan de
+        // uiteinden van de lijn.
+        let stijl = Legendastijl::default();
+        let t = teken(&regels(&objecten), (0.0, 0.0), 0.2, &stijl, ["", ""]);
+        let op = |deel: &str| -> Vec<(f64, f64)> {
+            let blokken = t.objecten.iter().filter_map(|e| match e {
+                EntityType::Insert(i) if i.common.layer.contains(deel) => {
+                    Some((i.insert_point.x, i.insert_point.y))
+                }
+                _ => None,
+            });
+            blokken.collect()
+        };
+        assert_eq!(op("HWA_RIOOLPUT"), op("HWA_PUTNUMMER"));
+        let hulpstukken = op("HWA_HULPSTUK");
+        let rechts = stijl.voorbeeld_breed * 0.2 - 1.0;
+        assert!((hulpstukken[0].0 - 1.0).abs() < 1e-9, "{hulpstukken:?}");
+        assert!((hulpstukken[1].0 - rechts).abs() < 1e-9, "{hulpstukken:?}");
+        // Zonder put of leiding houdt elk symbool zijn eigen regel.
+        let los = [nummer("HWA", "-3.17"), hulp("HWA", "ONTSTOP")];
+        let teksten: Vec<String> = regels(&los).into_iter().map(|r| r.tekst).collect();
+        assert_eq!(teksten, ["hulp ontstop", "hwa putnummer"]);
     }
 
     #[test]

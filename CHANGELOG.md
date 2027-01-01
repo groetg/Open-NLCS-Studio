@@ -15,7 +15,8 @@ In gewone taal, nieuwste bovenaan.
   45 graden, hoe ze in de situatie ook gedraaid zijn.
 - **Legenda: een regel per soort riool.** Staat de diameter bij de strengen in de tekening, dan komt er een regel zoals
   "HWA riool, incl. materiaal, diameter en b.o.b. maat", met die labels op de lijn. Elke diameter apart is dan niet
-  meer nodig.
+  meer nodig. Ook een put met zijn putnummer en dekselhoogte, en een huisaansluiting met de inlaat en het
+  ontstoppingsstuk, staan samen op een regel per stelsel.
 - **Legenda: inritbanden op een regel**, met links, midden en rechts tegen elkaar: "inritbanden 600x200x300".
 - **Legenda: alleen lagen met een goede naam.** Wat op een laag ligt met een naam die niet volgens de NLCS is, komt er
   niet in. De melding noemt die lagen, zodat je ze kunt verbeteren.
