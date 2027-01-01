@@ -749,7 +749,7 @@ dependencies = [
 
 [[package]]
 name = "nlcs_ocs_plugin"
-version = "2026.53.6"
+version = "2026.53.7"
 dependencies = [
  "acadrust",
  "image",

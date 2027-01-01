@@ -2,7 +2,7 @@
 
 In gewone taal, nieuwste bovenaan.
 
-## Nog niet uitgebracht
+## v2026.53.7 — bedrijfsmap inrichten, overzichtelijke instellingen en tekenen in een gedraaide tekening
 
 - **Dwarsprofiel (experimenteel) is voorlopig uit de plugin.** De tool is nog in ontwikkeling en stond als proef
   op de tab Tools en in het lint. Profielen die je al hebt getekend, blijven gewoon staan.

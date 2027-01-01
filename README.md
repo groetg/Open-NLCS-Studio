@@ -40,7 +40,7 @@ juiste laag klaar en heeft de NLCS-symbolen bij de hand.
 > opdrachtgever vraagt. Kiezen doe je in de tab Instellingen.
 
 <p align="center">
-  <img src="assets/plugin.jpg" alt="Open CAD Studio met het NLCS-lint, het paneel NLCS laag kiezen van Open NLCS Studio en een wegontwerp met bovenaanzicht en dwarsprofiel" width="100%">
+  <img src="assets/plugin.jpg" alt="Open CAD Studio met het NLCS-lint, het paneel NLCS laag kiezen van Open NLCS Studio en een wegontwerp met bovenaanzicht en doorsnede" width="100%">
 </p>
 
 <p align="center"><em>Open NLCS Studio in Open CAD Studio: links kies je het object, de plugin zet de juiste laag klaar.</em></p>
@@ -217,12 +217,11 @@ bruikbaar voor NLCS-werk. Dit project is open source en blijft dat.
 - **Legenda (experimenteel)** (tab Tools): selecteer een stuk situatie en de plugin tekent de verklaring, met
   lijnen, arceringen en symbolen op een vaste afstand onder elkaar, en bij een KLIC de netbeheerder. Het uiterlijk en de
   omschrijvingen stelt u zelf in, of voor het hele bedrijf. Controleer de uitkomst zelf.
-- **Dwarsprofiel (experimenteel)** (tab Tools): klik een doorsnedelijn en de plugin tekent het profiel op
-  1:50 uit de hoogtematen, banden en verharding in de situatie. Controleer de uitkomst zelf.
 - **Bedrijfsmap** (tab Instellingen): objecten, symbolen, kleuren, lijndikten en
   lijntypen die voor het hele bedrijf gelden, uit een netwerkmap of een gesynchroniseerde map van SharePoint,
   OneDrive of Nextcloud. **Kies een map die gebruikers alleen kunnen lezen en
   beheerders kunnen bewerken**; die rechten bepalen wie de afspraken kan wijzigen.
+  Bij de eerste tekening vraagt de plugin één keer of uw bedrijf zo'n map heeft.
   Lees de [uitleg over de bedrijfsmap](docs/BEDRIJFSMAP.md),
   ook als [PDF met plaatjes](crates/nlcs_ocs_plugin/assets/uitleg/bedrijfsmap.pdf).
 - **Eigen afwijkingen**: een kleur/lijndikte/lijntype bewust laten afwijken
