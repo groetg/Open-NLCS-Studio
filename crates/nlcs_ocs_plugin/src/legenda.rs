@@ -8,6 +8,7 @@
 
 use super::*;
 use acadrust::entities::{Hatch, HatchPattern, Text};
+use acadrust::types::Vector2;
 use legendastijl::Legendastijl;
 use std::collections::BTreeMap;
 use tekening::{randpad, tekstbreedte, Tekening};
@@ -21,6 +22,10 @@ const TUSSEN: f64 = 2.0;
 
 /// Staat altijd bovenaan, ook als de ondergrond niet geselecteerd is.
 const BESTAAND: &str = "bestaande situatie";
+/// De laag daarvoor, als de tekening zelf geen ondergrond heeft.
+const LAAG_BESTAAND: &str = "B-WE-OG-TOPOGRAFIE-G";
+/// Donkergrijs. De NLCS zelf geeft wit; een andere laagkleur mag.
+const GRIJS: u8 = 8;
 const LAAG_VAK: &str = "X-XX-AL-LEGENDA-GD";
 
 pub(super) fn tekstlaag(hoogte: &str) -> String {
@@ -251,6 +256,38 @@ fn is_verharding(laag: &LayerName) -> bool {
     laag.hoofdgroep == "VH"
         && laag.object.contains("VERHARDING")
         && !laag.object.starts_with("KANT")
+}
+
+/// Beplanting, bomengrond, gras en dergelijke zijn vlakken, ook zonder arcering.
+fn is_groenvlak(laag: &LayerName) -> bool {
+    // De objecten met een arcering in de NLCS, en bomengrond en gazon.
+    const VLAKKEN: [&str; 15] = [
+        "BEPLANTING",
+        "BOLLEN",
+        "BOMENGROND",
+        "BOS",
+        "GAZON",
+        "GRAS",
+        "HEESTER",
+        "HOUTOPSTAND",
+        "KRUIDEN",
+        "MOERAS",
+        "PLANTGATVERBETERING",
+        "RIET",
+        "SIERPLANTSOEN",
+        "SPORTVELD",
+        "STRUWEEL",
+    ];
+    let soort = laag.object.split(['_', '-']).next().unwrap_or_default();
+    laag.hoofdgroep == "GR" && VLAKKEN.contains(&soort)
+}
+
+/// Een haag en een wortelscherm zijn lijnen, ook als de haag gevuld is.
+fn blijft_lijn(laag: &LayerName) -> bool {
+    laag.hoofdgroep == "GR"
+        && ["HAAG", "WORTELSCHERM"]
+            .iter()
+            .any(|o| laag.object.starts_with(o))
 }
 
 /// Een hulplijn van het tekenen, geen bestaande situatie.
@@ -494,7 +531,10 @@ fn regels(
             laag.hoofdgroep.clone(),
             laag.object.clone(),
         );
-        op_vlaklaag(laag) || is_verharding(laag) || vlakken.contains(&sleutel)
+        op_vlaklaag(laag)
+            || is_verharding(laag)
+            || is_groenvlak(laag)
+            || (vlakken.contains(&sleutel) && !blijft_lijn(laag))
     };
     for e in objecten {
         let gemeen = e.common();
@@ -771,10 +811,41 @@ fn bestaande_lijn<'a>(
         }
         _ if geselecteerd => return None,
         _ => {
-            lijn.common.layer = "B-WE-OG-TOPOGRAFIE-G".to_string();
+            lijn.common.layer = LAAG_BESTAAND.to_string();
         }
     }
     Some(EntityType::LwPolyline(lijn))
+}
+
+/// Zet een arcering in de stand van de NLCS, los van hoe hij in de situatie is
+/// gedraaid: tegels en elleboogverband recht, keperverband onder 45 graden. De
+/// eerste steen ligt in de `hoek` van het vakje.
+fn zet_recht(h: &mut Hatch, hoek: (f64, f64)) {
+    if h.is_solid || h.pattern.lines.is_empty() {
+        return;
+    }
+    let lengte = |p: &HatchPattern| {
+        let langste = p.lines.iter().map(|l| l.offset.x.hypot(l.offset.y));
+        langste.fold(0.0, f64::max)
+    };
+    // Uit de bibliotheek is zeker: een gespiegelde arcering klopt dan ook weer.
+    let nlcs = tekening::nlcs_patroon(&h.pattern.name, 1.0)
+        .ok()
+        .filter(|p| p.lines.len() == h.pattern.lines.len() && lengte(p) > 0.0);
+    match nlcs {
+        Some(mut patroon) => {
+            let schaal = lengte(&h.pattern) / lengte(&patroon);
+            patroon.update(Vector2::ZERO, 0.0, schaal);
+            h.pattern = patroon;
+            h.pattern_angle = 0.0;
+        }
+        None => h.set_pattern_angle(0.0),
+    }
+    let begin = h.pattern.lines[0].base_point;
+    let weg = Vector2::new(hoek.0 - begin.x, hoek.1 - begin.y);
+    for lijn in &mut h.pattern.lines {
+        lijn.base_point = lijn.base_point + weg;
+    }
 }
 
 /// Zet een symbool recht: een tekst erin wordt horizontaal, en zonder tekst
@@ -1157,6 +1228,7 @@ fn teken_voorbeeld(t: &mut Tekening, voorbeeld: &Voorbeeld, x: f64, y: f64, stij
             nieuw.elevation = 0.0;
             nieuw.paths = vec![randpad(&vak, true)];
             nieuw.seed_points.clear();
+            zet_recht(&mut nieuw, vak[0]);
             t.voeg_toe(EntityType::Hatch(Box::new(nieuw)), &oud.common.layer);
             if stijl.vakrand {
                 t.lijn(LAAG_VAK, &[vak[0], vak[1], vak[2], vak[3], vak[0]]);
@@ -1392,10 +1464,33 @@ impl NlcsOpentoolPlugin {
         let namen = [letter.name.as_str(), titelletter.name.as_str()];
         let mut tekening = teken(&regels, (plek[0], plek[1]), schaal, &stijl, namen);
         tekening.draai((plek[0], plek[1]), Self::ucs_hoek(host));
+        // Alleen een laag waar nog niets op staat, krijgt een kleur.
+        let maak_grijs = tekening
+            .objecten
+            .iter()
+            .any(|e| e.common().layer == LAAG_BESTAAND)
+            && !host
+                .document()
+                .entities()
+                .any(|e| e.common().layer == LAAG_BESTAAND);
         host.begin_undo_group("NLCS legenda");
         let gelukt = Self::tekststijl_erbij(host, &letter)
             .and_then(|()| Self::tekststijl_erbij(host, &titelletter))
             .and_then(|()| Self::plaats_tekening(state, host, tekening));
+        let wit = |host: &dyn HostApi| {
+            let laag = host.document().layers.get(LAAG_BESTAAND);
+            laag.is_some_and(|l| l.color == Color::Index(7))
+        };
+        if gelukt.is_ok() && maak_grijs && wit(host) {
+            // Lukt het niet, dan is de lijn wit; de legenda klopt verder wel.
+            let _ = host.table_operation(TableOperation::LayerModify {
+                config: LayerConfig {
+                    name: LAAG_BESTAAND.to_string(),
+                    color: Some(Color::Index(GRIJS)),
+                    ..Default::default()
+                },
+            });
+        }
         host.end_undo_group();
         gelukt?;
         let mut melding = match regels.len() {
@@ -1658,6 +1753,35 @@ mod tests {
         );
     }
 
+    #[test]
+    fn arcering_ligt_recht_in_de_hoek_van_het_vakje() {
+        use acadrust::entities::HatchPatternLine;
+        let graden = |g: f64| g.to_radians();
+        let mut h = Hatch::with_pattern(HatchPattern::new("EIGEN_KEPER"));
+        h.pattern.add_line(HatchPatternLine {
+            angle: graden(45.0),
+            base_point: Vector2::new(0.0, 0.0),
+            offset: Vector2::new(0.105, 0.0),
+            dash_lengths: vec![0.315, -0.105],
+        });
+        h.pattern.add_line(HatchPatternLine {
+            angle: graden(135.0),
+            base_point: Vector2::new(0.07, 0.07),
+            offset: Vector2::new(0.0, 0.105),
+            dash_lengths: vec![0.315, -0.105],
+        });
+        let recht = h.pattern.clone();
+        h.set_pattern_angle(graden(33.0));
+        zet_recht(&mut h, (10.0, 20.0));
+        assert_eq!(h.pattern_angle, 0.0);
+        for (nu, eerst) in h.pattern.lines.iter().zip(&recht.lines) {
+            assert!((nu.angle - eerst.angle).abs() < 1e-9);
+            assert!((nu.base_point.x - eerst.base_point.x - 10.0).abs() < 1e-9);
+            assert!((nu.base_point.y - eerst.base_point.y - 20.0).abs() < 1e-9);
+            assert!((nu.offset.x - eerst.offset.x).abs() < 1e-9);
+        }
+    }
+
     /// Elke afmeting in de bibliotheek, voor elke status.
     #[test]
     fn elke_inritband_uit_de_bibliotheek_heeft_drie_delen() {
@@ -1707,10 +1831,10 @@ mod tests {
             niets
         );
         assert_eq!(teksten(&[lijn("N-WE-VH-KANTVERHARDING-G")]).len(), 1);
-        // Beplanting: met arcering een vlak, zonder arcering een lijn.
+        // Beplanting is een vlak; de rand alleen zegt niets.
         let rand = || lijn("N-WE-GR-BEPLANTING-G");
         let vulling = vak("N-WE-GR-BEPLANTING-A-200", "AGR-BEPLANTING_SOORT_01-SO");
-        assert_eq!(teksten(&[rand()]), ["beplanting"]);
+        assert_eq!(teksten(&[rand(), lijn("N-WE-GR-BOMENGROND-G")]), niets);
         let (regels, _) = regels(
             &[rand(), vulling],
             &[],
@@ -1720,6 +1844,12 @@ mod tests {
         );
         assert_eq!(regels.len(), 1);
         assert!(matches!(regels[0].voorbeeld, Voorbeeld::Vak(_)));
+        // Een haag en een wortelscherm blijven een lijn, ook met een vulling.
+        let haag = [vak("N-WE-GR-HAAG-A", "SOLID"), lijn("N-WE-GR-HAAG-G")];
+        let (regels, _) = super::regels(&haag, &[], &Legendastijl::default(), &|_| true, &|_| None);
+        assert_eq!(regels.len(), 1);
+        assert!(matches!(regels[0].voorbeeld, Voorbeeld::Lijn(..)));
+        assert_eq!(teksten(&[lijn("N-WE-GR-WORTELSCHERM-G")]), ["wortelscherm"]);
         // Een arcering op de laag van de band zelf laat de band staan.
         let band = "N-WE-VH-KANTOPSLUITING_TROTTOIRBAND_130X150_250-G";
         assert!(teksten(&[lijn(band), vak(band, "ANSI31")])

@@ -5,10 +5,14 @@ In gewone taal, nieuwste bovenaan.
 ## Nog niet uitgebracht
 
 - **Legenda: bestaande situatie staat er altijd in.** Zat er een straatnaam uit de ondergrond in je selectie, dan viel
-  die regel weg. Een constructielijn telt ook niet meer als bestaande situatie.
+  die regel weg. Een constructielijn telt ook niet meer als bestaande situatie. Heeft je
+  tekening zelf geen ondergrond, dan is de lijn grijs.
 - **Legenda: geen vakje "m" meer.** Maatvoering op een laag zonder object, zoals `N-WE-AM-M`, wordt overgeslagen.
 - **Legenda: een vlak staat er niet ook als lijn in.** Losse lijnen op een arceringslaag, zoals de rand van een
-  tegelvak, krijgen geen eigen regel meer. De arcering zelf wel.
+  tegelvak, krijgen geen eigen regel meer. De arcering zelf wel. Ook beplanting, bomengrond en gras zijn altijd een
+  vlak; een haag en een wortelscherm altijd een lijn.
+- **Legenda: arceringen liggen recht.** Tegels en elleboogverband staan evenwijdig aan de legenda en keperverband onder
+  45 graden, hoe ze in de situatie ook gedraaid zijn.
 - **Legenda: inritbanden op een regel**, met links, midden en rechts tegen elkaar: "inritbanden 600x200x300".
 - **Legenda: alleen lagen met een goede naam.** Wat op een laag ligt met een naam die niet volgens de NLCS is, komt er
   niet in. De melding noemt die lagen, zodat je ze kunt verbeteren.
