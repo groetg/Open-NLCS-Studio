@@ -189,5 +189,12 @@ Bron: de gebruiker, 2027-01-01.
 
 55. Een hoogtemaat en een bob staan altijd met + of - in het profiel, ook `+0.00`.
 
+## Tegels en kleuren
+Bron: de gebruiker, 2027-01-01.
+
+56. Tegels liggen in de balk met de doorgaande voeg haaks op de looprichting, en beginnen met een hele tegel
+    aan de kant van de weg. Zo is te zien of de breedte van het trottoir een tegelmaat is.
+57. Uit een legenda komt alleen de kleur: van `mm, beton, kleur grijs -d = kleur donkergrijs` wordt dat `grijs`.
+
 ## Later
 Betonbuizen, asfaltlagen, tegels of platen in de rijbaan, tekeningen in millimeters. De tool meldt het als hij iets nog niet kan.

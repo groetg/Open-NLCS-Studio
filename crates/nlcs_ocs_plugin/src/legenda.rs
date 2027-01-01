@@ -124,12 +124,21 @@ fn gelijk_gemaakt(regel: &str) -> String {
     regel.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// Uit "mm beton kleur grijs -d = kleur donkergrijs" alleen "grijs": wat voor het
+/// woord kleur staat is materiaal, en wat na een streepje komt een toelichting.
 fn alleen_kleur(rest: &str) -> Option<String> {
-    let mut kleur = rest.trim();
-    for verband in ["hv ", "kv ", "ev "] {
-        kleur = kleur.strip_prefix(verband).unwrap_or(kleur);
+    let na = ["kleur:", "kleur "]
+        .iter()
+        .filter_map(|woord| rest.split_once(woord))
+        .min_by_key(|(voor, _)| voor.len());
+    let mut kleur = na.map_or(rest, |(_, na)| na).trim();
+    for ervoor in ["mm ", "beton ", "hv ", "kv ", "ev "] {
+        kleur = kleur.strip_prefix(ervoor).unwrap_or(kleur);
     }
-    let kleur = kleur.strip_prefix("kleur:").unwrap_or(kleur).trim();
+    for erna in [" -", " ="] {
+        kleur = kleur.split_once(erna).map_or(kleur, |(voor, _)| voor);
+    }
+    let kleur = kleur.trim();
     (!kleur.is_empty() && !kleur.contains("###")).then(|| kleur.to_string())
 }
 
@@ -1614,6 +1623,17 @@ mod tests {
         assert_eq!(
             tegel_uit(&los, "btt 300x300"),
             Some((60, Some("rood".into())))
+        );
+        // Een legenda van een ander bureau, met materiaal en een toelichting.
+        let ander = [
+            "Opsluitband 100x200 mm,  beton, kleur grijs  -d = kleur donkergrijs",
+            "Trottoirband 130/150x250 mm, beton, grijs",
+        ]
+        .map(String::from);
+        assert_eq!(kleur_uit(&ander, "ob 100x200").as_deref(), Some("grijs"));
+        assert_eq!(
+            kleur_uit(&ander, "tb 130/150x250").as_deref(),
+            Some("grijs")
         );
     }
 }

@@ -9,6 +9,7 @@ use acadrust::entities::{
 use acadrust::types::{Transparency, Vector2};
 use legenda::{band, kleur_uit, stenen, tegel_uit, verschuif};
 use ocs_plugin_api::host::Document;
+use std::f64::consts::FRAC_PI_2;
 use tekening::{nlcs_patroon, randen, tekstbreedte, Tekening};
 
 pub(super) const CMD_VO: &str = "NLCS_DWARSPROFIEL_VO";
@@ -414,6 +415,21 @@ fn breek_af(alineas: &[String], breedte: f64) -> Vec<String> {
 
 fn of_onbekend(kleur: Option<String>) -> String {
     kleur.unwrap_or_else(|| "kleur:\u{a0}###".into())
+}
+
+/// Een tegelarcering met de doorgaande voegen haaks op de looprichting, en een hele
+/// tegel tegen de rand op `hoek`. Zo laat de balk zien of de breedte een tegelmaat is.
+/// `None`: het zijn geen tegels, of de bibliotheek kent het patroon niet.
+fn tegels_vanaf(patroon: &str, schaal: f64, hoek: (f64, f64)) -> Option<HatchPattern> {
+    if !stenen(patroon)?.starts_with("btt") {
+        return None;
+    }
+    let mut tegels = nlcs_patroon(patroon, schaal).ok()?;
+    tegels.update(Vector2::ZERO, FRAC_PI_2, 1.0);
+    for lijn in &mut tegels.lines {
+        lijn.base_point = lijn.base_point + Vector2::new(hoek.0, hoek.1);
+    }
+    Some(tegels)
 }
 
 /// De eerste regel van een verharding, en de dikte in meters.
@@ -2560,6 +2576,12 @@ fn teken(
             _ if functies && functie != Functie::Groen => {}
             Some((laag, patroon, schaal, hoek)) => {
                 let vlak = [x1, balk1, x2, balk2];
+                // Tegels beginnen heel aan de kant van de weg.
+                let rand = if l.s < as_s { x2 } else { x1 };
+                let (patroon, hoek) = match tegels_vanaf(&patroon.name, schaal, (rand, balk1)) {
+                    Some(tegels) => (tegels, FRAC_PI_2),
+                    None => (patroon, hoek),
+                };
                 t.vlak(&format!("{laag}D"), patroon, schaal, hoek, vlak);
             }
             None => {
@@ -3206,7 +3228,7 @@ mod tests {
             value: "-1.00".into(),
             insertion_point: Vector3::new(10.0, 5.0, 0.0),
             height: 0.5,
-            rotation: std::f64::consts::FRAC_PI_2,
+            rotation: FRAC_PI_2,
             ..Default::default()
         };
         let (x, y) = tekstmidden(&t);
@@ -3294,6 +3316,23 @@ mod tests {
             ("btt 300x300x50, kleur:\u{a0}###".into(), 0.05)
         );
         assert!(verharding("SOLID", &legenda).is_none());
+    }
+
+    #[test]
+    fn tegels_liggen_haaks_op_de_looprichting_en_beginnen_heel() {
+        let p = tegels_vanaf("AVH-TEGEL_300X300_HALFST", 1.0, (7.0, 2.0)).unwrap();
+        let (dwars, langs): (Vec<_>, Vec<_>) = p
+            .lines
+            .iter()
+            .partition(|l| l.angle.sin().abs() < 1e-9 || l.dash_lengths.is_empty());
+        // De doorgaande voeg loopt over de breedte, elke 30 cm.
+        assert!(dwars.len() == 1 && dwars[0].angle.sin().abs() < 1e-9);
+        assert!((dwars[0].offset.y.abs() - 0.3).abs() < 1e-6);
+        // De korte voegen staan op de rand, en in de volgende rij een halve tegel verder.
+        assert!(langs.len() == 1 && (langs[0].base_point.x - 7.0).abs() < 1e-6);
+        assert!((langs[0].offset.x.abs() - 0.15).abs() < 1e-6);
+        assert!((langs[0].offset.y.abs() - 0.3).abs() < 1e-6);
+        assert!(tegels_vanaf("AVH-BSS_KEIFORMAAT_KEPER", 1.0, (0.0, 0.0)).is_none());
     }
 
     #[test]
@@ -3389,7 +3428,7 @@ mod tests {
         );
         assert!(plaat_soort("SGR-BOOM-SO").is_none());
         let mut blok = Insert::new("N-SVH-BETON_MAMMOETEGEL_1800X1800", Vector3::ZERO);
-        blok.rotation = std::f64::consts::FRAC_PI_2;
+        blok.rotation = FRAC_PI_2;
         let heel = Plaat::geplaatst([0.0, 0.0, 1.8, 1.8], &blok).unwrap();
         assert_eq!(heel.soort, "mammoettegels 1800x1800");
         let half = Plaat::geplaatst([0.0, 0.0, 0.9, 1.8], &blok).unwrap();
