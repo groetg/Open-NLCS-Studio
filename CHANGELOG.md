@@ -25,12 +25,13 @@ In gewone taal, nieuwste bovenaan.
   ernaartoe. Je hoeft niet meer zelf te klikken.
 - **Schaal in de laagnaam, als je dat wilt.** Op de tab Instellingen staat een vinkje. Zet je het aan, dan krijgen nieuwe
   lagen met symbolen, arceringen, tekst en maten de gekozen schaal achter hun naam, zoals `N-WE-VH-GOOT-M-200`. Bij
-  geometrie en vlakvulling mag dat niet volgens de NLCS, en bij Annotatief is er geen vaste schaal. Bestaande lagen
+  geometrie en vlakvulling mag dat niet volgens de NLCS, en bij Annotatief is er geen vaste schaal: dan is het vinkje grijs. Bestaande lagen
   veranderen niet. Een eigen kleur of een afspraak van het bedrijf geldt voor de laag in elke schaal.
 - **Instellingen: duidelijkere kaart Tekenen.** Elke instelling heeft een pictogram en een korte uitleg. Bij de schaal laat
   een voorbeeld zien hoe de laagnaam wordt.
 - **NLCS-controle: schaal van de laag en van de stijl.** Staat er een maat of tekst voor 1:500 op een laag die eindigt op
   `-200`, dan meldt de controle dat als toegestane afwijking, met een knop om hem op de laag met de goede schaal te zetten.
+  Ook een annotatieve maat of tekst op een laag met een schaal wordt zo gemeld.
 - **NLCS-controle: een schaal achter maatvoering of tekst is goed.** `X-XX-AL-M-200` en `N-WE-VH-T25-500` werden afgekeurd
   omdat er geen object in de naam staat. De schaal is een vrije keuze: met en zonder mag allebei.
 - **NLCS-controle: altijd een voorstel voor de laag.** Herkent de controle geen precies object, dan kiest hij een algemeen

@@ -3,8 +3,10 @@
 
 use super::controle::{beoordeel_naam, dikte_oordeel, hoort, vaste_waarden};
 use super::controle::{Bevinding, Naam, Punt, Soort};
+use super::controle_inhoud::{
+    is_annotatief, noemer_van, objecten_bij_symbool, soort_object, BETER_OP_S, HOOGTES,
+};
 use super::controle_inhoud::{maatstijl, tekststijl};
-use super::controle_inhoud::{noemer_van, objecten_bij_symbool, soort_object, BETER_OP_S, HOOGTES};
 use super::controle_schatting::{inhoud, objecten_van, schat, Basis, Gebruik};
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
@@ -341,8 +343,12 @@ impl Tekening<'_> {
             EntityType::MText(t) => (false, &t.style),
             _ => return None,
         };
-        let noemer = noemer_van(maat, stijl)?;
-        let naar = format!("{}-{noemer}", zonder_schaal(&bevinding.laag));
+        let kaal = zonder_schaal(&bevinding.laag);
+        let naar = if is_annotatief(stijl) {
+            kaal.to_string()
+        } else {
+            format!("{kaal}-{}", noemer_van(maat, stijl)?)
+        };
         let mut keuze = self.keuze(bevinding, Some(Voorstel::Verplaats(naar)));
         if let Voorstel::Keuze { schatting, .. } = &mut keuze {
             *schatting = true;
@@ -834,9 +840,18 @@ mod tests {
     /// maar nooit vanzelf.
     #[test]
     fn andere_schaal_krijgt_de_goede_laag() {
+        for (stijl, goed) in [
+            ("NLCS-ISO-M500-T25", "N-WE-VH-T25-500"),
+            ("NLCS-ISO-ANNOTATIEF-T25", "N-WE-VH-T25"),
+        ] {
+            andere_schaal(stijl, goed);
+        }
+    }
+
+    fn andere_schaal(stijl: &str, goed: &str) {
         let mut doc = acadrust::CadDocument::new();
         let mut tekst = acadrust::entities::Text::new();
-        tekst.style = "NLCS-ISO-M500-T25".to_string();
+        tekst.style = stijl.to_string();
         tekst.height = 1.25;
         tekst.common.layer = "N-WE-VH-T25-200".to_string();
         let laag = acadrust::tables::Layer::new("N-WE-VH-T25-200");
@@ -849,7 +864,7 @@ mod tests {
             .position(|b| b.punt == Punt::Schaal)
             .unwrap();
         let voorstel = voorstellen(&doc, &eigen, &bevindingen)[i].clone().unwrap();
-        assert!(matches!(voorstel.actief(), Voorstel::Verplaats(naar) if naar == "N-WE-VH-T25-500"));
+        assert!(matches!(voorstel.actief(), Voorstel::Verplaats(naar) if naar == goed));
         assert!(!voorstel.zeker());
     }
 

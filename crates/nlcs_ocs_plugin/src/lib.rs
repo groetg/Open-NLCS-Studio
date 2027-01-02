@@ -5884,10 +5884,7 @@ impl NlcsOpentoolPlugin {
         state.vakdiscipline_overrides = load_vakdiscipline_overrides(&vakdiscipline_store_path());
         state.wizard.maatvoering_associatief = laad_maat_associatief();
         state.wizard.schaal_in_laagnaam = laad_schaal_in_laagnaam();
-        host.update_panel(
-            PANEL_ID,
-            instellingen::schaal_stand(state.wizard.schaal_in_laagnaam),
-        );
+        Self::toon_schaal_in_laagnaam(state, host);
         state.wizard.arcering_associatief = arcering::laad_vinkje(arcering::ASSOCIATIEF[0], true);
         state.wizard.arcering_los = arcering::laad_vinkje(arcering::LOS[0], false);
         Self::toon_versie(host);
@@ -8807,6 +8804,8 @@ impl NlcsOpentoolPlugin {
             (id, "change", Some(DialogValue::Bool(on))) if arcering::LOS.contains(&id) => {
                 state.wizard.arcering_los = on;
             }
+            // Bij Annotatief is het vinkje grijs; de keuze van de gebruiker blijft bewaard.
+            (instellingen::SCHAAL, ..) if Self::is_annotatief(state) => {}
             (instellingen::SCHAAL, "change", Some(DialogValue::Bool(on))) => {
                 state.wizard.schaal_in_laagnaam = on;
             }
@@ -11389,9 +11388,34 @@ impl NlcsOpentoolPlugin {
         }
     }
 
+    /// Een annotatief object schaalt mee en heeft dus geen vaste schaal.
+    fn is_annotatief(state: &PluginState) -> bool {
+        matches!(
+            SCHAAL_UI.get(state.wizard.schaal_index),
+            Some(("Annotatief", _))
+        )
+    }
+
+    /// Het vinkje voor de schaal in de laagnaam: bij Annotatief uit en grijs.
+    fn toon_schaal_in_laagnaam(state: &PluginState, host: &mut dyn HostApi) {
+        let mag = !Self::is_annotatief(state);
+        host.update_panel(
+            PANEL_ID,
+            instellingen::schaal_stand(mag && state.wizard.schaal_in_laagnaam),
+        );
+        host.update_panel(
+            PANEL_ID,
+            HashMap::from([(
+                instellingen::SCHAAL.to_string(),
+                DialogValue::Enabled(mag),
+            )]),
+        );
+    }
+
     /// Zet de overgenomen keuzes in de velden van het paneel. De rest doen
     /// `activate_draw_mode` en `update_panel_preview` al.
     fn toon_overgenomen_keuzes(state: &PluginState, host: &mut dyn HostApi) {
+        Self::toon_schaal_in_laagnaam(state, host);
         let wizard = &state.wizard;
         let lijst = |options: Vec<String>, selected_index: usize| DialogValue::ChoiceOptions {
             options,
@@ -15010,6 +15034,9 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                         Self::apply_selected_tekst_stijl(state, host);
                         Self::update_panel_preview(state, host);
                     }
+                    if action == "change" && control_id == "schaal" {
+                        Self::toon_schaal_in_laagnaam(state, host);
+                    }
                     // Zevende ronde (2026-12-24): de `drawing_units`-change
                     // is verhuisd naar de INSTELLINGEN_DIALOOG_TITEL-tak
                     // (het control woont daar nu); "schaal" blijft hier.
@@ -15052,10 +15079,7 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                     if control_id == instellingen::SCHAAL
                         && matches!(action.as_str(), "change" | "click")
                     {
-                        host.update_panel(
-                            PANEL_ID,
-                            instellingen::schaal_stand(state.wizard.schaal_in_laagnaam),
-                        );
+                        Self::toon_schaal_in_laagnaam(state, host);
                         if let Err(err) = bewaar_schaal_in_laagnaam(state.wizard.schaal_in_laagnaam)
                         {
                             host.push_error(&format!(
@@ -20719,17 +20743,37 @@ mod tests {
             assert_eq!(laag, goed);
             assert!(controle::beoordeel_naam(&laag).is_ok(), "{laag}");
         }
-        // Een klik op de regel zelf zet het vinkje ook om.
-        plugin.on_notification_with_host(
-            &mut host,
-            None,
-            HostNotification::PanelAction {
-                panel_id: PANEL_ID.to_string(),
-                control_id: instellingen::SCHAAL.to_string(),
-                action: "click".to_string(),
-                value: None,
-            },
+        let actie = |control_id: &str, action: &str, value| HostNotification::PanelAction {
+            panel_id: PANEL_ID.to_string(),
+            control_id: control_id.to_string(),
+            action: action.to_string(),
+            value,
+        };
+        let kies_schaal = |noemer| {
+            let index = schaal(noemer);
+            let text = SCHAAL_UI[index].0.to_string();
+            actie("schaal", "change", Some(DialogValue::Choice { index, text }))
+        };
+        let stand = |host: &RecordingHost| {
+            let waarden = host.panel_updates.iter().rev();
+            let mut waarden = waarden.filter_map(|(_, w)| w.get(instellingen::SCHAAL).cloned());
+            [waarden.next().unwrap(), waarden.next().unwrap()]
+        };
+        // Annotatief heeft geen vaste schaal: uit en grijs, en klikken doet niets.
+        plugin.on_notification_with_host(&mut host, None, kies_schaal(None));
+        let grijs = [DialogValue::Enabled(false), DialogValue::Bool(false)];
+        assert_eq!(stand(&host), grijs);
+        plugin.on_notification_with_host(&mut host, None, actie(instellingen::SCHAAL, "click", None));
+        assert!(laad_schaal_in_laagnaam());
+        assert_eq!(stand(&host), grijs);
+        // Terug naar een vaste schaal: de keuze van de gebruiker geldt weer.
+        plugin.on_notification_with_host(&mut host, None, kies_schaal(m200));
+        assert_eq!(
+            stand(&host),
+            [DialogValue::Enabled(true), DialogValue::Bool(true)]
         );
+        // Een klik op de regel zelf zet het vinkje ook om.
+        plugin.on_notification_with_host(&mut host, None, actie(instellingen::SCHAAL, "click", None));
         assert!(!laad_schaal_in_laagnaam());
         assert_eq!(
             naam(&plugin, DrawMode::Maatvoering, "M", m200),

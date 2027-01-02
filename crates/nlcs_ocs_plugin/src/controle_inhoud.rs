@@ -192,12 +192,20 @@ pub(super) fn noemer_van(maat: bool, stijl: &str) -> Option<String> {
     }
 }
 
+pub(super) fn is_annotatief(stijl: &str) -> bool {
+    stijl.to_uppercase().contains("ANNOTATIEF")
+}
+
 /// Of de schaal achter de laagnaam een andere is dan die van de stijl. Noemt een
-/// van de twee geen schaal, dan is er niets te vergelijken.
+/// van de twee geen schaal, dan is er niets te vergelijken. Een annotatieve stijl
+/// schaalt mee en hoort nooit op een laag met een schaal.
 fn schaal_wijkt_af(naam: &Naam, maat: bool, stijl: &str) -> Option<String> {
     let laag = naam.laag.schaal.as_deref()?;
-    let noemer = noemer_van(maat, stijl)?;
     let wat = if maat { "maatstijl" } else { "tekststijl" };
+    if is_annotatief(stijl) {
+        return Some(format!("annotatieve {wat} op een laag voor 1:{laag}"));
+    }
+    let noemer = noemer_van(maat, stijl)?;
     (noemer != laag).then(|| format!("{wat} voor 1:{noemer} op een laag voor 1:{laag}"))
 }
 
@@ -543,7 +551,7 @@ impl Inhoud {
                             mm: *mm,
                             hoogte: *hoogte,
                             op_papier: self.papier.contains(&entiteit.common().owner_handle),
-                            annotatief: stijl.to_uppercase().contains("ANNOTATIEF"),
+                            annotatief: is_annotatief(stijl),
                             handle,
                         });
                     }
@@ -1033,15 +1041,22 @@ mod tests {
             Some("maatstijl voor 1:500 op een laag voor 1:200 (1 object)")
         );
         assert!(afwijking("N-WE-VH-GOOT-M-200", "NLCS-MM500-T25-PIJL").is_some());
+        assert_eq!(
+            afwijking("N-WE-VH-M-200", "NLCS-ANNOTATIEF-T25-PIJL").as_deref(),
+            Some("annotatieve maatstijl op een laag voor 1:200 (1 object)")
+        );
         for (laag, stijl) in [
             ("N-WE-VH-M-500", m500),
             ("N-WE-VH-M", m500),
-            ("N-WE-VH-M-200", "NLCS-ANNOTATIEF-T25-PIJL"),
+            ("N-WE-VH-M", "NLCS-ANNOTATIEF-T25-PIJL"),
             ("N-WE-VH-M-200", "Standard"),
         ] {
             assert_eq!(afwijking(laag, stijl), None, "{laag} {stijl}");
         }
-        assert_eq!(noemer_van(false, "NLCS-ISO-M1000-T25").as_deref(), Some("1000"));
+        assert_eq!(
+            noemer_van(false, "NLCS-ISO-M1000-T25").as_deref(),
+            Some("1000")
+        );
     }
 
     #[test]

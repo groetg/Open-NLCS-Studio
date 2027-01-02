@@ -4639,3 +4639,13 @@ oude weg, in dezelfde stap voor Ctrl+Z (`sluit_import`).
   herkennen en worden gemeld; het Kadaster niet. KLIC heeft het meldnummer altijd al, maar zonder `kader` is niet te zien
   wat de gebruiker verplaatste. Ook dat staat in het venster.
 - Objecten in een onderlegger (xref) en de luchtfoto vallen hierbuiten.
+
+### Percelen gesloten, en geen schaal bij Annotatief (2027-01-02)
+
+- Kadaster: standaard per perceel een gesloten polylijn uit de geometrie van `perceel`. Nagekeken voor het centrum van
+  Amsterdam: elk stuk van `kadastralegrens` zit ook in een perceelomtrek. Alleen `GRENS_SECTIE` blijft een losse lijn, want
+  die heeft een eigen laag. De standaard is keuze 0: wie het Kadaster al gebruikte, heeft daar ook een 0 bewaard.
+  Wisselt iemand bij **Vervangen** van vorm, dan zegt `niet_getekend` welke losse grenzen daarbij horen.
+- Schaal in de laagnaam: bij Annotatief kwam die er al niet in. Nu is het vinkje dan ook grijs en uit; de bewaarde keuze
+  blijft. Annotatieve maat of tekst op een laag met een schaal is in de controle een toegestane afwijking. Guido bevestigde
+  dat het om annotatief gaat, niet om het vinkje Associatief.

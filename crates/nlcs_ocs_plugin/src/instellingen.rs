@@ -200,7 +200,7 @@ fn tekenkaart() -> DialogControl {
             regel(
                 SCHAAL,
                 "Schaal in de laagnaam",
-                "Voor nieuwe lagen met symbolen, arceringen, tekst en maten",
+                "Voor nieuwe lagen met symbolen, arceringen, tekst en maten; niet bij Annotatief",
                 r##"<path d="M3.500 8.500h17v7h-17zM7.700 8.500v3M12 8.500v4M16.300 8.500v3"/>"##,
                 Some(RowMark::Check(false)),
             ),
