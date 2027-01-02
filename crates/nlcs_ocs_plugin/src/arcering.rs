@@ -4,17 +4,23 @@
 //! in zijn eigen Hatch-venster (`HatchSettings::separate` in de gepinde bron).
 //! Daarom werkt de plugin de arcering zelf af zodra de host hem meldt.
 
+use crate::annotatief::is_annotatief;
 use crate::dwarsprofiel::binnen;
 use crate::talud::met_bogen;
 use crate::{NlcsOpentoolPlugin, PluginState};
 use acadrust::entities::{BoundaryEdge, BoundaryPath, EntityType, Hatch};
 use acadrust::types::{Vector2, Vector3};
 use ocs_plugin_api::host::{DrawOrderPlacement, Handle, HostApi};
+use std::collections::HashSet;
 use std::time::Duration;
 
 /// De ids van de vinkjes: per modus een, met dezelfde keuze erachter.
 pub(crate) const ASSOCIATIEF: [&str; 2] = ["arcering_associatief", "vlakvulling_associatief"];
 pub(crate) const LOS: [&str; 2] = ["arcering_los", "vlakvulling_los"];
+
+pub(crate) const CMD_LOSMAKEN: &str = "NLCS_ARCERINGEN_LOSMAKEN";
+/// Twee gearceerde vlakken met ruimte ertussen.
+pub(crate) const ICOON_LOSMAKEN: &str = r##"<path d="M3.8 6H10V18H3.8ZM14 6H20.2V18H14Z"/><path stroke="#fefefe" stroke-width="1.1" d="M3.8 11L8.8 6M3.8 16L10 9.8M7.6 18L10 15.6M14 11L19 6M14 16L20.2 9.8M17.8 18L20.2 15.6"/>"##;
 
 /// Een bewaard vinkje: `aan` of `uit` in de map met instellingen.
 pub(crate) fn laad_vinkje(naam: &str, standaard: bool) -> bool {
@@ -228,6 +234,42 @@ fn maak_los(hatch: &mut Hatch) {
     }
 }
 
+enum Mislukt {
+    /// Er is niets veranderd.
+    Arcering,
+    /// De arceringen zijn er, maar liggen misschien over de lijnen.
+    Volgorde(String),
+}
+
+/// Zet de delen in de tekening: het eerste op de plek van het origineel, de
+/// rest erbij en er meteen onder.
+fn leg_delen(host: &mut dyn HostApi, mut deel: Vec<Hatch>) -> Result<(), Mislukt> {
+    let aantal = deel.len();
+    let mut eerste = deel.remove(0);
+    halveer_bogen(&mut eerste);
+    let origineel = eerste.common.handle;
+    let erbij = host.add_entities(
+        deel.into_iter()
+            .map(|h| EntityType::Hatch(Box::new(h)))
+            .collect(),
+    );
+    let gelukt = erbij.len() + 1 == aantal
+        && erbij.iter().all(|h| !h.is_null())
+        && host.update_entity(EntityType::Hatch(Box::new(eerste)));
+    if !gelukt {
+        for handle in erbij.into_iter().filter(|h| !h.is_null()) {
+            host.remove_entity(handle);
+        }
+        return Err(Mislukt::Arcering);
+    }
+    if erbij.is_empty() {
+        return Ok(());
+    }
+    // Nieuw komt bovenaan te liggen, dus over de lijnen heen.
+    host.set_draw_order(&erbij, DrawOrderPlacement::Under(vec![origineel]))
+        .map_err(Mislukt::Volgorde)
+}
+
 impl NlcsOpentoolPlugin {
     /// Werkt af wat HATCH net heeft gemaakt: splitsen bij Los per vlak, en
     /// losmaken van de contour als Associatief uitstaat. Dat losmaken doet de
@@ -293,46 +335,109 @@ impl NlcsOpentoolPlugin {
             return;
         }
         host.begin_undo_group_joining("NLCS arcering", tab, versie);
-        for mut deel in delen {
+        for deel in delen {
             let aantal = deel.len();
-            let mut eerste = deel.remove(0);
-            halveer_bogen(&mut eerste);
-            let origineel = eerste.common.handle;
-            let erbij = host.add_entities(
-                deel.into_iter()
-                    .map(|h| EntityType::Hatch(Box::new(h)))
-                    .collect(),
-            );
-            let gelukt = erbij.len() + 1 == aantal
-                && erbij.iter().all(|h| !h.is_null())
-                && host.update_entity(EntityType::Hatch(Box::new(eerste)));
-            if !gelukt {
-                for handle in erbij.into_iter().filter(|h| !h.is_null()) {
-                    host.remove_entity(handle);
-                }
-                Self::error(
+            match leg_delen(host, deel) {
+                Err(Mislukt::Arcering) => Self::error(
                     state,
                     host,
                     "NLCS arcering: Associatief en Los per vlak zijn niet toegepast op deze arcering.",
-                );
-                continue;
+                ),
+                Err(Mislukt::Volgorde(err)) => {
+                    Self::error(state, host, &format!("NLCS arcering: tekenvolgorde: {err}"));
+                }
+                Ok(()) if aantal > 1 => Self::info(
+                    state,
+                    host,
+                    &format!("NLCS arcering: {aantal} losse arceringen gemaakt."),
+                ),
+                Ok(()) => {}
             }
-            if erbij.is_empty() {
-                continue;
-            }
-            // Nieuw komt bovenaan te liggen, dus over de lijnen heen.
-            if let Err(err) =
-                host.set_draw_order(&erbij, DrawOrderPlacement::Under(vec![origineel]))
-            {
-                Self::error(state, host, &format!("NLCS arcering: tekenvolgorde: {err}"));
-            }
-            Self::info(
-                state,
-                host,
-                &format!("NLCS arcering: {aantal} losse arceringen gemaakt."),
-            );
         }
         host.end_undo_group();
+    }
+
+    /// Geeft in de hele tekening elk vlak zijn eigen arcering, ook in layouts.
+    /// Eén stap voor Ongedaan maken.
+    pub(crate) fn maak_arceringen_los(state: &mut PluginState, host: &mut dyn HostApi) {
+        let (mut delen, mut op_slot, mut annotatief) = (Vec::new(), 0, 0);
+        {
+            let doc = host.document();
+            // Niet in een blok of onderlegger: dat verandert elke plek waar die staat.
+            let ruimtes: HashSet<Handle> = doc
+                .block_records
+                .iter()
+                .filter(|r| r.is_layout() || r.is_model_space() || r.is_paper_space())
+                .map(|r| r.handle)
+                .collect();
+            for entiteit in doc.entities() {
+                let EntityType::Hatch(hatch) = entiteit else {
+                    continue;
+                };
+                if !ruimtes.contains(&hatch.common.owner_handle) {
+                    continue;
+                }
+                let Some(los) = gesplitst(hatch) else {
+                    continue;
+                };
+                let laag = doc.layers.get(&hatch.common.layer);
+                if laag.is_some_and(|laag| laag.flags.locked) {
+                    op_slot += 1;
+                } else if is_annotatief(doc, entiteit) {
+                    // De schalen hangen aan het origineel; de andere delen zouden
+                    // die kwijtraken.
+                    annotatief += 1;
+                } else {
+                    delen.push(los);
+                }
+            }
+        }
+        let (mut van, mut naar, mut mislukt, mut volgorde) = (0, 0, 0, None);
+        if !delen.is_empty() {
+            host.begin_undo_group("NLCS arceringen los per vlak");
+            for deel in delen {
+                let aantal = deel.len();
+                match leg_delen(host, deel) {
+                    Err(Mislukt::Arcering) => {
+                        mislukt += 1;
+                        continue;
+                    }
+                    Err(Mislukt::Volgorde(err)) => volgorde = Some(err),
+                    Ok(()) => {}
+                }
+                van += 1;
+                naar += aantal;
+            }
+            host.end_undo_group();
+        }
+        let mut melding = match van {
+            0 => "NLCS arceringen: niets losgemaakt.".to_string(),
+            1 => format!("NLCS arceringen: 1 arcering is nu {naar} losse arceringen."),
+            _ => format!("NLCS arceringen: {van} arceringen zijn nu {naar} losse arceringen."),
+        };
+        if van + op_slot + annotatief + mislukt == 0 {
+            melding.push_str(" Elk vlak heeft al een eigen arcering.");
+        }
+        for (aantal, reden) in [
+            (op_slot, "de laag staat op slot"),
+            (annotatief, "annotatief"),
+        ] {
+            if aantal > 0 {
+                melding.push_str(&format!(" {aantal} overgeslagen: {reden}."));
+            }
+        }
+        Self::info(state, host, &melding);
+        if mislukt > 0 {
+            let fout = format!("NLCS arceringen: {mislukt} niet gelukt; die zijn niet veranderd.");
+            Self::error(state, host, &fout);
+        }
+        if let Some(err) = volgorde {
+            Self::error(
+                state,
+                host,
+                &format!("NLCS arceringen: tekenvolgorde: {err}"),
+            );
+        }
     }
 }
 

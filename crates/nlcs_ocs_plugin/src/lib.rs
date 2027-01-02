@@ -8187,6 +8187,10 @@ impl NlcsOpentoolPlugin {
         .with_tooltip(luchtfoto::OUDER, "Dezelfde plek, een jaar eerder")
         .with_tooltip(luchtfoto::NIEUWER, "Dezelfde plek, een jaar later")
         .with_tooltip(
+            "arceringen_losmaken",
+            "Splitst alle arceringen in de tekening die meer dan één vlak vullen. Terugdraaien kan met Ctrl+Z.",
+        )
+        .with_tooltip(
             "taluds_bijwerken",
             "Maakt alle taluds in de tekening opnieuw uit hun kruin en teen.",
         )
@@ -10057,7 +10061,7 @@ impl NlcsOpentoolPlugin {
                 },
                 DialogControl::Checkbox {
                     id: arcering::LOS[modus].to_string(),
-                    label: "Los per vlak".to_string(),
+                    label: "Los per vlak (separate hatch)".to_string(),
                     default: false,
                 },
             ],
@@ -13943,6 +13947,10 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 host.begin_undo_group("NLCS taluds bijwerken");
                 Self::werk_taluds_bij(&mut self.state.lock().unwrap(), host, None);
                 host.end_undo_group();
+                true
+            }
+            arcering::CMD_LOSMAKEN => {
+                Self::maak_arceringen_los(&mut self.state.lock().unwrap(), host);
                 true
             }
             CMD_BEDRIJF_LAAG => {
@@ -21703,6 +21711,52 @@ mod tests {
             host.updated_entities.last(),
             Some(EntityType::Hatch(h)) if !h.is_associative && h.paths.len() == 2
         ));
+    }
+
+    /// Alle arceringen in de tekening los: alleen wat meer vlakken heeft, niet op
+    /// een laag op slot en niet in een blok.
+    #[test]
+    fn tool_maakt_alle_arceringen_los() {
+        use acadrust::entities::{BoundaryEdge, BoundaryPath, Hatch, PolylineEdge};
+        let plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        let mut slot = acadrust::tables::Layer::new("SLOT");
+        slot.flags.locked = true;
+        host.doc.layers.add(slot).unwrap();
+        let blok = acadrust::tables::BlockRecord::new("BLOK");
+        host.doc.block_records.add(blok).unwrap();
+        let blok = host.doc.block_records.get("BLOK").unwrap().handle;
+        let mut zet = |vlakken: &[f64], laag: &str, eigenaar: Option<Handle>| {
+            let mut hatch = Hatch::new();
+            hatch.common.layer = laag.to_string();
+            for &x in vlakken {
+                let mut pad = BoundaryPath::external();
+                let hoeken = [(x, 0.0), (x + 9.0, 0.0), (x + 9.0, 9.0), (x, 9.0)];
+                pad.add_edge(BoundaryEdge::Polyline(PolylineEdge::new(
+                    hoeken.map(|(x, y)| acadrust::types::Vector2::new(x, y)).to_vec(),
+                    true,
+                )));
+                hatch.paths.push(pad);
+            }
+            let hatch = EntityType::Hatch(Box::new(hatch));
+            let handle = host.doc.add_entity(hatch).unwrap();
+            if let Some(eigenaar) = eigenaar {
+                let hatch = host.doc.get_entity_mut(handle).unwrap();
+                hatch.common_mut().owner_handle = eigenaar;
+            }
+            handle
+        };
+        let samen = zet(&[0.0, 20.0, 40.0], "0", None);
+        zet(&[0.0], "0", None);
+        zet(&[0.0, 20.0], "SLOT", None);
+        zet(&[0.0, 20.0], "0", Some(blok));
+        assert!(plugin.dispatch(&mut host, arcering::CMD_LOSMAKEN));
+        assert_eq!(host.added_entities.len(), 2);
+        let gewijzigd: Vec<Handle> = host.updated_entities.iter().map(|e| e.common().handle).collect();
+        assert_eq!(gewijzigd, [samen]);
+        let melding = host.info_messages.join(" ");
+        assert!(melding.contains("1 arcering is nu 3 losse arceringen"), "{melding}");
+        assert!(melding.contains("1 overgeslagen: de laag staat op slot"), "{melding}");
     }
 
     /// v0.9.0 (review point 2 and 5): the panel label previews the layer

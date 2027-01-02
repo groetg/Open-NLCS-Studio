@@ -4650,3 +4650,14 @@ oude weg, in dezelfde stap voor Ctrl+Z (`sluit_import`).
   blijft. Guido bevestigde dat het om annotatief gaat, niet om het vinkje Associatief.
 - Een annotatief object op een laag met een schaal is in de controle een fout (besluit Guido). `annotatief.rs` volgt de
   regels van de host (`ocs_model/src/entities/annotative.rs`), want de plugin-API geeft dit niet.
+
+### Arceringen losmaken (2027-01-02)
+
+- `NLCS_ARCERINGEN_LOSMAKEN` splitst met dezelfde `gesplitst` als het vinkje Los per vlak, in het model en de layouts. De
+  host zet een nieuw object bij zijn eigenaar (`add_entities_where_owned`), dus een layout hoeft niet open te staan.
+- Blokken en onderleggers blijven ongemoeid. Annotatief ook: de schalen hangen aan het origineel, de andere delen zouden
+  ze kwijtraken. Een laag op slot weigert de host; die arceringen worden geteld en gemeld.
+- Nagekeken op een kopie van een echte tekening: 20 arceringen werden 67, zonder verschil in beeld, en één keer Ctrl+Z
+  draait alles terug.
+- Nog open: bij Annotatief is de teksthoogte in een nieuwe tekening in meters duizend keer te klein. Zulke tekeningen
+  bewaren 1:200 als 1 = 0,2 (`default_scale_unit_factor` in de host), dus de papierhoogte hoort dan in mm.

@@ -164,7 +164,7 @@ impl Punt {
                 "Tekst- en maatstijlen hebben een vaste opbouw van de naam (FB 4.5.12 en 4.6.7)."
             }
             (Self::Schaal, _) => {
-                "De schaal achter een laagnaam is een vrije keuze (FB 5.1.7), maar hoort dan gelijk te zijn aan die van de stijl. Anders staan maten voor 1:500 aan als u de laag voor 1:200 aanzet."
+                "De schaal achter een laagnaam is een vrije keuze (FB 5.1.7), maar hoort dan gelijk te zijn aan die van de stijl. Anders staan maten voor 1:500 aan als u de laag voor 1:200 aanzet. Een annotatief object schaalt mee en hoort nooit op een laag met een schaal."
             }
             (Self::Lettertype, _) => {
                 "Een ander lettertype mag alleen buiten technische bijschriften, zoals in een tekeninghoofd (FB 4.6.1b)."

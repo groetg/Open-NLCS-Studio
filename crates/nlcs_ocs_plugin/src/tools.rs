@@ -103,6 +103,13 @@ const GROEPEN: [(&str, &str, &[Tool]); 4] = [
                 icoon: talud::ICOON_BIJWERKEN,
                 commando: CMD_TALUD_BIJWERKEN,
             },
+            Tool {
+                id: "arceringen_losmaken",
+                naam: "Arceringen losmaken",
+                uitleg: "Elk vlak een eigen arcering (separate hatch)",
+                icoon: arcering::ICOON_LOSMAKEN,
+                commando: arcering::CMD_LOSMAKEN,
+            },
         ],
     ),
     (
@@ -319,10 +326,10 @@ mod tests {
                 .count();
             (lint, tab, commando_van("dwarsprofiel_vo"))
         };
-        assert_eq!(knoppen(), (14, 0, None));
+        assert_eq!(knoppen(), (15, 0, None));
         std::fs::create_dir_all(settings_dir()).unwrap();
         std::fs::write(settings_dir().join("proef-dwarsprofiel.txt"), "").unwrap();
-        assert_eq!(knoppen(), (16, 2, Some(dwarsprofiel::CMD_VO)));
+        assert_eq!(knoppen(), (17, 2, Some(dwarsprofiel::CMD_VO)));
         std::fs::remove_dir_all(settings_dir()).unwrap();
     }
 
@@ -338,7 +345,7 @@ mod tests {
             .iter()
             .map(|(_, _, tools)| zichtbaar(tools).count())
             .sum();
-        assert_eq!(aantal, 13);
+        assert_eq!(aantal, 14);
         for (groep, (_, _, tools)) in groepen[1..].iter().zip(&GROEPEN) {
             assert_eq!(groep.tools.len(), zichtbaar(tools).count());
             for (item, tool) in groep.tools.iter().zip(zichtbaar(tools)) {

@@ -4,6 +4,10 @@ In gewone taal, nieuwste bovenaan.
 
 ## Nog niet uitgebracht
 
+- **Nieuw bij Tools: Arceringen losmaken.** Eén klik geeft elk vlak in de tekening een eigen arcering (separate hatch). Handig
+  als iemand alles in één keer heeft gearceerd. Een gat blijft een gat, en met één keer Ctrl+Z draai je alles terug.
+  Arceringen in een blok, op een laag op slot of annotatief blijven zoals ze zijn.
+- Bij Arcering en Vlakvulling heet het vinkje nu **Los per vlak (separate hatch)**.
 - **Kadaster: percelen als gesloten polylijn.** Elk perceel is nu één gesloten polylijn, met bij Eigenschappen de
   oppervlakte. Grenzen tussen twee secties staan er als lijn bij, op hun eigen laag. Wil je liever losse lijnen, kies dat
   dan in het venster bij **Perceelgrenzen**.
@@ -25,8 +29,8 @@ In gewone taal, nieuwste bovenaan.
   ernaartoe. Je hoeft niet meer zelf te klikken.
 - **Schaal in de laagnaam, als je dat wilt.** Op de tab Instellingen staat een vinkje. Zet je het aan, dan krijgen nieuwe
   lagen met symbolen, arceringen, tekst en maten de gekozen schaal achter hun naam, zoals `N-WE-VH-GOOT-M-200`. Bij
-  geometrie en vlakvulling mag dat niet volgens de NLCS, en bij Annotatief is er geen vaste schaal: dan is het vinkje grijs. Bestaande lagen
-  veranderen niet. Een eigen kleur of een afspraak van het bedrijf geldt voor de laag in elke schaal.
+  geometrie en vlakvulling mag dat niet volgens de NLCS, en bij Annotatief is er geen vaste schaal: dan is het vinkje
+  grijs. Bestaande lagen veranderen niet. Een eigen kleur of een afspraak van het bedrijf geldt voor de laag in elke schaal.
 - **Instellingen: duidelijkere kaart Tekenen.** Elke instelling heeft een pictogram en een korte uitleg. Bij de schaal laat
   een voorbeeld zien hoe de laagnaam wordt.
 - **NLCS-controle: schaal van de laag en van de stijl.** Staat er een maat of tekst voor 1:500 op een laag die eindigt op
