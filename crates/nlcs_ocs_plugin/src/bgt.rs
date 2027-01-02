@@ -1570,6 +1570,8 @@ impl NlcsOpentoolPlugin {
         let (mut vullingen, mut lijnen, mut inserts, mut teksten) =
             (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let mut zonder_symbool = 0;
+        // Een symbool dat er wel hoort te zijn, maar niet te laden was.
+        let mut mist_symbool = false;
         let mut app_van = None;
         let mut zonder_laag = 0;
         let straatlaag = stijl.namen.straat_hoogte.clone();
@@ -1686,6 +1688,7 @@ impl NlcsOpentoolPlugin {
                     });
                     let Some((blok, factor, laag)) = blok else {
                         zonder_symbool += 1;
+                        mist_symbool |= kern::punt(collectie, soort, plus).is_some();
                         continue;
                     };
                     for punt in punten {
@@ -1703,6 +1706,7 @@ impl NlcsOpentoolPlugin {
         }
 
         let gevraagd = vullingen.len() + lijnen.len() + inserts.len() + teksten.len();
+        dubbel::leg_plek_vast(&mut vullingen, per_meter);
         let achtergrond: Vec<Handle> = host
             .add_entities(vullingen)
             .into_iter()
@@ -1710,6 +1714,7 @@ impl NlcsOpentoolPlugin {
             .collect();
         lijnen.append(&mut inserts);
         lijnen.extend(teksten.into_iter().map(EntityType::Text));
+        dubbel::leg_plek_vast(&mut lijnen, per_meter);
         let rest = host.add_entities(lijnen);
         // `add_entities` meldt de applicatie van de XDATA niet aan in de tekening,
         // `write_record` wel. Eén keer is genoeg.
@@ -1740,7 +1745,10 @@ impl NlcsOpentoolPlugin {
             vlakken.then_some(true),
             schaal_index,
         );
-        host.end_undo_group();
+        let volledig = gelukt == gevraagd && zonder_laag == 0 && !mist_symbool;
+        if Self::sluit_import(state, host, volledig).is_none() {
+            return;
+        }
         host.execute_command(&gebied.zoomopdracht(per_meter));
 
         Self::info(
@@ -1839,6 +1847,22 @@ pub(super) fn proefopdracht(vlakken: bool) -> BgtOpdracht {
         vlakken,
         schaal_index,
     }
+}
+
+/// Bomen met een nummer, in een gebied van 100 bij 100 meter rond (121000, 487000).
+#[cfg(test)]
+pub(super) fn proefbomen(bomen: &[(&str, [f64; 2])]) -> BgtOpdracht {
+    let mut opdracht = proefopdracht(false);
+    let boom = opdracht.objecten.pop().unwrap();
+    opdracht.objecten = bomen
+        .iter()
+        .map(|(nummer, punt)| Topografie {
+            nummer: nummer.to_string(),
+            vorm: Vorm::Punten(vec![*punt]),
+            ..boom.clone()
+        })
+        .collect();
+    opdracht
 }
 
 #[cfg(test)]

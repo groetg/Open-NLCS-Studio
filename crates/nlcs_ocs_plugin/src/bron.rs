@@ -302,8 +302,8 @@ impl Deel {
 
 /// Uit een download: wat er getekend moet worden.
 pub(super) struct BronOpdracht {
-    bron: Bron,
-    gebied: Gebied,
+    pub bron: Bron,
+    pub gebied: Gebied,
     delen: Vec<Deel>,
     /// Bij riolering: de strengen gaan mee als een put verschuift.
     net: Option<strengen::Net>,
@@ -1806,6 +1806,7 @@ impl NlcsOpentoolPlugin {
             let bronobject = std::mem::take(&mut deel.bronobject);
             if let Some(mut entiteit) = tekenaar.entiteit(state, host, deel) {
                 download.merk(entiteit.common_mut(), &bronobject);
+                dubbel::leg_plek_vast(std::slice::from_mut(&mut entiteit), per_meter);
                 getekend.push(strengen::Getekend {
                     entiteit,
                     groep,
@@ -1826,7 +1827,9 @@ impl NlcsOpentoolPlugin {
             let stijl = stijl::Stijl::laad();
             Self::pas_opmaak_toe(state, host, &stijl, &stijl, None, schaal_index);
         }
-        host.end_undo_group();
+        if Self::sluit_import(state, host, gelukt == aantal).is_none() {
+            return;
+        }
         host.execute_command(&gebied.zoomopdracht(per_meter));
         let herkomst = match bron {
             Bron::Riool => "GWSW, Stichting RIONED via PDOK",

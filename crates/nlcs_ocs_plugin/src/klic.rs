@@ -149,6 +149,12 @@ pub(super) struct KlicOpdracht {
     keuzes: Keuzes,
 }
 
+impl KlicOpdracht {
+    pub(super) fn meldnummer(&self) -> &str {
+        &self.levering.meldnummer
+    }
+}
+
 struct KlicDialoog {
     keuzes: Keuzes,
     klaar: Option<KlicOpdracht>,
@@ -755,6 +761,7 @@ impl NlcsOpentoolPlugin {
         let eigen: Vec<String> = lagen.eigen.into_iter().collect();
         let al_aanwezig = lagen.al_aanwezig;
         let aantal = entiteiten.len();
+        dubbel::leg_plek_vast(&mut entiteiten, per_meter);
         let mut gelukt = 0;
         // In porties: alles in één bericht is voor een grote melding te veel.
         while !entiteiten.is_empty() {
@@ -762,13 +769,19 @@ impl NlcsOpentoolPlugin {
             let handles = host.add_entities(std::mem::replace(&mut entiteiten, rest));
             gelukt += handles.iter().filter(|handle| !handle.is_null()).count();
         }
-        host.end_undo_group();
+        let volledig = mislukt == 0 && gelukt == aantal;
+        let Some(vervangen) = Self::sluit_import(state, host, volledig) else {
+            return;
+        };
         if let Some(grens) = grens {
             host.execute_command(&super::zoomvenster(grens));
         }
         let mut tekst = verslag(&levering, &eigen, keuzes.teksten);
         if keuzes.klic_kleuren && al_aanwezig > 0 {
             tekst += &format!("\n\n{al_aanwezig} lagen bestonden al en hielden hun kleur.");
+        }
+        if !vervangen.is_empty() {
+            tekst = format!("{vervangen}\n\n{tekst}");
         }
         let mislukt = mislukt + aantal - gelukt;
         if mislukt > 0 {
@@ -793,6 +806,41 @@ impl NlcsOpentoolPlugin {
 
     pub(super) fn klic_mislukt(state: &mut PluginState, host: &mut dyn HostApi, reden: &str) {
         Self::error(state, host, &format!("NLCS KLIC: {reden}"));
+    }
+}
+
+/// Een waterleiding met een tekst erbij.
+#[cfg(test)]
+pub(super) fn proefmelding(nummer: &str, datum: &str) -> KlicOpdracht {
+    let onderdeel = |rol, vorm| Onderdeel {
+        beheerder: Some(0),
+        thema: kern::Thema::Water,
+        plek: Plek {
+            hoofdgroep: "KL",
+            object: "WATER".to_string(),
+            ouder: None,
+        },
+        rol,
+        vorm,
+        gegevens: Vec::new(),
+    };
+    let [x, y] = [121_000.0, 487_000.0];
+    KlicOpdracht {
+        levering: Levering {
+            meldnummer: nummer.to_string(),
+            datum: datum.to_string(),
+            compleet: true,
+            beheerders: vec![kern::Beheerder {
+                naam: "Waterbedrijf".to_string(),
+                ..Default::default()
+            }],
+            onderdelen: vec![
+                onderdeel(Rol::Net, Vorm::Lijn(vec![[x, y], [x + 9.0, y + 4.0]])),
+                onderdeel(Rol::Net, Vorm::Lijn(vec![[x, y + 7.0], [x + 9.0, y + 7.0]])),
+            ],
+            ..Default::default()
+        },
+        keuzes: Keuzes::lees(""),
     }
 }
 

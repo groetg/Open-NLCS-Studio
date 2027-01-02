@@ -21,7 +21,9 @@ const HOOGTEPUNT: (&str, &str) = ("OG", "HOOGTEPUNT");
 const SYMBOOL: &str = "SOG-HOOGTEPUNT-SO";
 /// Het symbool heeft zelf geen attribuut. Een eigen naam, want wie het symbool los
 /// plaatst krijgt het blok zoals de NLCS het levert.
-const BLOK: &str = "SOG-HOOGTEPUNT-SO_HOOGTE";
+/// De soort in het kenmerk; een zelf aangeklikt punt heeft een andere.
+pub(super) const RASTERPUNT: &str = "hoogtepunt";
+pub(super) const BLOK: &str = "SOG-HOOGTEPUNT-SO_HOOGTE";
 const ATTRIBUUT: &str = "HOOGTE";
 
 pub(super) struct Versie {
@@ -225,6 +227,12 @@ pub(super) struct AhnOpdracht {
     schaal_index: usize,
 }
 
+impl AhnOpdracht {
+    pub(super) fn rastergebied(&self) -> Option<&Gebied> {
+        self.afstand.map(|_| &self.hoogtes.gebied)
+    }
+}
+
 pub(super) fn haal(vraag: &Vraag) -> Result<Aangewezen, String> {
     let [versie, afstand, wijze] = vraag.keuzes;
     let gebied = vraag.gebied;
@@ -296,7 +304,9 @@ impl Stempel {
         insert.attributes = vec![tekst];
         let punt = Bronobject::nieuw(self.soort, "", &[punt]);
         self.download.merk(&mut insert.common, &punt);
-        EntityType::Insert(insert)
+        let mut entiteit = EntityType::Insert(insert);
+        dubbel::leg_plek_vast(std::slice::from_mut(&mut entiteit), self.per_meter);
+        entiteit
     }
 }
 
@@ -391,7 +401,7 @@ impl NlcsOpentoolPlugin {
             download: herkomst::Download::nu(Bron::Ahn, hoogtes.naam, &hoogtes.gebied),
             // Een punt dat de gebruiker zelf koos, is geen deel van een raster.
             soort: if opdracht.afstand.is_some() {
-                "hoogtepunt"
+                RASTERPUNT
             } else {
                 "zelf aangeklikt hoogtepunt"
             },
@@ -439,7 +449,9 @@ impl NlcsOpentoolPlugin {
             .iter()
             .filter(|handle| !handle.is_null())
             .count();
-        host.end_undo_group();
+        if Self::sluit_import(state, host, gelukt == aantal).is_none() {
+            return;
+        }
         host.execute_command(&zoom);
         let mut melding = format!(
             "NLCS AHN: {aantal} hoogtes uit {} in de tekening gezet, in meters ten opzichte van \

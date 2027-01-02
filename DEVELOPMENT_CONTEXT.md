@@ -4619,3 +4619,23 @@ Het `id` van PDOK zelf staat er bewust niet bij: bij GWSW en huisnummers is dat 
 - #982: onze tabel klopt, dus `N-WE-AL-HULPLIJN-G` is fout.
 - #976, #980, #983: koppeling van symbolen in RI komt in 6.0; NLCS.SHX wordt nog beschikbaar gesteld; over `GBKN` is niets
   besloten, de beheerder zou het object laten vervallen.
+
+### Dubbel importeren (2027-01-02)
+
+`dubbel.rs` zit tussen "de gegevens zijn binnen" en `teken_*`. Staat de bron al in het gebied (of dezelfde KLIC-melding in
+de tekening), dan komt er een venster, met **Niets veranderen** als standaard. Vervangen: eerst het nieuwe tekenen, dan het
+oude weg, in dezelfde stap voor Ctrl+Z (`sluit_import`).
+
+- Weg gaat wat opnieuw is opgehaald, en wat helemaal in het nieuwe gebied ligt en niet meer in de bron staat. De bronnen
+  geven hele objecten, ook als die over de rand van het gebied liggen; er wordt dus niets afgeknipt.
+- Bebouwing en namen uit het Kadaster zijn een keuze. Zijn ze niet opgehaald, dan blijven de oude staan.
+- Een object is van de gebruiker als de laag (zonder element en schaal, want die verandert **Stijl BGT**) of de ligging
+  anders is dan bij het tekenen. Daarvoor staat er `kader=` bij in `OPEN_NLCS_HERKOMST` en `OPEN_NLCS_KLIC`. Zo is ook een
+  kopie te herkennen, want die draagt hetzelfde kenmerk. Het nieuwe exemplaar komt er dan niet naast, behalve als het
+  origineel er ook nog staat.
+- Een blok waarvoor de gebruiker een ander symbool koos, telt niet als eigen werk. Het venster waarschuwt daarvoor.
+- Lukt het tekenen niet helemaal, of staat er een laag op slot, dan blijft het oude staan.
+- Zonder kenmerk (downloads tot en met v2026.53.7) wordt er nooit iets gewist. BGT, GWSW en AHN zijn dan nog wel te
+  herkennen en worden gemeld; het Kadaster niet. KLIC heeft het meldnummer altijd al, maar zonder `kader` is niet te zien
+  wat de gebruiker verplaatste. Ook dat staat in het venster.
+- Objecten in een onderlegger (xref) en de luchtfoto vallen hierbuiten.

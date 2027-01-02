@@ -356,6 +356,11 @@ impl<'a> Lezer<'a> {
     }
 }
 
+/// Een put of streng die de plugin uit het GWSW tekende.
+pub(super) fn is_onderdeel(entiteit: &EntityType) -> bool {
+    PutRecord::van(entiteit).is_some() || StrengRecord::van(entiteit).is_some()
+}
+
 impl PutRecord {
     fn record(&self) -> ExtendedDataRecord {
         let put = &self.put;

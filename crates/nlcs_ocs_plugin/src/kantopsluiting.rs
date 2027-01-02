@@ -40,6 +40,14 @@ fn waarden(lijn: &LwPolyline) -> &[XDataValue] {
         .map_or(&[], |r| r.values.as_slice())
 }
 
+/// Een lijn die de plugin uit de BGT tekende.
+pub(super) fn uit_bgt(entiteit: &EntityType) -> bool {
+    let EntityType::LwPolyline(lijn) = entiteit else {
+        return false;
+    };
+    matches!(waarden(lijn), [XDataValue::String(bron), _, _, _, _, _] if bron == XDATA_BGT)
+}
+
 fn rand(lijn: &LwPolyline, per_meter: f64) -> Option<Rand> {
     let [XDataValue::String(bron), XDataValue::String(collectie), XDataValue::String(soort), XDataValue::String(plus), XDataValue::String(materiaal), XDataValue::Integer32(hoogteligging)] =
         waarden(lijn)

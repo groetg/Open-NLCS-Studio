@@ -133,6 +133,7 @@ mod controle_paneel;
 mod controle_rapport;
 mod controle_schatting;
 mod controle_voorstel;
+mod dubbel;
 mod dwarsprofiel;
 mod eerste_start;
 mod herkomst;
@@ -180,7 +181,7 @@ use ocs_plugin_api::host::{
 use ocs_plugin_api::manifest::{ApiVersion, PluginManifest};
 use ocs_plugin_api::ribbon::{CadModule, IconKind, ModuleEvent, RibbonGroup, RibbonItem, ToolDef};
 use status::CMD_STATUS_WIJZIGEN;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
@@ -4217,6 +4218,8 @@ struct WizardState {
     bgt_wacht: bool,
     /// Het paneel toont de datum van de luchtfoto en de knoppen ernaast.
     foto_strook: bool,
+    /// Alleen tijdens het tekenen van een import die een oudere vervangt.
+    vervanging: Option<dubbel::Vervanging>,
     /// Welke gegevens het kaartvenster downloadt.
     bron: bron::Bron,
     /// De vraag naar de bedrijfsmap is in deze sessie al gesteld.
@@ -4418,6 +4421,7 @@ impl Default for WizardState {
             bgt_gebied: None,
             bgt_wacht: false,
             foto_strook: false,
+            vervanging: None,
             bron: bron::Bron::Bgt,
             bedrijf_beheer: false,
             bedrijf_gevraagd: false,
@@ -4581,6 +4585,8 @@ enum Aangewezen {
     Bgt(Box<bgt::BgtOpdracht>),
     Bron(Box<bron::BronOpdracht>),
     Ahn(Box<ahn::AhnOpdracht>),
+    /// Uit `DubbelDialoog`: een download of melding die er al stond.
+    Dubbel(Box<Aangewezen>, dubbel::Keuze),
     Foto(Box<luchtfoto::FotoOpdracht>),
     FotoWissel(Vec<luchtfoto::Wissel>),
     /// Waarom er niets te tekenen is.
@@ -14715,11 +14721,16 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 Some(Aangewezen::BgtGebied(gebied, keuzes)) => {
                     Self::download_bgt(state, host, gebied, keuzes)
                 }
-                Some(Aangewezen::Klic(opdracht)) => Self::teken_klic(state, host, *opdracht),
+                Some(
+                    import @ (Aangewezen::Klic(_)
+                    | Aangewezen::Bgt(_)
+                    | Aangewezen::Bron(_)
+                    | Aangewezen::Ahn(_)),
+                ) => Self::teken_import(state, host, import),
+                Some(Aangewezen::Dubbel(import, keuze)) => {
+                    Self::teken_dubbel(state, host, *import, keuze)
+                }
                 Some(Aangewezen::KlicMislukt(reden)) => Self::klic_mislukt(state, host, &reden),
-                Some(Aangewezen::Bgt(opdracht)) => Self::teken_bgt(state, host, *opdracht),
-                Some(Aangewezen::Bron(opdracht)) => Self::teken_bron(state, host, *opdracht),
-                Some(Aangewezen::Ahn(opdracht)) => Self::teken_ahn(state, host, *opdracht),
                 Some(Aangewezen::Foto(opdracht)) => Self::teken_foto(state, host, *opdracht),
                 Some(Aangewezen::FotoWissel(wissels)) => {
                     Self::zet_andere_foto(state, host, wissels)
@@ -15314,7 +15325,7 @@ mod tests {
         /// dialoog opent en meteen `Cancelled` teruggeeft).
         shown_dialogs: Vec<DialogDef>,
         pub(super) error_messages: Vec<String>,
-        info_messages: Vec<String>,
+        pub(super) info_messages: Vec<String>,
         /// Every `execute_command` call, in order (v0.9.0).
         pub(super) executed_commands: Vec<String>,
         /// What `system_variable("CLAYER")` answers, if set.
@@ -15323,7 +15334,7 @@ mod tests {
         linetypes_loaded: Vec<String>,
         /// Drawing units the simulated host reports for INSUNITS. Defaults
         /// to meters (6) so CMD_LAAG does not need to change it in tests.
-        insunits: f64,
+        pub(super) insunits: f64,
         /// Antwoord op CVPORT: 1 is het papier van een layout.
         cvport: Option<f64>,
         /// Entities handed to `add_entities`, in order (direct symbol route).
@@ -15351,7 +15362,7 @@ mod tests {
         /// The interactive command started by a direct symbol insert.
         pub(super) interactive: Option<Box<dyn InteractiveCommand>>,
         /// Undo group calls, in order (`begin:label` / `end`).
-        undo_groups: Vec<String>,
+        pub(super) undo_groups: Vec<String>,
         /// Handles passed to `remove_entity` (rollback/cleanup).
         removed_handles: Vec<Handle>,
         /// HPNAME/HPSCALE values accepted by the simulated host (issue

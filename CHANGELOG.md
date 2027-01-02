@@ -4,6 +4,11 @@ In gewone taal, nieuwste bovenaan.
 
 ## Nog niet uitgebracht
 
+- **Niet meer per ongeluk dubbel.** Haal je BGT, Kadaster, GWSW of AHN-hoogtes op voor een gebied waar die al staan, of
+  importeer je dezelfde KLIC-melding nog eens? Dan vraagt de plugin eerst wat je wilt: niets veranderen, vervangen of toch
+  toevoegen. Bij vervangen blijft staan wat je zelf hebt verplaatst of op een andere laag hebt gezet, en ook wat buiten het
+  nieuwe gebied ligt. Met één keer Ctrl+Z draai je alles terug. Downloads van voor deze versie kan de plugin niet vervangen;
+  een eerder geïmporteerde KLIC-melding wel.
 - **Draaipoort en schuifpoort in een hekwerk hebben de goede maat.** Ze kwamen zo'n 15 meter breed in de tekening. Nu volgen
   ze de schaal, zoals andere symbolen met een vaste maat op papier. De beheerder van de NLCS bevestigde dat.
 - Alles wat je downloadt uit de BGT, het Kadaster, het GWSW en het AHN weet nu waar het vandaan komt. Selecteer een
