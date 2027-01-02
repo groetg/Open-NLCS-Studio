@@ -9,6 +9,7 @@ use super::*;
 use acadrust::entities::{BoundaryEdge, BoundaryPath, Hatch, PolylineEdge};
 use acadrust::types::Vector2;
 use bron::{Bron, Keuzes};
+use herkomst::Bronobject;
 use nlcs_core::bgt as kern;
 use nlcs_core::kolk::Wegranden;
 use ocs_plugin_api::dialog::{
@@ -251,6 +252,8 @@ pub(super) enum Vorm {
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Topografie {
     collectie: &'static str,
+    /// Het nummer van het object in de BGT; blijft gelijk als het object wijzigt.
+    nummer: String,
     soort: String,
     plus: String,
     /// Bij wegen en terreinen: de verharding of begroeiing, en die nader
@@ -328,6 +331,7 @@ fn lees_topografie(collectie: &'static str, feature: &Value) -> Option<Topografi
     };
     Some(Topografie {
         collectie,
+        nummer: eerste(&["lokaal_id"]),
         soort: eerste(&[
             "functie",
             "type",
@@ -1570,7 +1574,9 @@ impl NlcsOpentoolPlugin {
         let mut zonder_laag = 0;
         let straatlaag = stijl.namen.straat_hoogte.clone();
         let randen = wegranden(&objecten);
+        let download = herkomst::Download::nu(Bron::Bgt, "", &gebied);
         for object in &objecten {
+            let mut bronobject = Bronobject::nieuw(object.collectie, &object.nummer, &[]);
             let Topografie {
                 collectie,
                 soort,
@@ -1596,7 +1602,8 @@ impl NlcsOpentoolPlugin {
                         let vlak = (vlak.hoofdgroep, vlak.object);
                         if let Some(laag) = lagen.laag(state, host, vlak, "V", Some(rgb)) {
                             for ringen in delen {
-                                let hatch = vulling(ringen, per_meter, &laag);
+                                let mut hatch = vulling(ringen, per_meter, &laag);
+                                download.merk(&mut hatch.common, &bronobject);
                                 vullingen.push(EntityType::Hatch(Box::new(hatch)));
                             }
                         }
@@ -1615,6 +1622,7 @@ impl NlcsOpentoolPlugin {
                         lijn.close();
                         lijn.common.layer = laag.clone();
                         lijn.common.extended_data.add_record(herkomst.clone());
+                        download.merk(&mut lijn.common, &bronobject);
                         app_van = Some((lijnen.len(), herkomst.clone()));
                         lijnen.push(EntityType::LwPolyline(lijn));
                     }
@@ -1631,6 +1639,7 @@ impl NlcsOpentoolPlugin {
                             .collect();
                         let mut lijn = LwPolyline::from_points(punten);
                         lijn.common.layer = laag.clone();
+                        download.merk(&mut lijn.common, &bronobject);
                         lijnen.push(EntityType::LwPolyline(lijn));
                     }
                 }
@@ -1651,8 +1660,10 @@ impl NlcsOpentoolPlugin {
                         // De BGT draait linksom, net als de tekening.
                         let hoek = object.hoek.to_radians();
                         for punt in punten {
-                            let tekst =
+                            let mut tekst =
                                 ondergrond::tekst(&object.tekst, op_plek(*punt), hoek, &laag);
+                            bronobject.plek = vec![*punt];
+                            download.merk(&mut tekst.common, &bronobject);
                             teksten.push(tekst);
                         }
                         continue;
@@ -1684,6 +1695,7 @@ impl NlcsOpentoolPlugin {
                         if kern::is_kolk(collectie, plus) {
                             insert.rotation = randen.richting(*punt).unwrap_or(0.0);
                         }
+                        download.merk(&mut insert.common, &bronobject);
                         inserts.push(EntityType::Insert(insert));
                     }
                 }
@@ -1802,6 +1814,7 @@ impl NlcsOpentoolPlugin {
 pub(super) fn proefopdracht(vlakken: bool) -> BgtOpdracht {
     let deel = |collectie, soort: &str, vorm| Topografie {
         collectie,
+        nummer: format!("G0001.{soort}"),
         soort: soort.to_string(),
         plus: String::new(),
         materiaal: None,

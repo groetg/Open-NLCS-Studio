@@ -12,6 +12,7 @@ use acadrust::entities::{
 use acadrust::objects::ObjectType;
 use acadrust::types::Vector2;
 use bgt::{haal_json, lees_vorm, Gebied, Lagen, Vorm};
+use herkomst::Bronobject;
 use nlcs_core::bgt as kern;
 use nlcs_core::kolk::Wegranden;
 use nlcs_core::riool::{self, Aansluitingen, Lichaam, Maat, Stelsel};
@@ -248,6 +249,8 @@ pub(super) struct Deel {
     /// De hoogte van een lijn, symbool of tekst; een lichaam heeft zijn eigen hoogte.
     pub z: f64,
     pub wat: Wat,
+    /// Het object in de bron waar dit bij hoort.
+    pub bronobject: Bronobject,
     /// Bij riolering: de streng of put waar dit bij hoort.
     pub groep: Option<String>,
     /// Alleen op het hoofdonderdeel van een groep.
@@ -290,6 +293,7 @@ impl Deel {
             objecten: vec![object.to_string()],
             z: 0.0,
             wat,
+            bronobject: Bronobject::default(),
             groep: None,
             gegevens: None,
         }
@@ -506,9 +510,12 @@ fn kadaster_delen(percelen: &[Value], grenzen: &[Value], letter: f64, volledig: 
         let Some(velden) = perceel.get("properties") else {
             continue;
         };
+        let van = delen.len();
         let sectie = tekst_van(velden, "sectie");
+        let id = tekst_van(velden, "identificatie_lokaal_id");
+        let bronobject = Bronobject::nieuw("perceel", &id, &[]);
         secties.insert(
-            tekst_van(velden, "identificatie_lokaal_id"),
+            id,
             (
                 tekst_van(velden, "kadastrale_gemeente_code"),
                 sectie.clone(),
@@ -556,6 +563,9 @@ fn kadaster_delen(percelen: &[Value], grenzen: &[Value], letter: f64, volledig: 
                 hoek,
             },
         ));
+        for deel in &mut delen[van..] {
+            deel.bronobject.clone_from(&bronobject);
+        }
     }
     for grens in grenzen {
         let (Some(velden), Some(Vorm::Lijnen(lijnen))) = (
@@ -574,12 +584,17 @@ fn kadaster_delen(percelen: &[Value], grenzen: &[Value], letter: f64, volledig: 
             (Some(links), Some(rechts)) if links != rechts => "GRENS_SECTIE",
             _ => "GRENS_PERCEEL",
         };
+        let id = tekst_van(velden, "identificatie_lokaal_id");
+        let bronobject = Bronobject::nieuw("kadastralegrens", &id, &[]);
         delen.extend(lijnen.into_iter().map(|punten| {
             let wat = Wat::Lijn {
                 punten,
                 gesloten: false,
             };
-            Deel::nieuw("KG", object, wat)
+            Deel {
+                bronobject: bronobject.clone(),
+                ..Deel::nieuw("KG", object, wat)
+            }
         }));
     }
     delen
@@ -593,6 +608,8 @@ fn kadaster_extra(soort: &str, feature: &Value) -> Vec<Deel> {
     ) else {
         return Vec::new();
     };
+    // Huisnummers hebben geen nummer van het Kadaster; daar telt de plek.
+    let id = tekst_van(velden, "identificatie_lokaal_id");
     match vorm {
         Vorm::Vlakken(vlakken) => vlakken
             .into_iter()
@@ -602,7 +619,10 @@ fn kadaster_extra(soort: &str, feature: &Value) -> Vec<Deel> {
                     punten,
                     gesloten: true,
                 };
-                Deel::nieuw("KG", "KADASTRAAL_BEBOUWING", wat)
+                Deel {
+                    bronobject: Bronobject::nieuw(soort, &id, &[]),
+                    ..Deel::nieuw("KG", "KADASTRAAL_BEBOUWING", wat)
+                }
             })
             .collect(),
         Vorm::Punten(punten) => {
@@ -621,7 +641,10 @@ fn kadaster_extra(soort: &str, feature: &Value) -> Vec<Deel> {
                         punt,
                         hoek,
                     };
-                    Deel::nieuw("OG", object, wat)
+                    Deel {
+                        bronobject: Bronobject::nieuw(soort, &id, &[punt]),
+                        ..Deel::nieuw("OG", object, wat)
+                    }
                 })
                 .collect()
         }
@@ -632,6 +655,8 @@ fn kadaster_extra(soort: &str, feature: &Value) -> Vec<Deel> {
 /// Een leiding uit het GWSW. De lijn loopt van begin- naar eindpunt; zo is
 /// nagegaan bij Dijk en Waard, Zwolle, Breda en Utrecht.
 pub(super) struct Leiding {
+    /// Het nummer van de gemeente; leeg bij aansluitleidingen en als het ontbreekt.
+    pub nummer: String,
     pub soort: String,
     pub stelsel: Stelsel,
     pub materiaal: String,
@@ -641,6 +666,8 @@ pub(super) struct Leiding {
 }
 
 pub(super) struct Put {
+    /// Het nummer van de gemeente, niet het putnummer; kan leeg zijn.
+    pub nummer: String,
     pub soort: String,
     pub stelsel: Stelsel,
     pub naam: String,
@@ -713,6 +740,7 @@ impl Riool {
             riool.aansluitingen.voeg_toe(begin, stelsel, bob[0]);
             riool.aansluitingen.voeg_toe(eind, stelsel, bob[1]);
             riool.leidingen.push(Leiding {
+                nummer: tekst_van(velden, "uri"),
                 stelsel,
                 materiaal: gwsw_naam(velden, "materiaalLeiding"),
                 maat: Maat {
@@ -748,6 +776,7 @@ impl Riool {
                         .filter(|stelsel| *stelsel != Stelsel::Overig)
                         .unwrap_or(eigen);
                     riool.punten.push(Put {
+                        nummer: tekst_van(velden, "uri"),
                         soort,
                         stelsel,
                         naam: tekst_van(velden, "naam"),
@@ -761,6 +790,9 @@ impl Riool {
                 // Een overstort of pomp heeft zijn maten in de lijst met putten.
                 let put = &mut riool.punten[index];
                 put.maaiveld = put.maaiveld.or(maaiveld);
+                if put.nummer.is_empty() {
+                    put.nummer = tekst_van(velden, "uri");
+                }
                 if put.naam.is_empty() {
                     put.naam = tekst_van(velden, "naam");
                 }
@@ -813,6 +845,18 @@ impl Riool {
                     .or_insert(hoek);
             }
             let mut nieuw = leiding.delen(teksten, drie_d, letter, &mut bezet);
+            // Ook de plek: niet elke leiding heeft een nummer, en twee gemeenten kunnen
+            // hetzelfde nummer gebruiken.
+            let einden: Vec<[f64; 2]> = [leiding.lijnen.first(), leiding.lijnen.last()]
+                .into_iter()
+                .flatten()
+                .zip([0, 1])
+                .map(|(lijn, eind)| lijn[eind * (lijn.len() - 1)])
+                .collect();
+            let bronobject = Bronobject::nieuw(&leiding.soort, &leiding.nummer, &einden);
+            for deel in &mut nieuw.delen {
+                deel.bronobject.clone_from(&bronobject);
+            }
             if let [lijn] = leiding.lijnen.as_slice() {
                 let putten = [lijn[0], lijn[lijn.len() - 1]]
                     .map(|punt| plekken.get(&sleutel(punt)).map(|i| format!("P{i}")));
@@ -850,6 +894,7 @@ impl Riool {
                     objecten: objecten.clone(),
                     z: 0.0,
                     wat: Wat::Lichaam(lichaam),
+                    bronobject: Bronobject::default(),
                     groep: None,
                     gegevens: None,
                 });
@@ -863,6 +908,7 @@ impl Riool {
                     punt: put.punt,
                     hoek: self.kolkhoek(put),
                 },
+                bronobject: Bronobject::default(),
                 groep: None,
                 gegevens: Some(Gegevens::Put(PutGegevens::van(put, onder))),
             });
@@ -875,6 +921,7 @@ impl Riool {
             }
             for deel in &mut delen[van..] {
                 deel.groep = Some(format!("P{i}"));
+                deel.bronobject = Bronobject::nieuw(&put.soort, &put.nummer, &[put.punt]);
             }
         }
         let mut opmerkingen = Vec::new();
@@ -970,6 +1017,7 @@ impl Leiding {
                     objecten: objecten.clone(),
                     z,
                     wat,
+                    bronobject: Bronobject::default(),
                     groep: None,
                     gegevens: None,
                 });
@@ -1170,6 +1218,7 @@ impl Leiding {
                 }
                 let draai = if terug { std::f64::consts::PI } else { 0.0 };
                 uit.delen.push(Deel {
+                    bronobject: Bronobject::default(),
                     hoofdgroep: "RI",
                     objecten: vec![
                         format!("{}_STROMINGSRICHTING", self.stelsel.naam()),
@@ -1751,9 +1800,12 @@ impl NlcsOpentoolPlugin {
         let aantal = delen.len();
         let namen = delen.iter().any(|deel| deel.hoofdgroep == "OG");
         let mut getekend = Vec::new();
+        let download = herkomst::Download::nu(bron, "", &gebied);
         for mut deel in delen {
             let (groep, gegevens) = (deel.groep.take(), deel.gegevens.take());
-            if let Some(entiteit) = tekenaar.entiteit(state, host, deel) {
+            let bronobject = std::mem::take(&mut deel.bronobject);
+            if let Some(mut entiteit) = tekenaar.entiteit(state, host, deel) {
+                download.merk(entiteit.common_mut(), &bronobject);
                 getekend.push(strengen::Getekend {
                     entiteit,
                     groep,
@@ -1877,6 +1929,38 @@ mod tests {
         }
     }
 
+    /// Een huisnummer heeft bij het Kadaster geen nummer; daar telt de plek.
+    #[test]
+    fn kadaster_houdt_de_nummers_van_de_bron() {
+        let perceel = serde_json::json!({ "properties": {
+            "identificatie_lokaal_id": "77", "sectie": "B", "perceelnummer": 12,
+            "perceelnummer_plaatscoordinaat_x": 100.0,
+            "perceelnummer_plaatscoordinaat_y": 50.0,
+            "perceelnummer_verschuiving_delta_x": 9.0 } });
+        let grens = serde_json::json!({
+            "properties": { "identificatie_lokaal_id": "88" },
+            "geometry": { "type": "LineString", "coordinates": [[0, 0], [5, 0]] } });
+        let delen = kadaster_delen(&[perceel], &[grens], 0.36, false);
+        let nummers: Vec<(&str, &str)> = delen
+            .iter()
+            .map(|d| (d.bronobject.soort.as_str(), d.bronobject.nummer.as_str()))
+            .collect();
+        // Het nummer en zijn lijn horen bij hetzelfde perceel.
+        let goed = [
+            ("perceel", "77"),
+            ("perceel", "77"),
+            ("kadastralegrens", "88"),
+        ];
+        assert_eq!(nummers, goed);
+
+        let huis = serde_json::json!({
+            "properties": { "tekst": "3A", "hoek": 0.0 },
+            "geometry": { "type": "Point", "coordinates": [5.0, 6.0] } });
+        let delen = kadaster_extra("nummeraanduidingreeks", &huis);
+        let goed = Bronobject::nieuw("nummeraanduidingreeks", "", &[[5.0, 6.0]]);
+        assert_eq!(delen[0].bronobject, goed);
+    }
+
     #[test]
     fn perceelgrens_sectiegrens_en_nummer() {
         let perceel = |id: &str, sectie: &str, delta: f64| {
@@ -1935,6 +2019,7 @@ mod tests {
     #[test]
     fn putlabel_zoekt_een_vrije_plek() {
         let put = Put {
+            nummer: String::new(),
             soort: "Inspectieput".to_string(),
             stelsel: Stelsel::Gwa,
             naam: "P12".to_string(),
@@ -1960,6 +2045,7 @@ mod tests {
     #[test]
     fn stroomrichting_volgt_het_verval() {
         let leiding = |bob, lengte: f64| Leiding {
+            nummer: String::new(),
             soort: "GemengdRiool".to_string(),
             stelsel: Stelsel::Gwa,
             materiaal: "Beton".to_string(),

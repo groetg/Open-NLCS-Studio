@@ -210,6 +210,7 @@ impl PutGegevens {
 
     fn als_put(&self) -> Put {
         Put {
+            nummer: String::new(),
             soort: self.soort.clone(),
             stelsel: self.stelsel,
             naam: self.naam.clone(),
@@ -254,6 +255,7 @@ impl StrengGegevens {
 
     fn als_leiding(&self, lijn: Vec<Punt>) -> Leiding {
         Leiding {
+            nummer: String::new(),
             soort: self.soort.clone(),
             stelsel: self.stelsel,
             materiaal: self.materiaal.clone(),
@@ -869,7 +871,7 @@ impl NlcsOpentoolPlugin {
                     }
                     continue;
                 }
-                let Some(entiteit) = tekenaar.entiteit(state, host, deel) else {
+                let Some(mut entiteit) = tekenaar.entiteit(state, host, deel) else {
                     continue;
                 };
                 match vervang(&mut oud, &entiteit) {
@@ -877,7 +879,10 @@ impl NlcsOpentoolPlugin {
                         record.delen.push(entiteit.common().handle);
                         wijzigingen.push(entiteit);
                     }
-                    None => erbij.push(entiteit),
+                    None => {
+                        herkomst::hoort_bij(&lijn.common, entiteit.common_mut());
+                        erbij.push(entiteit);
+                    }
                 }
             }
             if !erbij.is_empty() {

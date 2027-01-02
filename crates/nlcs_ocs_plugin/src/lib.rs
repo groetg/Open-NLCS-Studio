@@ -135,6 +135,7 @@ mod controle_schatting;
 mod controle_voorstel;
 mod dwarsprofiel;
 mod eerste_start;
+mod herkomst;
 mod instellingen;
 mod kantopsluiting;
 mod kleurvenster;
@@ -194,7 +195,11 @@ static MANIFEST: PluginManifest = PluginManifest {
         "Teken volgens de Nederlandse CAD Standaard (NLCS) zonder laagnamen te hoeven kennen.",
     api_version: ApiVersion::CURRENT,
     ribbon_order: 70,
-    xdata_apps: &["OPEN_NLCS_STUDIO", klic::XDATA_KLIC],
+    xdata_apps: &[
+        "OPEN_NLCS_STUDIO",
+        klic::XDATA_KLIC,
+        herkomst::XDATA_HERKOMST,
+    ],
     command_prefixes: &["NLCS_", "LEGENDA", "KLIC", "NLCSCONTROLE"],
 };
 
@@ -11057,6 +11062,7 @@ impl NlcsOpentoolPlugin {
             owner_handle: oud.common.owner_handle,
             ..EntityCommon::default()
         };
+        herkomst::neem_over(&oud.common, &mut nieuw.common);
         let schaal = Vector3::new(oud.x_scale(), oud.y_scale(), oud.z_scale());
         nieuw.attributes = attributen
             .into_iter()
@@ -13600,7 +13606,7 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
         Some(JSON.get_or_init(|| {
             serde_json::json!({
                 "context_menu": [{ "id": MENU_TALUD_BIJWERKEN, "label": "NLCS talud bijwerken" }],
-                "xdata_properties": [klic::eigenschappen()]
+                "xdata_properties": [klic::eigenschappen(), herkomst::eigenschappen()]
             })
             .to_string()
         }))
@@ -26950,6 +26956,10 @@ mod tests {
             host.geselecteerd.clear();
             assert!(host.error_messages.is_empty(), "{:?}", host.error_messages);
             assert_eq!(host.doc.entities().count(), aantal);
+            // Ook een tekst die er bij het verschuiven bij kwam, houdt zijn herkomst.
+            for entiteit in host.doc.entities() {
+                assert!(herkomst::waarde(entiteit.common(), "plek").is_some());
+            }
             let mut teksten = Vec::new();
             for entiteit in host.doc.entities() {
                 let laag = entiteit.common().layer.as_str();
@@ -27053,6 +27063,70 @@ mod tests {
         assert!(matches!(water, CommandStep::NeedPoint));
         assert!(prikker.prompt().contains("geen maaiveld"));
         controle::geen_fouten(&host.doc);
+    }
+
+    /// Elk object uit een download weet waar het vandaan komt, ook na opslaan en
+    /// openen, en ook als er een ander symbool voor komt.
+    #[test]
+    fn herkomst_staat_op_elk_object_en_blijft_in_de_dwg() {
+        type Teken = fn(&mut PluginState, &mut RecordingHost);
+        let downloads: [(&str, Teken); 4] = [
+            ("BGT", |state, host| {
+                NlcsOpentoolPlugin::teken_bgt(state, host, bgt::proefopdracht(true));
+            }),
+            ("GWSW", |state, host| {
+                NlcsOpentoolPlugin::teken_bron(state, host, bron::proefriool(false));
+            }),
+            ("GWSW", |state, host| {
+                NlcsOpentoolPlugin::teken_bron(state, host, bron::proefriool(true));
+            }),
+            ("AHN", |state, host| {
+                NlcsOpentoolPlugin::teken_ahn(state, host, ahn::proefhoogtes(Some(5.0)));
+            }),
+        ];
+        let merken = |doc: &acadrust::CadDocument| -> Vec<(Handle, Vec<Option<String>>)> {
+            let mut uit: Vec<_> = doc
+                .entities()
+                .map(|e| {
+                    let rijen = ["bron", "soort", "nummer", "plek", "opgehaald", "gebied", "laag"];
+                    let waarde = |rij| herkomst::waarde(e.common(), rij).map(str::to_string);
+                    (e.common().handle, rijen.map(waarde).to_vec())
+                })
+                .collect();
+            uit.sort_by_key(|(handle, _)| handle.value());
+            uit
+        };
+        for (i, (bron, teken)) in downloads.into_iter().enumerate() {
+            let mut plugin = NlcsOpentoolPlugin::default();
+            let mut host = RecordingHost {
+                echt: true,
+                ..RecordingHost::default()
+            };
+            teken(plugin.state.get_mut().unwrap(), &mut host);
+            assert!(host.doc.entities().count() > 2);
+            for e in host.doc.entities() {
+                let rij = |sleutel| herkomst::waarde(e.common(), sleutel);
+                assert_eq!(rij("bron"), Some(bron), "{e:?}");
+                assert_eq!(rij("laag"), Some(e.common().layer.as_str()));
+                assert!(rij("soort").is_some() && rij("opgehaald").is_some());
+                // Zonder nummer moet de plek het doen.
+                assert!(rij("nummer").or(rij("plek")).is_some(), "{e:?}");
+            }
+
+            let pad = std::env::temp_dir().join(format!("nlcs-herkomst-{}-{i}.dwg", std::process::id()));
+            acadrust::DwgWriter::write_to_file(&pad, &host.doc).unwrap();
+            let terug = acadrust::DwgReader::from_file(&pad).unwrap().read().unwrap();
+            std::fs::remove_file(&pad).unwrap();
+            assert_eq!(merken(&terug), merken(&host.doc));
+
+            let oud = host.doc.entities().find_map(|e| match e {
+                EntityType::Insert(insert) => Some(insert.clone()),
+                _ => None,
+            });
+            let oud = oud.unwrap();
+            let nieuw = NlcsOpentoolPlugin::vervangend_blok(&oud, "ANDER".to_string(), Vec::new());
+            assert_eq!(herkomst::waarde(nieuw.common(), "bron"), Some(bron));
+        }
     }
 
     #[test]

@@ -7,7 +7,8 @@ use super::*;
 use acadrust::entities::attribute_definition::{HorizontalAlignment, VerticalAlignment};
 use acadrust::entities::AttributeDefinition;
 use bgt::{Gebied, Lagen};
-use bron::Vraag;
+use bron::{Bron, Vraag};
+use herkomst::Bronobject;
 use tiff::decoder::{Decoder, DecodingResult, Limits};
 
 const PDOK: &str = "https://service.pdok.nl/rws/ahn/wcs/v1_0?service=WCS&version=2.0.1\
@@ -276,11 +277,14 @@ struct Stempel {
     /// Op de plek en met de maat die hij in het blok heeft.
     attribuut: AttributeEntity,
     per_meter: f64,
+    download: herkomst::Download,
+    soort: &'static str,
 }
 
 impl Stempel {
     /// Het punt staat op de echte hoogte.
-    fn zet(&self, [x, y]: [f64; 2], hoogte: f64) -> EntityType {
+    fn zet(&self, punt: [f64; 2], hoogte: f64) -> EntityType {
+        let [x, y] = punt;
         let [x, y, z] = [x, y, hoogte].map(|w| w * self.per_meter);
         let plek = Vector3::new(x, y, z);
         let mut insert = Insert::new(self.blok.clone(), plek).with_uniform_scale(self.factor);
@@ -290,6 +294,8 @@ impl Stempel {
         let schaal = Vector3::new(self.factor, self.factor, self.factor);
         tekst.apply_insert_transform(plek, schaal, 0.0);
         insert.attributes = vec![tekst];
+        let punt = Bronobject::nieuw(self.soort, "", &[punt]);
+        self.download.merk(&mut insert.common, &punt);
         EntityType::Insert(insert)
     }
 }
@@ -336,8 +342,10 @@ impl NlcsOpentoolPlugin {
         state: &mut PluginState,
         host: &mut dyn HostApi,
         units: i16,
-        schaal_index: usize,
+        opdracht: &AhnOpdracht,
     ) -> Option<Stempel> {
+        let schaal_index = opdracht.schaal_index;
+        let hoogtes = &opdracht.hoogtes;
         let per_meter = if units == 4 { 1000.0 } else { 1.0 };
         let mut lagen = Lagen::nieuw(state);
         let laag = lagen.laag(state, host, HOOGTEPUNT, "S", None)?;
@@ -380,6 +388,13 @@ impl NlcsOpentoolPlugin {
             laag,
             attribuut,
             per_meter,
+            download: herkomst::Download::nu(Bron::Ahn, hoogtes.naam, &hoogtes.gebied),
+            // Een punt dat de gebruiker zelf koos, is geen deel van een raster.
+            soort: if opdracht.afstand.is_some() {
+                "hoogtepunt"
+            } else {
+                "zelf aangeklikt hoogtepunt"
+            },
         })
     }
 
@@ -388,15 +403,10 @@ impl NlcsOpentoolPlugin {
         host: &mut dyn HostApi,
         opdracht: AhnOpdracht,
     ) {
-        let AhnOpdracht {
-            hoogtes,
-            afstand,
-            schaal_index,
-        } = opdracht;
         host.begin_undo_group("NLCS AHN downloaden");
         let units = Self::insert_units(state, host);
         let per_meter = if units == 4 { 1000.0 } else { 1.0 };
-        let Some(stempel) = Self::hoogtestempel(state, host, units, schaal_index) else {
+        let Some(stempel) = Self::hoogtestempel(state, host, units, &opdracht) else {
             host.end_undo_group();
             return Self::error(
                 state,
@@ -404,6 +414,9 @@ impl NlcsOpentoolPlugin {
                 "NLCS AHN: de laag of het blok voor de hoogtepunten kon niet worden gemaakt.",
             );
         };
+        let AhnOpdracht {
+            hoogtes, afstand, ..
+        } = opdracht;
         let zoom = hoogtes.gebied.zoomopdracht(per_meter);
         let Some(afstand) = afstand else {
             host.end_undo_group();

@@ -17,4 +17,4 @@ rustc_version = "__RUSTC_VERSION__"
 acadrust_source = "git+https://github.com/HakanSeven12/opencaddocument.git?rev=1f567f0d2d0f875c38209176cda6eebb756a6fc1#1f567f0d2d0f875c38209176cda6eebb756a6fc1"
 ribbon_order = 70
 command_prefixes = ["NLCS_"]
-xdata_apps = ["OPEN_NLCS_STUDIO", "OPEN_NLCS_KLIC"]
+xdata_apps = ["OPEN_NLCS_STUDIO", "OPEN_NLCS_KLIC", "OPEN_NLCS_HERKOMST"]

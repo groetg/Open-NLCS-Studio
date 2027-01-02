@@ -4,6 +4,10 @@ In gewone taal, nieuwste bovenaan.
 
 ## Nog niet uitgebracht
 
+- Alles wat je downloadt uit de BGT, het Kadaster, het GWSW en het AHN weet nu waar het vandaan komt. Selecteer een
+  object en kijk bij Eigenschappen onder **Herkomst**: de bron, het nummer, wanneer het is opgehaald en voor welk gebied.
+  Dat blijft bewaard als je de tekening opslaat, en ook als je een symbool door een ander vervangt. Wat je eerder
+  hebt gedownload, heeft deze gegevens niet.
 - **NLCS-controle: nieuw, kleurrijker scherm.** De bevindingen staan in gekleurde groepen die je open- en dichtklapt, in de
   volgorde waarin je ze het best oplost. Alleen de regel die je aanklikt, toont zijn knoppen. **Verplaats** heet nu
   **Zet op laag**.
