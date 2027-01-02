@@ -359,11 +359,12 @@ fn met_status(tekst: String, status: &str) -> String {
     }
 }
 
-/// Een laag als `N-WE-AM-M`: na de hoofdgroep staat alleen een elementcode.
+/// Een laag als `N-WE-AM-M` of `N-WE-AM-M-200`: na de hoofdgroep staat alleen een
+/// elementcode, soms met een schaal.
 fn zonder_object(laag: &LayerName) -> bool {
+    let element = controle::zonder_schaal(&laag.object).map_or(&*laag.object, |(voor, _)| voor);
     laag.variant.is_none()
-        && (laag.object == "T70"
-            || nlcs_core::layer_name::VARIANT_SUFFIXES.contains(&laag.object.as_str()))
+        && (element == "T70" || nlcs_core::layer_name::VARIANT_SUFFIXES.contains(&element))
 }
 
 fn op_vlaklaag(laag: &LayerName) -> bool {
@@ -2873,6 +2874,7 @@ mod tests {
         let niets: [&str; 0] = [];
         assert_eq!(teksten(&[vak("N-WE-AM-M", "ANSI31")]), niets);
         assert_eq!(teksten(&[lijn("N-WE-AM-G"), lijn("N-WE-AM-M")]), niets);
+        assert_eq!(teksten(&[lijn("X-XX-AL-M-200"), vak("N-WE-AM-M-50", "ANSI31")]), niets);
         assert_eq!(teksten(&[lijn("N-WE-AM-AS-G")]), ["as van de weg"]);
     }
 

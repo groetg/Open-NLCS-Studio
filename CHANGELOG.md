@@ -9,6 +9,8 @@ In gewone taal, nieuwste bovenaan.
   **Zet op laag**.
 - **NLCS-controle: vanzelf door naar de volgende fout.** Los je een fout op, dan opent de controle de volgende regel en zoomt
   ernaartoe. Je hoeft niet meer zelf te klikken.
+- **NLCS-controle: een schaal achter maatvoering of tekst is goed.** `X-XX-AL-M-200` en `N-WE-VH-T25-500` werden afgekeurd
+  omdat er geen object in de naam staat. De schaal is een vrije keuze: met en zonder mag allebei.
 - **NLCS-controle: altijd een voorstel voor de laag.** Herkent de controle geen precies object, dan kiest hij een algemeen
   object over hetzelfde onderwerp: een standleiding gaat naar `RI-OVERIG`, een balkon naar `OG-BEBOUWING` en kabels en
   leidingen naar `KL-STROOK`. Is ook het onderwerp onbekend, dan stelt hij `X-XX-AL-AANKLEDING` voor en staat dat erbij.

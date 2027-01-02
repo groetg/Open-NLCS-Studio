@@ -796,7 +796,7 @@ mod tests {
             ),
             ("N-WE-AL-NOORDPIJL-S", None, Some("X-XX-AL-NOORDPIJL-S")),
             ("N-WE-AM-G", Some("A"), None),
-            ("X-XX-AL-M-200", Some("M"), Some("X-XX-AL-M")),
+            ("N-WE-AL-M-200", None, Some("X-XX-AL-M-200")),
             ("X-XX-AL-T25D", Some("T25"), Some("X-XX-AL-T25")),
             (
                 "N-WE-VH-GOOT-A-parkeren",

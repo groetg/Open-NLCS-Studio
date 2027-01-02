@@ -435,6 +435,13 @@ pub(super) struct Naam {
     aanvulling: Option<String>,
 }
 
+/// `M-200`: wat er voor de schaal staat, en de schaal.
+pub(super) fn zonder_schaal(tekst: &str) -> Option<(&str, &str)> {
+    let (voor, schaal) = tekst.rsplit_once('-')?;
+    let getal = !schaal.is_empty() && schaal.chars().all(|c| c.is_ascii_digit());
+    getal.then_some((voor, schaal))
+}
+
 /// Het element achteraan. `LayerName::parse` kent de vlakvormende elementen
 /// (GV, SV, T**V, §5.1.5) niet; `Err` is een element dat niet bestaat.
 fn element_van(laag: &mut LayerName) -> Result<String, String> {
@@ -449,6 +456,15 @@ fn element_van(laag: &mut LayerName) -> Result<String, String> {
     // Tekst of maat direct achter de hoofdgroep (§5.1.4j): N-WE-VH-T25.
     if markering(&laag.object).is_some_and(|naam| op_naam("ZZ", &naam).is_some()) {
         return Ok(std::mem::take(&mut laag.object));
+    }
+    // Daarachter mag nog een schaal staan (§5.1.7): N-WE-VH-M-200.
+    if let Some((element, schaal)) = zonder_schaal(&laag.object) {
+        if markering(element).is_some_and(|naam| op_naam("ZZ", &naam).is_some()) {
+            let element = element.to_string();
+            laag.schaal = Some(schaal.to_string());
+            laag.object.clear();
+            return Ok(element);
+        }
     }
     let Some((object, laatste)) = laag.object.rsplit_once('-') else {
         return Err("het element aan het eind ontbreekt, zoals -G of -T25".to_string());
@@ -1442,6 +1458,11 @@ mod tests {
             "X-XX-AL-AANKLEDING-G",
             "N-WE-VH-T25",
             "N-WE-VH-M",
+            "X-XX-AL-M",
+            "X-XX-AL-M-200",
+            "N-WE-VH-M-200",
+            "N-WE-VH-T25-500",
+            "N-WE-VH-GOOT-M-200",
             "N-WE-VH-HULPLIJN-G",
             "N-WE-VH-KANTOPSLUITING-GV",
             "N-WE-VH-KANTOPSLUITING-T25V",
@@ -1459,6 +1480,8 @@ mod tests {
             ("B-OI-KL-WATER", "ontbreekt"),
             ("B-OI-KL-WATER-T", "teksthoogte"),
             ("B-OI-KL-WATER-Q", "-Q bestaat niet"),
+            ("N-WE-VH-G-200", "-200 bestaat niet"),
+            ("N-WE-VH-T26-200", "-200 bestaat niet"),
             ("B-OI-KL-WATER_A_B_C_D_E_F-G", "7 niveaus"),
             ("B-OI-KL-WATER__A-G", "leeg deel"),
         ] {
