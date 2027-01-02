@@ -283,17 +283,9 @@ lijntype en de symbolen.
 
 ## Verhouding tot Open Infra Studio
 
-Dit project is bedoeld als **aanvulling op
-[Open Infra Studio](https://github.com/OpenAEC-Foundation/Open-Infra-Studio)**,
-niet als vervanging. Open Infra Studio regelt de GIS- en
-projectlocatie-kant (BGT, kadaster, KLIC en andere NLCS-basisdata). Open NLCS
-Studio regelt de teken-kant: de juiste laag, met de juiste kleur/lijntype/
-lijndikte, het juiste symbool en de juiste status-workflow, zonder dat je
-laagnamen zelf hoeft te onthouden of op te zoeken.
+Open NLCS Studio en [Open Infra Studio](https://github.com/OpenAEC-Foundation/Open-Infra-Studio) vullen elkaar aan. Open Infra Studio is er voor GIS, 3D-modellen, het bijwerken van brongegevens en BGT-mutaties. Open NLCS Studio is er voor het tekenen volgens de NLCS. Daar hoort de bestaande situatie bij: BGT, KLIC, Kadaster, GWSW en AHN komen als ondergrond op NLCS-lagen, met de juiste symbolen en een legenda.
 
-Er is op dit moment **geen technische koppeling** tussen de twee plugins —
-ze zijn onafhankelijk van elkaar te installeren en te gebruiken. Dit is een
-bewuste positionering, geen claim dat ze nu al samenwerken.
+De twee plugins werken los van elkaar en zijn niet technisch gekoppeld. Haal dezelfde KLIC-melding of hetzelfde BGT-gebied met één van de twee op, anders staat alles dubbel in de tekening.
 
 ## Ontwikkelen
 
