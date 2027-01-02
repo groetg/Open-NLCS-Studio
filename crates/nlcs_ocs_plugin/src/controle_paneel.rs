@@ -37,7 +37,7 @@ impl Groep {
         Self::Over,
     ];
 
-    fn van(bevinding: &Bevinding) -> Self {
+    pub(super) fn van(bevinding: &Bevinding) -> Self {
         if bevinding.soort == Soort::Afwijking {
             return Self::Mag;
         }

@@ -325,6 +325,47 @@ impl Uitslag {
         Some(bevinding)
     }
 
+    /// De regels met knoppen van deze soort, in de volgorde van het paneel.
+    fn op_volgorde(&self, soort: Soort) -> Vec<usize> {
+        let mut regels: Vec<_> = (0..self.bevindingen.len())
+            .filter(|i| self.bevindingen[*i].soort == soort)
+            .filter(|i| soort == Soort::Fout || matches!(self.voorstellen.get(*i), Some(Some(_))))
+            .collect();
+        let plek = |i: &usize| {
+            let groep = Groep::van(&self.bevindingen[*i]);
+            Groep::ALLE.iter().position(|g| *g == groep)
+        };
+        // Stabiel: binnen een groep blijft de volgorde van de lijst.
+        regels.sort_by_key(plek);
+        regels
+    }
+
+    /// `regel` zelf, en wat er in het paneel na komt.
+    fn hierna(&self, regel: usize) -> Vec<Bevinding> {
+        let Some(bevinding) = self.bevindingen.get(regel) else {
+            return Vec::new();
+        };
+        let regels = self.op_volgorde(bevinding.soort).into_iter();
+        regels
+            .skip_while(|i| *i != regel)
+            .map(|i| self.bevindingen[i].clone())
+            .collect()
+    }
+
+    /// Na opnieuw controleren: de eerste van `hierna` die er nog is, en anders
+    /// de bovenste van dezelfde soort. De eerste van `hierna` is de opgeloste.
+    fn volgende(&self, hierna: &[Bevinding]) -> Option<usize> {
+        let (opgelost, rest) = hierna.split_first()?;
+        let regels = self.op_volgorde(opgelost.soort);
+        let zelfde = |i: usize, b: &Bevinding| {
+            let nu = &self.bevindingen[i];
+            nu.punt == b.punt && nu.laag == b.laag && nu.tekst == b.tekst
+        };
+        rest.iter()
+            .find_map(|b| regels.iter().copied().find(|i| zelfde(*i, b)))
+            .or_else(|| regels.first().copied())
+    }
+
     /// Een andere keuze bij een voorstel.
     pub(super) fn kies(&mut self, regel: usize, keuze: usize) {
         if let Some(Some(Voorstel::Keuze { gekozen, .. })) = self.voorstellen.get_mut(regel) {
@@ -1013,10 +1054,11 @@ impl NlcsOpentoolPlugin {
             .filter_map(|(i, v)| Some((uitslag.actueel(i, doc)?, v)))
             .collect();
         if werk.is_empty() {
-            Self::lijst_verouderd(state, host);
+            Self::lijst_verouderd(state, host, een);
             return;
         }
         let versie = uitslag.versie;
+        let hierna = een.map(|een| uitslag.hierna(een));
         // Anders verdwijnt wat verplaatst is uit beeld.
         Self::toon_alle_lagen(state, host);
         let (gelukt, fouten) =
@@ -1039,10 +1081,30 @@ impl NlcsOpentoolPlugin {
         for reden in fouten {
             Self::error(state, host, &format!("NLCS-controle: {reden}."));
         }
+        if let Some(hierna) = hierna.filter(|_| gelukt > 0) {
+            Self::naar_volgende(state, host, &hierna);
+        }
     }
 
-    /// Alles van een regel staat al ergens anders: opnieuw controleren.
-    fn lijst_verouderd(state: &mut PluginState, host: &mut dyn HostApi) {
+    /// Opent na een opgeloste regel de volgende en brengt die in beeld.
+    fn naar_volgende(state: &mut PluginState, host: &mut dyn HostApi, hierna: &[Bevinding]) {
+        let uitslag = &mut state.controle;
+        let Some(regel) = uitslag.volgende(hierna) else {
+            return;
+        };
+        uitslag.groep = Some(Groep::van(&uitslag.bevindingen[regel]));
+        uitslag.regel = Some(regel);
+        let te_zien = !uitslag.bevindingen[regel].handles.is_empty();
+        host.register_panel(paneel(uitslag));
+        if te_zien {
+            Self::toon_bevinding(state, host, &format!("bevinding_{regel}"));
+        }
+    }
+
+    /// Alles van een regel staat al ergens anders: opnieuw controleren, en door
+    /// naar de regel na `opgelost`.
+    fn lijst_verouderd(state: &mut PluginState, host: &mut dyn HostApi, opgelost: Option<usize>) {
+        let hierna = opgelost.map(|regel| state.controle.hierna(regel));
         let _ = host.set_selection(&[]);
         let versie = state.controle.versie;
         Self::controleer_met(state, host, versie);
@@ -1051,6 +1113,9 @@ impl NlcsOpentoolPlugin {
             host,
             "NLCS-controle: dit staat niet meer op die laag. De lijst is bijgewerkt.",
         );
+        if let Some(hierna) = hierna {
+            Self::naar_volgende(state, host, &hierna);
+        }
     }
 
     /// Controleert volgens de versie van de tekening, of vraagt daar eerst naar.
@@ -1180,7 +1245,7 @@ impl NlcsOpentoolPlugin {
         };
         let doc = host.document();
         let Some(bevinding) = uitslag.actueel(nummer, doc) else {
-            Self::lijst_verouderd(state, host);
+            Self::lijst_verouderd(state, host, Some(nummer));
             return;
         };
         let laag = bevinding.laag.clone();

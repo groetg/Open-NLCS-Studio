@@ -7,6 +7,8 @@ In gewone taal, nieuwste bovenaan.
 - **NLCS-controle: nieuw, kleurrijker scherm.** De bevindingen staan in gekleurde groepen die je open- en dichtklapt, in de
   volgorde waarin je ze het best oplost. Alleen de regel die je aanklikt, toont zijn knoppen. **Verplaats** heet nu
   **Zet op laag**.
+- **NLCS-controle: vanzelf door naar de volgende fout.** Los je een fout op, dan opent de controle de volgende regel en zoomt
+  ernaartoe. Je hoeft niet meer zelf te klikken.
 - **Zoomen werkt in elk assenstelsel.** Met een gedraaide of verplaatste UCS zoomden de NLCS-controle, de BGT, KLIC, AHN,
   luchtfoto en andere kaartbronnen naar de verkeerde plek. De UCS hoeft niet meer op World te staan.
 - **Blokken met invulvelden naar een andere laag.** Een titelblok werd geweigerd met de vraag of de laag op slot stond. De

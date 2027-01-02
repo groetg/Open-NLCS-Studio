@@ -15605,10 +15605,11 @@ mod tests {
         assert!(toont(&state, "controle_regel_0") && !toont(&state, "controle_los_0"));
         NlcsOpentoolPlugin::toon_bevinding(&mut state, &mut host, "controle_regel_0");
         assert!(toont(&state, "controle_los_0") && toont(&state, "controle_isoleer_0"));
-        // Opgelost: de groep blijft open als er nog iets in staat, zonder open regel.
+        // Opgelost: de laag heeft nu een goede naam, en wat er nog mis is staat open.
         NlcsOpentoolPlugin::toon_bevinding(&mut state, &mut host, "controle_los_0");
-        assert_eq!(state.controle.regel, None);
-        assert!(!toont(&state, "controle_los_0"));
+        let open = state.controle.regel.unwrap();
+        assert_eq!(state.controle.bevindingen()[open].laag, "N01-WE-VH-GOOT-G");
+        assert!(toont(&state, &format!("controle_los_{open}")));
         NlcsOpentoolPlugin::toon_bevinding(&mut state, &mut host, "controle_groep_4");
         NlcsOpentoolPlugin::toon_bevinding(&mut state, &mut host, "controle_groep_4");
         assert_eq!(state.controle.groep, None);
@@ -15688,8 +15689,54 @@ mod tests {
         assert_eq!(host.selectie, [twee]);
         verplaats(&mut host, twee);
         NlcsOpentoolPlugin::toon_bevinding(&mut state, &mut host, &knop);
-        assert!(host.selectie.is_empty());
         assert_eq!(plek(&state), None, "de lijst is bijgewerkt");
+        // Door naar de volgende fout, op een andere laag.
+        let open = state.controle.regel.unwrap();
+        assert_ne!(state.controle.bevindingen()[open].laag, fout);
+    }
+
+    #[test]
+    fn controle_gaat_na_een_oplossing_door_naar_de_volgende() {
+        let mut host = RecordingHost {
+            echt: true,
+            ..RecordingHost::default()
+        };
+        let lagen = ["n-we-vh-GOOT-G", "n-we-vh-KANT_VERHARDING-G", "n-we-ri-HWA_RIOOLPUT-G"];
+        for laag in lagen {
+            let _ = host.doc.layers.add(acadrust::tables::Layer::new(laag));
+            let punt = Vector3::new(1.0, 2.0, 0.0);
+            let mut lijn = acadrust::entities::Line::from_points(Vector3::ZERO, punt);
+            lijn.common.layer = laag.to_string();
+            host.doc.add_entity(EntityType::Line(lijn)).unwrap();
+        }
+        versie::bewaar_in_tekening(&mut host, versie::BIBLIOTHEEK).unwrap();
+        let plugin = NlcsOpentoolPlugin::default();
+        let mut state = plugin.state.lock().unwrap();
+        NlcsOpentoolPlugin::start_controle(&mut state, &mut host);
+        let namen = |state: &PluginState| -> Vec<(usize, Handle)> {
+            let lijst = state.controle.bevindingen().iter().enumerate();
+            lijst
+                .filter(|(_, b)| b.laag.starts_with("n-"))
+                .map(|(i, b)| (i, b.handles[0]))
+                .collect()
+        };
+        let eerst = namen(&state);
+        assert_eq!(eerst.len(), 3);
+        // De middelste opgelost: door naar de laatste, niet terug naar boven.
+        let los = |state: &mut PluginState, host: &mut RecordingHost, regel: usize| {
+            NlcsOpentoolPlugin::toon_bevinding(state, host, &format!("controle_los_{regel}"));
+        };
+        los(&mut state, &mut host, eerst[1].0);
+        assert_eq!(namen(&state).len(), 2);
+        assert_eq!(host.selectie, [eerst[2].1]);
+        let open = state.controle.regel.unwrap();
+        assert_eq!(state.controle.bevindingen()[open].handles, [eerst[2].1]);
+        // Na de laatste weer bovenaan.
+        los(&mut state, &mut host, open);
+        assert_eq!(host.selectie, [eerst[0].1]);
+        let open = state.controle.regel.unwrap();
+        los(&mut state, &mut host, open);
+        assert!(namen(&state).is_empty());
     }
 
     /// Hoeveel fouten er in een echte tekening overblijven: `NLCS_DWG=pad cargo
