@@ -4588,3 +4588,34 @@ van nu later niet opnieuw gedownload hoeft te worden. Eerst vragen wat er misgin
   de test; de plugin maakt zulke namen niet. macOS slaagde meteen.
 - Met `--release`, want `panel_def_is_fast` meet tijd en wordt in een debugbouw op een drukke computer te traag.
 - Clippy draait er niet: een nieuwe versie met nieuwe regels zou een release tegenhouden.
+
+### Herkomst op elk gedownload object (2027-01-02)
+
+`herkomst.rs`: XDATA onder `OPEN_NLCS_HERKOMST`, als `sleutel=waarde`, op alles uit BGT, Kadaster, GWSW en AHN. Nodig om
+later dubbele downloads te herkennen. Het kenmerk voor kantopsluitingen (`OPEN_NLCS_STUDIO`, precies zes waarden) blijft
+zoals het was. `laag=` is de laag waarop de plugin het tekende: wijkt de laag nu af, dan heeft de gebruiker het verplaatst.
+
+Waaraan een object te herkennen is, nagekeken in antwoorden van PDOK voor Amsterdam, Breda en Utrecht:
+
+| Bron | Herkennen aan |
+|---|---|
+| BGT | `lokaal_id`. Eén pand kan meer huisnummers hebben, dus bij teksten ook de plek |
+| Kadaster | `identificatie_lokaal_id`; huisnummers hebben alleen een plek |
+| GWSW | `uri` en de plek. Aansluitleidingen en -punten hebben geen `uri`, en bij putten ontbreekt hij soms |
+| AHN | de plek op het raster; `soort` zegt of de gebruiker het punt zelf aanklikte |
+
+Het `id` van PDOK zelf staat er bewust niet bij: bij GWSW en huisnummers is dat een UUID versie 4, dus willekeurig.
+
+`vervangend_blok` gooide alle XDATA weg. Nu gaan herkomst en KLIC-gegevens mee; de rest niet, want `strengen.rs` en
+`talud.rs` bewaren daar handles van het oude object in.
+
+### Antwoorden van de NLCS-beheerder (2027-01-02)
+
+- #977: elk object heeft een kleur voor vlakvulling en mag die altijd krijgen; `V` staat daarom niet in `element`.
+- #978: bij maten mogen alle teksthoogtes; de laag eindigt altijd op `M`.
+- #979: `M` en `T**` mogen achter de hoofdgroep, het object en het subobject.
+- #981: `-SO` is 0,2 bij 1:200 en 0,5 bij 1:500, zonder `-SO` is factor 1. De vier poorten in hekwerken horen `-SO` te zijn;
+  over de symbolen in AL beslist 6.0.
+- #982: onze tabel klopt, dus `N-WE-AL-HULPLIJN-G` is fout.
+- #976, #980, #983: koppeling van symbolen in RI komt in 6.0; NLCS.SHX wordt nog beschikbaar gesteld; over `GBKN` is niets
+  besloten, de beheerder zou het object laten vervallen.
