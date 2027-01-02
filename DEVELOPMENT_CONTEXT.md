@@ -4647,5 +4647,6 @@ oude weg, in dezelfde stap voor Ctrl+Z (`sluit_import`).
   die heeft een eigen laag. De standaard is keuze 0: wie het Kadaster al gebruikte, heeft daar ook een 0 bewaard.
   Wisselt iemand bij **Vervangen** van vorm, dan zegt `niet_getekend` welke losse grenzen daarbij horen.
 - Schaal in de laagnaam: bij Annotatief kwam die er al niet in. Nu is het vinkje dan ook grijs en uit; de bewaarde keuze
-  blijft. Annotatieve maat of tekst op een laag met een schaal is in de controle een toegestane afwijking. Guido bevestigde
-  dat het om annotatief gaat, niet om het vinkje Associatief.
+  blijft. Guido bevestigde dat het om annotatief gaat, niet om het vinkje Associatief.
+- Een annotatief object op een laag met een schaal is in de controle een fout (besluit Guido). `annotatief.rs` volgt de
+  regels van de host (`ocs_model/src/entities/annotative.rs`), want de plugin-API geeft dit niet.

@@ -2,6 +2,7 @@
 //! in de laagnaam, en kloppen symbolen, arceringen, teksthoogtes, stijlnamen en
 //! lettertypes (requirementssoftware 5.2, §2.4).
 
+use super::annotatief::{is_annotatief, omschrijving, stijl_is_annotatief};
 use super::controle::{objecten, Bevinding, Naam, Punt, Soort};
 use super::*;
 use std::collections::BTreeMap;
@@ -192,19 +193,11 @@ pub(super) fn noemer_van(maat: bool, stijl: &str) -> Option<String> {
     }
 }
 
-pub(super) fn is_annotatief(stijl: &str) -> bool {
-    stijl.to_uppercase().contains("ANNOTATIEF")
-}
-
 /// Of de schaal achter de laagnaam een andere is dan die van de stijl. Noemt een
-/// van de twee geen schaal, dan is er niets te vergelijken. Een annotatieve stijl
-/// schaalt mee en hoort nooit op een laag met een schaal.
+/// van de twee geen schaal, dan is er niets te vergelijken.
 fn schaal_wijkt_af(naam: &Naam, maat: bool, stijl: &str) -> Option<String> {
     let laag = naam.laag.schaal.as_deref()?;
     let wat = if maat { "maatstijl" } else { "tekststijl" };
-    if is_annotatief(stijl) {
-        return Some(format!("annotatieve {wat} op een laag voor 1:{laag}"));
-    }
     let noemer = noemer_van(maat, stijl)?;
     (noemer != laag).then(|| format!("{wat} voor 1:{noemer} op een laag voor 1:{laag}"))
 }
@@ -243,6 +236,8 @@ pub(super) struct Inhoud {
     papier: HashSet<Handle>,
     /// De namen van onderleggers (xrefs), in hoofdletters.
     onderleggers: HashSet<String>,
+    /// Annotatieve objecten op een laag met een schaal achter de naam.
+    annotatief: HashSet<Handle>,
     /// Blokken als `*U12`, waarvan het symbool niet te zien is.
     pub(super) naamloos: usize,
 }
@@ -266,6 +261,11 @@ impl Inhoud {
             .iter()
             .map(|arcering| arcering.arcering.to_uppercase())
             .collect();
+        let annotatief = doc
+            .entities()
+            .filter(|e| splits_schaal(&e.common().layer).is_some() && is_annotatief(doc, e))
+            .map(|e| e.common().handle)
+            .collect();
         Self {
             symbolen: alle_symbolen(),
             arceringen,
@@ -273,6 +273,7 @@ impl Inhoud {
             teksten: Vec::new(),
             papier,
             onderleggers,
+            annotatief,
             naamloos: 0,
         }
     }
@@ -523,6 +524,14 @@ impl Inhoud {
                     .or_default()
                     .push(handle);
             };
+            // Een annotatief object schaalt mee, dus een vaste schaal in de laagnaam klopt
+            // nooit.
+            let schaal = naam.laag.schaal.as_deref();
+            if let Some(schaal) = schaal.filter(|_| self.annotatief.contains(&handle)) {
+                let wat = omschrijving(entiteit);
+                let tekst = format!("{wat} op een laag met schaal 1:{schaal}");
+                meld(Soort::Fout, Punt::Schaal, tekst);
+            }
             let stijl = match entiteit {
                 EntityType::Text(t) => Some((false, t.style.clone(), t.height)),
                 EntityType::MText(t) => Some((false, t.style.clone(), t.height)),
@@ -551,7 +560,7 @@ impl Inhoud {
                             mm: *mm,
                             hoogte: *hoogte,
                             op_papier: self.papier.contains(&entiteit.common().owner_handle),
-                            annotatief: is_annotatief(stijl),
+                            annotatief: stijl_is_annotatief(stijl),
                             handle,
                         });
                     }
@@ -1041,10 +1050,6 @@ mod tests {
             Some("maatstijl voor 1:500 op een laag voor 1:200 (1 object)")
         );
         assert!(afwijking("N-WE-VH-GOOT-M-200", "NLCS-MM500-T25-PIJL").is_some());
-        assert_eq!(
-            afwijking("N-WE-VH-M-200", "NLCS-ANNOTATIEF-T25-PIJL").as_deref(),
-            Some("annotatieve maatstijl op een laag voor 1:200 (1 object)")
-        );
         for (laag, stijl) in [
             ("N-WE-VH-M-500", m500),
             ("N-WE-VH-M", m500),

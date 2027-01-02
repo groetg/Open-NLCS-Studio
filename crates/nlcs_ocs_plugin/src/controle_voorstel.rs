@@ -3,10 +3,8 @@
 
 use super::controle::{beoordeel_naam, dikte_oordeel, hoort, vaste_waarden};
 use super::controle::{Bevinding, Naam, Punt, Soort};
-use super::controle_inhoud::{
-    is_annotatief, noemer_van, objecten_bij_symbool, soort_object, BETER_OP_S, HOOGTES,
-};
 use super::controle_inhoud::{maatstijl, tekststijl};
+use super::controle_inhoud::{noemer_van, objecten_bij_symbool, soort_object, BETER_OP_S, HOOGTES};
 use super::controle_schatting::{inhoud, objecten_van, schat, Basis, Gebruik};
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
@@ -337,18 +335,19 @@ impl Tekening<'_> {
     /// De laag met de schaal die de stijl noemt. Of de laag of de stijl verkeerd is,
     /// weet alleen de gebruiker; dus nooit vanzelf.
     fn andere_schaal(&self, bevinding: &Bevinding) -> Option<Voorstel> {
+        let kaal = zonder_schaal(&bevinding.laag);
+        // Annotatief: dezelfde laag zonder schaal is altijd goed.
+        if bevinding.soort == Soort::Fout {
+            let naar = Voorstel::Verplaats(kaal.to_string());
+            return Some(self.keuze(bevinding, Some(naar)));
+        }
         let (maat, stijl) = match self.objecten(bevinding).next()? {
             EntityType::Dimension(d) => (true, &d.base().style_name),
             EntityType::Text(t) => (false, &t.style),
             EntityType::MText(t) => (false, &t.style),
             _ => return None,
         };
-        let kaal = zonder_schaal(&bevinding.laag);
-        let naar = if is_annotatief(stijl) {
-            kaal.to_string()
-        } else {
-            format!("{kaal}-{}", noemer_van(maat, stijl)?)
-        };
+        let naar = format!("{kaal}-{}", noemer_van(maat, stijl)?);
         let mut keuze = self.keuze(bevinding, Some(Voorstel::Verplaats(naar)));
         if let Voorstel::Keuze { schatting, .. } = &mut keuze {
             *schatting = true;
@@ -840,15 +839,12 @@ mod tests {
     /// maar nooit vanzelf.
     #[test]
     fn andere_schaal_krijgt_de_goede_laag() {
-        for (stijl, goed) in [
-            ("NLCS-ISO-M500-T25", "N-WE-VH-T25-500"),
-            ("NLCS-ISO-ANNOTATIEF-T25", "N-WE-VH-T25"),
-        ] {
-            andere_schaal(stijl, goed);
-        }
+        andere_schaal("NLCS-ISO-M500-T25", "N-WE-VH-T25-500", false);
+        // Een annotatieve tekst mag nooit op een laag met schaal; dat kan vanzelf.
+        andere_schaal("NLCS-ISO-ANNOTATIEF-T25", "N-WE-VH-T25", true);
     }
 
-    fn andere_schaal(stijl: &str, goed: &str) {
+    fn andere_schaal(stijl: &str, goed: &str, zeker: bool) {
         let mut doc = acadrust::CadDocument::new();
         let mut tekst = acadrust::entities::Text::new();
         tekst.style = stijl.to_string();
@@ -865,7 +861,7 @@ mod tests {
             .unwrap();
         let voorstel = voorstellen(&doc, &eigen, &bevindingen)[i].clone().unwrap();
         assert!(matches!(voorstel.actief(), Voorstel::Verplaats(naar) if naar == goed));
-        assert!(!voorstel.zeker());
+        assert_eq!(voorstel.zeker(), zeker);
     }
 
     #[test]

@@ -31,7 +31,9 @@ In gewone taal, nieuwste bovenaan.
   een voorbeeld zien hoe de laagnaam wordt.
 - **NLCS-controle: schaal van de laag en van de stijl.** Staat er een maat of tekst voor 1:500 op een laag die eindigt op
   `-200`, dan meldt de controle dat als toegestane afwijking, met een knop om hem op de laag met de goede schaal te zetten.
-  Ook een annotatieve maat of tekst op een laag met een schaal wordt zo gemeld.
+- **NLCS-controle: annotatief op een laag met schaal is fout.** Een annotatieve maat, tekst, arcering, aanpijling of
+  symbool schaalt mee, dus een laag als `N-WE-VH-M-200` klopt daar niet bij. De controle stelt dezelfde laag zonder schaal
+  voor.
 - **NLCS-controle: een schaal achter maatvoering of tekst is goed.** `X-XX-AL-M-200` en `N-WE-VH-T25-500` werden afgekeurd
   omdat er geen object in de naam staat. De schaal is een vrije keuze: met en zonder mag allebei.
 - **NLCS-controle: altijd een voorstel voor de laag.** Herkent de controle geen precies object, dan kiest hij een algemeen

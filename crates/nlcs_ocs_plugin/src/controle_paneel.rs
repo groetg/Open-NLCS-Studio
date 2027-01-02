@@ -43,11 +43,9 @@ impl Groep {
         }
         match bevinding.punt {
             Punt::Laagnaam | Punt::Algemeen => Self::Namen,
-            Punt::Element | Punt::Symbool => Self::Lagen,
+            Punt::Element | Punt::Symbool | Punt::Schaal => Self::Lagen,
             Punt::Kleur | Punt::Lijntype | Punt::Lijndikte | Punt::VolgensLaag => Self::Lijnen,
-            Punt::Teksthoogte | Punt::Stijlnaam | Punt::Lettertype | Punt::Schaal => {
-                Self::Tekst
-            }
+            Punt::Teksthoogte | Punt::Stijlnaam | Punt::Lettertype => Self::Tekst,
         }
     }
 
