@@ -36,6 +36,13 @@ struct Nieuw {
     /// Bij de KLIC: het nummer van de melding. Die heeft geen gebied.
     melding: Option<String>,
     gebied: Kader,
+    /// Sleutels van wat wel is opgehaald, maar nu in een andere vorm is getekend: de
+    /// losse grenzen bij gesloten percelen.
+    niet_getekend: HashSet<String>,
+}
+
+fn sleutel(soort: &str, nummer: &str, plek: &str) -> String {
+    [soort, nummer, plek].join("|")
 }
 
 fn nieuw_van(import: &Aangewezen) -> Option<Nieuw> {
@@ -43,10 +50,18 @@ fn nieuw_van(import: &Aangewezen) -> Option<Nieuw> {
         bron: bron.naam(),
         melding: None,
         gebied: [gebied.min[0], gebied.min[1], gebied.max[0], gebied.max[1]],
+        niet_getekend: HashSet::new(),
     };
     match import {
         Aangewezen::Bgt(opdracht) => Some(uit_gebied(bron::Bron::Bgt, &opdracht.gebied)),
-        Aangewezen::Bron(opdracht) => Some(uit_gebied(opdracht.bron, &opdracht.gebied)),
+        Aangewezen::Bron(opdracht) => Some(Nieuw {
+            niet_getekend: opdracht
+                .niet_getekend
+                .iter()
+                .map(|object| sleutel(&object.soort, &object.nummer, ""))
+                .collect(),
+            ..uit_gebied(opdracht.bron, &opdracht.gebied)
+        }),
         // Wie zelf punten aanklikt, haalt geen raster op.
         Aangewezen::Ahn(opdracht) => opdracht
             .rastergebied()
@@ -55,6 +70,7 @@ fn nieuw_van(import: &Aangewezen) -> Option<Nieuw> {
             bron: "KLIC",
             melding: Some(opdracht.meldnummer().to_string()),
             gebied: [0.0; 4],
+            niet_getekend: HashSet::new(),
         }),
         _ => None,
     }
@@ -200,7 +216,7 @@ impl Gevonden {
         let toen = lees_kader(rij(KADER));
         let getekend_op = rijen.get(LAAG).copied().unwrap_or(&gemeen.layer);
         let laag = zonder_element(getekend_op);
-        let sleutel = [rij("soort"), rij("nummer"), plek].join("|");
+        let sleutel = sleutel(rij("soort"), rij("nummer"), plek);
         Some(Self {
             handle: gemeen.handle,
             laag: gemeen.layer.clone(),
@@ -396,6 +412,7 @@ fn opruiming(nieuw: &Nieuw, oud: &[Gevonden], erbij: &[Gevonden]) -> Opruiming {
         .filter(|o| {
             nieuw.melding.is_some()
                 || sleutels.contains(o.sleutel.as_str())
+                || nieuw.niet_getekend.contains(&o.sleutel)
                 || (ligt_in(o.nu, nieuw.gebied) && gevraagd(&o.soort))
         })
         .map(|o| o.handle)
@@ -870,6 +887,40 @@ mod tests {
             ("nieuw", [30.0, 0.0]),
         ];
         assert_eq!(proef.bomen(), verwacht(&goed));
+    }
+
+    /// Van losse grenzen naar gesloten percelen en terug, ook waar een perceel buiten het
+    /// gebied steekt: er blijft niets van de andere vorm over.
+    #[test]
+    fn percelen_wisselen_van_vorm() {
+        let maak = |gesloten| Aangewezen::Bron(Box::new(bron::proefkadaster(gesloten)));
+        let lijnen = |proef: &Proef| {
+            let mut uit: Vec<(String, bool)> = proef
+                .host
+                .doc
+                .entities()
+                .filter_map(|e| match e {
+                    EntityType::LwPolyline(l) => {
+                        let nummer = herkomst::waarde(&l.common, "nummer").unwrap();
+                        Some((nummer.to_string(), l.is_closed))
+                    }
+                    _ => None,
+                })
+                .collect();
+            uit.sort();
+            uit
+        };
+        let los = lijnen(&Proef::met(maak(false)));
+        let dicht = lijnen(&Proef::met(maak(true)));
+        assert_eq!((los.len(), dicht.len()), (4, 4));
+        let mut proef = Proef::met(maak(false));
+        proef.importeer(maak(true));
+        proef.kies(1);
+        assert_eq!(lijnen(&proef), dicht);
+        proef.importeer(maak(false));
+        proef.kies(1);
+        assert_eq!(lijnen(&proef), los);
+        assert!(proef.host.error_messages.is_empty());
     }
 
     /// Een object uit losse stukken, waarvan er een buiten het gebied ligt.

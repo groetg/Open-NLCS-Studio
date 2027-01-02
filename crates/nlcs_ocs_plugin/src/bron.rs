@@ -114,7 +114,8 @@ impl Bron {
         };
         let aantallen = match self {
             Bron::Bgt => [2, 1, 1],
-            Bron::Kadaster | Bron::Riool => [2, 2, 1],
+            Bron::Kadaster => [2, 2, 2],
+            Bron::Riool => [2, 2, 1],
             Bron::Ahn => [ahn::VERSIES.len(), ahn::AFSTANDEN.len(), 2],
             Bron::Foto => [luchtfoto::JAREN.len(), 2, 1],
         };
@@ -169,6 +170,11 @@ impl Bron {
                         "Verkort, zoals D 3052",
                         "Volledig met kadastrale gemeente, zoals HHG00 D 3052",
                     ],
+                ),
+                rondjes(
+                    2,
+                    "Perceelgrenzen",
+                    ["Gesloten polylijn per perceel", "Losse lijnen"],
                 ),
             ],
             Bron::Riool => vec![
@@ -305,6 +311,8 @@ pub(super) struct BronOpdracht {
     pub bron: Bron,
     pub gebied: Gebied,
     delen: Vec<Deel>,
+    /// Wel opgehaald, maar in een andere vorm getekend.
+    pub niet_getekend: Vec<Bronobject>,
     /// Bij riolering: de strengen gaan mee als een put verschuift.
     net: Option<strengen::Net>,
     schaal_index: usize,
@@ -375,10 +383,15 @@ pub(super) struct Vraag<'a> {
 impl Vraag<'_> {
     /// Haalt de gegevens op, op een achtergrondtaak.
     pub(super) fn haal(&self) -> Result<Aangewezen, String> {
+        let mut niet_getekend = Vec::new();
         let (delen, opmerking) = match self.bron {
             Bron::Ahn => return ahn::haal(self),
             Bron::Foto => return luchtfoto::haal(self),
-            Bron::Kadaster => (self.haal_kadaster()?, None),
+            Bron::Kadaster => {
+                let (delen, rest) = self.haal_kadaster()?;
+                niet_getekend = rest;
+                (delen, None)
+            }
             Bron::Riool => self.haal_riool()?,
             Bron::Bgt => return Err("De BGT gaat niet langs deze weg.".to_string()),
         };
@@ -386,6 +399,7 @@ impl Vraag<'_> {
             bron: self.bron,
             gebied: self.gebied,
             delen,
+            niet_getekend,
             net: (self.bron == Bron::Riool).then(|| {
                 strengen::Net::nieuw(
                     self.keuzes[0] == 1,
@@ -403,7 +417,7 @@ impl Vraag<'_> {
         mislukt(reden)
     }
 
-    fn haal_kadaster(&self) -> Result<Vec<Deel>, String> {
+    fn haal_kadaster(&self) -> Result<(Vec<Deel>, Vec<Bronobject>), String> {
         let mut soorten = vec!["perceel", "kadastralegrens"];
         if self.keuzes[0] == 1 {
             soorten.extend(["bebouwing", "openbareruimtenaam", "nummeraanduidingreeks"]);
@@ -415,14 +429,20 @@ impl Vraag<'_> {
         .map_err(|e| self.mislukt(&e))?
         .into_iter();
         let mut volgende = || binnen.next().unwrap_or_default();
-        let mut delen = kadaster_delen(&volgende(), &volgende(), self.letter, self.keuzes[1] == 1);
+        let percelen = volgende();
+        let mut delen = kadaster_delen(&percelen, &volgende(), self.letter, self.keuzes[1] == 1);
+        let niet_getekend = if self.keuzes[2] == 0 {
+            als_gesloten_percelen(&mut delen, &percelen)
+        } else {
+            Vec::new()
+        };
         for (soort, objecten) in soorten[2..].iter().zip(binnen) {
             delen.extend(objecten.iter().flat_map(|f| kadaster_extra(soort, f)));
         }
         if delen.is_empty() {
             return Err("In dit gebied staan geen kadastrale gegevens.".to_string());
         }
-        Ok(delen)
+        Ok((delen, niet_getekend))
     }
 
     fn haal_riool(&self) -> Result<(Vec<Deel>, Option<String>), String> {
@@ -598,6 +618,39 @@ fn kadaster_delen(percelen: &[Value], grenzen: &[Value], letter: f64, volledig: 
         }));
     }
     delen
+}
+
+/// Zet per perceel een gesloten lijn neer in plaats van de losse perceelgrenzen. Een
+/// sectiegrens blijft er als lijn bij, want die heeft een eigen laag. Geeft de grenzen
+/// die er nu niet meer zijn.
+fn als_gesloten_percelen(delen: &mut Vec<Deel>, percelen: &[Value]) -> Vec<Bronobject> {
+    let omtrekken = percelen.iter().flat_map(|perceel| {
+        let id = perceel
+            .get("properties")
+            .map(|velden| tekst_van(velden, "identificatie_lokaal_id"))
+            .unwrap_or_default();
+        let vlakken = match perceel.get("geometry").and_then(lees_vorm) {
+            Some(Vorm::Vlakken(vlakken)) => vlakken,
+            _ => Vec::new(),
+        };
+        vlakken.into_iter().flatten().map(move |punten| {
+            let wat = Wat::Lijn {
+                punten,
+                gesloten: true,
+            };
+            Deel {
+                bronobject: Bronobject::nieuw("perceel", &id, &[]),
+                ..Deel::nieuw("KG", "GRENS_PERCEEL", wat)
+            }
+        })
+    });
+    let omtrekken: Vec<Deel> = omtrekken.collect();
+    let (los, rest): (Vec<Deel>, Vec<Deel>) = std::mem::take(delen).into_iter().partition(|deel| {
+        deel.bronobject.soort == "kadastralegrens" && deel.objecten[0] == "GRENS_PERCEEL"
+    });
+    *delen = omtrekken;
+    delen.extend(rest);
+    los.into_iter().map(|deel| deel.bronobject).collect()
 }
 
 /// De topografie op de kadastrale kaart, die ook in de BGT zit.
@@ -1792,6 +1845,7 @@ impl NlcsOpentoolPlugin {
             net,
             schaal_index,
             opmerking,
+            ..
         } = opdracht;
         host.begin_undo_group(&format!("NLCS {}", bron.titel()));
         let units = Self::insert_units(state, host);
@@ -1906,9 +1960,94 @@ pub(super) fn proefriool(drie_d: bool) -> BronOpdracht {
         bron: Bron::Riool,
         gebied: Gebied::rond([x, y], 100.0, 100.0),
         delen,
+        niet_getekend: Vec::new(),
         net: Some(strengen::Net::nieuw(true, drie_d, 0.5, schaal_index)),
         schaal_index,
         opmerking,
+    }
+}
+
+/// Twee percelen naast elkaar, het tweede in een andere sectie en met een gat. De
+/// buitengrens van het tweede steekt buiten het gebied.
+#[cfg(test)]
+pub(super) fn proefkadaster(gesloten: bool) -> BronOpdracht {
+    let [x, y] = [121_000.0, 487_000.0];
+    let ring = |[a, b, c, d]: [f64; 4]| {
+        serde_json::json!([
+            [x + a, y + b],
+            [x + c, y + b],
+            [x + c, y + d],
+            [x + a, y + d],
+            [x + a, y + b]
+        ])
+    };
+    let perceel = |id: &str, sectie: &str, plek: f64, ringen: Value| {
+        serde_json::json!({
+            "properties": { "identificatie_lokaal_id": id, "sectie": sectie, "perceelnummer": 12,
+                "perceelnummer_plaatscoordinaat_x": x + plek,
+                "perceelnummer_plaatscoordinaat_y": y + 5.0 },
+            "geometry": { "type": "MultiPolygon", "coordinates": [ringen] } })
+    };
+    let grens = |id: &str, links: &str, rechts: &str, punten: Value| {
+        serde_json::json!({
+            "properties": { "identificatie_lokaal_id": id,
+                "perceel_links_identificatie_lokaal_id": links,
+                "perceel_rechts_identificatie_lokaal_id": rechts },
+            "geometry": { "type": "LineString", "coordinates": punten } })
+    };
+    let percelen = [
+        perceel(
+            "1",
+            "B",
+            5.0,
+            serde_json::json!([ring([0.0, 0.0, 10.0, 10.0])]),
+        ),
+        perceel(
+            "2",
+            "C",
+            15.0,
+            serde_json::json!([ring([10.0, 0.0, 90.0, 10.0]), ring([20.0, 2.0, 24.0, 6.0])]),
+        ),
+    ];
+    let grenzen = [
+        grens(
+            "g1",
+            "1",
+            "2",
+            serde_json::json!([[x + 10.0, y], [x + 10.0, y + 10.0]]),
+        ),
+        grens(
+            "g2",
+            "1",
+            "",
+            serde_json::json!([[x + 10.0, y], [x, y], [x, y + 10.0], [x + 10.0, y + 10.0]]),
+        ),
+        grens(
+            "g3",
+            "2",
+            "",
+            serde_json::json!([
+                [x + 10.0, y],
+                [x + 90.0, y],
+                [x + 90.0, y + 10.0],
+                [x + 10.0, y + 10.0]
+            ]),
+        ),
+        grens("g4", "2", "3", ring([20.0, 2.0, 24.0, 6.0])),
+    ];
+    let mut delen = kadaster_delen(&percelen, &grenzen, 0.36, false);
+    let niet_getekend = if gesloten {
+        als_gesloten_percelen(&mut delen, &percelen)
+    } else {
+        Vec::new()
+    };
+    BronOpdracht {
+        bron: Bron::Kadaster,
+        delen,
+        niet_getekend,
+        net: None,
+        opmerking: None,
+        ..proefriool(false)
     }
 }
 
@@ -1930,6 +2069,41 @@ mod tests {
         ] {
             assert!(!bron.velden().is_empty() && bron.titel().starts_with(bron.naam()));
         }
+    }
+
+    /// Elk perceel een eigen gesloten lijn, met zijn gaten; van de losse grenzen blijft
+    /// alleen die tussen twee secties.
+    #[test]
+    fn percelen_als_gesloten_lijn() {
+        let opdracht = proefkadaster(true);
+        let lijnen: Vec<(&str, &str, bool, usize)> = opdracht
+            .delen
+            .iter()
+            .filter_map(|deel| match &deel.wat {
+                Wat::Lijn { punten, gesloten } => Some((
+                    deel.objecten[0].as_str(),
+                    deel.bronobject.nummer.as_str(),
+                    *gesloten,
+                    punten.len(),
+                )),
+                _ => None,
+            })
+            .collect();
+        let goed = [
+            ("GRENS_PERCEEL", "1", true, 5),
+            ("GRENS_PERCEEL", "2", true, 5),
+            ("GRENS_PERCEEL", "2", true, 5),
+            ("GRENS_SECTIE", "g1", false, 2),
+        ];
+        assert_eq!(lijnen, goed);
+        let weg: Vec<&str> = opdracht
+            .niet_getekend
+            .iter()
+            .map(|b| b.nummer.as_str())
+            .collect();
+        assert_eq!(weg, ["g2", "g3", "g4"]);
+        assert_eq!(Bron::Kadaster.lees_bewaard("1 1"), [1, 1, 0]);
+        assert_eq!(Bron::Kadaster.lees_bewaard("0 1 1"), [0, 1, 1]);
     }
 
     /// Een huisnummer heeft bij het Kadaster geen nummer; daar telt de plek.

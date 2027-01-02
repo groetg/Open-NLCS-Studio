@@ -4,6 +4,9 @@ In gewone taal, nieuwste bovenaan.
 
 ## Nog niet uitgebracht
 
+- **Kadaster: percelen als gesloten polylijn.** Elk perceel is nu één gesloten polylijn, met bij Eigenschappen de
+  oppervlakte. Grenzen tussen twee secties staan er als lijn bij, op hun eigen laag. Wil je liever losse lijnen, kies dat
+  dan in het venster bij **Perceelgrenzen**.
 - **Niet meer per ongeluk dubbel.** Haal je BGT, Kadaster, GWSW of AHN-hoogtes op voor een gebied waar die al staan, of
   importeer je dezelfde KLIC-melding nog eens? Dan vraagt de plugin eerst wat je wilt: niets veranderen, vervangen of toch
   toevoegen. Bij vervangen blijft staan wat je zelf hebt verplaatst of op een andere laag hebt gezet, en ook wat buiten het
