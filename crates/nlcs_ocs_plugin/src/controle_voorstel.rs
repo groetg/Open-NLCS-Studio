@@ -31,6 +31,8 @@ pub(super) enum Voorstel {
     /// Een van deze; de gebruiker kan een andere kiezen.
     Keuze {
         opties: Vec<(Voorstel, String)>,
+        /// Het onderwerp is niet te zien; het is een algemeen object.
+        onbekend: bool,
         gekozen: usize,
         /// Niet zeker: gaat niet mee met alles tegelijk.
         schatting: bool,
@@ -289,14 +291,21 @@ impl Tekening<'_> {
                         .any(|e| soort_object(e) == Some("tekst") && self.tekstcode(e).is_none());
                 }
             }
-            _ if schatting => bases = schat(&bevinding.laag, &objecten, &self.gebruik),
             _ => {}
         }
         let kan = |basis: &Basis| {
             let naar = |e: &&EntityType| format!("{}-{}", basis.naam, self.element_op(e, basis));
             objecten.iter().all(|e| beoordeel_naam(&naar(e)).is_ok())
         };
-        for basis in bases.into_iter().filter(kan) {
+        bases.retain(kan);
+        let mut onbekend = false;
+        if bases.is_empty() && opties.is_empty() {
+            let gevonden = schat(&bevinding.laag, &objecten, &self.gebruik);
+            (bases, onbekend) = (gevonden.bases, gevonden.onbekend);
+            bases.retain(kan);
+            schatting = true;
+        }
+        for basis in bases {
             let naam = self.omschrijf(&basis, &objecten);
             if !opties.iter().any(|(_, al)| *al == naam) {
                 opties.push((Voorstel::Verdeel(basis), naam));
@@ -306,6 +315,7 @@ impl Tekening<'_> {
         Voorstel::Keuze {
             schatting: schatting || opties.len() == 1,
             opties,
+            onbekend,
             gekozen: 0,
             inhoud: inhoud(&objecten),
         }

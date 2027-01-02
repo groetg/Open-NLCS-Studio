@@ -22414,7 +22414,7 @@ mod tests {
             echt: true,
             ..RecordingHost::default()
         };
-        let blok = Insert::new("TITELBLOK", Vector3::ZERO);
+        let blok = Insert::new("IETS", Vector3::ZERO);
         let handle = host.doc.add_entity(EntityType::Insert(blok)).unwrap();
         versie::bewaar_in_tekening(&mut host, versie::BIBLIOTHEEK).unwrap();
         kies(&plugin, &id_van("AL", "AANKLEDING"));
@@ -22426,6 +22426,8 @@ mod tests {
             NlcsOpentoolPlugin::start_controle(&mut state, &mut host);
             let lijst = state.controle.bevindingen();
             let plek = lijst.iter().position(|b| b.handles.contains(&handle)).unwrap();
+            // Na de algemene laag staat in de lijst het object van de tab Tekenen.
+            state.controle.kies(plek, 1);
             let knop = format!("controle_los_{plek}");
             NlcsOpentoolPlugin::toon_bevinding(&mut state, &mut host, &knop);
         }

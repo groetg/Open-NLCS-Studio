@@ -9,6 +9,9 @@ In gewone taal, nieuwste bovenaan.
   **Zet op laag**.
 - **NLCS-controle: vanzelf door naar de volgende fout.** Los je een fout op, dan opent de controle de volgende regel en zoomt
   ernaartoe. Je hoeft niet meer zelf te klikken.
+- **NLCS-controle: altijd een voorstel voor de laag.** Herkent de controle geen precies object, dan kiest hij een algemeen
+  object over hetzelfde onderwerp: een standleiding gaat naar `RI-OVERIG`, een balkon naar `OG-BEBOUWING` en kabels en
+  leidingen naar `KL-STROOK`. Is ook het onderwerp onbekend, dan stelt hij `X-XX-AL-AANKLEDING` voor en staat dat erbij.
 - **Zoomen werkt in elk assenstelsel.** Met een gedraaide of verplaatste UCS zoomden de NLCS-controle, de BGT, KLIC, AHN,
   luchtfoto en andere kaartbronnen naar de verkeerde plek. De UCS hoeft niet meer op World te staan.
 - **Blokken met invulvelden naar een andere laag.** Een titelblok werd geweigerd met de vraag of de laag op slot stond. De

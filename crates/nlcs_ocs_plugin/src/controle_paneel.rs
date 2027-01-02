@@ -339,11 +339,13 @@ fn bevinding_regel(uitslag: &Uitslag, i: usize, bevinding: &Bevinding) -> Vec<Di
             opties,
             gekozen,
             schatting,
+            onbekend,
             inhoud,
         }) => {
             let label = match (opties.len(), schatting) {
                 _ if bevinding.soort == Soort::Afwijking => "Beter op (mag ook zo blijven)",
                 (1, _) => "Geen schatting mogelijk, kies zelf",
+                _ if *onbekend => "Onderwerp onbekend, dus een algemene laag",
                 (_, true) => "Hoort waarschijnlijk op (schatting)",
                 _ => "Hoort op",
             };
