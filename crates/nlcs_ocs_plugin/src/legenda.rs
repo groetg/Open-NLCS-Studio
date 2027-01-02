@@ -362,7 +362,7 @@ fn met_status(tekst: String, status: &str) -> String {
 /// Een laag als `N-WE-AM-M` of `N-WE-AM-M-200`: na de hoofdgroep staat alleen een
 /// elementcode, soms met een schaal.
 fn zonder_object(laag: &LayerName) -> bool {
-    let element = controle::zonder_schaal(&laag.object).map_or(&*laag.object, |(voor, _)| voor);
+    let element = zonder_schaal(&laag.object);
     laag.variant.is_none()
         && (element == "T70" || nlcs_core::layer_name::VARIANT_SUFFIXES.contains(&element))
 }

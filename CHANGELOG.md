@@ -9,6 +9,10 @@ In gewone taal, nieuwste bovenaan.
   **Zet op laag**.
 - **NLCS-controle: vanzelf door naar de volgende fout.** Los je een fout op, dan opent de controle de volgende regel en zoomt
   ernaartoe. Je hoeft niet meer zelf te klikken.
+- **Schaal in de laagnaam, als je dat wilt.** Op de tab Instellingen staat een vinkje. Zet je het aan, dan krijgen nieuwe
+  lagen met symbolen, arceringen, tekst en maten de gekozen schaal achter hun naam, zoals `N-WE-VH-GOOT-M-200`. Bij
+  geometrie en vlakvulling mag dat niet volgens de NLCS, en bij Annotatief is er geen vaste schaal. Bestaande lagen
+  veranderen niet. Een eigen kleur of een afspraak van het bedrijf geldt voor de laag in elke schaal.
 - **NLCS-controle: een schaal achter maatvoering of tekst is goed.** `X-XX-AL-M-200` en `N-WE-VH-T25-500` werden afgekeurd
   omdat er geen object in de naam staat. De schaal is een vrije keuze: met en zonder mag allebei.
 - **NLCS-controle: altijd een voorstel voor de laag.** Herkent de controle geen precies object, dan kiest hij een algemeen

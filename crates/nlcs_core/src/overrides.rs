@@ -19,6 +19,7 @@
 //!   from a live drawing's XDATA (so it survives a DWG save/reopen) is
 //!   Fase 2+ plugin work — out of scope here.
 
+use crate::layer_name::zonder_schaal;
 use crate::properties::Eigenschappen;
 use std::collections::HashMap;
 use std::path::Path;
@@ -182,6 +183,7 @@ pub struct GlobalOverrideStore {
     niet_plotten: HashMap<String, bool>,
 }
 
+/// Een keuze geldt voor de laag in elke schaal: `-A-200` leest en schrijft `-A`.
 impl GlobalOverrideStore {
     /// A missing file is not an error — it just means no overrides are
     /// recorded yet.
@@ -207,26 +209,26 @@ impl GlobalOverrideStore {
     }
 
     pub fn get(&self, layer_name: &str) -> Option<&PropertyOverride> {
-        self.overrides.get(layer_name)
+        self.overrides.get(zonder_schaal(layer_name))
     }
 
     pub fn set(&mut self, layer_name: &str, override_: PropertyOverride) {
-        self.overrides.insert(layer_name.to_string(), override_);
+        self.overrides.insert(zonder_schaal(layer_name).to_string(), override_);
     }
 
     /// Reset a layer back to the pure NLCS default by removing its recorded
     /// override. Returns whether an override existed.
     pub fn reset_to_default(&mut self, layer_name: &str) -> bool {
-        self.overrides.remove(layer_name).is_some()
+        self.overrides.remove(zonder_schaal(layer_name)).is_some()
     }
 
     /// De keuze "niet plotten" voor een laag, of `None` als die nooit is gemaakt.
     pub fn niet_plotten(&self, layer_name: &str) -> Option<bool> {
-        self.niet_plotten.get(layer_name).copied()
+        self.niet_plotten.get(zonder_schaal(layer_name)).copied()
     }
 
     pub fn zet_niet_plotten(&mut self, layer_name: &str, niet: bool) {
-        self.niet_plotten.insert(layer_name.to_string(), niet);
+        self.niet_plotten.insert(zonder_schaal(layer_name).to_string(), niet);
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (&str, &PropertyOverride)> {
@@ -266,6 +268,22 @@ impl PerDrawingOverrides {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keuze_geldt_voor_elke_schaal() {
+        let mut store = GlobalOverrideStore::default();
+        let rood = PropertyOverride {
+            kleur: Some(1),
+            ..Default::default()
+        };
+        store.set("N-WE-VH-GOOT-A-200", rood.clone());
+        store.zet_niet_plotten("N-WE-VH-GOOT-A", true);
+        assert_eq!(store.get("N-WE-VH-GOOT-A"), Some(&rood));
+        assert_eq!(store.get("N-WE-VH-GOOT-A-500"), Some(&rood));
+        assert_eq!(store.niet_plotten("N-WE-VH-GOOT-A-200"), Some(true));
+        assert!(store.reset_to_default("N-WE-VH-GOOT-A-500"));
+        assert!(store.is_empty());
+    }
 
     fn default_props() -> Eigenschappen {
         Eigenschappen {

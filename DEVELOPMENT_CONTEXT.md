@@ -4567,3 +4567,13 @@ van nu later niet opnieuw gedownload hoeft te worden. Eerst vragen wat er misgin
   als punt heeft 5.0.2 geen symbool.
 - Alle tests met een andere versie: `NLCS_VERSIE=5.0.2 cargo test -p nlcs_ocs_plugin`. Tests die een waarde uit
   5.2 noemen, vallen dan af; de rest wijst op echte verschillen.
+
+### Schaal in de laagnaam als keuze (2027-01-02)
+
+- Sinds v0.20.0 lieten we het schaalsegment altijd weg. Nu is het een vinkje op de tab Instellingen
+  (`schaal-in-laagnaam.txt`), standaard uit. §5.1.7 staat de schaal toe na A, S, T en M; G en V krijgen hem nooit en
+  Annotatief heeft geen vaste schaal.
+- Eigen afwijkingen (`GlobalOverrideStore`) en laagafspraken van het bedrijf gebruiken de naam zonder schaal als
+  sleutel. Anders zou een eigen kleur wegvallen zodra iemand het vinkje aanzet. `laag_standaard` las "200" als element.
+- De ondergronden (BGT, KLIC enzovoort) en de legenda volgen het vinkje niet.
+- Match vergelijkt zonder schaal en tekent daarna op de naam die bij het vinkje hoort.

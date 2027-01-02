@@ -7,6 +7,7 @@ use ocs_plugin_api::dialog::TextStyle;
 const ICOON_MAAT: f32 = 36.0;
 pub(super) const TEKEN_MAAT: f32 = 18.0;
 pub(super) const ICOON_BEDRIJF: &str = r##"<path d="M5.5 19V5.5h7.5V19M13 10h5.5v9M4 19h16M8 9h2.5M8 12.5h2.5M8 16h2.5M15.8 13v0M15.8 16v0"/>"##;
+pub(super) const SCHAAL: &str = "schaal_in_laagnaam";
 const UITLEG: &[u8] = include_bytes!("../assets/uitleg/bedrijfsmap.pdf");
 const UITLEG_NAAM: &str = "Bedrijfsmap inrichten.pdf";
 
@@ -189,6 +190,11 @@ fn tekenkaart() -> DialogControl {
                 "Stijl van de legenda...",
                 Some(legendastijl::CMD_LEGENDA_STIJL),
             ),
+            DialogControl::Checkbox {
+                id: SCHAAL.to_string(),
+                label: "Schaal in de laagnaam, zoals -M-200".to_string(),
+                default: false,
+            },
         ],
     )
 }

@@ -173,9 +173,10 @@ bruikbaar voor NLCS-werk. Dit project is open source en blijft dat.
   zichtbaar** (NLCS 5.2 noemt dit `SD`, tegenover `S` in bovenaanzichten).
   Bij invoegen volgt de schaalfactor uit de naam (Formele beschrijving NLCS
   §5.2.3): `-SO` heeft een vaste maat op papier (0,2 bij 1:200 in meters),
-  de rest is op ware grootte getekend (factor 1). De schaal komt niet in de
-  laagnaam: een symboollaag eindigt op `-S` (NLCS §5.1.6/§5.1.7 maakt het
-  schaalsegment optioneel). De symbolenlijst volgt de
+  de rest is op ware grootte getekend (factor 1). De schaal komt alleen in de
+  laagnaam als je dat aanzet bij **Instellingen**: dan eindigen nieuwe lagen
+  met symbolen, arceringen, tekst en maten op bijvoorbeeld `-S-200` of
+  `-M-200` (NLCS §5.1.7). De symbolenlijst volgt de
   gekozen **Status**: Nieuw toont de onvoorvoegde symbolen, Bestaand/
   Vervallen/Tijdelijk de bijpassende `B-`/`V-`/`T-`varianten (met terugval
   op de onvoorvoegde als die statusvariant ontbreekt).

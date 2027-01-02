@@ -159,7 +159,7 @@ use acadrust::render::{compile as compile_scene, CompileOptions, DrawPath};
 use acadrust::types::Vector3;
 use nlcs_core::eigen_object::EigenObject;
 use nlcs_core::hatch::Arcering;
-use nlcs_core::layer_name::LayerName;
+use nlcs_core::layer_name::{splits_schaal, zonder_schaal, LayerName};
 use nlcs_core::object::ObjectTree;
 use nlcs_core::overrides::{effective_properties, GlobalOverrideStore};
 use nlcs_core::properties::Vulkleur;
@@ -964,7 +964,10 @@ struct LaagStandaard {
 
 fn laag_standaard(spec: &LayerSpec) -> Option<LaagStandaard> {
     let status = status_by_code(spec.status_code)?;
-    let element = spec.layer_name.rsplit('-').next().unwrap_or_default();
+    let element = zonder_schaal(&spec.layer_name)
+        .rsplit('-')
+        .next()
+        .unwrap_or_default();
     let nlcs = spec
         .obj
         .eigenschappen
@@ -1577,6 +1580,20 @@ fn bewaar_maat_associatief(aan: bool) -> std::io::Result<()> {
         std::fs::create_dir_all(map)?;
     }
     std::fs::write(pad, if aan { "aan" } else { "uit" })
+}
+
+/// Of de gekozen schaal achter de laagnaam komt, waar §5.1.7 dat toestaat.
+fn schaal_in_laagnaam_path() -> PathBuf {
+    settings_dir().join("schaal-in-laagnaam.txt")
+}
+
+fn laad_schaal_in_laagnaam() -> bool {
+    std::fs::read_to_string(schaal_in_laagnaam_path()).is_ok_and(|tekst| tekst.trim() == "aan")
+}
+
+fn bewaar_schaal_in_laagnaam(aan: bool) -> std::io::Result<()> {
+    std::fs::create_dir_all(settings_dir())?;
+    std::fs::write(schaal_in_laagnaam_path(), if aan { "aan" } else { "uit" })
 }
 
 fn load_vakdiscipline_overrides(path: &Path) -> HashMap<String, Vec<String>> {
@@ -4288,6 +4305,7 @@ struct WizardState {
     maatvoering_cursief: bool,
     maatvoering_maskeren: bool,
     maatvoering_associatief: bool,
+    schaal_in_laagnaam: bool,
     maatvoering_lengtedecimalen: i16,
     maatvoering_hoekdecimalen: i16,
     /// Object ids parallel to the "object" Choice's current options.
@@ -4421,6 +4439,7 @@ impl Default for WizardState {
             maatvoering_cursief: false,
             maatvoering_maskeren: false,
             maatvoering_associatief: false,
+            schaal_in_laagnaam: false,
             maatvoering_lengtedecimalen: 2,
             maatvoering_hoekdecimalen: 2,
             object_ids: Vec::new(),
@@ -5839,6 +5858,14 @@ impl NlcsOpentoolPlugin {
         // Hoofdgroep one it replaced. See DEVELOPMENT_CONTEXT.md.
         state.vakdiscipline_overrides = load_vakdiscipline_overrides(&vakdiscipline_store_path());
         state.wizard.maatvoering_associatief = laad_maat_associatief();
+        state.wizard.schaal_in_laagnaam = laad_schaal_in_laagnaam();
+        host.update_panel(
+            PANEL_ID,
+            HashMap::from([(
+                instellingen::SCHAAL.to_string(),
+                DialogValue::Bool(state.wizard.schaal_in_laagnaam),
+            )]),
+        );
         state.wizard.arcering_associatief = arcering::laad_vinkje(arcering::ASSOCIATIEF[0], true);
         state.wizard.arcering_los = arcering::laad_vinkje(arcering::LOS[0], false);
         Self::toon_versie(host);
@@ -8175,6 +8202,10 @@ impl NlcsOpentoolPlugin {
             "Per vakdiscipline aanvinken welke hoofdgroepen zichtbaar zijn, en meters of millimeters kiezen.",
         )
         .with_tooltip(
+            instellingen::SCHAAL,
+            "Voor nieuwe lagen met symbolen, arceringen, tekst en maten.",
+        )
+        .with_tooltip(
             "legendastijl_open",
             "Titel, maten, volgorde, eigen omschrijvingen en vaste kleuren van de legenda.",
         )
@@ -8765,6 +8796,9 @@ impl NlcsOpentoolPlugin {
             }
             (id, "change", Some(DialogValue::Bool(on))) if arcering::LOS.contains(&id) => {
                 state.wizard.arcering_los = on;
+            }
+            (instellingen::SCHAAL, "change", Some(DialogValue::Bool(on))) => {
+                state.wizard.schaal_in_laagnaam = on;
             }
             ("maatvoering_associatief", "change", Some(DialogValue::Bool(on))) => {
                 state.wizard.maatvoering_associatief = on;
@@ -11152,23 +11186,20 @@ impl NlcsOpentoolPlugin {
             _ => {}
         }
 
-        // Zelfde laag, anders is het geen match. Het schaaldeel laat de tool
-        // altijd weg.
+        // Zelfde laag, anders is het geen match. Het schaaldeel volgt de
+        // instelling van de gebruiker.
         let spec = Self::compose_layer(state)?;
-        let zonder_schaal = LayerName {
-            schaal: None,
-            ..laag.clone()
-        }
-        .to_layer_string();
-        if !spec.layer_name.eq_ignore_ascii_case(&zonder_schaal) {
+        let zelfde =
+            zonder_schaal(&spec.layer_name).eq_ignore_ascii_case(zonder_schaal(laagnaam));
+        if !zelfde {
             return Err(format!(
                 "laag '{laagnaam}' kan de tool niet maken (wel '{}'). Er is niets overgenomen.",
                 spec.layer_name
             ));
         }
-        if laag.schaal.is_some() {
+        if !spec.layer_name.eq_ignore_ascii_case(laagnaam) {
             opmerkingen.push(format!(
-                "de schaal in de laagnaam vervalt; u tekent op laag '{}'.",
+                "de schaal in de laagnaam volgt uw instelling; u tekent op laag '{}'.",
                 spec.layer_name
             ));
         }
@@ -12645,14 +12676,10 @@ impl NlcsOpentoolPlugin {
                     .to_string(),
             );
         }
-        // v0.20.0: NLCS §5.1.6/§5.1.7 zegt dat de SCHAAL optioneel aan
-        // A/S/T/M mag worden toegevoegd als er sprake is van schaal-
-        // afhankelijke of schaalonafhankelijke weergave. Wij laten het
-        // optionele schaalsegment voortaan weg (de gebruiker wil geen
-        // "-200" achter een symboollaag). De Schaal-keuzelijst blijft wel
-        // de symboolinvoegfactor bepalen.
-        let _ = schaal;
-        let schaal: Option<&str> = None;
+        // §5.1.7: de schaal mag achter A, S, T en M, en is een vrije keuze.
+        // Standaard uit; de gebruiker zet hem aan bij Instellingen.
+        let mag = variant.is_some_and(|v| v.starts_with(['A', 'S', 'T', 'M']));
+        let schaal = schaal.filter(|_| mag && state.wizard.schaal_in_laagnaam);
 
         // The LayerName building still checks the combination and optional
         // schaal semantics; the V fill colour is validated here because a
@@ -15000,6 +15027,14 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                             ids.map(|id| (id.to_string(), DialogValue::Bool(aan)))
                                 .into(),
                         );
+                    }
+                    if control_id == instellingen::SCHAAL && action == "change" {
+                        if let Err(err) = bewaar_schaal_in_laagnaam(state.wizard.schaal_in_laagnaam)
+                        {
+                            host.push_error(&format!(
+                                "Open NLCS Studio: kon de keuze voor de schaal niet opslaan: {err}"
+                            ));
+                        }
                     }
                     if control_id == "maatvoering_associatief" && action == "change" {
                         if let Err(err) =
@@ -20601,6 +20636,89 @@ mod tests {
         NlcsOpentoolPlugin::ensure_nlcs_maatvoering_stijl(stijl, &mut host).unwrap();
         assert!(host.run_commands.is_empty(), "{:?}", host.run_commands);
         assert_eq!(host.current_styles.len(), 3);
+    }
+
+    /// De schaal komt alleen achter A, S, T en M, en alleen als de gebruiker dat wil.
+    #[test]
+    fn schaal_in_de_laagnaam_als_de_gebruiker_dat_wil() {
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        plugin.dispatch(&mut host, CMD_LAAG);
+        let goot = object_tree()
+            .iter()
+            .find(|o| o.hoofdgroep == "VH" && o.omschrijving == "GOOT")
+            .unwrap();
+        let schaal = |noemer| {
+            let gelijk = |(_, waarde): &(&str, Option<&str>)| *waarde == noemer;
+            SCHAAL_UI.iter().position(gelijk).unwrap()
+        };
+        let naam = |plugin: &NlcsOpentoolPlugin, mode, element: &str, noemer| {
+            let mut state = plugin.state.lock().unwrap();
+            state.wizard.active_mode = Some(mode);
+            state.wizard.object_ids = vec![goot.id.clone()];
+            state.wizard.object_index = 0;
+            state.wizard.variant_codes = vec![element.to_string()];
+            state.wizard.variant_index = 0;
+            state.wizard.schaal_index = schaal(noemer);
+            NlcsOpentoolPlugin::compose_layer(&state).unwrap().layer_name
+        };
+        let m200 = Some("200");
+        assert_eq!(
+            naam(&plugin, DrawMode::Maatvoering, "M", m200),
+            "N-WE-VH-GOOT-M"
+        );
+        let vink = |plugin: &mut NlcsOpentoolPlugin, host: &mut RecordingHost, aan| {
+            plugin.on_notification_with_host(
+                host,
+                None,
+                HostNotification::PanelAction {
+                    panel_id: PANEL_ID.to_string(),
+                    control_id: instellingen::SCHAAL.to_string(),
+                    action: "change".to_string(),
+                    value: Some(DialogValue::Bool(aan)),
+                },
+            );
+            assert_eq!(laad_schaal_in_laagnaam(), aan);
+        };
+        vink(&mut plugin, &mut host, true);
+        for (mode, element, noemer, goed) in [
+            (DrawMode::Maatvoering, "M", m200, "N-WE-VH-GOOT-M-200"),
+            (DrawMode::Tekst, "", Some("1000"), "N-WE-VH-GOOT-T25-1000"),
+            (DrawMode::Arcering, "A", m200, "N-WE-VH-GOOT-A-200"),
+            (DrawMode::Symbolen, "S", m200, "N-WE-VH-GOOT-S-200"),
+            (DrawMode::Geometrie, "G", m200, "N-WE-VH-GOOT-G"),
+            (DrawMode::Vlakvulling, "", m200, "N-WE-VH-GOOT-V"),
+            (DrawMode::Maatvoering, "M", None, "N-WE-VH-GOOT-M"),
+        ] {
+            let laag = naam(&plugin, mode, element, noemer);
+            assert_eq!(laag, goed);
+            assert!(controle::beoordeel_naam(&laag).is_ok(), "{laag}");
+        }
+        vink(&mut plugin, &mut host, false);
+        assert_eq!(
+            naam(&plugin, DrawMode::Maatvoering, "M", m200),
+            "N-WE-VH-GOOT-M"
+        );
+    }
+
+    /// Een laag met schaal heeft dezelfde kleur, dikte en lijntype als zonder.
+    #[test]
+    fn schaal_verandert_de_eigenschappen_niet() {
+        for obj in object_tree().iter().filter(|obj| obj.hoofdgroep == "VH") {
+            for element in obj.elementen.iter().filter(|e| e.starts_with(['A', 'S'])) {
+                let hoort = |schaal: &str| {
+                    let spec = LayerSpec {
+                        status_label: "Bestaand",
+                        status_code: "B",
+                        obj,
+                        layer_name: format!("B-WE-VH-{}-{element}{schaal}", obj.omschrijving),
+                        vlakvulling: false,
+                    };
+                    laag_standaard(&spec).map(|standaard| standaard.nlcs)
+                };
+                assert_eq!(hoort("-200"), hoort(""), "{} {element}", obj.omschrijving);
+            }
+        }
     }
 
     /// Het vinkje Associatief zet DIMASSOC in de tekening en blijft bewaard.

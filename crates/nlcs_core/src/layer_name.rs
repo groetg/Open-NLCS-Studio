@@ -362,9 +362,28 @@ impl LayerName {
     }
 }
 
+/// `M-200`: wat er voor de schaal staat, en de schaal (§5.1.7).
+pub fn splits_schaal(tekst: &str) -> Option<(&str, &str)> {
+    let (voor, schaal) = tekst.rsplit_once('-')?;
+    let getal = !schaal.is_empty() && schaal.chars().all(|c| c.is_ascii_digit());
+    getal.then_some((voor, schaal))
+}
+
+/// De laagnaam zonder schaal. Afspraken over een laag gelden voor elke schaal.
+pub fn zonder_schaal(laagnaam: &str) -> &str {
+    splits_schaal(laagnaam).map_or(laagnaam, |(voor, _)| voor)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn schaal_van_de_laagnaam_af() {
+        assert_eq!(zonder_schaal("N-WE-VH-GOOT-S-200"), "N-WE-VH-GOOT-S");
+        assert_eq!(zonder_schaal("N-WE-VH-GOOT_100X200-G"), "N-WE-VH-GOOT_100X200-G");
+        assert_eq!(splits_schaal("M-"), None);
+    }
 
     #[test]
     fn builds_the_documented_example() {

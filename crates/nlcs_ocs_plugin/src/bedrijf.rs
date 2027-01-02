@@ -260,7 +260,7 @@ pub fn verwijder_objecten(map: &Path, weg: impl Fn(&EigenObject) -> bool) -> Res
 }
 
 fn laagbestand(map: &Path, laag: &str) -> PathBuf {
-    map.join("lagen").join(format!("{laag}.json"))
+    map.join("lagen").join(format!("{}.json", nlcs_core::layer_name::zonder_schaal(laag)))
 }
 
 /// De afspraak over een laag; een onleesbaar bestand telt niet.

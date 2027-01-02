@@ -435,13 +435,6 @@ pub(super) struct Naam {
     aanvulling: Option<String>,
 }
 
-/// `M-200`: wat er voor de schaal staat, en de schaal.
-pub(super) fn zonder_schaal(tekst: &str) -> Option<(&str, &str)> {
-    let (voor, schaal) = tekst.rsplit_once('-')?;
-    let getal = !schaal.is_empty() && schaal.chars().all(|c| c.is_ascii_digit());
-    getal.then_some((voor, schaal))
-}
-
 /// Het element achteraan. `LayerName::parse` kent de vlakvormende elementen
 /// (GV, SV, T**V, §5.1.5) niet; `Err` is een element dat niet bestaat.
 fn element_van(laag: &mut LayerName) -> Result<String, String> {
@@ -458,7 +451,7 @@ fn element_van(laag: &mut LayerName) -> Result<String, String> {
         return Ok(std::mem::take(&mut laag.object));
     }
     // Daarachter mag nog een schaal staan (§5.1.7): N-WE-VH-M-200.
-    if let Some((element, schaal)) = zonder_schaal(&laag.object) {
+    if let Some((element, schaal)) = splits_schaal(&laag.object) {
         if markering(element).is_some_and(|naam| op_naam("ZZ", &naam).is_some()) {
             let element = element.to_string();
             laag.schaal = Some(schaal.to_string());
