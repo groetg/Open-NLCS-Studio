@@ -4591,6 +4591,8 @@ enum Aangewezen {
     StatusKeuze(&'static str, &'static str),
     /// Uit `StatusDialoog` als er al een selectie was, of na het selecteren.
     Status(status::StatusOpdracht),
+    /// Na het selecteren voor Arceringen losmaken.
+    ArceringenLos(Vec<Handle>),
     /// Uit `StijlDialoog`.
     Stijl(Box<stijl::StijlOpdracht>),
     /// "Wijs aan" in `StijlDialoog`, en daarna het object.
@@ -13996,7 +13998,7 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 true
             }
             arcering::CMD_LOSMAKEN => {
-                Self::maak_arceringen_los(&mut self.state.lock().unwrap(), host);
+                Self::start_losmaken(&mut self.state.lock().unwrap(), host);
                 true
             }
             CMD_BEDRIJF_LAAG => {
@@ -14778,6 +14780,9 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                     Self::selecteer_voor_status(state, host, van, naar)
                 }
                 Some(Aangewezen::Status(opdracht)) => Self::wijzig_status(state, host, &opdracht),
+                Some(Aangewezen::ArceringenLos(handles)) => {
+                    Self::maak_arceringen_los(state, host, &handles)
+                }
                 Some(Aangewezen::Stijl(opdracht)) => Self::neem_stijl_over(state, host, &opdracht),
                 Some(Aangewezen::StijlWijsAan(concept)) => {
                     Self::wijs_stijl_aan(state, host, *concept)
@@ -21810,12 +21815,11 @@ mod tests {
         ));
     }
 
-    /// Alle arceringen in de tekening los: alleen wat meer vlakken heeft, niet op
-    /// een laag op slot en niet in een blok.
+    /// Alleen gekozen arceringen met meer vlakken gaan los, niet op een laag op slot.
     #[test]
-    fn tool_maakt_alle_arceringen_los() {
+    fn tool_maakt_gekozen_arceringen_los() {
         use acadrust::entities::{BoundaryEdge, BoundaryPath, Hatch, PolylineEdge};
-        let plugin = NlcsOpentoolPlugin::default();
+        let mut plugin = NlcsOpentoolPlugin::default();
         let mut host = RecordingHost::default();
         let mut slot = acadrust::tables::Layer::new("SLOT");
         slot.flags.locked = true;
@@ -21844,10 +21848,17 @@ mod tests {
             handle
         };
         let samen = zet(&[0.0, 20.0, 40.0], "0", None);
-        zet(&[0.0], "0", None);
-        zet(&[0.0, 20.0], "SLOT", None);
+        let los = zet(&[0.0], "0", None);
+        let slot = zet(&[0.0, 20.0], "SLOT", None);
         zet(&[0.0, 20.0], "0", Some(blok));
+        zet(&[0.0, 20.0], "0", None); // niet gekozen
         assert!(plugin.dispatch(&mut host, arcering::CMD_LOSMAKEN));
+        assert!(host.updated_entities.is_empty());
+        let mut kiezer = host.interactive.take().expect("eerst selecteren");
+        kiezer.on_selection_complete(vec![samen, los, slot]);
+        assert!(matches!(kiezer.on_enter(), CommandStep::Done));
+        let klaar = HostNotification::CommandStateChanged { command: None, tab_id: 0 };
+        plugin.on_notification_with_host(&mut host, None, klaar);
         assert_eq!(host.added_entities.len(), 2);
         let gewijzigd: Vec<Handle> = host.updated_entities.iter().map(|e| e.common().handle).collect();
         assert_eq!(gewijzigd, [samen]);
@@ -27264,7 +27275,7 @@ mod tests {
             (hoogte.tag.as_str(), hoogte.value.as_str()),
             ("HOOGTE", "1,05")
         );
-        assert_eq!(hoogte.common.layer, "B-BH-OG-HOOGTEPUNT-T18");
+        assert_eq!(hoogte.common.layer, "B-BH-OG-HOOGTEPUNT_AHN4-T18");
         // 1,8 mm op 1:200, boven het kruisje.
         assert!((hoogte.height - 0.36).abs() < 1e-9, "{}", hoogte.height);
         assert!((hoogte.insertion_point.x - 121_005.0).abs() < 1e-6);
@@ -27281,8 +27292,8 @@ mod tests {
         let Some(EntityType::Insert(punt)) = host.doc.get_entity(handles[0]) else {
             panic!()
         };
-        assert_eq!(punt.common.layer, "V-BH-OG-HOOGTEPUNT-S");
-        assert_eq!(punt.attributes[0].common.layer, "V-BH-OG-HOOGTEPUNT-T18");
+        assert_eq!(punt.common.layer, "V-BH-OG-HOOGTEPUNT_AHN4-S");
+        assert_eq!(punt.attributes[0].common.layer, "V-BH-OG-HOOGTEPUNT_AHN4-T18");
         assert!(prikker.prompt().contains("1,05 m NAP"));
         let water = prikker.on_point([121_018.0, 487_018.0, 0.0]);
         assert!(matches!(water, CommandStep::NeedPoint));

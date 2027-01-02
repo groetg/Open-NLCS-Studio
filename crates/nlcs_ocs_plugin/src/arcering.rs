@@ -11,7 +11,6 @@ use crate::{NlcsOpentoolPlugin, PluginState};
 use acadrust::entities::{BoundaryEdge, BoundaryPath, EntityType, Hatch};
 use acadrust::types::{Vector2, Vector3};
 use ocs_plugin_api::host::{DrawOrderPlacement, Handle, HostApi};
-use std::collections::HashSet;
 use std::time::Duration;
 
 /// De ids van de vinkjes: per modus een, met dezelfde keuze erachter.
@@ -357,26 +356,43 @@ impl NlcsOpentoolPlugin {
         host.end_undo_group();
     }
 
-    /// Geeft in de hele tekening elk vlak zijn eigen arcering, ook in layouts.
-    /// Eén stap voor Ongedaan maken.
-    pub(crate) fn maak_arceringen_los(state: &mut PluginState, host: &mut dyn HostApi) {
+    /// Met wat er al geselecteerd is, en anders laat het de gebruiker kiezen.
+    pub(crate) fn start_losmaken(state: &mut PluginState, host: &mut dyn HostApi) {
+        *state.wizard.aangewezen.lock().unwrap() = None;
+        let gekozen = host.selection();
+        let doc = host.document();
+        let is_arcering = |h: &Handle| matches!(doc.get_entity(*h), Some(EntityType::Hatch(_)));
+        if gekozen.iter().any(is_arcering) {
+            return Self::maak_arceringen_los(state, host, &gekozen);
+        }
+        let _ = host.set_selection(&[]);
+        host.start_interactive(Box::new(crate::SelectieKiezer {
+            vraag: "NLCS arceringen losmaken: selecteer de arceringen en druk op Enter. ALL \
+                    kiest alles"
+                .to_string(),
+            klaar: Box::new(crate::Aangewezen::ArceringenLos),
+            direct: false,
+            gekozen: Vec::new(),
+            keuze: std::sync::Arc::clone(&state.wizard.aangewezen),
+        }));
+    }
+
+    /// Geeft elk vlak van de gekozen arceringen zijn eigen arcering; andere objecten
+    /// tellen niet mee. Eén stap voor Ongedaan maken.
+    pub(crate) fn maak_arceringen_los(
+        state: &mut PluginState,
+        host: &mut dyn HostApi,
+        gekozen: &[Handle],
+    ) {
+        let mut arceringen = 0;
         let (mut delen, mut op_slot, mut annotatief) = (Vec::new(), 0, 0);
         {
             let doc = host.document();
-            // Niet in een blok of onderlegger: dat verandert elke plek waar die staat.
-            let ruimtes: HashSet<Handle> = doc
-                .block_records
-                .iter()
-                .filter(|r| r.is_layout() || r.is_model_space() || r.is_paper_space())
-                .map(|r| r.handle)
-                .collect();
-            for entiteit in doc.entities() {
+            for entiteit in gekozen.iter().filter_map(|h| doc.get_entity(*h)) {
                 let EntityType::Hatch(hatch) = entiteit else {
                     continue;
                 };
-                if !ruimtes.contains(&hatch.common.owner_handle) {
-                    continue;
-                }
+                arceringen += 1;
                 let Some(los) = gesplitst(hatch) else {
                     continue;
                 };
@@ -415,7 +431,9 @@ impl NlcsOpentoolPlugin {
             1 => format!("NLCS arceringen: 1 arcering is nu {naar} losse arceringen."),
             _ => format!("NLCS arceringen: {van} arceringen zijn nu {naar} losse arceringen."),
         };
-        if van + op_slot + annotatief + mislukt == 0 {
+        if arceringen == 0 {
+            melding.push_str(" Er zit geen arcering in de selectie.");
+        } else if van + op_slot + annotatief + mislukt == 0 {
             melding.push_str(" Elk vlak heeft al een eigen arcering.");
         }
         for (aantal, reden) in [

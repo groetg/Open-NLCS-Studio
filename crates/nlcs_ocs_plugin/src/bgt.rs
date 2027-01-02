@@ -823,11 +823,18 @@ impl Taak {
                                 binnen.1.extend(nieuw);
                                 binnen.0
                             };
-                            if klaar.is_multiple_of(10) && !self.stop.load(Ordering::Relaxed) {
-                                let _ = self.sender.request(PluginRequest::PushInfo(format!(
-                                    "NLCS BGT: {klaar} van de {} soorten opgehaald.",
+                            if klaar.is_multiple_of(5) && !self.stop.load(Ordering::Relaxed) {
+                                let tekst = format!(
+                                    "BGT: bezig met downloaden, {klaar} van de {} soorten opgehaald.",
                                     kern::COLLECTIES.len()
-                                )));
+                                );
+                                let _ = self.sender.request(PluginRequest::UpdatePanel {
+                                    panel_id: wachttitel(self.bron),
+                                    values: HashMap::from([(
+                                        VOORTGANG.to_string(),
+                                        DialogValue::Text(tekst),
+                                    )]),
+                                });
                             }
                         }
                         Err(e) => {
@@ -855,8 +862,15 @@ impl Taak {
     }
 }
 
-/// Houdt de tekening vast tot de download klaar is. Esc of een ander commando
-/// stopt de download.
+fn wachttitel(bron: Bron) -> String {
+    format!("{} wordt gedownload", bron.naam())
+}
+
+/// De regel in het wachtvenster die tijdens het downloaden verandert.
+const VOORTGANG: &str = "wacht_voortgang";
+
+/// Houdt de tekening vast tot de download klaar is, met een venster erbij. Stoppen,
+/// Esc of een ander commando stopt de download.
 pub(super) struct BgtWacht {
     pub bron: Bron,
     pub stop: Arc<AtomicBool>,
@@ -874,6 +888,32 @@ impl InteractiveCommand for BgtWacht {
             "NLCS {}: bezig met downloaden, een ogenblik. Esc stopt",
             self.bron.naam()
         )
+    }
+
+    fn modal_dialog(&self) -> Option<DialogDef> {
+        Some(
+            DialogDef::new(wachttitel(self.bron))
+                // De host toont de eerste knop altijd, en Enter drukt hem niet in.
+                .submit_label("Stoppen")
+                .cancel_label("")
+                .width(420.0)
+                .with_control(DialogControl::Label {
+                    id: VOORTGANG.to_string(),
+                    text: format!(
+                        "{}: bezig met downloaden, een ogenblik geduld.",
+                        self.bron.naam()
+                    ),
+                    align_h: None,
+                })
+                .with_control(DialogControl::InfoText {
+                    text: "Dit venster sluit vanzelf als het klaar is.".to_string(),
+                    align_h: None,
+                }),
+        )
+    }
+
+    fn on_dialog_response(&mut self, _antwoord: DialogResponse) -> CommandStep {
+        CommandStep::Cancel
     }
 
     fn on_point(&mut self, _pt: [f64; 3]) -> CommandStep {
@@ -1868,6 +1908,22 @@ pub(super) fn proefbomen(bomen: &[(&str, [f64; 2])]) -> BgtOpdracht {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wachtvenster_stopt_alleen_met_de_knop() {
+        let stop = Arc::new(AtomicBool::new(false));
+        let mut wacht = BgtWacht {
+            bron: Bron::Ahn,
+            stop: Arc::clone(&stop),
+        };
+        let venster = wacht.modal_dialog().unwrap();
+        assert_eq!(venster.title, "AHN wordt gedownload");
+        assert!(matches!(wacht.on_enter(), CommandStep::NeedPoint));
+        let antwoord = wacht.on_dialog_response(DialogResponse::Cancelled);
+        assert!(matches!(antwoord, CommandStep::Cancel));
+        drop(wacht);
+        assert!(stop.load(Ordering::Relaxed));
+    }
 
     #[test]
     fn actualiteit_uit_de_registratie() {

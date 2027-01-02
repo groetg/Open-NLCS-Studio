@@ -33,6 +33,8 @@ pub(super) enum Keuze {
 #[derive(Debug, Clone, PartialEq)]
 struct Nieuw {
     bron: &'static str,
+    /// Bij het AHN: welke versie, zie `herkomst::Download`.
+    versie: &'static str,
     /// Bij de KLIC: het nummer van de melding. Die heeft geen gebied.
     melding: Option<String>,
     gebied: Kader,
@@ -48,6 +50,7 @@ fn sleutel(soort: &str, nummer: &str, plek: &str) -> String {
 fn nieuw_van(import: &Aangewezen) -> Option<Nieuw> {
     let uit_gebied = |bron: bron::Bron, gebied: &bgt::Gebied| Nieuw {
         bron: bron.naam(),
+        versie: "",
         melding: None,
         gebied: [gebied.min[0], gebied.min[1], gebied.max[0], gebied.max[1]],
         niet_getekend: HashSet::new(),
@@ -63,11 +66,13 @@ fn nieuw_van(import: &Aangewezen) -> Option<Nieuw> {
             ..uit_gebied(opdracht.bron, &opdracht.gebied)
         }),
         // Wie zelf punten aanklikt, haalt geen raster op.
-        Aangewezen::Ahn(opdracht) => opdracht
-            .rastergebied()
-            .map(|gebied| uit_gebied(bron::Bron::Ahn, gebied)),
+        Aangewezen::Ahn(opdracht) => opdracht.rastergebied().map(|gebied| Nieuw {
+            versie: opdracht.versie(),
+            ..uit_gebied(bron::Bron::Ahn, gebied)
+        }),
         Aangewezen::Klic(opdracht) => Some(Nieuw {
             bron: "KLIC",
+            versie: "",
             melding: Some(opdracht.meldnummer().to_string()),
             gebied: [0.0; 4],
             niet_getekend: HashSet::new(),
@@ -201,7 +206,8 @@ impl Gevonden {
         let rij = |sleutel: &str| rijen.get(sleutel).copied().unwrap_or_default();
         let hoort_erbij = match &nieuw.melding {
             Some(nummer) => rij("melding").split(" van ").next() == Some(nummer.as_str()),
-            None => rij("bron") == nieuw.bron,
+            // Een andere versie van het AHN is een andere meting, om te vergelijken.
+            None => rij("bron") == nieuw.bron && rij("versie") == nieuw.versie,
         };
         if !hoort_erbij {
             return None;
@@ -1041,6 +1047,11 @@ mod tests {
         let mut proef = Proef::met(Aangewezen::Ahn(Box::new(ahn::proefhoogtes(Some(5.0)))));
         proef.importeer(Aangewezen::Ahn(Box::new(ahn::proefhoogtes(None))));
         assert!(proef.venster().is_none());
+        // Een andere versie is een andere meting, op een eigen laag.
+        proef.importeer(Aangewezen::Ahn(Box::new(ahn::proefversie("AHN6"))));
+        assert!(proef.venster().is_none());
+        proef.importeer(Aangewezen::Ahn(Box::new(ahn::proefversie("AHN6"))));
+        assert!(proef.venster().is_some());
     }
 
     /// Een download van vóór het kenmerk wordt gemeld, maar nooit gewist.

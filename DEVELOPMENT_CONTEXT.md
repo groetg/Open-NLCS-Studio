@@ -4653,9 +4653,9 @@ oude weg, in dezelfde stap voor Ctrl+Z (`sluit_import`).
 
 ### Arceringen losmaken (2027-01-02)
 
-- `NLCS_ARCERINGEN_LOSMAKEN` splitst met dezelfde `gesplitst` als het vinkje Los per vlak, in het model en de layouts. De
-  host zet een nieuw object bij zijn eigenaar (`add_entities_where_owned`), dus een layout hoeft niet open te staan.
-- Blokken en onderleggers blijven ongemoeid. Annotatief ook: de schalen hangen aan het origineel, de andere delen zouden
+- `NLCS_ARCERINGEN_LOSMAKEN` splitst met dezelfde `gesplitst` als het vinkje Los per vlak, maar alleen wat de gebruiker
+  selecteert (wens Guido: veiliger dan de hele tekening). Een selectie vooraf telt ook.
+- Annotatief blijft ongemoeid: de schalen hangen aan het origineel, de andere delen zouden
   ze kwijtraken. Een laag op slot weigert de host; die arceringen worden geteld en gemeld.
 - Nagekeken op een kopie van een echte tekening: 20 arceringen werden 67, zonder verschil in beeld, en één keer Ctrl+Z
   draait alles terug.
@@ -4669,4 +4669,15 @@ oude weg, in dezelfde stap voor Ctrl+Z (`sluit_import`).
 - Nagekeken in v2026.53, in een lege tekening: 2,5 mm op papier, 0,5 m in het model bij 1:200, en een maat van dezelfde grootte.
 - De plugin neemt de laatste vaste schaal alleen over als de tekening nog op 1:1 staat. Een andere schaal heeft iemand zelf
   gekozen, en wisselen verandert wat er van bestaande annotatieve objecten te zien is.
+- De keuzelijst toont elke schaal één keer. In sjablonen staan `M_1:200`, `NLCS_M_1:200` en `1:1000` door elkaar; de huidige
+  blijft, en anders de naamreeks die het meest voorkomt. De tekening zelf verandert niet.
 - `ANNOSCALE` werkt op de ruimte waarin iemand staat; in een layout neemt de plugin niets vanzelf over.
+
+### AHN per versie en het wachtvenster (2027-01-02)
+
+- Elke AHN-versie heeft een eigen subobject, `HOOGTEPUNT_AHN6` (§3.4.1 staat dat toe; de controle noemt het een aanvulling).
+  Ook het blok is per versie, want de laag van de attribuutdefinitie zit erin. De dubbelcontrole vergelijkt alleen
+  dezelfde versie: een andere is een andere meting.
+- `BgtWacht` heeft nu een venster. In v2026.53 sluit de host het als het commando met ESC eindigt (nagekeken in de host).
+  De host toont de titel van een venster niet altijd en de eerste knop altijd; daarom staat de bron in de tekst en is
+  Stoppen de eerste knop. Enter drukt die niet in.

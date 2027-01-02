@@ -45,6 +45,31 @@ fn huidige(doc: &CadDocument) -> &str {
     &doc.header.current_annotation_scale
 }
 
+/// Elke schaal één keer. Met een sjabloon of ander werk komen vaak dubbele mee, zoals
+/// `M_1:200` naast `NLCS_M_1:200`. De huidige blijft, en anders de naamreeks die de
+/// tekening het meest gebruikt.
+fn zonder_dubbele(doc: &CadDocument) -> Vec<(String, f64, f64)> {
+    let voorvoegsel = |naam: &str| naam.rsplit_once("1:").map_or("", |(v, _)| v).to_string();
+    let alle = eigen_schalen(doc);
+    let mut reeksen: HashMap<String, usize> = HashMap::new();
+    for (naam, ..) in &alle {
+        *reeksen.entry(voorvoegsel(naam)).or_default() += 1;
+    }
+    let rang = |naam: &str| {
+        let is_huidige = naam.eq_ignore_ascii_case(huidige(doc));
+        (is_huidige, reeksen[&voorvoegsel(naam)])
+    };
+    let mut uit: Vec<(String, f64, f64)> = Vec::new();
+    for schaal in alle {
+        match uit.last_mut().filter(|vorige| vorige.1 == schaal.1) {
+            Some(vorige) if rang(&schaal.0) > rang(&vorige.0) => *vorige = schaal,
+            Some(_) => {}
+            None => uit.push(schaal),
+        }
+    }
+    uit
+}
+
 /// Wat 1 mm op papier is in een annotatieve stijl. De host vermenigvuldigt die met
 /// de schaal zoals de tekening hem bewaart, en daar zijn twee soorten van: 1:200 als
 /// 1 = 200 (oudere tekeningen) of in een tekening in meters als 1 = 0,2, met papier
@@ -86,7 +111,7 @@ pub(super) fn hoogte_in_model(doc: &CadDocument, stijl: &TekstStijl) -> f64 {
 
 /// De keuzes, met de huidige schaal van de tekening gekozen.
 fn keuzes(doc: &CadDocument) -> (Vec<String>, usize) {
-    let mut namen: Vec<String> = eigen_schalen(doc).into_iter().map(|s| s.0).collect();
+    let mut namen: Vec<String> = zonder_dubbele(doc).into_iter().map(|s| s.0).collect();
     if namen.is_empty() {
         let vast = SCHAAL_UI.iter().filter(|(_, noemer)| noemer.is_some());
         namen = vast.map(|(naam, _)| naam.to_string()).collect();
@@ -108,7 +133,7 @@ fn over_te_nemen(doc: &CadDocument, vast: f64) -> Option<String> {
     if vast == 1.0 || !(nu.is_empty() || noemer(nu) == Some(1.0)) {
         return None;
     }
-    let schalen = eigen_schalen(doc);
+    let schalen = zonder_dubbele(doc);
     let gelijk = schalen.into_iter().find(|(_, noemer, _)| *noemer == vast);
     Some(gelijk.map_or_else(|| format!("1:{vast}"), |(naam, ..)| naam))
 }
@@ -244,5 +269,29 @@ mod tests {
         let (namen, plek) = keuzes(&tekening(6, "1:200", &[]));
         assert_eq!(namen[plek], "1:200");
         assert!(namen.len() > 10 && !namen.contains(&"Annotatief".to_string()));
+    }
+
+    /// Zoals in een echte tekening, met drie naamreeksen door elkaar.
+    #[test]
+    fn elke_schaal_staat_een_keer_in_de_lijst() {
+        let eigen = [
+            ("M_1:200", 0.2),
+            ("M_1:500", 0.5),
+            ("M_1:1000", 1.0),
+            ("NLCS_M_1:200", 0.2),
+            ("1:1000", 1.0),
+        ];
+        let lijst = |nu| keuzes(&tekening(6, nu, &eigen));
+        let (namen, plek) = lijst("M_1:200");
+        assert_eq!(
+            (namen.join(" "), plek),
+            ("M_1:200 M_1:500 M_1:1000".into(), 0)
+        );
+        // De huidige schaal blijft altijd te zien.
+        let (namen, plek) = lijst("NLCS_M_1:200");
+        assert_eq!(
+            (namen.join(" "), plek),
+            ("NLCS_M_1:200 M_1:500 M_1:1000".into(), 0)
+        );
     }
 }

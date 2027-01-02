@@ -212,8 +212,8 @@ bruikbaar voor NLCS-werk. Dit project is open source en blijft dat.
 - **BGT downloaden** (tab Ondergrond): kies een gebied op de kaart of luchtfoto en zet de
   bestaande topografie van PDOK op NLCS-lagen, met NLCS-symbolen. De opmaak is per
   gebruiker of bedrijf in te stellen.
-- **Arceringen losmaken** (tab Tools): geeft elk vlak in de tekening een eigen arcering
-  (separate hatch), in één keer. Een gat blijft een gat.
+- **Arceringen losmaken** (tab Tools): geeft elk vlak van de gekozen arceringen een eigen arcering
+  (separate hatch). Een gat blijft een gat.
 - **Taluds** (tab Tools): taludlijnen tussen een kruin en een teen, in 2D of 3D, op de
   NLCS-lagen. Na een wijziging van de kruin of teen werkt u het talud bij met een
   dubbelklik.

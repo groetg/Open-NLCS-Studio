@@ -124,7 +124,7 @@ impl InteractiveCommand for StatusDialoog {
 
 /// De laag met een andere status; de rest van de naam blijft zoals hij is.
 /// `None` als het object niet in de NLCS-tabel of bij de eigen objecten staat;
-/// de eigen objecten van de BGT (`bgt::EIGEN`) kent de plugin zelf.
+/// de eigen objecten van de BGT (`bgt::EIGEN`) en de versies van het AHN kent de plugin zelf.
 pub(super) fn spec_voor(laag: &LayerName, code: &str) -> Option<LayerSpec> {
     let (status_label, status_code) = STATUS_UI.iter().copied().find(|(_, c)| *c == code)?;
     let element = laag.variant.as_deref().unwrap_or_default();
@@ -143,7 +143,9 @@ pub(super) fn spec_voor(laag: &LayerName, code: &str) -> Option<LayerSpec> {
     let mut eigen = met_naam(&laag.object);
     if eigen.is_empty() && laag.hoofdgroep == "OG" {
         let van_bgt = nlcs_core::bgt::EIGEN;
-        let (_, ouder) = van_bgt.iter().find(|(naam, _)| *naam == laag.object)?;
+        let bgt = van_bgt.iter().find(|(naam, _)| *naam == laag.object);
+        let ouder = bgt.map(|(_, ouder)| *ouder);
+        let ouder = ouder.or_else(|| ahn::ouder(&laag.object))?;
         eigen = met_naam(ouder);
     }
     eigen.sort_by_key(|obj| !heeft(obj));

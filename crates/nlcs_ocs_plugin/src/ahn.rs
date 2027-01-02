@@ -17,7 +17,7 @@ const ELLIPSIS: &str = "https://api.ellipsis-drive.com/v3/ogc/wcs";
 /// Een pixel is een halve meter.
 const PER_METER: f64 = 2.0;
 const MAX_PUNTEN: usize = 10_000;
-const HOOGTEPUNT: (&str, &str) = ("OG", "HOOGTEPUNT");
+const HOOGTEPUNT: &str = "HOOGTEPUNT";
 const SYMBOOL: &str = "SOG-HOOGTEPUNT-SO";
 /// Het symbool heeft zelf geen attribuut. Een eigen naam, want wie het symbool los
 /// plaatst krijgt het blok zoals de NLCS het levert.
@@ -105,6 +105,21 @@ const AHN4: usize = 3;
 
 pub(super) const AFSTANDEN: [usize; 6] = [1, 2, 5, 10, 25, 50];
 pub(super) const EERSTE_AFSTAND: usize = 2;
+
+/// Het object voor de laag: HOOGTEPUNT_AHN6. Zo staat elke meting op een eigen laag
+/// en zijn twee jaren te vergelijken. De NLCS staat zo'n eigen niveau toe (§3.4.1).
+fn object(versie: &str) -> String {
+    format!("{HOOGTEPUNT}_{versie}")
+}
+
+/// Het NLCS-object boven `object`, waar de laag zijn eigenschappen van krijgt.
+pub(super) fn ouder(object: &str) -> Option<&'static str> {
+    let versie = object.strip_prefix(HOOGTEPUNT)?.strip_prefix('_')?;
+    VERSIES
+        .iter()
+        .any(|v| !v.naam.is_empty() && v.naam == versie)
+        .then_some(HOOGTEPUNT)
+}
 
 /// De maaiveldhoogtes in een gebied, van linksboven naar rechtsonder. `NAN` waar
 /// geen maaiveld gemeten is, zoals onder gebouwen en op water.
@@ -230,6 +245,10 @@ pub(super) struct AhnOpdracht {
 impl AhnOpdracht {
     pub(super) fn rastergebied(&self) -> Option<&Gebied> {
         self.afstand.map(|_| &self.hoogtes.gebied)
+    }
+
+    pub(super) fn versie(&self) -> &'static str {
+        self.hoogtes.naam
     }
 }
 
@@ -358,8 +377,9 @@ impl NlcsOpentoolPlugin {
         let hoogtes = &opdracht.hoogtes;
         let per_meter = if units == 4 { 1000.0 } else { 1.0 };
         let mut lagen = Lagen::nieuw(state);
-        let laag = lagen.laag(state, host, HOOGTEPUNT, "S", None)?;
-        let tekstlaag = lagen.laag(state, host, HOOGTEPUNT, "T18", None)?;
+        let object = object(hoogtes.naam);
+        let laag = lagen.laag(state, host, ("OG", &object), "S", None)?;
+        let tekstlaag = lagen.laag(state, host, ("OG", &object), "T18", None)?;
         let symbolen = alle_symbolen();
         let (entry, factor, plan) = Self::ondergrondplan(SYMBOOL, &symbolen, units, schaal_index)?;
         let stijl = tekst_stijl_voor(units, schaal_index, 0, false)
@@ -388,7 +408,11 @@ impl NlcsOpentoolPlugin {
         attribuut.insertion_point = Vector3::new(0.0, 1.5 * letter, 0.0);
         attribuut.alignment_point = attribuut.insertion_point;
 
-        let naam = Self::direct_symbol_block_name(host.document(), Path::new(BLOK));
+        let naam = Self::direct_symbol_block_name(
+            host.document(),
+            // Per versie, want de laag van de hoogte zit in het blok.
+            Path::new(&format!("{BLOK}_{}", hoogtes.naam)),
+        );
         let mut onderdelen = plan.entities;
         onderdelen.push(EntityType::AttributeDefinition(definitie));
         let blok = Self::zorg_voor_blok_met_naam(host, naam, entry, plan.base, onderdelen)?;
@@ -455,8 +479,8 @@ impl NlcsOpentoolPlugin {
         host.execute_command(&zoom);
         let mut melding = format!(
             "NLCS AHN: {aantal} hoogtes uit {} in de tekening gezet, in meters ten opzichte van \
-             NAP.",
-            hoogtes.naam
+             NAP, op laag {}.",
+            hoogtes.naam, stempel.laag
         );
         if aantal < punten.len() {
             melding = format!(
@@ -508,9 +532,27 @@ pub(super) fn proefhoogtes(afstand: Option<f64>) -> AhnOpdracht {
     }
 }
 
+/// Een raster uit een andere versie, op dezelfde plekken.
+#[cfg(test)]
+pub(super) fn proefversie(naam: &'static str) -> AhnOpdracht {
+    let mut opdracht = proefhoogtes(Some(5.0));
+    opdracht.hoogtes.naam = naam;
+    opdracht
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn elke_versie_heeft_een_eigen_laag() {
+        for versie in VERSIES.iter().filter(|v| !v.naam.is_empty()) {
+            assert_eq!(ouder(&object(versie.naam)), Some(HOOGTEPUNT));
+        }
+        assert_eq!(ouder("HOOGTEPUNT"), None);
+        assert_eq!(ouder("HOOGTEPUNT_"), None);
+        assert_eq!(ouder("HOOGTEPUNT_AHN9"), None);
+    }
 
     #[test]
     fn hoogte_op_een_punt() {

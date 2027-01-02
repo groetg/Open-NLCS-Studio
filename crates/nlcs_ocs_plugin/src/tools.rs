@@ -106,7 +106,7 @@ const GROEPEN: [(&str, &str, &[Tool]); 4] = [
             Tool {
                 id: "arceringen_losmaken",
                 naam: "Arceringen losmaken",
-                uitleg: "Elk vlak een eigen arcering (separate hatch)",
+                uitleg: "Selecteer ze; elk vlak krijgt een eigen arcering (separate hatch)",
                 icoon: arcering::ICOON_LOSMAKEN,
                 commando: arcering::CMD_LOSMAKEN,
             },

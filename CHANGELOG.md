@@ -8,10 +8,14 @@ In gewone taal, nieuwste bovenaan.
   zodat je ze niet zag. Nu is 2,5 mm op papier bij 1:200 gewoon 0,5 m in de tekening, ook bij schalen met een eigen naam
   zoals `M_1:200`.
 - **Annotatieschaal in het paneel.** Zet je Schaal op **Annotatief**, dan verschijnt eronder de annotatieschaal van de
-  tekening. Die kun je daar wijzigen. Staat de tekening nog op 1:1, dan neemt de plugin je laatste vaste schaal over.
-- **Nieuw bij Tools: Arceringen losmaken.** Eén klik geeft elk vlak in de tekening een eigen arcering (separate hatch). Handig
-  als iemand alles in één keer heeft gearceerd. Een gat blijft een gat, en met één keer Ctrl+Z draai je alles terug.
-  Arceringen in een blok, op een laag op slot of annotatief blijven zoals ze zijn.
+  tekening. Die kun je daar wijzigen; elke schaal staat één keer in de lijst, ook als je sjabloon dubbele heeft. Staat de tekening nog op 1:1, dan neemt de plugin je laatste vaste schaal over.
+- **Venster tijdens het downloaden.** Bij BGT, Kadaster, GWSW, AHN en de luchtfoto zie je nu een venster zolang het ophalen
+  duurt. Het sluit vanzelf, en met **Stoppen** breek je het af.
+- **AHN: elke versie op een eigen laag.** Hoogtes uit AHN6 komen op `…-OG-HOOGTEPUNT_AHN6-S`, die uit AHN3 op
+  `…-OG-HOOGTEPUNT_AHN3-S`. Zo haal je twee metingen van dezelfde plek op en vergelijk je voor en na.
+- **Nieuw bij Tools: Arceringen losmaken.** Selecteer arceringen, en elk vlak krijgt een eigen arcering (separate hatch).
+  Handig als iemand alles in één keer heeft gearceerd. Typ **ALL** om alles te kiezen. Een gat blijft een gat, en met één
+  keer Ctrl+Z draai je alles terug. Arceringen op een laag op slot of annotatief blijven zoals ze zijn.
 - Bij Arcering en Vlakvulling heet het vinkje nu **Los per vlak (separate hatch)**.
 - **Kadaster: percelen als gesloten polylijn.** Elk perceel is nu één gesloten polylijn, met bij Eigenschappen de
   oppervlakte. Grenzen tussen twee secties staan er als lijn bij, op hun eigen laag. Wil je liever losse lijnen, kies dat
