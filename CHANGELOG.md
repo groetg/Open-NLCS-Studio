@@ -4,6 +4,8 @@ In gewone taal, nieuwste bovenaan.
 
 ## Nog niet uitgebracht
 
+- **Draaipoort en schuifpoort in een hekwerk hebben de goede maat.** Ze kwamen zo'n 15 meter breed in de tekening. Nu volgen
+  ze de schaal, zoals andere symbolen met een vaste maat op papier. De beheerder van de NLCS bevestigde dat.
 - Alles wat je downloadt uit de BGT, het Kadaster, het GWSW en het AHN weet nu waar het vandaan komt. Selecteer een
   object en kijk bij Eigenschappen onder **Herkomst**: de bron, het nummer, wanneer het is opgehaald en voor welk gebied.
   Dat blijft bewaard als je de tekening opslaat, en ook als je een symbool door een ander vervangt. Wat je eerder

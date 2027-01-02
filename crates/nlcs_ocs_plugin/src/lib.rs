@@ -1698,6 +1698,18 @@ fn nlcs_symboolnaam(obj: &nlcs_core::object::NlcsObject, naam: &str) -> String {
     format!("{bibliotheek}{ervoor}{naam}")
 }
 
+/// Of een symbool of arcering een vaste maat op papier heeft. Dat zegt het
+/// achtervoegsel, behalve bij de poorten in hekwerken van 5.2: die horen volgens de
+/// beheerder `-SO` te zijn (nl-digigo/NLCS#981).
+fn vaste_papiermaat(naam: &str) -> bool {
+    let naam = naam.to_ascii_uppercase();
+    let optie = naam.rsplit('-').next().unwrap_or_default();
+    matches!(optie, "SO" | "SOD" | "SOMM" | "SODMM")
+        || ["DRAAIPOORT", "SCHUIFPOORT"]
+            .iter()
+            .any(|poort| naam.ends_with(&format!("_HEKWERK_DOORGANG_{poort}")))
+}
+
 /// Zet achter een symboolnaam de optie volgens de NLCS: `SO` voor een vaste maat
 /// op papier, `D` voor een doorsnede, `MM` voor een bestand in millimeters. Een
 /// optie die er al achter staat wordt vervangen; alleen `SO` en `MM` tellen mee.
@@ -10097,7 +10109,7 @@ impl NlcsOpentoolPlugin {
         let per_meter = if units == 4 { 1000.0 } else { 1.0 };
         let optie = name.rsplit('-').next().unwrap_or("").to_ascii_uppercase();
         match optie.as_str() {
-            "SO" | "SOD" | "SOMM" | "SODMM" => {
+            _ if vaste_papiermaat(name) => {
                 let (label, value) = SCHAAL_UI
                     .get(schaal_index)
                     .copied()
@@ -11360,8 +11372,7 @@ impl NlcsOpentoolPlugin {
         // Alleen bij een vaste maat op papier zegt de grootte iets over de schaal.
         let units = Self::insert_units(state, host);
         let per_meter = if units == 4 { 1000.0 } else { 1.0 };
-        let optie = naam.rsplit('-').next().unwrap_or("").to_ascii_uppercase();
-        if matches!(optie.as_str(), "SO" | "SOD" | "SOMM" | "SODMM") {
+        if vaste_papiermaat(&naam) {
             match schaal_index_van(maat * 1000.0 / per_meter) {
                 Some(index) => state.wizard.schaal_index = index,
                 None => opmerkingen.push(
@@ -24182,6 +24193,13 @@ mod tests {
             // Arceringen: elke tegel bestaat in twee uitvoeringen.
             ("1:100", "AVH-TEGEL_300X300_BLOK-SO", 6, 0, 0.1),
             ("1:200", "AVH-TEGEL_300X300_BLOK-SO", 6, 0, 0.2),
+            (
+                "1:200",
+                "V-SIE-CONSTRUCTIEVE AFSCHEIDINGEN_HEKWERK_DOORGANG_SCHUIFPOORT",
+                6,
+                0,
+                0.2,
+            ),
             ("1:200", "AVH-TEGEL_300X300_BLOK", 6, 0, 1.0),
             ("1:200", "ACO-GLAS-SODMM", 6, 0, 0.2),
         ] {
