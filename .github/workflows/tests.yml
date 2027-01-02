@@ -1,0 +1,33 @@
+name: tests
+
+# Alle tests op Linux, Windows en macOS: bij elke push, en vanuit release.yml
+# voordat er iets gepubliceerd wordt.
+on:
+  push:
+    # Een proef-branch test al via release.yml.
+    branches: ["**", "!proef-**"]
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      # Een fout op het ene systeem mag die op een ander niet verbergen.
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: stable
+      - name: NLCS-bibliotheek klaarzetten
+        shell: bash
+        run: scripts/ci-bibliotheek.sh
+      # --release: een test meet hoe snel het paneel klaar is.
+      - run: cargo test --release --workspace --no-fail-fast

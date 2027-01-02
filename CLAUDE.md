@@ -49,10 +49,13 @@ plugin directory and writes a trusted hash via `nlcs_lock_update` so the next
 launch doesn't need a manual approval dialog. `scripts/terugzetten.*` restores
 a backup; `scripts/verwijderen.*` uninstalls.
 
-CI (`.github/workflows/release.yml`) only runs on `v*` tags: builds the
-`nlcs_ocs_plugin` cdylib for Linux/Windows/macOS and packages the NLCS
-library (symbols/hatches/fonts, ~560MB) as a separate release asset — there
-is no PR/push CI. Run clippy with `-D warnings` locally before committing;
+CI: `.github/workflows/tests.yml` runs all tests on Linux, Windows and macOS
+on every push (`scripts/ci-bibliotheek.sh` puts the NLCS library in place;
+about twenty tests read it). `release.yml` runs on `v*` tags: the same tests,
+then the `nlcs_ocs_plugin` cdylib per platform and the NLCS library
+(symbols/hatches/fonts, ~560MB), and publishes everything in one step at the
+end. A branch named `proef-*` rehearses a release without publishing. CI does
+not run clippy: run it with `-D warnings` locally before committing;
 the last cleanup commit fixed all clippy warnings to keep that clean.
 
 ## Workspace layout

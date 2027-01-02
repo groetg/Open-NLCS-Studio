@@ -27738,7 +27738,11 @@ mod tests {
         let root = std::env::temp_dir().join(format!(
             "nlcs-library-test-{}-{}",
             std::process::id(),
-            std::thread::current().name().unwrap_or("test")
+            // Windows staat geen dubbele punt toe in een mapnaam.
+            std::thread::current()
+                .name()
+                .unwrap_or("test")
+                .replace(':', "_")
         ));
         let _ = std::fs::remove_dir_all(&root);
         let source = root.join("source");

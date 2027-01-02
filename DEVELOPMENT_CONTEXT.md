@@ -4577,3 +4577,14 @@ van nu later niet opnieuw gedownload hoeft te worden. Eerst vragen wat er misgin
   sleutel. Anders zou een eigen kleur wegvallen zodra iemand het vinkje aanzet. `laag_standaard` las "200" als element.
 - De ondergronden (BGT, KLIC enzovoort) en de legenda volgen het vinkje niet.
 - Match vergelijkt zonder schaal en tekent daarna op de naam die bij het vinkje hoort.
+
+### Tests bij elke push en release (2027-01-02)
+
+- Tot nu toe draaide er op GitHub geen enkele test, en zette elk platform zijn bestand zelf bij de release. Mislukte er
+  een, dan stond er een halve release. Nu: testen, bouwen, en pas publiceren als alle zes bestanden er zijn.
+- 21 tests lezen symbolen en arceringen uit de map met instellingen. Op een lege computer vallen ze af; internet hebben
+  ze niet nodig.
+- Eerste keer op Windows: een test viel af, omdat hij zijn threadnaam (`tests::...`) als mapnaam gebruikte. Dat lag aan
+  de test; de plugin maakt zulke namen niet. macOS slaagde meteen.
+- Met `--release`, want `panel_def_is_fast` meet tijd en wordt in een debugbouw op een drukke computer te traag.
+- Clippy draait er niet: een nieuwe versie met nieuwe regels zou een release tegenhouden.

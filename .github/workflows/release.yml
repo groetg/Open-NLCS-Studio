@@ -1,21 +1,26 @@
 name: release
 
-# Build the nlcs_ocs_plugin cdylib for each desktop platform and attach the
-# binaries (plus plugin.toml) to a GitHub Release on a v* tag. Open CAD
+# On a v* tag: run all tests, build the nlcs_ocs_plugin cdylib for each desktop
+# platform, and only when everything succeeded attach the binaries (plus
+# plugin.toml and the NLCS library) to a GitHub Release. Open CAD
 # Studio's Plugin Manager reads the assets, picks the one matching the
 # user's OS/arch, and installs it (PLUGINS -> search groetg/Open-NLCS-Studio).
 # Based on docs/plugin-template's release.yml from HakanSeven12/OpenCADStudio.
+# Pushing a branch named proef-* rehearses all of this without publishing.
 on:
   push:
     tags: ["v*"]
+    branches: ["proef-**"]
 
 permissions:
   contents: read
 
 jobs:
+  test:
+    uses: ./.github/workflows/tests.yml
+
   build:
-    permissions:
-      contents: write
+    needs: test
     strategy:
       fail-fast: false
       matrix:
@@ -56,15 +61,18 @@ jobs:
           cp target/release/*nlcs_ocs_plugin*."$EXT" "dist/$ASSET"
           sed "s|__RUSTC_VERSION__|$(rustc --version)|" \
             crates/nlcs_ocs_plugin/plugin.toml > dist/plugin.toml
-      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          files: |
+          name: plugin-${{ matrix.ext }}
+          # plugin.toml is the same on every platform: one is enough.
+          path: |
             dist/${{ matrix.asset }}
-            dist/plugin.toml
+            ${{ matrix.ext == 'so' && 'dist/plugin.toml' || '' }}
+          if-no-files-found: error
+          retention-days: 1
 
   library:
-    permissions:
-      contents: write
+    needs: test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -80,6 +88,37 @@ jobs:
           tar -czf dist/open-nlcs-studio-library.tar.gz -C stage symbolen arceringen font
           tar -czf dist/open-nlcs-studio-library-5.0.2.tar.gz -C data/nlcs-5.0.2 symbolen arceringen
           ls -lh dist/
-      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          files: dist/open-nlcs-studio-library*.tar.gz
+          name: library
+          path: dist/open-nlcs-studio-library*.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  # One step at the end, so a failing platform never leaves half a release.
+  publish:
+    needs: [build, library]
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Check that every file is there
+        run: |
+          ls -lh dist
+          for bestand in plugin.toml \
+            nl.groet.open_nlcs_studio-linux-x86_64.so \
+            nl.groet.open_nlcs_studio-windows-x86_64.dll \
+            nl.groet.open_nlcs_studio-macos-aarch64.dylib \
+            open-nlcs-studio-library.tar.gz \
+            open-nlcs-studio-library-5.0.2.tar.gz; do
+            test -s "dist/$bestand"
+          done
+      - if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          files: dist/*
