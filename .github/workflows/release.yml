@@ -11,6 +11,14 @@ on:
   push:
     tags: ["v*"]
     branches: ["proef-**"]
+  # Only when macOS keeps failing, for example because GitHub has no Mac
+  # available: gh workflow run release.yml --ref v<version> -f zonder_macos=true
+  workflow_dispatch:
+    inputs:
+      zonder_macos:
+        description: "Publish without macOS, with a remark in the release notes"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -18,22 +26,15 @@ permissions:
 jobs:
   test:
     uses: ./.github/workflows/tests.yml
+    with:
+      zonder_macos: ${{ inputs.zonder_macos || false }}
 
   build:
     needs: test
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-            ext: so
-            asset: nl.groet.open_nlcs_studio-linux-x86_64.so
-          - os: windows-latest
-            ext: dll
-            asset: nl.groet.open_nlcs_studio-windows-x86_64.dll
-          - os: macos-latest
-            ext: dylib
-            asset: nl.groet.open_nlcs_studio-macos-aarch64.dylib
+        os: ${{ fromJSON(inputs.zonder_macos && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest","windows-latest","macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -53,21 +54,23 @@ jobs:
       - run: cargo build --release -p nlcs_ocs_plugin
       - name: Stage release asset
         shell: bash
-        env:
-          EXT: ${{ matrix.ext }}
-          ASSET: ${{ matrix.asset }}
         run: |
+          case "$RUNNER_OS" in
+            Linux) ext=so; asset=linux-x86_64.so ;;
+            Windows) ext=dll; asset=windows-x86_64.dll ;;
+            macOS) ext=dylib; asset=macos-aarch64.dylib ;;
+          esac
           mkdir -p dist
-          cp target/release/*nlcs_ocs_plugin*."$EXT" "dist/$ASSET"
+          cp target/release/*nlcs_ocs_plugin*."$ext" "dist/nl.groet.open_nlcs_studio-$asset"
           sed "s|__RUSTC_VERSION__|$(rustc --version)|" \
             crates/nlcs_ocs_plugin/plugin.toml > dist/plugin.toml
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: plugin-${{ matrix.ext }}
+          name: plugin-${{ matrix.os }}
           # plugin.toml is the same on every platform: one is enough.
           path: |
-            dist/${{ matrix.asset }}
-            ${{ matrix.ext == 'so' && 'dist/plugin.toml' || '' }}
+            dist/nl.groet.open_nlcs_studio-*
+            ${{ matrix.os == 'ubuntu-latest' && 'dist/plugin.toml' || '' }}
           if-no-files-found: error
           retention-days: 1
 
@@ -108,12 +111,14 @@ jobs:
           path: dist
           merge-multiple: true
       - name: Check that every file is there
+        env:
+          MACOS: ${{ !inputs.zonder_macos && 'nl.groet.open_nlcs_studio-macos-aarch64.dylib' || '' }}
         run: |
           ls -lh dist
           for bestand in plugin.toml \
             nl.groet.open_nlcs_studio-linux-x86_64.so \
             nl.groet.open_nlcs_studio-windows-x86_64.dll \
-            nl.groet.open_nlcs_studio-macos-aarch64.dylib \
+            ${MACOS:+"$MACOS"} \
             open-nlcs-studio-library.tar.gz \
             open-nlcs-studio-library-5.0.2.tar.gz; do
             test -s "dist/$bestand"
@@ -122,3 +127,5 @@ jobs:
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           files: dist/*
+          append_body: true
+          body: ${{ inputs.zonder_macos && '**Let op:** de versie voor macOS ontbreekt nog, omdat het testen of bouwen daarvan bij GitHub niet lukte. Werk op een Mac nog niet bij. Linux en Windows zijn wel getest en compleet.' || '' }}

@@ -54,7 +54,10 @@ on every push (`scripts/ci-bibliotheek.sh` puts the NLCS library in place;
 about twenty tests read it). `release.yml` runs on `v*` tags: the same tests,
 then the `nlcs_ocs_plugin` cdylib per platform and the NLCS library
 (symbols/hatches/fonts, ~560MB), and publishes everything in one step at the
-end. A branch named `proef-*` rehearses a release without publishing. CI does
+end. A branch named `proef-*` rehearses a release without publishing. If macOS
+keeps failing after a few reruns, Guido wants the release out anyway, with a
+remark (2027-01-02): `gh workflow run release.yml --ref v<version> -f
+zonder_macos=true`. CI does
 not run clippy: run it with `-D warnings` locally before committing;
 the last cleanup commit fixed all clippy warnings to keep that clean.
 

@@ -7,6 +7,10 @@ on:
     # Een proef-branch test al via release.yml.
     branches: ["**", "!proef-**"]
   workflow_call:
+    inputs:
+      zonder_macos:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -17,7 +21,7 @@ jobs:
       # Een fout op het ene systeem mag die op een ander niet verbergen.
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: ${{ fromJSON(inputs.zonder_macos && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest","windows-latest","macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
