@@ -68,6 +68,8 @@ impl Soort {
 pub(super) enum Punt {
     Laagnaam,
     Algemeen,
+    /// Hoog in de lijst: hier is iets aan te doen, aan de rest meestal niet.
+    Schaal,
     Kleur,
     Lijntype,
     Lijndikte,
@@ -80,9 +82,10 @@ pub(super) enum Punt {
 }
 
 impl Punt {
-    pub(super) const ALLE: [Self; 11] = [
+    pub(super) const ALLE: [Self; 12] = [
         Self::Laagnaam,
         Self::Algemeen,
+        Self::Schaal,
         Self::Kleur,
         Self::Lijntype,
         Self::Lijndikte,
@@ -107,6 +110,7 @@ impl Punt {
             Self::Teksthoogte => "Teksthoogtes",
             Self::Stijlnaam => "Namen van tekst- en maatstijlen",
             Self::Lettertype => "Lettertypes",
+            Self::Schaal => "Schaal in de laagnaam",
         }
     }
 
@@ -158,6 +162,9 @@ impl Punt {
             }
             (Self::Stijlnaam, _) => {
                 "Tekst- en maatstijlen hebben een vaste opbouw van de naam (FB 4.5.12 en 4.6.7)."
+            }
+            (Self::Schaal, _) => {
+                "De schaal achter een laagnaam is een vrije keuze (FB 5.1.7), maar hoort dan gelijk te zijn aan die van de stijl. Anders staan maten voor 1:500 aan als u de laag voor 1:200 aanzet."
             }
             (Self::Lettertype, _) => {
                 "Een ander lettertype mag alleen buiten technische bijschriften, zoals in een tekeninghoofd (FB 4.6.1b)."
@@ -800,7 +807,7 @@ fn per_laag(doc: &acadrust::CadDocument) -> BTreeMap<String, Vec<&EntityType>> {
 
 /// Alle bevindingen, fouten eerst, hoeveel lagen er gecontroleerd zijn en wat er
 /// is overgeslagen.
-fn controleer(
+pub(super) fn controleer(
     doc: &acadrust::CadDocument,
     eigen: &GlobalOverrideStore,
 ) -> (Vec<Bevinding>, usize, Overgeslagen) {

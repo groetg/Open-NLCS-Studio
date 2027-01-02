@@ -2,12 +2,15 @@
 //! regel op een bestaande kaart, of een nieuwe `kaart` in `tab`.
 
 use super::*;
-use ocs_plugin_api::dialog::TextStyle;
+use ocs_plugin_api::dialog::{RowMark, TextStyle};
 
 const ICOON_MAAT: f32 = 36.0;
 pub(super) const TEKEN_MAAT: f32 = 18.0;
 pub(super) const ICOON_BEDRIJF: &str = r##"<path d="M5.5 19V5.5h7.5V19M13 10h5.5v9M4 19h16M8 9h2.5M8 12.5h2.5M8 16h2.5M15.8 13v0M15.8 16v0"/>"##;
 pub(super) const SCHAAL: &str = "schaal_in_laagnaam";
+/// Het voorbeeld onder die regel.
+const VOORBEELD: &str = "schaal_voorbeeld";
+const RIJ_ICOON: f32 = 28.0;
 const UITLEG: &[u8] = include_bytes!("../assets/uitleg/bedrijfsmap.pdf");
 const UITLEG_NAAM: &str = "Bedrijfsmap inrichten.pdf";
 
@@ -180,23 +183,98 @@ fn tekenkaart() -> DialogControl {
         "Uw eigen voorkeuren",
         r##"<path d="M5 7.5h14M5 12h14M5 16.5h14"/><path d="M9 6v3M15 10.5v3M8 15v3" stroke-width="2.6"/>"##,
         vec![
-            knop(
+            regel(
                 "instellingen_open",
-                "Vakdisciplines en eenheden...",
-                Some(CMD_INSTELLINGEN),
+                "Vakdisciplines en eenheden",
+                "Welke hoofdgroepen u ziet, en meters of millimeters",
+                r##"<path d="M5 5h5.500v5.500H5zM13.500 5H19v5.500h-5.500zM5 13.500h5.500V19H5zM13.500 13.500H19V19h-5.500z"/>"##,
+                None,
             ),
-            knop(
+            regel(
                 "legendastijl_open",
-                "Stijl van de legenda...",
-                Some(legendastijl::CMD_LEGENDA_STIJL),
+                "Stijl van de legenda",
+                "Titel, maten, volgorde en kleuren",
+                r##"<path d="M5 5.500h4v4H5zM5 14.500h4v4H5zM12.500 7.500H19M12.500 16.500H19"/>"##,
+                None,
             ),
-            DialogControl::Checkbox {
-                id: SCHAAL.to_string(),
-                label: "Schaal in de laagnaam, zoals -M-200".to_string(),
-                default: false,
+            regel(
+                SCHAAL,
+                "Schaal in de laagnaam",
+                "Voor nieuwe lagen met symbolen, arceringen, tekst en maten",
+                r##"<path d="M3.500 8.500h17v7h-17zM7.700 8.500v3M12 8.500v4M16.300 8.500v3"/>"##,
+                Some(RowMark::Check(false)),
+            ),
+            DialogControl::Row {
+                controls: vec![
+                    DialogControl::Sized {
+                        controls: Vec::new(),
+                        width: ControlWidth::Fixed(RIJ_ICOON),
+                    },
+                    DialogControl::Sized {
+                        controls: vec![DialogControl::Sketch {
+                            id: VOORBEELD.to_string(),
+                            width: LAAGNAAM_BREEDTE,
+                            height: LAAGNAAM_HOOGTE,
+                            items: voorbeeld(false),
+                        }],
+                        width: ControlWidth::Fill(1),
+                    },
+                ],
+                align_h: None,
+                align_v: None,
             },
         ],
     )
+}
+
+/// Een instelling met een pictogram en uitleg: een vinkje, of een knop die een
+/// venster opent. Een klik op de regel doet hetzelfde.
+fn regel(
+    id: &str,
+    titel: &str,
+    uitleg: &str,
+    icoon: &str,
+    vinkje: Option<RowMark>,
+) -> DialogControl {
+    DialogControl::Row {
+        controls: vec![
+            plaatje(
+                &format!("{id}_icoon"),
+                tegel_svg(icoon, &[], false, false),
+                RIJ_ICOON,
+            ),
+            DialogControl::Sized {
+                controls: vec![DialogControl::ListRow {
+                    id: id.to_string(),
+                    title: titel.to_string(),
+                    detail: Some(uitleg.to_string()),
+                    detail_style: TextStyle::Muted,
+                    mark: vinkje,
+                    note: None,
+                    button: vinkje.is_none().then(|| "Openen".to_string()),
+                    icon: None,
+                    tree: ListTreeRow::default(),
+                    heads_group: false,
+                }],
+                width: ControlWidth::Fill(1),
+            },
+        ],
+        align_h: None,
+        align_v: Some(VerticalAlign::Middle),
+    }
+}
+
+fn voorbeeld(schaal: bool) -> Vec<SketchItem> {
+    let element = if schaal { "M-200" } else { "M" };
+    render_laagnaam(["N", "WE", "VH", "GOOT", element])
+}
+
+/// Het vinkje voor de schaal, en wat dat met een laagnaam doet.
+pub(super) fn schaal_stand(aan: bool) -> HashMap<String, DialogValue> {
+    HashMap::from([
+        (SCHAAL.to_string(), DialogValue::Bool(aan)),
+        (VOORBEELD.to_string(), DialogValue::Sketch(voorbeeld(aan))),
+    ])
 }
 
 /// Welk teken er naast de melding staat: een vinkje als de map in gebruik is,

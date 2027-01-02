@@ -21,6 +21,8 @@ pub(super) struct Stijlnaam {
     /// Tekeneenheden per mm op papier; `None` bij een annotatieve stijl en
     /// zonder schaal in de naam.
     pub(super) factor: Option<f64>,
+    /// `200` bij een stijl voor 1:200.
+    pub(super) noemer: Option<String>,
     pub(super) hoogte: (&'static str, f64),
     rest: String,
 }
@@ -39,8 +41,10 @@ fn stijlnaam(deel: &str) -> Option<Stijlnaam> {
         Some(getal(schaal.strip_prefix('M')?)? * 0.001)
     };
     let (hoogte, rest) = teksthoogte(hoogte)?;
+    let noemer = factor.map(|_| schaal.trim_start_matches('M').to_string());
     Some(Stijlnaam {
         factor,
+        noemer,
         hoogte,
         rest,
     })
@@ -69,6 +73,7 @@ pub(super) fn tekststijl(naam: &str) -> Result<Option<Stijlnaam>, ()> {
         let (hoogte, rest) = teksthoogte(deel)?;
         Some(Stijlnaam {
             factor: None,
+            noemer: None,
             hoogte,
             rest,
         })
@@ -177,6 +182,23 @@ pub(super) fn hoort_niet(entiteit: &EntityType, element: &str) -> Option<&'stati
         _ => return None,
     };
     (!mag.contains(&wat)).then_some(wat)
+}
+
+/// De schaal die de stijl noemt: `500` bij `NLCS-M500-T25-PIJL`.
+pub(super) fn noemer_van(maat: bool, stijl: &str) -> Option<String> {
+    match maat {
+        true => maatstijl(stijl)?.noemer,
+        false => tekststijl(stijl).ok()??.noemer,
+    }
+}
+
+/// Of de schaal achter de laagnaam een andere is dan die van de stijl. Noemt een
+/// van de twee geen schaal, dan is er niets te vergelijken.
+fn schaal_wijkt_af(naam: &Naam, maat: bool, stijl: &str) -> Option<String> {
+    let laag = naam.laag.schaal.as_deref()?;
+    let noemer = noemer_van(maat, stijl)?;
+    let wat = if maat { "maatstijl" } else { "tekststijl" };
+    (noemer != laag).then(|| format!("{wat} voor 1:{noemer} op een laag voor 1:{laag}"))
 }
 
 /// Of de teksthoogte in een maatstijl klopt met zijn naam. Een stijl zonder vaste
@@ -504,6 +526,9 @@ impl Inhoud {
                     .entry((*maat, stijl.clone()))
                     .or_default()
                     .push(handle);
+                if let Some(tekst) = schaal_wijkt_af(naam, *maat, stijl) {
+                    meld(Soort::Afwijking, Punt::Schaal, tekst);
+                }
                 if !maat {
                     let fout = Self::tekst_fout(stijl, *hoogte, &naam.element);
                     let gelezen = tekststijl(stijl).ok().flatten();
@@ -988,6 +1013,35 @@ mod tests {
             (1, 0)
         );
         assert_eq!(uitkomst(&[goed, fout, m200, m500]), (0, 1));
+    }
+
+    #[test]
+    fn schaal_van_de_laag_en_van_de_stijl() {
+        let doc = acadrust::CadDocument::new();
+        let afwijking = |laag: &str, stijl: &str| {
+            let naam = controle::beoordeel_naam(laag).ok().unwrap();
+            let mut maat = acadrust::entities::DimensionLinear::default();
+            maat.base.style_name = stijl.to_string();
+            let maat = EntityType::Dimension(Box::new(acadrust::entities::Dimension::Linear(maat)));
+            let gevonden = Inhoud::nieuw(&doc).laag(&naam, &[&maat]);
+            assert!(gevonden.iter().all(|b| b.soort == Soort::Afwijking));
+            gevonden.into_iter().map(|b| b.tekst).next()
+        };
+        let m500 = "NLCS-M500-T25-PIJL";
+        assert_eq!(
+            afwijking("N-WE-VH-M-200", m500).as_deref(),
+            Some("maatstijl voor 1:500 op een laag voor 1:200 (1 object)")
+        );
+        assert!(afwijking("N-WE-VH-GOOT-M-200", "NLCS-MM500-T25-PIJL").is_some());
+        for (laag, stijl) in [
+            ("N-WE-VH-M-500", m500),
+            ("N-WE-VH-M", m500),
+            ("N-WE-VH-M-200", "NLCS-ANNOTATIEF-T25-PIJL"),
+            ("N-WE-VH-M-200", "Standard"),
+        ] {
+            assert_eq!(afwijking(laag, stijl), None, "{laag} {stijl}");
+        }
+        assert_eq!(noemer_van(false, "NLCS-ISO-M1000-T25").as_deref(), Some("1000"));
     }
 
     #[test]

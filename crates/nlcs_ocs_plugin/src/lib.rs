@@ -367,7 +367,9 @@ const CMD_BEDRIJF_LAAG: &str = "NLCS_BEDRIJF_LAAG";
 /// herhaalt dat bij een lege Enter. Na "u" met spatie en Enter kwam een net
 /// ongedaan gemaakte wijziging zo meteen weer terug, want U wordt niet
 /// onthouden (OCS v2026.52, `remember_command` in commands/mod.rs).
-const INSTELKNOPPEN: [(&str, &str); 11] = [
+const INSTELKNOPPEN: [(&str, &str); 13] = [
+    ("instellingen_open", CMD_INSTELLINGEN),
+    ("legendastijl_open", legendastijl::CMD_LEGENDA_STIJL),
     ("bedrijf_gebruiken", CMD_BEDRIJF_GEBRUIKEN),
     ("bedrijf_bijwerken", CMD_BEDRIJF_BIJWERKEN),
     ("bedrijf_inrichten", CMD_BEDRIJF_INRICHTEN),
@@ -5861,10 +5863,7 @@ impl NlcsOpentoolPlugin {
         state.wizard.schaal_in_laagnaam = laad_schaal_in_laagnaam();
         host.update_panel(
             PANEL_ID,
-            HashMap::from([(
-                instellingen::SCHAAL.to_string(),
-                DialogValue::Bool(state.wizard.schaal_in_laagnaam),
-            )]),
+            instellingen::schaal_stand(state.wizard.schaal_in_laagnaam),
         );
         state.wizard.arcering_associatief = arcering::laad_vinkje(arcering::ASSOCIATIEF[0], true);
         state.wizard.arcering_los = arcering::laad_vinkje(arcering::LOS[0], false);
@@ -8198,18 +8197,6 @@ impl NlcsOpentoolPlugin {
         .with_disabled("tekst_start_uit")
         // Tooltips (API 59, dialog.rs:1209-1212) explain what a click does.
         .with_tooltip(
-            "instellingen_open",
-            "Per vakdiscipline aanvinken welke hoofdgroepen zichtbaar zijn, en meters of millimeters kiezen.",
-        )
-        .with_tooltip(
-            instellingen::SCHAAL,
-            "Voor nieuwe lagen met symbolen, arceringen, tekst en maten.",
-        )
-        .with_tooltip(
-            "legendastijl_open",
-            "Titel, maten, volgorde, eigen omschrijvingen en vaste kleuren van de legenda.",
-        )
-        .with_tooltip(
             "bedrijf_laag",
             "Vastleggen voor het bedrijf: kleur, lijndikte en lijntype van deze laag gelden dan voor iedereen.",
         )
@@ -8799,6 +8786,10 @@ impl NlcsOpentoolPlugin {
             }
             (instellingen::SCHAAL, "change", Some(DialogValue::Bool(on))) => {
                 state.wizard.schaal_in_laagnaam = on;
+            }
+            // Naast het vinkje, op de regel zelf.
+            (instellingen::SCHAAL, "click", _) => {
+                state.wizard.schaal_in_laagnaam = !state.wizard.schaal_in_laagnaam;
             }
             ("maatvoering_associatief", "change", Some(DialogValue::Bool(on))) => {
                 state.wizard.maatvoering_associatief = on;
@@ -14626,7 +14617,9 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 .find(|(id, _)| id == control_id)
                 .map(|(_, commando)| *commando)
                 .or_else(|| tools::commando_van(control_id));
-            if let (true, "click", Some(commando)) = (panel_id == PANEL_ID, action.as_str(), knop) {
+            if let (true, "click" | "button", Some(commando)) =
+                (panel_id == PANEL_ID, action.as_str(), knop)
+            {
                 self.dispatch(host, commando);
                 return;
             }
@@ -15028,7 +15021,13 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                                 .into(),
                         );
                     }
-                    if control_id == instellingen::SCHAAL && action == "change" {
+                    if control_id == instellingen::SCHAAL
+                        && matches!(action.as_str(), "change" | "click")
+                    {
+                        host.update_panel(
+                            PANEL_ID,
+                            instellingen::schaal_stand(state.wizard.schaal_in_laagnaam),
+                        );
                         if let Err(err) = bewaar_schaal_in_laagnaam(state.wizard.schaal_in_laagnaam)
                         {
                             host.push_error(&format!(
@@ -17488,10 +17487,8 @@ mod tests {
         assert_eq!(labels.last().map(String::as_str), Some("Instellingen"));
         let laatste = &pages[pages.len() - 1..];
         assert!(find_control(laatste, "bedrijfsmap").is_some());
-        assert!(matches!(
-            find_control(laatste, "instellingen_open"),
-            Some(DialogControl::Button { action, .. }) if action.as_deref() == Some(CMD_INSTELLINGEN)
-        ));
+        assert!(find_control(laatste, "instellingen_open").is_some());
+        assert!(INSTELKNOPPEN.contains(&("instellingen_open", CMD_INSTELLINGEN)));
         // Rij 1: de vaste-plek-groep — Vakdiscipline, Elementcode, Schaal,
         // nu een Row (tweede helft van de achtste ronde: opnieuw
         // geprobeerd met de volle breedte van de hoofdkolom, zie
@@ -20694,7 +20691,18 @@ mod tests {
             assert_eq!(laag, goed);
             assert!(controle::beoordeel_naam(&laag).is_ok(), "{laag}");
         }
-        vink(&mut plugin, &mut host, false);
+        // Een klik op de regel zelf zet het vinkje ook om.
+        plugin.on_notification_with_host(
+            &mut host,
+            None,
+            HostNotification::PanelAction {
+                panel_id: PANEL_ID.to_string(),
+                control_id: instellingen::SCHAAL.to_string(),
+                action: "click".to_string(),
+                value: None,
+            },
+        );
+        assert!(!laad_schaal_in_laagnaam());
         assert_eq!(
             naam(&plugin, DrawMode::Maatvoering, "M", m200),
             "N-WE-VH-GOOT-M"
@@ -23511,6 +23519,8 @@ mod tests {
                         DialogControl::Button { action: None, .. }
                             | DialogControl::StyledButton { action: None, .. }
                             | DialogControl::ImageButton { action: None, .. }
+                            // Een regel in een lijst kent geen commando.
+                            | DialogControl::ListRow { .. }
                     )
                 ),
                 "{id}"

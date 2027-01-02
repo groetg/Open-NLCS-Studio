@@ -4,7 +4,7 @@
 use super::controle::{beoordeel_naam, dikte_oordeel, hoort, vaste_waarden};
 use super::controle::{Bevinding, Naam, Punt, Soort};
 use super::controle_inhoud::{maatstijl, tekststijl};
-use super::controle_inhoud::{objecten_bij_symbool, soort_object, BETER_OP_S, HOOGTES};
+use super::controle_inhoud::{noemer_van, objecten_bij_symbool, soort_object, BETER_OP_S, HOOGTES};
 use super::controle_schatting::{inhoud, objecten_van, schat, Basis, Gebruik};
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
@@ -332,6 +332,24 @@ impl Tekening<'_> {
         Some(keuze)
     }
 
+    /// De laag met de schaal die de stijl noemt. Of de laag of de stijl verkeerd is,
+    /// weet alleen de gebruiker; dus nooit vanzelf.
+    fn andere_schaal(&self, bevinding: &Bevinding) -> Option<Voorstel> {
+        let (maat, stijl) = match self.objecten(bevinding).next()? {
+            EntityType::Dimension(d) => (true, &d.base().style_name),
+            EntityType::Text(t) => (false, &t.style),
+            EntityType::MText(t) => (false, &t.style),
+            _ => return None,
+        };
+        let noemer = noemer_van(maat, stijl)?;
+        let naar = format!("{}-{noemer}", zonder_schaal(&bevinding.laag));
+        let mut keuze = self.keuze(bevinding, Some(Voorstel::Verplaats(naar)));
+        if let Voorstel::Keuze { schatting, .. } = &mut keuze {
+            *schatting = true;
+        }
+        Some(keuze)
+    }
+
     fn laageigenschap(&self, bevinding: &Bevinding) -> Option<Voorstel> {
         let naam = beoordeel_naam(&bevinding.laag).ok()?;
         let hoort = hoort(&naam, &bevinding.laag, self.eigen);
@@ -435,7 +453,7 @@ impl Tekening<'_> {
                         .map(|soort| Voorstel::Stijlnaam(soort, naam))
                     })
             }
-            Punt::Kleur | Punt::Lettertype => None,
+            Punt::Kleur | Punt::Lettertype | Punt::Schaal => None,
         };
         let verkeerde_laag = match bevinding.punt {
             Punt::Laagnaam | Punt::Algemeen | Punt::Element => true,
@@ -487,7 +505,7 @@ pub(super) fn voorstellen(
     let naar_s = |b: &Bevinding| b.soort == Soort::Afwijking && b.tekst.contains(BETER_OP_S);
     if !bevindingen
         .iter()
-        .any(|b| b.soort == Soort::Fout || naar_s(b))
+        .any(|b| b.soort == Soort::Fout || naar_s(b) || b.punt == Punt::Schaal)
     {
         return vec![None; bevindingen.len()];
     }
@@ -501,6 +519,7 @@ pub(super) fn voorstellen(
     bevindingen
         .iter()
         .map(|b| match b.soort {
+            _ if b.punt == Punt::Schaal => tekening.andere_schaal(b),
             Soort::Fout => Some(tekening.bij(b)),
             Soort::Afwijking if naar_s(b) => tekening.naar_s(b),
             Soort::Afwijking => None,
@@ -809,6 +828,29 @@ mod tests {
             let naam = herstel_naam(fout, Some("WE"), element);
             assert_eq!(naam.as_deref(), goed, "{fout}");
         }
+    }
+
+    /// Een tekst voor 1:500 op een laag voor 1:200: de laag met de goede schaal,
+    /// maar nooit vanzelf.
+    #[test]
+    fn andere_schaal_krijgt_de_goede_laag() {
+        let mut doc = acadrust::CadDocument::new();
+        let mut tekst = acadrust::entities::Text::new();
+        tekst.style = "NLCS-ISO-M500-T25".to_string();
+        tekst.height = 1.25;
+        tekst.common.layer = "N-WE-VH-T25-200".to_string();
+        let laag = acadrust::tables::Layer::new("N-WE-VH-T25-200");
+        doc.layers.add(laag).unwrap();
+        doc.add_entity(EntityType::Text(tekst)).unwrap();
+        let eigen = GlobalOverrideStore::default();
+        let (bevindingen, ..) = controle::controleer(&doc, &eigen);
+        let i = bevindingen
+            .iter()
+            .position(|b| b.punt == Punt::Schaal)
+            .unwrap();
+        let voorstel = voorstellen(&doc, &eigen, &bevindingen)[i].clone().unwrap();
+        assert!(matches!(voorstel.actief(), Voorstel::Verplaats(naar) if naar == "N-WE-VH-T25-500"));
+        assert!(!voorstel.zeker());
     }
 
     #[test]
