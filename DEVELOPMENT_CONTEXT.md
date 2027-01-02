@@ -4659,5 +4659,14 @@ oude weg, in dezelfde stap voor Ctrl+Z (`sluit_import`).
   ze kwijtraken. Een laag op slot weigert de host; die arceringen worden geteld en gemeld.
 - Nagekeken op een kopie van een echte tekening: 20 arceringen werden 67, zonder verschil in beeld, en één keer Ctrl+Z
   draait alles terug.
-- Nog open: bij Annotatief is de teksthoogte in een nieuwe tekening in meters duizend keer te klein. Zulke tekeningen
-  bewaren 1:200 als 1 = 0,2 (`default_scale_unit_factor` in de host), dus de papierhoogte hoort dan in mm.
+
+### Annotatieve teksten en maten (2027-01-02)
+
+- De host vermenigvuldigt de hoogte in een annotatieve stijl met de schaal zoals de tekening die bewaart. Dat verschilt: in een
+  tekening in meters maakt de host zelf 1:200 als 1 = 0,2 (`default_scale_unit_factor`), oudere tekeningen hebben 1 = 200.
+  De plugin rekende altijd met het tweede, dus nieuwe tekeningen kregen tekst van 0,0005 m. `annotatieschaal::papier_per_mm`
+  leidt het nu af uit de naam (1:N) en de verhouding van de huidige schaal.
+- Nagekeken in v2026.53, in een lege tekening: 2,5 mm op papier, 0,5 m in het model bij 1:200, en een maat van dezelfde grootte.
+- De plugin neemt de laatste vaste schaal alleen over als de tekening nog op 1:1 staat. Een andere schaal heeft iemand zelf
+  gekozen, en wisselen verandert wat er van bestaande annotatieve objecten te zien is.
+- `ANNOSCALE` werkt op de ruimte waarin iemand staat; in een layout neemt de plugin niets vanzelf over.

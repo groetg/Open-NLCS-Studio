@@ -4,6 +4,11 @@ In gewone taal, nieuwste bovenaan.
 
 ## Nog niet uitgebracht
 
+- **Annotatieve teksten en maten hebben de goede grootte.** In een nieuwe tekening in meters werden ze duizend keer te klein,
+  zodat je ze niet zag. Nu is 2,5 mm op papier bij 1:200 gewoon 0,5 m in de tekening, ook bij schalen met een eigen naam
+  zoals `M_1:200`.
+- **Annotatieschaal in het paneel.** Zet je Schaal op **Annotatief**, dan verschijnt eronder de annotatieschaal van de
+  tekening. Die kun je daar wijzigen. Staat de tekening nog op 1:1, dan neemt de plugin je laatste vaste schaal over.
 - **Nieuw bij Tools: Arceringen losmaken.** Eén klik geeft elk vlak in de tekening een eigen arcering (separate hatch). Handig
   als iemand alles in één keer heeft gearceerd. Een gat blijft een gat, en met één keer Ctrl+Z draai je alles terug.
   Arceringen in een blok, op een laag op slot of annotatief blijven zoals ze zijn.

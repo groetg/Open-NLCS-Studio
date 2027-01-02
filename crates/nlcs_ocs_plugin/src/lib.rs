@@ -124,6 +124,7 @@
 
 mod ahn;
 mod annotatief;
+mod annotatieschaal;
 mod arcering;
 mod bedrijf;
 mod bgt;
@@ -3640,6 +3641,8 @@ struct MaatvoeringStijl {
     text_height_mm: f64,
     units_code: i16,
     annotative: bool,
+    /// Alleen bij annotatief: 1 mm op papier, zie `annotatieschaal::papier_per_mm`.
+    papier: f64,
     denominator: Option<f64>,
     cursief: bool,
     maskeren: bool,
@@ -3648,6 +3651,13 @@ struct MaatvoeringStijl {
 }
 
 impl MaatvoeringStijl {
+    fn in_tekening(&self, doc: &acadrust::CadDocument) -> Self {
+        Self {
+            papier: annotatieschaal::papier_per_mm(doc, self.units_code),
+            ..self.clone()
+        }
+    }
+
     /// Builds the host's `DimStyleCreate`/`DimStyleModify` JSON. Sizes are
     /// converted from paper millimetres to drawing units and multiplied by
     /// the scale for non-annotative styles. DIMSCALE itself stays 1.0
@@ -3656,12 +3666,11 @@ impl MaatvoeringStijl {
     /// drawing units; 1:200 mm: 500 drawing units).
     fn properties_json(&self, arrow_block: Option<Handle>) -> String {
         let unit_to_drawing = if self.units_code == 6 { 0.001 } else { 1.0 };
-        let scale = if self.annotative {
-            1.0
+        let factor = if self.annotative {
+            self.papier
         } else {
-            self.denominator.unwrap_or(1.0)
+            unit_to_drawing * self.denominator.unwrap_or(1.0)
         };
-        let factor = unit_to_drawing * scale;
         let mm = |value: f64| value * factor;
         let dimdec = self.lengtedecimalen;
         let dimtsz = match self.symbool {
@@ -3800,22 +3809,29 @@ struct TekstStijl {
     height_mm: f64,
     units_code: i16,
     annotative: bool,
+    /// Alleen bij annotatief: 1 mm op papier, zie `annotatieschaal::papier_per_mm`.
+    papier: f64,
     denominator: Option<f64>,
     cursief: bool,
 }
 
 impl TekstStijl {
+    fn in_tekening(&self, doc: &acadrust::CadDocument) -> Self {
+        Self {
+            papier: annotatieschaal::papier_per_mm(doc, self.units_code),
+            ..self.clone()
+        }
+    }
+
     /// Text height in drawing units: paper mm × unit factor (0.001 for
-    /// meter drawings) × scale denominator; annotative styles keep only
-    /// the unit factor, like the generated dimension styles.
+    /// meter drawings) × scale denominator; annotative styles hold the
+    /// height on paper, like the generated dimension styles.
     fn height_units(&self) -> f64 {
+        if self.annotative {
+            return self.height_mm * self.papier;
+        }
         let unit_to_drawing = if self.units_code == 6 { 0.001 } else { 1.0 };
-        let scale = if self.annotative {
-            1.0
-        } else {
-            self.denominator.unwrap_or(1.0)
-        };
-        self.height_mm * unit_to_drawing * scale
+        self.height_mm * unit_to_drawing * self.denominator.unwrap_or(1.0)
     }
 }
 
@@ -3853,6 +3869,7 @@ fn tekst_stijl_voor(
         height_mm: optie.height_mm,
         units_code,
         annotative,
+        papier: if units_code == 6 { 0.001 } else { 1.0 },
         denominator,
         cursief,
     })
@@ -3917,6 +3934,7 @@ fn maatvoering_stijlen(
                 text_height_mm,
                 units_code,
                 annotative,
+                papier: if units_code == 6 { 0.001 } else { 1.0 },
                 denominator,
                 cursief,
                 maskeren,
@@ -4329,6 +4347,10 @@ struct WizardState {
     maatvoering_maskeren: bool,
     maatvoering_associatief: bool,
     schaal_in_laagnaam: bool,
+    /// De schaal van voor Annotatief, als index in `SCHAAL_UI`.
+    vaste_schaal: usize,
+    /// De annotatieschaal die nu in het paneel staat.
+    annotatieschaal: String,
     maatvoering_lengtedecimalen: i16,
     maatvoering_hoekdecimalen: i16,
     /// Object ids parallel to the "object" Choice's current options.
@@ -4464,6 +4486,8 @@ impl Default for WizardState {
             maatvoering_maskeren: false,
             maatvoering_associatief: false,
             schaal_in_laagnaam: false,
+            vaste_schaal: DEFAULT_SCHAAL_INDEX,
+            annotatieschaal: String::new(),
             maatvoering_lengtedecimalen: 2,
             maatvoering_hoekdecimalen: 2,
             object_ids: Vec::new(),
@@ -5885,7 +5909,7 @@ impl NlcsOpentoolPlugin {
         state.vakdiscipline_overrides = load_vakdiscipline_overrides(&vakdiscipline_store_path());
         state.wizard.maatvoering_associatief = laad_maat_associatief();
         state.wizard.schaal_in_laagnaam = laad_schaal_in_laagnaam();
-        Self::toon_schaal_in_laagnaam(state, host);
+        Self::toon_schaalkeuzes(state, host);
         state.wizard.arcering_associatief = arcering::laad_vinkje(arcering::ASSOCIATIEF[0], true);
         state.wizard.arcering_los = arcering::laad_vinkje(arcering::LOS[0], false);
         Self::toon_versie(host);
@@ -7524,6 +7548,13 @@ impl NlcsOpentoolPlugin {
             align_h: None,
             align_v: None,
         })
+        // Alleen te zien bij Annotatief, zie `toon_annotatieschaal`.
+        .with_control(DialogControl::Choice {
+            id: annotatieschaal::VELD.to_string(),
+            label: "Annotatieschaal van de tekening".to_string(),
+            options: vec!["1:1".to_string()],
+            default_index: 0,
+        })
         // De enige overgebleven inhoudspagina (de voormalige
         // "NLCS-objecten"-pagina): de mode-gebonden sub-UI's, zichtbaar
         // geschakeld op `active_mode` via `update_panel_preview`. Een
@@ -8849,6 +8880,9 @@ impl NlcsOpentoolPlugin {
                 state.wizard.weergave_index = index;
             }
             ("schaal", "change", Some(DialogValue::Choice { index, .. })) => {
+                if !Self::is_annotatief(state) {
+                    state.wizard.vaste_schaal = state.wizard.schaal_index;
+                }
                 state.wizard.schaal_index = index;
             }
             ("drawing_units", "change", Some(DialogValue::Choice { index, .. })) => {
@@ -9756,6 +9790,7 @@ impl NlcsOpentoolPlugin {
     /// style carries the fixed paper height converted to drawing units, so
     /// native TEXT skips its height prompt and uses the chosen NLCS height.
     fn ensure_nlcs_tekststijl(stijl: &TekstStijl, host: &mut dyn HostApi) -> Result<(), String> {
+        let stijl = &stijl.in_tekening(host.document());
         let config = TextStyleConfig {
             name: stijl.name.clone(),
             height: Some(stijl.height_units()),
@@ -9941,6 +9976,7 @@ impl NlcsOpentoolPlugin {
         stijl: &MaatvoeringStijl,
         host: &mut dyn HostApi,
     ) -> Result<(), String> {
+        let stijl = &stijl.in_tekening(host.document());
         if stijl.cursief {
             Self::ensure_nlcs_text_style(host, NLCS_ISO_ITALIC_TEXT_STYLE, 15.0)?;
         } else {
@@ -10850,13 +10886,16 @@ impl NlcsOpentoolPlugin {
         if !Self::maak_laag(state, host, false) {
             return Err("de laag kon niet worden gemaakt.".to_string());
         }
+        let hoogte = tekst.as_ref().map_or(0.0, |stijl| {
+            annotatieschaal::hoogte_in_model(host.document(), stijl)
+        });
         for entiteit in &mut entiteiten {
             Self::zet_op_laag(entiteit, &laag);
             match entiteit {
                 EntityType::Text(object) => {
                     if let Some(stijl) = &tekst {
                         object.style = stijl.name.clone();
-                        object.height = stijl.height_units();
+                        object.height = hoogte;
                         object.width_factor = 1.0;
                         object.oblique_angle = if stijl.cursief {
                             15.0_f64.to_radians()
@@ -10868,7 +10907,7 @@ impl NlcsOpentoolPlugin {
                 EntityType::MText(object) => {
                     if let Some(stijl) = &tekst {
                         object.style = stijl.name.clone();
-                        object.height = stijl.height_units();
+                        object.height = hoogte;
                         // Zie `masker_nieuwe_tekst`.
                         if state.wizard.tekst_maskeren {
                             object.background_fill_flags |= 0x03;
@@ -11401,6 +11440,13 @@ impl NlcsOpentoolPlugin {
         )
     }
 
+    /// Wat er van de gekozen schaal afhangt: het vinkje op de tab Instellingen en
+    /// het veld Annotatieschaal.
+    fn toon_schaalkeuzes(state: &mut PluginState, host: &mut dyn HostApi) {
+        Self::toon_schaal_in_laagnaam(state, host);
+        Self::toon_annotatieschaal(state, host);
+    }
+
     /// Het vinkje voor de schaal in de laagnaam: bij Annotatief uit en grijs.
     fn toon_schaal_in_laagnaam(state: &PluginState, host: &mut dyn HostApi) {
         let mag = !Self::is_annotatief(state);
@@ -11419,8 +11465,8 @@ impl NlcsOpentoolPlugin {
 
     /// Zet de overgenomen keuzes in de velden van het paneel. De rest doen
     /// `activate_draw_mode` en `update_panel_preview` al.
-    fn toon_overgenomen_keuzes(state: &PluginState, host: &mut dyn HostApi) {
-        Self::toon_schaal_in_laagnaam(state, host);
+    fn toon_overgenomen_keuzes(state: &mut PluginState, host: &mut dyn HostApi) {
+        Self::toon_schaalkeuzes(state, host);
         let wizard = &state.wizard;
         let lijst = |options: Vec<String>, selected_index: usize| DialogValue::ChoiceOptions {
             options,
@@ -12500,7 +12546,7 @@ impl NlcsOpentoolPlugin {
     /// set_system_variable does not support TEXTSIZE (API 66).
     fn preset_text_height(state: &PluginState, host: &mut dyn HostApi) {
         if let Some(stijl) = Self::current_tekst_stijl(state) {
-            let height = stijl.height_units();
+            let height = stijl.in_tekening(host.document()).height_units();
             if height.is_finite() && height > 0.0 {
                 let _ = host.execute_command(&format!("SETVAR TEXTSIZE {height}"));
             }
@@ -14688,6 +14734,7 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                 | HostNotification::CommandStateChanged { .. }
         ) {
             Self::volg_versie(self.state.get_mut().unwrap(), host);
+            Self::volg_annotatieschaal(self.state.get_mut().unwrap(), host);
         }
         {
             let state = self.state.get_mut().unwrap();
@@ -14986,6 +15033,10 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                             return;
                         }
                     }
+                    let gekozen = match &value {
+                        Some(DialogValue::Choice { text, .. }) => text.clone(),
+                        _ => String::new(),
+                    };
                     Self::handle_panel_change(state, &control_id, &action, value);
                     if let Some((welke, index)) = lijn_keuze {
                         let path = override_store_path();
@@ -15020,6 +15071,22 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                     {
                         Self::update_panel_preview(state, host);
                     }
+                    // Voor de stijlen hieronder: hun hoogte volgt deze schaal.
+                    if action == "change" && control_id == "schaal" {
+                        Self::neem_annotatieschaal_over(state, host);
+                        Self::toon_schaalkeuzes(state, host);
+                    }
+                    if control_id == annotatieschaal::VELD && !gekozen.is_empty() {
+                        Self::zet_annotatieschaal(state, host, &gekozen);
+                        Self::toon_annotatieschaal(state, host);
+                        match state.wizard.active_mode {
+                            Some(DrawMode::Tekst) => Self::apply_selected_tekst_stijl(state, host),
+                            Some(DrawMode::Maatvoering) => {
+                                Self::apply_selected_maatvoering_style(state, host);
+                            }
+                            _ => {}
+                        }
+                    }
                     if matches!(
                         control_id.as_str(),
                         "maatvoering_hoogte" | "maatvoering_symbool"
@@ -15042,9 +15109,6 @@ impl BuiltinPlugin for NlcsOpentoolPlugin {
                         Self::refresh_tekst_controls(state, host);
                         Self::apply_selected_tekst_stijl(state, host);
                         Self::update_panel_preview(state, host);
-                    }
-                    if action == "change" && control_id == "schaal" {
-                        Self::toon_schaal_in_laagnaam(state, host);
                     }
                     // Zevende ronde (2026-12-24): de `drawing_units`-change
                     // is verhuisd naar de INSTELLINGEN_DIALOOG_TITEL-tak
@@ -17477,8 +17541,8 @@ mod tests {
         let hoofd = tekenen_tab(&panel);
         assert_eq!(
             hoofd.len(),
-            3,
-            "statusrij, vaste groep en modusknoppen met zoekveld, got {}",
+            4,
+            "statusrij, vaste groep, annotatieschaal en modusknoppen met zoekveld, got {}",
             hoofd.len()
         );
         assert!(
@@ -17587,7 +17651,7 @@ mod tests {
         let DialogControl::Column {
             controls: inhoud, ..
         } = hoofd
-            .get(2)
+            .get(3)
             .expect("the boom page must follow the fixed group")
         else {
             panic!("the boom page must be a plain Column");
@@ -20788,6 +20852,39 @@ mod tests {
             naam(&plugin, DrawMode::Maatvoering, "M", m200),
             "N-WE-VH-GOOT-M"
         );
+    }
+
+    /// Annotatief neemt de vaste schaal mee naar de tekening en toont het veld; een
+    /// vaste schaal verbergt het weer.
+    #[test]
+    fn annotatief_zet_de_annotatieschaal_van_de_tekening() {
+        let mut plugin = NlcsOpentoolPlugin::default();
+        let mut host = RecordingHost::default();
+        host.doc.header.current_annotation_scale = "1:1".to_string();
+        let kies = |id: &str, index: usize, text: &str| HostNotification::PanelAction {
+            panel_id: PANEL_ID.to_string(),
+            control_id: id.to_string(),
+            action: "change".to_string(),
+            value: Some(DialogValue::Choice {
+                index,
+                text: text.to_string(),
+            }),
+        };
+        let zichtbaar = |host: &RecordingHost| {
+            let waarden = host.panel_updates.iter().rev();
+            let mut waarden = waarden.filter_map(|(_, w)| w.get(annotatieschaal::VELD).cloned());
+            waarden.next()
+        };
+        plugin.on_notification_with_host(&mut host, None, kies("schaal", 0, "Annotatief"));
+        assert_eq!(host.run_commands, ["ANNOSCALE 1:200"]);
+        assert_eq!(zichtbaar(&host), Some(DialogValue::Visible(true)));
+        let veld = kies(annotatieschaal::VELD, 0, "1:500");
+        plugin.on_notification_with_host(&mut host, None, veld);
+        assert_eq!(host.run_commands[1..], ["ANNOSCALE 1:500"]);
+        let vast = kies("schaal", DEFAULT_SCHAAL_INDEX, "1:200");
+        plugin.on_notification_with_host(&mut host, None, vast);
+        assert_eq!(zichtbaar(&host), Some(DialogValue::Visible(false)));
+        assert_eq!(host.run_commands.len(), 2);
     }
 
     /// Een laag met schaal heeft dezelfde kleur, dikte en lijntype als zonder.
